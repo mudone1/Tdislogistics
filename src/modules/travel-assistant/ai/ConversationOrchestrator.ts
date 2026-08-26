@@ -910,6 +910,27 @@ function tryDeterministicIntentDetection(rawMessage: string): AssistantTurn | nu
 
   if (looksLikeBooking) {
     const passengers = extractPassengers(rawMessage);
+
+    // Confidence gate: the regex-based extraction above only reliably
+    // handles the single clean-passenger case (Strategy A's one-name-
+    // per-line format). Zero passengers found (despite this message
+    // clearly being a booking, per looksLikeBooking above) means the
+    // extraction missed something real, rather than the message genuinely
+    // having none. More than one passenger means Strategy B's riskier
+    // comma/"and"/"plus" line-splitting kicked in — the exact pattern
+    // behind this function's own documented production bugs (see the
+    // BOOKUNITED FOR incident above). Both cases fall through to the LLM
+    // (runIntentDetection), which already has detailed multi-passenger
+    // extraction examples in systemPrompt.ts and doesn't share this
+    // regex's blind spots — per explicit product direction: multi-
+    // passenger bookings were stressful specifically because this
+    // deterministic layer never had an escape hatch for its own
+    // uncertainty. Single-passenger bookings (the common, reliable case)
+    // keep the fast deterministic path unchanged below.
+    if (passengers.length !== 1) {
+      return null;
+    }
+
     const emailMatch = rawMessage.match(EMAIL_SEARCH_RE);
     const phone = findPhoneInText(rawMessage);
 
