@@ -65,3 +65,54 @@ export function summarize(transactions: ClassifiedTransaction[]): RuleEngineResu
 
   return { transactions, staffTotals, grandTotal, ticketCount };
 }
+
+// RT (refund) -> PT (sale) pairing, shared by airlines whose exports carry
+// RT rows (Ibom, Aero, Arik). Same matching rules AirPeaceRules.ts already
+// uses, extracted so those airlines don't each re-implement it:
+//   - 1:1 pairing — one RT cancels exactly ONE PT, never every PT that
+//     happens to share an MCO reference.
+//   - PNR + MCO reference preferred when the RT carries a PNR; MCO
+//     reference alone is the fallback when the RT has no PNR.
+//   - Pairing is by exact MCO reference, never by PNR alone: a PNR can
+//     carry several PTs after a reissue (the original PT and its
+//     replacement), and only the refunded one may be cancelled.
+//   - An RT with no matching PT in this batch (refund of an earlier day's
+//     sale) cancels nothing and stays IGNORED_RT.
+//
+// Build the matcher from ALL rows first (exports list newest-first, so an
+// RT can appear before the PT it refunds), then call it once per PT, in
+// row order. It is stateful: each successful match consumes one RT.
+export function buildRtCancellationMatcher(rows: RawTransactionRow[]): (pt: RawTransactionRow) => boolean {
+  const remainingByPnr = new Map<string, number>(); // key: `${mcoRef}::${pnr}`
+  const remainingByMcoOnly = new Map<string, number>(); // RT rows with no PNR
+
+  for (const r of rows) {
+    if (r.kind !== "RT" || !r.mcoReference) continue;
+    if (r.pnr) {
+      const key = `${r.mcoReference}::${r.pnr}`;
+      remainingByPnr.set(key, (remainingByPnr.get(key) ?? 0) + 1);
+    } else {
+      remainingByMcoOnly.set(r.mcoReference, (remainingByMcoOnly.get(r.mcoReference) ?? 0) + 1);
+    }
+  }
+
+  return (pt: RawTransactionRow): boolean => {
+    if (pt.mcoReference == null) return false;
+
+    if (pt.pnr) {
+      const key = `${pt.mcoReference}::${pt.pnr}`;
+      const remaining = remainingByPnr.get(key) ?? 0;
+      if (remaining > 0) {
+        remainingByPnr.set(key, remaining - 1);
+        return true;
+      }
+    }
+
+    const remaining = remainingByMcoOnly.get(pt.mcoReference) ?? 0;
+    if (remaining > 0) {
+      remainingByMcoOnly.set(pt.mcoReference, remaining - 1);
+      return true;
+    }
+    return false;
+  };
+}
