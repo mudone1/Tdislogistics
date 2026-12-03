@@ -188,10 +188,12 @@ async function callMistral(
 // ── Gemini (backup) ───────────────────────────────────────────────────────
 
 const GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta/models";
-const GEMINI_DEFAULT_MODEL = "gemini-3.8-flash";
-// Each Flash version has its own capacity pool, so when one returns 503
-// "high demand" another sometimes still answers.
-const GEMINI_FALLBACK_MODELS = ["gemini-3.6-flash", "gemini-flash-latest"];
+// Flash-Lite first: on the free tier it is far less often 503 "high demand"
+// than full Flash, and has higher free request limits.
+const GEMINI_DEFAULT_MODEL = "gemini-flash-lite-latest";
+// Each model has its own capacity pool, so when one returns 503 another
+// sometimes still answers. Unknown names just 404 and are skipped.
+const GEMINI_FALLBACK_MODELS = ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-flash-latest"];
 
 function geminiModels(kind: Kind): string[] {
   const primary =
