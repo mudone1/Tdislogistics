@@ -31,6 +31,16 @@ const OFFERS_TIMEOUT_MS = 17_000;
 const MAX_PER_AIRLINE = 3;
 const MAX_AIRLINES = 8;
 
+// TDIS service markup added to every TravelAtal fare before it's shown, so
+// quotes already include it. Override with TRAVELATAL_MARKUP_NGN on the
+// connector-service (set 0 to show TravelAtal's raw price).
+const DEFAULT_MARKUP_NGN = 150_000;
+function markupNgn(): number {
+  const raw = process.env.TRAVELATAL_MARKUP_NGN;
+  const n = raw != null && raw.trim() !== "" ? Number(raw) : DEFAULT_MARKUP_NGN;
+  return Number.isFinite(n) && n >= 0 ? Math.round(n) : DEFAULT_MARKUP_NGN;
+}
+
 const HEADERS = {
   "content-type": "application/json",
   accept: "application/json",
@@ -119,10 +129,12 @@ function toOption(offer: OfferInfo, query: FlightSearchQuery): FlightOption | nu
 
   const departureTime = clockTime(first.segmentDeparture?.at);
   const totalRaw = offer.price?.grandTotal ?? offer.price?.total;
-  const fare = totalRaw != null && !Number.isNaN(parseFloat(totalRaw)) ? Math.round(parseFloat(totalRaw)) : null;
-  if (!departureTime || fare == null) return null;
+  const baseFare = totalRaw != null && !Number.isNaN(parseFloat(totalRaw)) ? Math.round(parseFloat(totalRaw)) : null;
+  if (!departureTime || baseFare == null) return null;
 
   const currency = offer.price?.currency || "NGN";
+  // Markup is in Naira, so only apply it to Naira prices.
+  const fare = currency === "NGN" ? baseFare + markupNgn() : baseFare;
   const stops = segments.length - 1;
   const airline = first.carrier?.name?.trim() || "International Flight";
   const fareDetail = offer.travelerPricings?.[0]?.fareDetailsBySegment?.[0];
@@ -171,7 +183,8 @@ function toOption(offer: OfferInfo, query: FlightSearchQuery): FlightOption | nu
         arrives: s.segmentArrival?.at,
       })),
       duration: itinerary?.duration,
-      total: totalRaw,
+      travelatalTotal: totalRaw,
+      shownFareIncludingMarkup: fare,
     }),
   };
 }
