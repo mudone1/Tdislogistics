@@ -82,18 +82,13 @@ export async function POST(req: Request) {
       return NextResponse.json({ kind: "TICKET", readable: false, reply });
     }
 
-    // One "Passenger Name:" line per passenger on the booking (a single PNR
-    // routinely covers several travelling together), then PNR — "Not Found"
-    // rather than omitted when only a ticket number was legible, so it's
-    // clear that's a deliberate result and not a dropped field — and a
-    // Ticket Number line only when one was actually found (most tickets
-    // won't show a validated one alongside a real PNR).
-    const lines = [
-      ...ticket.passengerNames.map((name) => `Passenger Name: ${name}`),
-      `PNR: ${ticket.pnr ?? "Not Found"}`,
-    ];
-    if (ticket.ticketNumber) lines.push(`Ticket Number: ${ticket.ticketNumber}`);
-    const reply = lines.join("\n");
+    // Plain, label-free format requested by the team: the PNR on the first
+    // line, then one full passenger name per line (a single PNR routinely
+    // covers several travelling together). When no PNR was legible, the
+    // ticket number takes the top line instead (readable guarantees one of
+    // the two exists).
+    const reference = ticket.pnr ?? (ticket.ticketNumber ? `Ticket Number: ${ticket.ticketNumber}` : "PNR not found");
+    const reply = [reference, ...ticket.passengerNames].join("\n");
     await ChatMemoryRepository.appendMessage(session.id, "USER", "[ticket image uploaded]");
     await ChatMemoryRepository.appendMessage(session.id, "ASSISTANT", reply);
     return NextResponse.json({
