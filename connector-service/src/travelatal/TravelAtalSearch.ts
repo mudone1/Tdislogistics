@@ -1,278 +1,230 @@
-import { chromium, type Browser, type Page } from "playwright";
 import type { FlightOption, FlightSearchQuery, FlightSearchResult } from "../../../src/modules/travel-assistant/core/types";
 
-// Automation for travelatal.com/flight-booking — used as the sole source
-// for INTERNATIONAL flight search (see looksInternational() in
-// ConversationOrchestrator.ts, which now routes here instead of Travelport).
-// Domestic Nigerian routes still go through the VARS-platform connectors
-// (Enugu/United/XeJet/Rano) and are untouched by this file.
+// International flight search via travelatal.com — used as the sole source
+// for INTERNATIONAL routes (see looksInternational() in
+// ConversationOrchestrator.ts). Domestic Nigerian routes still go through
+// the VARS-platform / ValueJet connectors and are untouched by this file.
 //
-// STATUS: results parsing below is built and verified against real captured
-// HTML (a completed Lagos->Toronto round-trip search, a completed
-// Lagos->San Francisco one-way search, and the "no flights match" empty
-// state). Two interactions are NOT yet live-verified because their popup
-// markup was never captured, and are marked NEEDS LIVE VERIFICATION below:
-//   1. fillLocationField() — the origin/destination autocomplete dropdown
-//   2. fillDepartureDate() — the calendar date picker
-// Both have a best-effort generic implementation, but must be run once
-// against the real site (or captured via Playwright codegen / an
-// Inspect-element session) and adjusted before this goes into production.
-// See the connector's own debug-screenshot convention (used elsewhere in
-// this service) to capture what actually renders on first real run.
+// Calls the same public JSON API the travelatal.com website itself uses
+// (captured live 2026-12-03 from a Lagos -> London search), instead of
+// driving the website in a browser. The old Playwright version broke when
+// the search form moved from /flight-booking to the homepage and the trip
+// type started defaulting to Round Trip — it hung on the origin field and
+// hit the 25s per-airline timeout. The API needs no login and answers in
+// ~1s (save) + ~5-10s (offers):
+//   1. POST api/flight-request/save   -> { flightRequestId, sessionId }
+//   2. GET  api/flight-offers/fetch?flightRequestId=..&sessionId=..
+//        -> { flightOffers: { offerInfos: [...] } }
 
-const SEARCH_URL = "https://www.travelatal.com/flight-booking";
+const API_BASE = "https://api.travelatal.com/";
+const SAVE_URL = `${API_BASE}api/flight-request/save`;
+const OFFERS_URL = `${API_BASE}api/flight-offers/fetch`;
 
-// Same reasoning as VarsFlightSearch.ts: images/fonts/analytics never
-// affect the data we scrape, and Tawk.to (live chat widget, visible in
-// every captured page) is pure UI noise worth blocking too.
-const BLOCKED_RESOURCE_TYPES = new Set(["image", "font", "media"]);
-const BLOCKED_HOST_PATTERNS = [
-  "google-analytics.com",
-  "googletagmanager.com",
-  "doubleclick.net",
-  "facebook.net",
-  "facebook.com",
-  "hotjar.com",
-  "clarity.ms",
-  "bing.com",
-  "embed.tawk.to",
-];
+// Under the orchestrator's 25s per-airline timeout so a slow TravelAtal
+// produces a clear error message here rather than a generic timeout.
+const SAVE_TIMEOUT_MS = 6_000;
+const OFFERS_TIMEOUT_MS = 17_000;
 
-// One Chromium process reused across searches — see VarsFlightSearch.ts
-// getBrowser() for the full reasoning (process-launch overhead is real and
-// measurable; each search still gets its own isolated context).
-let sharedBrowser: Browser | null = null;
+// One search returns 100+ offers. A WhatsApp reply can't usefully list them
+// all, so keep the cheapest few per airline (after collapsing duplicate
+// departures) and the cheapest airlines overall.
+const MAX_PER_AIRLINE = 3;
+const MAX_AIRLINES = 8;
 
-async function getBrowser(): Promise<Browser> {
-  if (sharedBrowser && sharedBrowser.isConnected()) return sharedBrowser;
-  sharedBrowser = await chromium.launch({
-    headless: true,
-    args: ["--no-sandbox", "--disable-setuid-sandbox"],
-  });
-  sharedBrowser.on("disconnected", () => {
-    sharedBrowser = null;
-  });
-  return sharedBrowser;
+const HEADERS = {
+  "content-type": "application/json",
+  accept: "application/json",
+  origin: "https://www.travelatal.com",
+  referer: "https://www.travelatal.com/",
+};
+
+interface Airport {
+  iataCode?: string | null;
+  city?: string | null;
+}
+interface Segment {
+  number?: string | null;
+  segmentDeparture?: { at?: string | null; airport?: Airport | null } | null;
+  segmentArrival?: { at?: string | null; airport?: Airport | null } | null;
+  carrier?: { name?: string | null; iataCode?: string | null } | null;
+}
+interface Itinerary {
+  duration?: string | null;
+  durationInMinutes?: number | null;
+  segments?: Segment[] | null;
+}
+interface FareDetail {
+  cabin?: string | null;
+  includedCheckedBags?: { quantity?: number | null; weight?: number | null; weightUnit?: string | null } | null;
+}
+interface OfferInfo {
+  durationInMinutes?: number | null;
+  numberOfBookableSeats?: number | null;
+  itineraries?: Itinerary[] | null;
+  price?: { currency?: string | null; total?: string | null; grandTotal?: string | null } | null;
+  travelerPricings?: Array<{ fareDetailsBySegment?: FareDetail[] | null }> | null;
 }
 
-// NEEDS LIVE VERIFICATION — the autocomplete dropdown's markup was never
-// captured. What IS confirmed live: the input is
-// `input[aria-label="Enter Origin"]` / `input[aria-label="Enter Destination"]`,
-// plain type="text", and after a real search completes its `value` holds the
-// 3-letter IATA code (e.g. "LOS", "YYZ", "SFO") rather than the city name —
-// so typing a code and picking the matching suggestion is the right shape,
-// this just guesses at the suggestion list's selector (role="option" is the
-// most common pattern for this kind of widget, hence the fallback chain).
-async function fillLocationField(page: Page, ariaLabel: string, iataCode: string): Promise<void> {
-  const input = page.locator(`input[aria-label="${ariaLabel}"]`);
-  await input.click();
-  await input.fill(""); // clear any prefilled value first
-  await input.type(iataCode, { delay: 40 });
-
-  // Try a few plausible suggestion-list shapes in order; take whichever
-  // resolves first. If none appear within the timeout, fall back to
-  // pressing Enter — some widgets accept a raw typed code without a
-  // dropdown pick, but this path is unverified.
-  const suggestion = page
-    .locator(`[role="option"]:has-text("${iataCode}")`)
-    .or(page.locator(`li:has-text("${iataCode}")`))
-    .or(page.locator(`div[class*="suggestion"]:has-text("${iataCode}")`))
-    .or(page.locator(`div[class*="dropdown"]:has-text("${iataCode}")`))
-    .first();
-
-  const appeared = await suggestion.waitFor({ state: "visible", timeout: 4000 }).then(() => true).catch(() => false);
-  if (appeared) {
-    await suggestion.click();
-  } else {
-    console.log(`[TravelAtal] no autocomplete suggestion found for "${iataCode}" on ${ariaLabel} — falling back to Enter key (UNVERIFIED PATH)`);
-    await input.press("Enter");
-  }
-}
-
-// NEEDS LIVE VERIFICATION — the calendar popup's markup was never captured.
-// Confirmed live: the field itself is a cursor-pointer div (not a native
-// <input type="date">) showing "DD/MM/YY" as a placeholder and a formatted
-// "16/09/2026" once set, so clicking it must open some calendar widget.
-// This implementation clicks the field, then looks for a button/cell whose
-// accessible name or text is the target day-of-month inside a visible
-// calendar grid, preferring one tagged as the current month view. This is a
-// generic best guess, not a confirmed selector.
-async function fillDepartureDate(page: Page, isoDate: string): Promise<void> {
-  const [year, month, day] = isoDate.split("-").map((s) => parseInt(s, 10));
-  const targetDate = new Date(Date.UTC(year, month - 1, day));
-  const dayLabel = String(day);
-
-  // The two date fields ("Departure Date" text is a label above the value,
-  // not part of the clickable value itself) — target the field by the
-  // nearest preceding "Departure Date" label text, confirmed present live.
-  const dateField = page
-    .locator("div:has-text('Departure Date')")
-    .locator("div.cursor-pointer")
-    .first();
-  await dateField.click();
-
-  // Wait for some calendar grid to appear, then click the cell matching the
-  // target day. Handles the common case where the picker opens already on
-  // the right month (near-term dates); does not yet handle paging forward
-  // across months for dates further out — add month-navigation (a "next
-  // month" arrow click loop, same pattern as VarsFlightSearch.ts's day-tab
-  // stepping) once the picker's real markup is known.
-  const dayCell = page
-    .getByRole("button", { name: dayLabel, exact: true })
-    .or(page.locator(`[class*="calendar"] >> text="${dayLabel}"`))
-    .first();
-
-  const appeared = await dayCell.waitFor({ state: "visible", timeout: 4000 }).then(() => true).catch(() => false);
-  if (!appeared) {
-    throw new Error(
-      `[TravelAtal] calendar day cell for ${isoDate} did not appear — date picker markup needs live capture (see fillDepartureDate NEEDS LIVE VERIFICATION note)`
-    );
-  }
-  await dayCell.click();
-  void targetDate; // reserved for month-paging once real markup is captured
-}
-
-// Parses one flight card (already expanded — see expandAllAirlineGroups)
-// into a FlightOption. Structure confirmed live from both a round-trip
-// result page (two legs, "Departure - City" / "Return - City") and a
-// one-way result page (single "Departure - City" leg, wrapped in a plain
-// div.mb-4 instead of the two-leg flex row).
-async function parseFlightCard(cardHandle: import("playwright").ElementHandle, query: FlightSearchQuery): Promise<FlightOption | null> {
-  const airline = await cardHandle.$eval("p.text-xs.font-medium.text-black", (el) => el.textContent?.trim() ?? "").catch(() => "");
-
-  const priceText = await cardHandle
-    .$eval("p.text-\\[\\#525151\\].font-medium, p:has(span:has-text('Total Pay'))", (el) => el.textContent ?? "")
-    .catch(() => "");
-  const fareMatch = priceText.replace(/[, ]/g, "").match(/([\d.]+)/);
-  const fare = fareMatch ? Math.round(parseFloat(fareMatch[1])) : null;
-
-  // First leg only (departure) — round-trip return-leg data is discarded
-  // here since FlightOption (core/types.ts) models a single directional
-  // flight, matching how every other connector in this codebase (VARS,
-  // Travelport) already reports round-trips as two separate one-way
-  // FlightOptions rather than a combined shape.
-  const legBlock = await cardHandle.$("div.bg-\\[\\#EEEEEE\\]");
-  if (!legBlock) return null;
-
-  const times = await legBlock.$$eval("p.text-\\[\\#222222\\].font-medium.text-base", (els) => els.map((e) => e.textContent?.trim() ?? ""));
-  const codes = await legBlock.$$eval("p.text-sm.text-\\[\\#525151\\]", (els) => els.map((e) => e.textContent?.trim() ?? ""));
-  const smallTexts = await legBlock.$$eval("p.text-\\[10px\\].text-\\[\\#525151\\]", (els) => els.map((e) => e.innerHTML ?? ""));
-
-  const departureTime = times[0] ?? "";
-  const arrivalTime = times[1] ?? null;
-  const flightNumber = smallTexts[0]?.trim() || null;
-  const durationStopsRaw = smallTexts[1] ?? "";
-  const durationMatch = durationStopsRaw.match(/(\d+)h(?:\s*(\d+)m)?/);
-  const durationMinutes = durationMatch
-    ? parseInt(durationMatch[1], 10) * 60 + (durationMatch[2] ? parseInt(durationMatch[2], 10) : 0)
-    : null;
-
+function buildFlightRequest(query: FlightSearchQuery) {
+  // Shape copied from the website's own request (searchMeta.flightRequest in
+  // the offers response) — including the API's own "CurrrencyCode" typo.
   return {
-    airline: airline || "TravelAtal",
-    flightNumber,
-    departureTime,
-    arrivalTime,
-    date: query.date,
-    durationMinutes,
-    fare,
-    currency: "NGN",
-    seatStatus: null,
-    fareClasses: [],
-    raw: await cardHandle.evaluate((el) => (el as HTMLElement).outerHTML).catch(() => ""),
+    DirectFlightOnly: false,
+    FlightClass: "ECONOMY",
+    CurrrencyCode: "NGN",
+    DateWindow: false,
+    Travelers: { NumberOfAdults: 1, NumberOfChildren: 0, NumberOfInfants: 0 },
+    RouteModel: 0, // 0 = one way
+    SearchRows: "",
+    OneWay: {
+      OriginLocationCode: query.origin.toUpperCase(),
+      OriginDestinationCode: query.destination.toUpperCase(),
+      DepartureDate: query.date,
+    },
+    RoundTrip: { OriginLocationCode: "", OriginDestinationCode: "", DepartureDate: "", ReturnDate: "" },
   };
 }
 
-// Each airline group on the results page shows only its first (cheapest)
-// flight by default, with a "Show N more results for {airline}" button to
-// expand the rest — confirmed live on both captured result pages. Click
-// every one so the full result set is present in the DOM before parsing.
-async function expandAllAirlineGroups(page: Page): Promise<void> {
-  const maxRounds = 20; // generous ceiling; groups disappear as they're expanded
-  for (let i = 0; i < maxRounds; i++) {
-    const button = page.locator("button:has-text('Show') >> visible=true").first();
-    const exists = await button.count().then((n) => n > 0).catch(() => false);
-    if (!exists) break;
-    await button.click().catch(() => {});
-    await page.waitForTimeout(400); // let the expanded cards render
+async function fetchJson<T>(url: string, init: RequestInit, timeoutMs: number, step: string): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(url, { ...init, signal: AbortSignal.timeout(timeoutMs) });
+  } catch (err) {
+    if (err instanceof Error && err.name === "TimeoutError") {
+      throw new Error(`TravelAtal ${step} timed out after ${timeoutMs / 1000}s`);
+    }
+    throw new Error(`TravelAtal ${step} failed: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  if (!res.ok) {
+    const body = await res.text().catch(() => "");
+    throw new Error(`TravelAtal ${step} HTTP ${res.status}${body ? `: ${body.slice(0, 200)}` : ""}`);
+  }
+  return (await res.json()) as T;
+}
+
+// "2026-12-15T13:15:00+00:00" -> "13:15". The site shows these wall-clock
+// times as local airport time (the "+00:00" suffix is not a real UTC
+// offset), so take the digits as-is rather than converting time zones.
+function clockTime(at: string | null | undefined): string | null {
+  const m = at?.match(/T(\d{2}):(\d{2})/);
+  return m ? `${m[1]}:${m[2]}` : null;
+}
+
+function toOption(offer: OfferInfo, query: FlightSearchQuery): FlightOption | null {
+  const itinerary = offer.itineraries?.[0];
+  const segments = itinerary?.segments ?? [];
+  if (segments.length === 0) return null;
+  const first = segments[0];
+  const last = segments[segments.length - 1];
+
+  const departureTime = clockTime(first.segmentDeparture?.at);
+  const totalRaw = offer.price?.grandTotal ?? offer.price?.total;
+  const fare = totalRaw != null && !Number.isNaN(parseFloat(totalRaw)) ? Math.round(parseFloat(totalRaw)) : null;
+  if (!departureTime || fare == null) return null;
+
+  const currency = offer.price?.currency || "NGN";
+  const stops = segments.length - 1;
+  const airline = first.carrier?.name?.trim() || "International Flight";
+  const fareDetail = offer.travelerPricings?.[0]?.fareDetailsBySegment?.[0];
+  const cabin = fareDetail?.cabin || "Economy";
+  const bags = fareDetail?.includedCheckedBags;
+  const baggage =
+    bags?.quantity != null
+      ? `${bags.quantity}x${bags.weight ?? ""}${bags.weightUnit ?? ""} checked`
+      : null;
+  const via = segments
+    .slice(0, -1)
+    .map((s) => s.segmentArrival?.airport?.iataCode)
+    .filter(Boolean)
+    .join(", ");
+
+  return {
+    airline,
+    flightNumber: segments.map((s) => s.number).filter(Boolean).join(" / ") || null,
+    departureTime,
+    arrivalTime: clockTime(last.segmentArrival?.at),
+    date: query.date,
+    durationMinutes: itinerary?.durationInMinutes ?? offer.durationInMinutes ?? null,
+    fare,
+    currency,
+    seatStatus: stops === 0 ? "Non-stop" : `${stops} stop${stops > 1 ? "s" : ""}${via ? ` via ${via}` : ""}`,
+    // The shared formatter (formatFlightResults.ts) only prints fares that
+    // appear in fareClasses, so the offer's single price goes here too.
+    fareClasses: [
+      {
+        name: cabin,
+        fare,
+        currency,
+        soldOut: false,
+        // TravelAtal reports 0 when it doesn't know — never show that as "0 seats left".
+        seatsLeft: offer.numberOfBookableSeats && offer.numberOfBookableSeats > 0 ? offer.numberOfBookableSeats : null,
+        refundPolicy: null,
+        baggage,
+      },
+    ],
+    raw: JSON.stringify({
+      flights: segments.map((s) => ({
+        number: s.number,
+        from: s.segmentDeparture?.airport?.iataCode,
+        departs: s.segmentDeparture?.at,
+        to: s.segmentArrival?.airport?.iataCode,
+        arrives: s.segmentArrival?.at,
+      })),
+      duration: itinerary?.duration,
+      total: totalRaw,
+    }),
+  };
+}
+
+// Cheapest offer per (airline, departure time), at most MAX_PER_AIRLINE per
+// airline, for the MAX_AIRLINES cheapest airlines.
+function shortlist(options: FlightOption[]): FlightOption[] {
+  const byKey = new Map<string, FlightOption>();
+  for (const o of options) {
+    const key = `${o.airline}|${o.departureTime}`;
+    const existing = byKey.get(key);
+    if (!existing || (o.fare ?? Infinity) < (existing.fare ?? Infinity)) byKey.set(key, o);
   }
 
-  // Also page through "Load more" if present (confirmed live on the
-  // one-way SFO results — a global pagination control below all airline
-  // groups, distinct from the per-airline "Show N more" buttons above).
-  for (let i = 0; i < maxRounds; i++) {
-    const loadMore = page.locator("button:has-text('Load more')").first();
-    const exists = await loadMore.count().then((n) => n > 0).catch(() => false);
-    if (!exists) break;
-    await loadMore.click().catch(() => {});
-    await page.waitForTimeout(600);
+  const byAirline = new Map<string, FlightOption[]>();
+  for (const o of byKey.values()) {
+    if (!byAirline.has(o.airline)) byAirline.set(o.airline, []);
+    byAirline.get(o.airline)!.push(o);
   }
+
+  return Array.from(byAirline.values())
+    .map((opts) => opts.sort((a, b) => (a.fare ?? Infinity) - (b.fare ?? Infinity)).slice(0, MAX_PER_AIRLINE))
+    .sort((a, b) => (a[0].fare ?? Infinity) - (b[0].fare ?? Infinity))
+    .slice(0, MAX_AIRLINES)
+    .flat();
 }
 
 export async function searchTravelAtalFlights(query: FlightSearchQuery): Promise<FlightSearchResult> {
-  const logTag = "TravelAtal";
-  const browser = await getBrowser();
-  const context = await browser.newContext({ viewport: { width: 1600, height: 900 } });
+  const logTag = "[TravelAtal]";
+  console.log(`${logTag} search ${query.origin}->${query.destination} on ${query.date}`);
 
-  context.on("dialog", (dialog) => {
-    console.log(`[${logTag}] DIALOG appeared: "${dialog.message()}" - dismissing`);
-    dialog.dismiss().catch(() => {});
-  });
-
-  await context.route("**/*", (route) => {
-    const req = route.request();
-    if (BLOCKED_RESOURCE_TYPES.has(req.resourceType())) return route.abort();
-    if (BLOCKED_HOST_PATTERNS.some((host) => req.url().includes(host))) return route.abort();
-    return route.continue();
-  });
-
-  try {
-    const page = await context.newPage();
-
-    console.log(`[${logTag}] navigating to ${SEARCH_URL}`);
-    await page.goto(SEARCH_URL, { waitUntil: "domcontentloaded" });
-
-    // Confirmed live: "One Way" is the default trip type on a fresh page
-    // load — no toggle interaction needed for one-way searches, which is
-    // all this connector currently supports (see travelatalAdapter.ts).
-
-    console.log(`[${logTag}] filling origin: ${query.origin}`);
-    await fillLocationField(page, "Enter Origin", query.origin);
-
-    console.log(`[${logTag}] filling destination: ${query.destination}`);
-    await fillLocationField(page, "Enter Destination", query.destination);
-
-    console.log(`[${logTag}] setting departure date: ${query.date}`);
-    await fillDepartureDate(page, query.date);
-
-    console.log(`[${logTag}] submitting search`);
-    await page.locator("button:has-text('Search Flight')").click();
-
-    // Results render client-side after search; wait for either a results
-    // heading or the confirmed "no flights match" empty state.
-    await page
-      .locator("text=/Flights Departing|No flights match your current filters/")
-      .first()
-      .waitFor({ state: "visible", timeout: 20000 });
-
-    const noResults = await page.locator("text=No flights match your current filters").count();
-    if (noResults > 0) {
-      console.log(`[${logTag}] no flights found for ${query.origin}->${query.destination} on ${query.date}`);
-      return { query, options: [], searchedAt: new Date().toISOString() };
-    }
-
-    await expandAllAirlineGroups(page);
-
-    const cardHandles = await page.$$("div.bg-white.shadow-md.px-6.py-4");
-    console.log(`[${logTag}] found ${cardHandles.length} flight cards`);
-
-    const options: FlightOption[] = [];
-    for (const handle of cardHandles) {
-      const option = await parseFlightCard(handle, query).catch(() => null);
-      if (option) options.push(option);
-    }
-
-    return { query, options, searchedAt: new Date().toISOString() };
-  } finally {
-    await context.close().catch(() => {});
+  const saved = await fetchJson<{ flightRequestId?: string; sessionId?: string }>(
+    SAVE_URL,
+    { method: "POST", headers: HEADERS, body: JSON.stringify(buildFlightRequest(query)) },
+    SAVE_TIMEOUT_MS,
+    "search request"
+  );
+  if (!saved.flightRequestId || !saved.sessionId) {
+    throw new Error("TravelAtal search request returned no flightRequestId/sessionId");
   }
+
+  const url = `${OFFERS_URL}?flightRequestId=${encodeURIComponent(saved.flightRequestId)}&sessionId=${encodeURIComponent(saved.sessionId)}`;
+  const data = await fetchJson<{ flightOffers?: { offerInfos?: OfferInfo[] | null } | null }>(
+    url,
+    { method: "GET", headers: HEADERS },
+    OFFERS_TIMEOUT_MS,
+    "offers"
+  );
+
+  const offers = data.flightOffers?.offerInfos ?? [];
+  const all = offers.map((o) => toOption(o, query)).filter((o): o is FlightOption => o !== null);
+  const options = shortlist(all);
+  console.log(`${logTag} ${offers.length} offers -> ${all.length} parsed -> ${options.length} shown`);
+
+  return { query, options, searchedAt: new Date().toISOString() };
 }
