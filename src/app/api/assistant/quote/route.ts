@@ -57,6 +57,10 @@ export async function POST(req: Request) {
         console.warn("[assistant] search-only error reply replaced:", result.reply);
         return NextResponse.json({ ...result, reply: SEARCH_ONLY_ERROR_REPLY });
       }
+      // Search-only bot: quotes end without the "Ref: TDIS-..." line.
+      if (body.searchOnly === true) {
+        return NextResponse.json({ ...result, reply: result.reply.replace(/\n?Ref: TDIS-\d{8}-\d{3}[ \t]*/gi, "").trim() });
+      }
       return NextResponse.json(result);
     } catch (err) {
       // CORRECTED (2026-08-11, live): silently falling through to the
