@@ -39,7 +39,10 @@ const GROQ_URL = "https://api.groq.com/openai/v1/chat/completions";
 // openai/gpt-oss-20b, before it actually goes dark and silently breaks
 // this exact fallback path the same way the vision models just did (see
 // VISION_MODELS below).
-const MODELS = ["llama-3.3-70b-versatile", "openai/gpt-oss-20b"];
+// UPDATED (2026-12-03): llama-3.3-70b-versatile now returns 404
+// model_not_found (retired 2026-08-16 per console.groq.com/docs/deprecations,
+// which names the gpt-oss models as replacements).
+const MODELS = ["openai/gpt-oss-120b", "openai/gpt-oss-20b"];
 
 export class GroqNotConfiguredError extends Error {
   constructor() {
@@ -67,7 +70,9 @@ export interface GroqMessage {
 // call was failing outright. qwen/qwen3.6-27b is the only model
 // console.groq.com/docs/vision currently documents as multimodal — no
 // second vision model exists to list as a fallback right now.
-const VISION_MODELS = ["qwen/qwen3.6-27b"];
+// UPDATED (2026-12-03): qwen3.6-27b was retired 2026-09-14; Groq names
+// qwen/qwen3.8-27b as its replacement.
+const VISION_MODELS = ["qwen/qwen3.8-27b"];
 
 // Extracts structured JSON from one or more images. Each image is a data
 // URL (e.g. "data:image/png;base64,...."). Same JSON-mode + per-model
