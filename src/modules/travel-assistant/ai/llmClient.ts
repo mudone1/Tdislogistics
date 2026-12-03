@@ -22,15 +22,21 @@ import { groqJsonCompletion, groqVisionJsonCompletion } from "./groqClient";
 // breaking every request.
 const GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta/models";
 const DEFAULT_MODEL = "gemini-3.8-flash";
-const FALLBACK_MODEL = "gemini-flash-latest";
+// Tried in order after the primary. Each Flash version has its own capacity
+// pool, so when one returns 503 "high demand" (seen live 2026-12-03 on the
+// first day of this integration) another usually still answers.
+const FALLBACK_MODELS = ["gemini-3.6-flash", "gemini-flash-latest"];
 
 function textModels(): string[] {
-  return dedupe([process.env.GEMINI_MODEL || DEFAULT_MODEL, FALLBACK_MODEL]);
+  return dedupe([process.env.GEMINI_MODEL || DEFAULT_MODEL, ...FALLBACK_MODELS]);
 }
 
 function visionModels(): string[] {
-  return dedupe([process.env.GEMINI_VISION_MODEL || process.env.GEMINI_MODEL || DEFAULT_MODEL, FALLBACK_MODEL]);
+  return dedupe([process.env.GEMINI_VISION_MODEL || process.env.GEMINI_MODEL || DEFAULT_MODEL, ...FALLBACK_MODELS]);
 }
+
+const RETRY_DELAY_MS = 1500;
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function dedupe(list: string[]): string[] {
   return [...new Set(list)];
@@ -101,18 +107,28 @@ async function callGemini(
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) throw new GeminiNotConfiguredError();
 
-  let lastError: Error | null = null;
+  const failures: string[] = [];
+  const requestBody = JSON.stringify({
+    ...(system ? { systemInstruction: { parts: [{ text: system }] } } : {}),
+    contents,
+    generationConfig: { temperature, responseMimeType: "application/json" },
+  });
 
   for (const model of models) {
-    const res = await fetch(`${GEMINI_BASE}/${encodeURIComponent(model)}:generateContent`, {
-      method: "POST",
-      headers: { "content-type": "application/json", "x-goog-api-key": apiKey },
-      body: JSON.stringify({
-        ...(system ? { systemInstruction: { parts: [{ text: system }] } } : {}),
-        contents,
-        generationConfig: { temperature, responseMimeType: "application/json" },
-      }),
-    });
+    const send = () =>
+      fetch(`${GEMINI_BASE}/${encodeURIComponent(model)}:generateContent`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-goog-api-key": apiKey },
+        body: requestBody,
+      });
+
+    let res = await send();
+    // One quick retry on a temporary overload/rate limit before moving on —
+    // Gemini's 503 "high demand" often clears within a second or two.
+    if (res.status === 503 || res.status === 429) {
+      await sleep(RETRY_DELAY_MS);
+      res = await send();
+    }
 
     if (res.ok) {
       const data = await res.json();
@@ -129,15 +145,30 @@ async function callGemini(
     }
 
     const body = await res.text().catch(() => "");
-    lastError = new Error(`Gemini ${label} request failed (${model}): HTTP ${res.status} ${body.slice(0, 300)}`);
+    const detail = `${model}: HTTP ${res.status} ${geminiErrorMessage(body)}`;
     // Fail over to the next model on a quota/rate limit (429), a retired or
     // unknown model (404), or a temporary overload (503). Anything else
     // (bad key, bad request) fails the same way on every model.
-    if (res.status !== 429 && res.status !== 404 && res.status !== 503) throw lastError;
-    console.warn(`[gemini] ${label} model ${model} unavailable (HTTP ${res.status}), trying next model`);
+    if (res.status !== 429 && res.status !== 404 && res.status !== 503) {
+      throw new Error(`Gemini ${label} request failed (${detail})`);
+    }
+    failures.push(detail);
+    console.warn(`[gemini] ${label} ${detail} — trying next model`);
   }
 
-  throw lastError ?? new Error(`Gemini ${label} request failed: no models available`);
+  throw new Error(`Gemini ${label} request failed on every model — ${failures.join(" | ") || "no models configured"}`);
+}
+
+// Pulls just error.message out of Gemini's JSON error body, so the combined
+// error stays readable when several models fail.
+function geminiErrorMessage(body: string): string {
+  try {
+    const msg = (JSON.parse(body) as { error?: { message?: string } })?.error?.message;
+    if (msg) return msg.slice(0, 200);
+  } catch {
+    // not JSON — fall through
+  }
+  return body.slice(0, 200);
 }
 
 function describe(err: unknown): string {
