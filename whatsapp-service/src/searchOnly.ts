@@ -91,9 +91,42 @@ function hasDate(text: string): boolean {
   return DATE_PATTERNS.some((p) => p.test(text));
 }
 
-// Route (two different places) + a date = a flight search request.
+// A known place joined to ANY other place by "to" / "-" / "→" counts as a
+// route too, so destinations missing from the list above still work
+// ("Abuja to SEZ", "ABV-SEZ", "Lagos to Seychelles"). Ordinary words after
+// "to" ("Lagos to see the client") don't count.
+const KNOWN_PLACE_ALT = [
+  ...Object.keys(PLACE_NAMES).map(escapeRegex),
+  ...Array.from(CODES_ANY_CASE),
+].sort((a, b) => b.length - a.length).join("|");
+const CONNECTOR = "(?:\\s+to\\s+|\\s*(?:-|–|—|→|>|/)\\s*)";
+const KNOWN_THEN_OTHER = new RegExp(`\\b(?:${KNOWN_PLACE_ALT})${CONNECTOR}([A-Za-z]{3,})\\b`, "gi");
+// Unknown place BEFORE a known one: "SEZ-ABV" anywhere, but "X to Abuja"
+// only at the start of the message or after "from" — otherwise ordinary
+// sentences ("send the report to Abuja") would look like routes.
+const OTHER_DASH_KNOWN = new RegExp(`\\b([A-Za-z]{3,})\\s*(?:-|–|—|→|>|/)\\s*(?:${KNOWN_PLACE_ALT})\\b`, "gi");
+const OTHER_TO_KNOWN = new RegExp(`(?:^\\s*|\\bfrom\\s+)([A-Za-z]{3,})\\s+to\\s+(?:${KNOWN_PLACE_ALT})\\b`, "gi");
+const NOT_A_PLACE = new Set([
+  "the", "see", "meet", "met", "get", "got", "buy", "pick", "come", "go", "going", "check", "send", "sent", "call",
+  "work", "office", "church", "school", "home", "airport", "bank", "market", "hotel", "visit", "attend", "travel",
+  "fly", "and", "with", "from", "for", "you", "your", "our", "them", "him", "her", "this", "that", "there", "here",
+  "today", "tomorrow", "tonight", "flight", "flights", "price", "fare", "fares", "ticket", "tickets", "which", "what",
+  "when", "who", "how", "please", "pls", "abeg", "oga", "boss", "sir", "madam",
+]);
+
+function hasOpenRoute(text: string): boolean {
+  for (const re of [KNOWN_THEN_OTHER, OTHER_DASH_KNOWN, OTHER_TO_KNOWN]) {
+    for (const m of text.matchAll(re)) {
+      if (!NOT_A_PLACE.has(m[1].toLowerCase())) return true;
+    }
+  }
+  return false;
+}
+
+// Route + a date = a flight search request.
 export function looksLikeFlightSearch(text: string): boolean {
-  return placesIn(text).size >= 2 && hasDate(text);
+  if (!hasDate(text)) return false;
+  return placesIn(text).size >= 2 || hasOpenRoute(text);
 }
 
 function keepTyping(setTyping: () => Promise<void>): () => void {
