@@ -9,6 +9,8 @@ export const maxDuration = 60;
 const BASE_URL = process.env.CONNECTOR_SERVICE_URL;
 const API_KEY = process.env.CONNECTOR_SERVICE_API_KEY;
 
+const SEARCH_ONLY_ERROR_REPLY = "Sorry, unable to reach the airline sites. Can you try again later?";
+
 interface PendingRoundTrip {
   origin: string;
   destination: string;
@@ -48,6 +50,13 @@ export async function POST(req: Request) {
         message,
         searchOnly: body.searchOnly === true,
       });
+      // Search-only bot: staff-facing error details ("Please tell Muhammed
+      // the reason...") are replaced with one plain message. The real reason
+      // stays in the Vercel logs.
+      if (body.searchOnly === true && result.reply.includes("Please tell Muhammed")) {
+        console.warn("[assistant] search-only error reply replaced:", result.reply);
+        return NextResponse.json({ ...result, reply: SEARCH_ONLY_ERROR_REPLY });
+      }
       return NextResponse.json(result);
     } catch (err) {
       // CORRECTED (2026-08-11, live): silently falling through to the
@@ -64,6 +73,7 @@ export async function POST(req: Request) {
       // for its original purpose — MUSE_API_KEY not configured, or no
       // sessionKey — genuine config gaps, not mid-request exceptions.
       console.error("[assistant] orchestrator failed:", err);
+      if (body.searchOnly === true) return NextResponse.json({ reply: SEARCH_ONLY_ERROR_REPLY });
       const reason = err instanceof Error ? err.message : String(err);
       return NextResponse.json({
         reply: `I couldn't process that just now — mind trying again in a moment? Please tell Muhammed the reason for the error, and he'll fix it: "${reason}"`,

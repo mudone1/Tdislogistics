@@ -125,7 +125,6 @@ export async function handleSearchOnlyMessage(msg: IncomingMessage, sender: Mess
   } catch (err) {
     stopTyping();
     console.error(`[whatsapp] search-only assistant call failed for chat ${msg.chatId}:`, err);
-    const reason = err instanceof Error ? err.message : String(err);
-    await reply(`I couldn't run that search just now — mind trying again in a moment? (${reason})`);
+    await reply("Sorry, unable to reach the airline sites. Can you try again later?");
   }
 }
