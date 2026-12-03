@@ -38,7 +38,7 @@ export async function POST(req: Request) {
   // an automatic fallback until Muse is confirmed reliable in production
   // — so this gate only needs at least one of the two configured, not
   // specifically Muse.
-  if ((process.env.MUSE_API_KEY || process.env.GROQ_API_KEY) && body.sessionKey) {
+  if ((process.env.GEMINI_API_KEY || process.env.GROQ_API_KEY) && body.sessionKey) {
     try {
       const result = await handleAssistantMessage({
         sessionKey: body.sessionKey,

@@ -8,7 +8,7 @@ const GROQ_URL = "https://api.groq.com/openai/v1/chat/completions";
 // this app should still work by quietly falling back here, rather than
 // betting the whole app on an integration that's still being validated.
 // This file is intentionally no longer imported directly by any consumer
-// — museClient.ts is the only caller now. Once Muse is confirmed solid,
+// — llmClient.ts is the only caller now (Gemini primary, Groq fallback). Once Muse is confirmed solid,
 // this whole file (and the fallback branch in museClient.ts) can come out.
 //
 // RESTORED (2026-08-10): this file existed before, was deleted in

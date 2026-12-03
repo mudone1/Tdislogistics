@@ -1,4 +1,4 @@
-import { museJsonCompletion, type MuseMessage } from "./museClient";
+import { jsonCompletion, type ChatMessage } from "./llmClient";
 import { SYSTEM_PROMPT } from "./systemPrompt";
 import { STAFF_KNOWLEDGE } from "./staffProfiles";
 import { ChatMemoryRepository } from "../storage/ChatMemoryRepository";
@@ -1008,12 +1008,12 @@ async function runIntentDetection(
   slots: ConversationSlots,
   priorMessages: { role: string; text: string }[]
 ): Promise<AssistantTurn> {
-  const history: MuseMessage[] = priorMessages.map((m) => ({
+  const history: ChatMessage[] = priorMessages.map((m) => ({
     role: m.role === "USER" ? "user" : "assistant",
     content: m.text,
   }));
 
-  const messages: MuseMessage[] = [
+  const messages: ChatMessage[] = [
     { role: "system", content: SYSTEM_PROMPT },
     { role: "system", content: STAFF_KNOWLEDGE },
     {
@@ -1026,7 +1026,7 @@ async function runIntentDetection(
     { role: "user", content: message },
   ];
 
-  const raw = await museJsonCompletion(messages);
+  const raw = await jsonCompletion(messages);
   const parsed = JSON.parse(raw) as Partial<AssistantTurn>;
 
   return {

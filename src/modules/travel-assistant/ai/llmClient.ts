@@ -1,0 +1,183 @@
+import { groqJsonCompletion, groqVisionJsonCompletion } from "./groqClient";
+
+// The app's single entry point for every LLM call: the conversational
+// assistant (ConversationOrchestrator, SalesReportAssistant) and every
+// image/OCR extraction (passport/ID, ticket, payment receipt, sales-report
+// screenshot, airline detection).
+//
+// CHANGED (2026-12-03): Google Gemini replaces Meta's Muse as the primary
+// provider. Gemini Flash is natively multimodal, so the same model family
+// serves both the text and the vision path. Groq stays as an automatic
+// fallback when GROQ_API_KEY is set — same "never bet the whole app on one
+// provider" reasoning the Muse integration had.
+//
+// Uses Gemini's native generateContent REST API (not the OpenAI-compatible
+// shim) with responseMimeType=application/json, which is the documented way
+// to force a JSON-only reply.
+//
+// Model IDs are overridable without a code change (GEMINI_MODEL /
+// GEMINI_VISION_MODEL) because Google retires Flash versions often. The
+// fallback alias `gemini-flash-latest` always points at Google's current
+// stable Flash, so a retired pinned model degrades to "latest" instead of
+// breaking every request.
+const GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta/models";
+const DEFAULT_MODEL = "gemini-3.8-flash";
+const FALLBACK_MODEL = "gemini-flash-latest";
+
+function textModels(): string[] {
+  return dedupe([process.env.GEMINI_MODEL || DEFAULT_MODEL, FALLBACK_MODEL]);
+}
+
+function visionModels(): string[] {
+  return dedupe([process.env.GEMINI_VISION_MODEL || process.env.GEMINI_MODEL || DEFAULT_MODEL, FALLBACK_MODEL]);
+}
+
+function dedupe(list: string[]): string[] {
+  return [...new Set(list)];
+}
+
+export class GeminiNotConfiguredError extends Error {
+  constructor() {
+    super("GEMINI_API_KEY is not set");
+    this.name = "GeminiNotConfiguredError";
+  }
+}
+
+export interface ChatMessage {
+  role: "system" | "user" | "assistant";
+  content: string;
+}
+
+type GeminiPart = { text: string } | { inline_data: { mime_type: string; data: string } };
+interface GeminiContent {
+  role: "user" | "model";
+  parts: GeminiPart[];
+}
+
+// "data:image/png;base64,AAAA" -> inline_data part. Every caller already
+// sends data URLs (see the parsers), never remote http(s) URLs.
+function dataUrlToPart(url: string): GeminiPart {
+  const match = /^data:([^;,]+);base64,(.+)$/s.exec(url);
+  if (!match) throw new Error("Gemini vision expects base64 data URLs (data:<mime>;base64,...)");
+  return { inline_data: { mime_type: match[1], data: match[2] } };
+}
+
+// System messages become systemInstruction; the rest map user->user,
+// assistant->model. Consecutive same-role turns are merged and a leading
+// model turn gets a placeholder user turn in front, since Gemini expects the
+// conversation to start with the user and alternate.
+function toGeminiConversation(messages: ChatMessage[]): { system: string | null; contents: GeminiContent[] } {
+  const systemParts: string[] = [];
+  const contents: GeminiContent[] = [];
+
+  for (const m of messages) {
+    if (m.role === "system") {
+      systemParts.push(m.content);
+      continue;
+    }
+    const role = m.role === "assistant" ? "model" : "user";
+    const last = contents[contents.length - 1];
+    if (last && last.role === role) {
+      last.parts.push({ text: m.content });
+    } else {
+      contents.push({ role, parts: [{ text: m.content }] });
+    }
+  }
+
+  if (contents.length > 0 && contents[0].role === "model") {
+    contents.unshift({ role: "user", parts: [{ text: "(conversation start)" }] });
+  }
+
+  return { system: systemParts.length ? systemParts.join("\n\n") : null, contents };
+}
+
+async function callGemini(
+  models: string[],
+  system: string | null,
+  contents: GeminiContent[],
+  temperature: number,
+  label: string
+): Promise<string> {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) throw new GeminiNotConfiguredError();
+
+  let lastError: Error | null = null;
+
+  for (const model of models) {
+    const res = await fetch(`${GEMINI_BASE}/${encodeURIComponent(model)}:generateContent`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-goog-api-key": apiKey },
+      body: JSON.stringify({
+        ...(system ? { systemInstruction: { parts: [{ text: system }] } } : {}),
+        contents,
+        generationConfig: { temperature, responseMimeType: "application/json" },
+      }),
+    });
+
+    if (res.ok) {
+      const data = await res.json();
+      const parts: Array<{ text?: string; thought?: boolean }> = data?.candidates?.[0]?.content?.parts ?? [];
+      const text = parts
+        .filter((p) => typeof p.text === "string" && !p.thought)
+        .map((p) => p.text)
+        .join("");
+      if (!text) {
+        const reason = data?.candidates?.[0]?.finishReason ?? data?.promptFeedback?.blockReason ?? "unknown";
+        throw new Error(`Gemini ${label} response had no text (${model}, reason: ${reason})`);
+      }
+      return text;
+    }
+
+    const body = await res.text().catch(() => "");
+    lastError = new Error(`Gemini ${label} request failed (${model}): HTTP ${res.status} ${body.slice(0, 300)}`);
+    // Fail over to the next model on a quota/rate limit (429), a retired or
+    // unknown model (404), or a temporary overload (503). Anything else
+    // (bad key, bad request) fails the same way on every model.
+    if (res.status !== 429 && res.status !== 404 && res.status !== 503) throw lastError;
+    console.warn(`[gemini] ${label} model ${model} unavailable (HTTP ${res.status}), trying next model`);
+  }
+
+  throw lastError ?? new Error(`Gemini ${label} request failed: no models available`);
+}
+
+function describe(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
+// JSON-mode text completion. Gemini first; Groq on any Gemini failure when
+// GROQ_API_KEY is configured.
+export async function jsonCompletion(messages: ChatMessage[]): Promise<string> {
+  try {
+    const { system, contents } = toGeminiConversation(messages);
+    return await callGemini(textModels(), system, contents, 0.4, "text");
+  } catch (geminiErr) {
+    if (!process.env.GROQ_API_KEY) throw geminiErr;
+    console.warn("[llm] Gemini text failed, falling back to Groq:", describe(geminiErr));
+    try {
+      return await groqJsonCompletion(messages);
+    } catch (groqErr) {
+      throw new Error(`Both Gemini and Groq requests failed. Gemini: ${describe(geminiErr)} | Groq: ${describe(groqErr)}`);
+    }
+  }
+}
+
+// JSON-mode extraction from one or more images (OCR of IDs, tickets,
+// receipts, sales screenshots). Each image is a data URL.
+export async function visionJsonCompletion(prompt: string, imageDataUrls: string[]): Promise<string> {
+  try {
+    const contents: GeminiContent[] = [
+      { role: "user", parts: [{ text: prompt }, ...imageDataUrls.map(dataUrlToPart)] },
+    ];
+    return await callGemini(visionModels(), null, contents, 0.1, "vision");
+  } catch (geminiErr) {
+    if (!process.env.GROQ_API_KEY) throw geminiErr;
+    console.warn("[llm] Gemini vision failed, falling back to Groq:", describe(geminiErr));
+    try {
+      return await groqVisionJsonCompletion(prompt, imageDataUrls);
+    } catch (groqErr) {
+      throw new Error(
+        `Both Gemini and Groq vision requests failed. Gemini: ${describe(geminiErr)} | Groq: ${describe(groqErr)}`
+      );
+    }
+  }
+}
