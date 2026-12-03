@@ -305,3 +305,44 @@ export async function reportBalanceUpdateMessage(chatId: string, text: string): 
   }
   return (await res.json()) as OpeningBalanceResponse;
 }
+
+export interface SimpleBalance {
+  airline: string;
+  displayName: string;
+  currentBalance: number | null;
+}
+
+// Fresh snapshot of every airline's current stored balance — no "since"
+// trigger context needed (unlike getBalanceUpdateStatus above), so this is
+// safe to call directly on a schedule (see depositScheduler.ts).
+export async function getAllBalances(): Promise<SimpleBalance[]> {
+  const res = await fetch(`${MAIN_APP_URL}/api/balances`);
+  if (!res.ok) {
+    throw new Error(`Balances API returned HTTP ${res.status}`);
+  }
+  const data = (await res.json()) as { balances: Array<{ airline: string; displayName: string; currentBalance: number | null }> };
+  return data.balances.map((b) => ({
+    airline: b.airline,
+    displayName: b.displayName,
+    currentBalance: b.currentBalance,
+  }));
+}
+
+export interface BalanceUpdateTriggerResult {
+  triggeredAt: string;
+}
+
+// Fires a real sync across every airline connector (connector-service runs
+// the actual Playwright logins in the background) — same trigger the
+// manual "balance update" WhatsApp command uses. Returns immediately with
+// the trigger instant; poll getBalanceUpdateStatus(triggeredAt) afterward
+// to know when fresh numbers are actually ready.
+export async function triggerBalanceUpdate(): Promise<BalanceUpdateTriggerResult> {
+  const res = await fetch(`${MAIN_APP_URL}/api/assistant/balance-update/trigger`, {
+    method: "POST",
+  });
+  if (!res.ok) {
+    throw new Error(`Balance update trigger API returned HTTP ${res.status}`);
+  }
+  return (await res.json()) as BalanceUpdateTriggerResult;
+}

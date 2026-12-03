@@ -11,12 +11,14 @@ import { handleIncomingImage, isExtractCommand } from "./imageHandler";
 import { getLastImage } from "./lastImageCache";
 import { isPaymentTagReply, handlePaymentTagReply } from "./depositTracking";
 import { isBalanceUpdateMessage, handleBalanceUpdateMessage } from "./balanceUpdateTracking";
+import { startDepositScheduler } from "./depositScheduler";
 
 // Persisted WhatsApp session credentials — see README for why this must
 // survive restarts. Configurable so a Railway (or similar) deployment can
 // point it at a mounted volume instead of the container's ephemeral
 // filesystem, which gets wiped on every redeploy.
 const AUTH_DIR = process.env.AUTH_DIR || "auth_info";
+let schedulerStarted = false;
 
 // The latest pending QR string, if any — read by the /qr HTTP route (see
 // index.ts) so it can be rendered as a real scannable image. ASCII-art QR
@@ -76,6 +78,10 @@ export async function connectWhatsApp(): Promise<void> {
       latestQR = null;
       connectionStatus = "open";
       console.log("[whatsapp] connected");
+      if (!schedulerStarted) {
+        schedulerStarted = true;
+        startDepositScheduler((chatId, text) => sock.sendMessage(chatId, { text }).then(() => undefined));
+      }
     }
   });
 
