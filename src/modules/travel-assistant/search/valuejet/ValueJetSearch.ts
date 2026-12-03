@@ -31,12 +31,41 @@ interface ValueJetCombination {
   departure: { date: string; time: string }; // time as "08:40:00"
   arrival: { time: string };
   duration: string; // "01:15:00"
-  amount: { total: number };
+  amount: { total: number; base?: number };
+}
+
+interface ValueJetTax {
+  code: string;
+  value: number;
 }
 
 interface ValueJetJourney {
   journey_key: string;
   combinations: ValueJetCombination[];
+  // Journey-level priced quote. Unlike each combination's amount, this
+  // includes the NG sales tax (5% of fare + surcharge) that the website
+  // adds at checkout — live-verified 2026-12-03, GWI-ABV: combo total
+  // 119,238 vs site total 125,000 (= +5,762 NG tax).
+  amount?: { value: number; taxes?: ValueJetTax[]; surcharge?: ValueJetTax[]; total: number };
+}
+
+const DEFAULT_SALES_TAX_RATE = 0.05;
+
+// Derives the sales-tax rate from the journey quote (NG tax / (fare +
+// surcharge)) so a future rate change is picked up automatically.
+function salesTaxRate(journey: ValueJetJourney): number {
+  const a = journey.amount;
+  const ng = a?.taxes?.find((t) => t.code === "NG");
+  if (!a || !ng) return DEFAULT_SALES_TAX_RATE;
+  const taxable = a.value + (a.surcharge ?? []).reduce((s, x) => s + x.value, 0);
+  return taxable > 0 ? ng.value / taxable : DEFAULT_SALES_TAX_RATE;
+}
+
+// The combination's own total omits the NG sales tax — add it so the bot
+// quotes what the customer actually pays.
+function withSalesTax(combo: ValueJetCombination, rate: number): ValueJetCombination {
+  const taxable = combo.amount.base ?? 0;
+  return { ...combo, amount: { ...combo.amount, total: combo.amount.total + Math.round(taxable * rate) } };
 }
 
 // Static reference data (tier names, baggage, refund rules) — cheap to
@@ -72,7 +101,9 @@ export async function searchValueJetFlights(query: FlightSearchQuery): Promise<F
   // flight number, with each tier's price folded into fareClasses.
   const byFlightNumber = new Map<string, ValueJetCombination[]>();
   for (const journey of journeys) {
-    for (const combo of journey.combinations) {
+    const rate = salesTaxRate(journey);
+    for (const rawCombo of journey.combinations) {
+      const combo = withSalesTax(rawCombo, rate);
       if (!byFlightNumber.has(combo.number)) byFlightNumber.set(combo.number, []);
       byFlightNumber.get(combo.number)!.push(combo);
     }
