@@ -5,74 +5,206 @@ import { groqJsonCompletion, groqVisionJsonCompletion } from "./groqClient";
 // image/OCR extraction (passport/ID, ticket, payment receipt, sales-report
 // screenshot, airline detection).
 //
-// CHANGED (2026-12-03): Google Gemini replaces Meta's Muse as the primary
-// provider. Gemini Flash is natively multimodal, so the same model family
-// serves both the text and the vision path. Groq stays as an automatic
-// fallback when GROQ_API_KEY is set — same "never bet the whole app on one
-// provider" reasoning the Muse integration had.
+// Provider chain (each step only runs if its API key is set, and only after
+// the previous step failed):
+//   1. Mistral  (MISTRAL_API_KEY) — free API plan, generous token limits,
+//      mistral-small is multimodal so it covers chat AND OCR.
+//   2. Gemini   (GEMINI_API_KEY)  — free key; often 503 "high demand" on the
+//      free tier (seen live 2026-12-03), so it's a backup, not the primary.
+//   3. Groq     (GROQ_API_KEY)    — last resort; free tier allows only 8k
+//      tokens/minute, about one assistant message.
 //
-// Uses Gemini's native generateContent REST API (not the OpenAI-compatible
-// shim) with responseMimeType=application/json, which is the documented way
-// to force a JSON-only reply.
+// HISTORY: Muse (Meta) was the primary until 2026-12-03, when its API key
+// started returning 402 billing_not_configured. Gemini replaced it the same
+// day, then Mistral was put in front because Gemini's free tier was
+// overloaded and paying for an AI provider isn't wanted yet.
 //
-// Model IDs are overridable without a code change (GEMINI_MODEL /
-// GEMINI_VISION_MODEL) because Google retires Flash versions often. The
-// fallback alias `gemini-flash-latest` always points at Google's current
-// stable Flash, so a retired pinned model degrades to "latest" instead of
-// breaking every request.
-const GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta/models";
-const DEFAULT_MODEL = "gemini-3.8-flash";
-// Tried in order after the primary. Each Flash version has its own capacity
-// pool, so when one returns 503 "high demand" (seen live 2026-12-03 on the
-// first day of this integration) another usually still answers.
-const FALLBACK_MODELS = ["gemini-3.6-flash", "gemini-flash-latest"];
+// Model IDs use each provider's "-latest" aliases where possible because
+// providers retire versions often; every one is overridable without a code
+// change (MISTRAL_MODEL / MISTRAL_VISION_MODEL / GEMINI_MODEL /
+// GEMINI_VISION_MODEL).
 
-function textModels(): string[] {
-  return dedupe([process.env.GEMINI_MODEL || DEFAULT_MODEL, ...FALLBACK_MODELS]);
-}
-
-function visionModels(): string[] {
-  return dedupe([process.env.GEMINI_VISION_MODEL || process.env.GEMINI_MODEL || DEFAULT_MODEL, ...FALLBACK_MODELS]);
-}
-
-const RETRY_DELAY_MS = 1500;
-// Vercel kills the whole request at 60s (maxDuration in the quote route).
-// Without a per-call limit one hung Gemini call ate the entire budget
-// (seen live: FUNCTION_INVOCATION_TIMEOUT), so each attempt gets its own
-// cap and the chain stops starting new Gemini attempts once the overall
-// budget is spent, leaving time for the Groq fallback.
-const ATTEMPT_TIMEOUT_MS = { text: 20_000, vision: 30_000 } as const;
-const GEMINI_BUDGET_MS = 40_000;
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-
-function dedupe(list: string[]): string[] {
-  return [...new Set(list)];
-}
-
-export class GeminiNotConfiguredError extends Error {
-  constructor() {
-    super("GEMINI_API_KEY is not set");
-    this.name = "GeminiNotConfiguredError";
-  }
-}
+// ── Shared ────────────────────────────────────────────────────────────────
 
 export interface ChatMessage {
   role: "system" | "user" | "assistant";
   content: string;
 }
 
+type Kind = "text" | "vision";
+
+// Vercel kills the whole request at 60s (maxDuration in the quote route).
+// One hung provider call used to eat the entire budget (seen live:
+// FUNCTION_INVOCATION_TIMEOUT), so every attempt has its own cap and the
+// whole chain shares one deadline, leaving the tail end for Groq.
+const ATTEMPT_TIMEOUT_MS: Record<Kind, number> = { text: 20_000, vision: 30_000 };
+const CHAIN_BUDGET_MS = 48_000;
+const RETRY_DELAY_MS = 1500;
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+const dedupe = (list: string[]) => [...new Set(list)];
+
+function describe(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
+// Pulls a readable message out of an error body (Gemini: error.message;
+// Mistral/OpenAI-style: message or error.message).
+function errorMessage(body: string): string {
+  try {
+    const parsed = JSON.parse(body) as { message?: unknown; error?: { message?: string } | string };
+    const msg =
+      (typeof parsed.error === "object" && parsed.error?.message) ||
+      (typeof parsed.error === "string" && parsed.error) ||
+      (typeof parsed.message === "string" && parsed.message);
+    if (msg) return String(msg).slice(0, 200);
+  } catch {
+    // not JSON — fall through
+  }
+  return body.slice(0, 200);
+}
+
+class Deadline {
+  private readonly endsAt: number;
+  constructor(ms: number) {
+    this.endsAt = Date.now() + ms;
+  }
+  remaining(): number {
+    return this.endsAt - Date.now();
+  }
+}
+
+// Runs one HTTP call per model in order, with a per-attempt timeout, one
+// quick retry on 429/503, and failover to the next model on 404/429/503 or
+// a timeout. Any other error (bad key, bad request) stops this provider
+// immediately — it would fail the same way on every model.
+async function tryModels(
+  provider: string,
+  kind: Kind,
+  models: string[],
+  deadline: Deadline,
+  request: (model: string, signal: AbortSignal) => Promise<Response>,
+  extractText: (data: unknown, model: string) => string
+): Promise<string> {
+  const failures: string[] = [];
+
+  for (const model of models) {
+    // Leave a little time for the next provider in the chain.
+    if (deadline.remaining() < 3_000) {
+      failures.push(`${model}: skipped (time budget used up)`);
+      continue;
+    }
+
+    const send = async (): Promise<Response | null> => {
+      try {
+        const timeout = Math.max(1_000, Math.min(ATTEMPT_TIMEOUT_MS[kind], deadline.remaining()));
+        return await request(model, AbortSignal.timeout(timeout));
+      } catch (err) {
+        failures.push(`${model}: ${err instanceof Error && err.name === "TimeoutError" ? "timed out" : describe(err)}`);
+        return null;
+      }
+    };
+
+    let res = await send();
+    if (!res) continue;
+    if ((res.status === 503 || res.status === 429) && deadline.remaining() > RETRY_DELAY_MS + 5_000) {
+      await sleep(RETRY_DELAY_MS);
+      const retried = await send();
+      if (!retried) continue;
+      res = retried;
+    }
+
+    if (res.ok) {
+      return extractText(await res.json(), model);
+    }
+
+    const detail = `${model}: HTTP ${res.status} ${errorMessage(await res.text().catch(() => ""))}`;
+    if (res.status !== 429 && res.status !== 404 && res.status !== 503) {
+      throw new Error(`${provider} ${kind} request failed (${detail})`);
+    }
+    failures.push(detail);
+    console.warn(`[${provider.toLowerCase()}] ${kind} ${detail} — trying next model`);
+  }
+
+  throw new Error(`${provider} ${kind} failed on every model — ${failures.join(" | ") || "no models configured"}`);
+}
+
+function parseDataUrl(url: string): { mime: string; data: string } {
+  const match = /^data:([^;,]+);base64,(.+)$/s.exec(url);
+  if (!match) throw new Error("Vision expects base64 data URLs (data:<mime>;base64,...)");
+  return { mime: match[1], data: match[2] };
+}
+
+// ── Mistral (primary) ─────────────────────────────────────────────────────
+
+const MISTRAL_URL = "https://api.mistral.ai/v1/chat/completions";
+const MISTRAL_DEFAULT_MODEL = "mistral-small-latest";
+const MISTRAL_FALLBACK_MODELS = ["mistral-medium-latest"];
+
+function mistralModels(kind: Kind): string[] {
+  const primary =
+    kind === "vision"
+      ? process.env.MISTRAL_VISION_MODEL || process.env.MISTRAL_MODEL || MISTRAL_DEFAULT_MODEL
+      : process.env.MISTRAL_MODEL || MISTRAL_DEFAULT_MODEL;
+  return dedupe([primary, ...MISTRAL_FALLBACK_MODELS]);
+}
+
+type MistralContent = string | Array<{ type: "text"; text: string } | { type: "image_url"; image_url: string }>;
+
+async function callMistral(
+  kind: Kind,
+  messages: Array<{ role: ChatMessage["role"]; content: MistralContent }>,
+  temperature: number,
+  deadline: Deadline
+): Promise<string> {
+  const apiKey = process.env.MISTRAL_API_KEY!;
+  return tryModels(
+    "Mistral",
+    kind,
+    mistralModels(kind),
+    deadline,
+    (model, signal) =>
+      fetch(MISTRAL_URL, {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: `Bearer ${apiKey}` },
+        body: JSON.stringify({ model, messages, temperature, response_format: { type: "json_object" } }),
+        signal,
+      }),
+    (data, model) => {
+      const content = (data as { choices?: Array<{ message?: { content?: unknown } }> })?.choices?.[0]?.message
+        ?.content;
+      // Newer Mistral models may return content as an array of chunks.
+      const text = Array.isArray(content)
+        ? content.map((c: { text?: string }) => c?.text ?? "").join("")
+        : typeof content === "string"
+          ? content
+          : "";
+      if (!text) throw new Error(`Mistral ${kind} response had no text (${model})`);
+      return text;
+    }
+  );
+}
+
+// ── Gemini (backup) ───────────────────────────────────────────────────────
+
+const GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta/models";
+const GEMINI_DEFAULT_MODEL = "gemini-3.8-flash";
+// Each Flash version has its own capacity pool, so when one returns 503
+// "high demand" another sometimes still answers.
+const GEMINI_FALLBACK_MODELS = ["gemini-3.6-flash", "gemini-flash-latest"];
+
+function geminiModels(kind: Kind): string[] {
+  const primary =
+    kind === "vision"
+      ? process.env.GEMINI_VISION_MODEL || process.env.GEMINI_MODEL || GEMINI_DEFAULT_MODEL
+      : process.env.GEMINI_MODEL || GEMINI_DEFAULT_MODEL;
+  return dedupe([primary, ...GEMINI_FALLBACK_MODELS]);
+}
+
 type GeminiPart = { text: string } | { inline_data: { mime_type: string; data: string } };
 interface GeminiContent {
   role: "user" | "model";
   parts: GeminiPart[];
-}
-
-// "data:image/png;base64,AAAA" -> inline_data part. Every caller already
-// sends data URLs (see the parsers), never remote http(s) URLs.
-function dataUrlToPart(url: string): GeminiPart {
-  const match = /^data:([^;,]+);base64,(.+)$/s.exec(url);
-  if (!match) throw new Error("Gemini vision expects base64 data URLs (data:<mime>;base64,...)");
-  return { inline_data: { mime_type: match[1], data: match[2] } };
 }
 
 // System messages become systemInstruction; the rest map user->user,
@@ -105,137 +237,144 @@ function toGeminiConversation(messages: ChatMessage[]): { system: string | null;
 }
 
 async function callGemini(
-  models: string[],
+  kind: Kind,
   system: string | null,
   contents: GeminiContent[],
   temperature: number,
-  label: string
+  deadline: Deadline
 ): Promise<string> {
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey) throw new GeminiNotConfiguredError();
-
-  const failures: string[] = [];
-  const requestBody = JSON.stringify({
+  const apiKey = process.env.GEMINI_API_KEY!;
+  const body = JSON.stringify({
     ...(system ? { systemInstruction: { parts: [{ text: system }] } } : {}),
     contents,
     generationConfig: { temperature, responseMimeType: "application/json" },
   });
 
-  const startedAt = Date.now();
-  const attemptTimeout = label === "vision" ? ATTEMPT_TIMEOUT_MS.vision : ATTEMPT_TIMEOUT_MS.text;
-  const remaining = () => GEMINI_BUDGET_MS - (Date.now() - startedAt);
-
-  for (const model of models) {
-    if (remaining() <= 0) {
-      failures.push(`${model}: skipped (time budget used up)`);
-      continue;
-    }
-
-    const send = async (): Promise<Response | null> => {
-      try {
-        return await fetch(`${GEMINI_BASE}/${encodeURIComponent(model)}:generateContent`, {
-          method: "POST",
-          headers: { "content-type": "application/json", "x-goog-api-key": apiKey },
-          body: requestBody,
-          signal: AbortSignal.timeout(Math.max(1_000, Math.min(attemptTimeout, remaining()))),
-        });
-      } catch (err) {
-        // Timeout or network error — treated like an overload: try the next model.
-        failures.push(`${model}: ${err instanceof Error && err.name === "TimeoutError" ? "timed out" : describe(err)}`);
-        return null;
-      }
-    };
-
-    let res = await send();
-    if (!res) continue;
-    // One quick retry on a temporary overload/rate limit before moving on —
-    // Gemini's 503 "high demand" often clears within a second or two.
-    if ((res.status === 503 || res.status === 429) && remaining() > RETRY_DELAY_MS + 5_000) {
-      await sleep(RETRY_DELAY_MS);
-      const retried = await send();
-      if (!retried) continue;
-      res = retried;
-    }
-
-    if (res.ok) {
-      const data = await res.json();
-      const parts: Array<{ text?: string; thought?: boolean }> = data?.candidates?.[0]?.content?.parts ?? [];
+  return tryModels(
+    "Gemini",
+    kind,
+    geminiModels(kind),
+    deadline,
+    (model, signal) =>
+      fetch(`${GEMINI_BASE}/${encodeURIComponent(model)}:generateContent`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-goog-api-key": apiKey },
+        body,
+        signal,
+      }),
+    (data, model) => {
+      const d = data as {
+        candidates?: Array<{ content?: { parts?: Array<{ text?: string; thought?: boolean }> }; finishReason?: string }>;
+        promptFeedback?: { blockReason?: string };
+      };
+      const parts = d?.candidates?.[0]?.content?.parts ?? [];
       const text = parts
         .filter((p) => typeof p.text === "string" && !p.thought)
         .map((p) => p.text)
         .join("");
       if (!text) {
-        const reason = data?.candidates?.[0]?.finishReason ?? data?.promptFeedback?.blockReason ?? "unknown";
-        throw new Error(`Gemini ${label} response had no text (${model}, reason: ${reason})`);
+        const reason = d?.candidates?.[0]?.finishReason ?? d?.promptFeedback?.blockReason ?? "unknown";
+        throw new Error(`Gemini ${kind} response had no text (${model}, reason: ${reason})`);
       }
       return text;
     }
+  );
+}
 
-    const body = await res.text().catch(() => "");
-    const detail = `${model}: HTTP ${res.status} ${geminiErrorMessage(body)}`;
-    // Fail over to the next model on a quota/rate limit (429), a retired or
-    // unknown model (404), or a temporary overload (503). Anything else
-    // (bad key, bad request) fails the same way on every model.
-    if (res.status !== 429 && res.status !== 404 && res.status !== 503) {
-      throw new Error(`Gemini ${label} request failed (${detail})`);
-    }
-    failures.push(detail);
-    console.warn(`[gemini] ${label} ${detail} — trying next model`);
+// ── Chain ─────────────────────────────────────────────────────────────────
+
+interface Step {
+  name: string;
+  enabled: boolean;
+  run: (deadline: Deadline) => Promise<string>;
+}
+
+async function runChain(kind: Kind, steps: Step[]): Promise<string> {
+  const active = steps.filter((s) => s.enabled);
+  if (active.length === 0) {
+    throw new Error("No AI provider configured — set MISTRAL_API_KEY, GEMINI_API_KEY or GROQ_API_KEY");
   }
 
-  throw new Error(`Gemini ${label} request failed on every model — ${failures.join(" | ") || "no models configured"}`);
-}
+  const deadline = new Deadline(CHAIN_BUDGET_MS);
+  const errors: string[] = [];
 
-// Pulls just error.message out of Gemini's JSON error body, so the combined
-// error stays readable when several models fail.
-function geminiErrorMessage(body: string): string {
-  try {
-    const msg = (JSON.parse(body) as { error?: { message?: string } })?.error?.message;
-    if (msg) return msg.slice(0, 200);
-  } catch {
-    // not JSON — fall through
-  }
-  return body.slice(0, 200);
-}
-
-function describe(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
-}
-
-// JSON-mode text completion. Gemini first; Groq on any Gemini failure when
-// GROQ_API_KEY is configured.
-export async function jsonCompletion(messages: ChatMessage[]): Promise<string> {
-  try {
-    const { system, contents } = toGeminiConversation(messages);
-    return await callGemini(textModels(), system, contents, 0.4, "text");
-  } catch (geminiErr) {
-    if (!process.env.GROQ_API_KEY) throw geminiErr;
-    console.warn("[llm] Gemini text failed, falling back to Groq:", describe(geminiErr));
+  for (const step of active) {
     try {
-      return await groqJsonCompletion(messages);
-    } catch (groqErr) {
-      throw new Error(`Both Gemini and Groq requests failed. Gemini: ${describe(geminiErr)} | Groq: ${describe(groqErr)}`);
+      return await step.run(deadline);
+    } catch (err) {
+      errors.push(`${step.name}: ${describe(err)}`);
+      console.warn(`[llm] ${step.name} ${kind} failed, trying next provider:`, describe(err));
     }
   }
+
+  throw new Error(`Every AI provider failed (${kind}). ${errors.join(" || ")}`);
+}
+
+// JSON-mode text completion.
+export async function jsonCompletion(messages: ChatMessage[]): Promise<string> {
+  return runChain("text", [
+    {
+      name: "Mistral",
+      enabled: !!process.env.MISTRAL_API_KEY,
+      run: (deadline) => callMistral("text", messages, 0.4, deadline),
+    },
+    {
+      name: "Gemini",
+      enabled: !!process.env.GEMINI_API_KEY,
+      run: (deadline) => {
+        const { system, contents } = toGeminiConversation(messages);
+        return callGemini("text", system, contents, 0.4, deadline);
+      },
+    },
+    {
+      name: "Groq",
+      enabled: !!process.env.GROQ_API_KEY,
+      run: () => groqJsonCompletion(messages),
+    },
+  ]);
 }
 
 // JSON-mode extraction from one or more images (OCR of IDs, tickets,
 // receipts, sales screenshots). Each image is a data URL.
 export async function visionJsonCompletion(prompt: string, imageDataUrls: string[]): Promise<string> {
-  try {
-    const contents: GeminiContent[] = [
-      { role: "user", parts: [{ text: prompt }, ...imageDataUrls.map(dataUrlToPart)] },
-    ];
-    return await callGemini(visionModels(), null, contents, 0.1, "vision");
-  } catch (geminiErr) {
-    if (!process.env.GROQ_API_KEY) throw geminiErr;
-    console.warn("[llm] Gemini vision failed, falling back to Groq:", describe(geminiErr));
-    try {
-      return await groqVisionJsonCompletion(prompt, imageDataUrls);
-    } catch (groqErr) {
-      throw new Error(
-        `Both Gemini and Groq vision requests failed. Gemini: ${describe(geminiErr)} | Groq: ${describe(groqErr)}`
-      );
-    }
-  }
+  return runChain("vision", [
+    {
+      name: "Mistral",
+      enabled: !!process.env.MISTRAL_API_KEY,
+      run: (deadline) =>
+        callMistral(
+          "vision",
+          [
+            {
+              role: "user",
+              content: [
+                { type: "text", text: prompt },
+                ...imageDataUrls.map((url) => ({ type: "image_url" as const, image_url: url })),
+              ],
+            },
+          ],
+          0.1,
+          deadline
+        ),
+    },
+    {
+      name: "Gemini",
+      enabled: !!process.env.GEMINI_API_KEY,
+      run: (deadline) => {
+        const parts: GeminiPart[] = [
+          { text: prompt },
+          ...imageDataUrls.map((url) => {
+            const { mime, data } = parseDataUrl(url);
+            return { inline_data: { mime_type: mime, data } };
+          }),
+        ];
+        return callGemini("vision", null, [{ role: "user", parts }], 0.1, deadline);
+      },
+    },
+    {
+      name: "Groq",
+      enabled: !!process.env.GROQ_API_KEY,
+      run: () => groqVisionJsonCompletion(prompt, imageDataUrls),
+    },
+  ]);
 }
