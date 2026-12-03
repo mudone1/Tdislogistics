@@ -12,6 +12,32 @@ import { getLastImage } from "./lastImageCache";
 import { isPaymentTagReply, handlePaymentTagReply } from "./depositTracking";
 import { isBalanceUpdateMessage, handleBalanceUpdateMessage } from "./balanceUpdateTracking";
 import { startDepositScheduler } from "./depositScheduler";
+import { BOT_MENTION_TRIGGER } from "./config";
+
+// "2348012345678:12@s.whatsapp.net" / "123456789@lid" -> "2348012345678" / "123456789"
+function jidUser(jid: string): string {
+  return jid.split("@")[0].split(":")[0];
+}
+
+// When someone mentions the bot with WhatsApp's own @-picker (tap @, pick
+// the bot), the text holds "@<bot's number>" — not the literal "@tdisbot"
+// the group mention gate looks for — and the bot would ignore it. If the
+// message's structured mentions include the bot's own number or LID,
+// replace that "@<number>" with the trigger so it's handled exactly like
+// a typed "@tdisbot".
+function normalizeNativeBotMention(
+  text: string,
+  mentionedJids: string[] | null | undefined,
+  botUser: { id?: string | null; lid?: string | null } | null | undefined
+): string {
+  if (!mentionedJids?.length || !botUser) return text;
+  const botIds = [botUser.id, botUser.lid].filter((j): j is string => !!j).map(jidUser);
+  const mentionedBot = mentionedJids.some((j) => botIds.includes(jidUser(j)));
+  if (!mentionedBot) return text;
+  let cleaned = text;
+  for (const id of botIds) cleaned = cleaned.replace(new RegExp(`@${id}\\b`, "g"), "");
+  return `${BOT_MENTION_TRIGGER} ${cleaned.trim()}`;
+}
 
 // Persisted WhatsApp session credentials — see README for why this must
 // survive restarts. Configurable so a Railway (or similar) deployment can
@@ -153,8 +179,9 @@ export async function connectWhatsApp(): Promise<void> {
         continue;
       }
 
-      const text = m.message.conversation || m.message.extendedTextMessage?.text || "";
-      if (!text.trim()) continue; // non-text, non-image message (audio, etc.) — not handled
+      const rawText = m.message.conversation || m.message.extendedTextMessage?.text || "";
+      if (!rawText.trim()) continue; // non-text, non-image message (audio, etc.) — not handled
+      const text = isGroup ? normalizeNativeBotMention(rawText, m.message.extendedTextMessage?.contextInfo?.mentionedJid, sock.user) : rawText;
 
       // Deposit-tracking's "credited"/"not credited" tag — checked BEFORE
       // the group @tdisbot mention gate below, same as the extract-command
