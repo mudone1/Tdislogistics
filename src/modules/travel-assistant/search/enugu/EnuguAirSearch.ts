@@ -14,7 +14,7 @@ import type { FlightSearchQuery, FlightSearchResult } from "../../core/types";
 // check whose false negative was reported. Now a thin wrapper around the
 // same VARS engine used for booking, matching United/Rano/XeJet's search
 // wrappers exactly.
-const REQUIREMENTS_URL = "https://booking.enuguairlines.com/vars/public/CustomerPanels/requirementsBS.aspx";
+const REQUIREMENTS_URL = "https://booking.enuguairlines.ng/vars/public/CustomerPanels/requirementsBS.aspx";
 
 export async function searchEnuguAirFlights(query: FlightSearchQuery): Promise<FlightSearchResult> {
   return searchVarsPlatformFlights(query, {

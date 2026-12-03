@@ -9,7 +9,7 @@ export const AIRLINES: Airline[] = [
   { name: "XE Jet", code: "XE", url: "https://booking.xejet.com/vars/public/CustomerPanels/AgentLoginBS.aspx", color: "#1a1a2e", abbr: "XE" },
   { name: "Rano Air", code: "RN", url: "https://www.ranoair.com", color: "#004080", abbr: "RA" },
   { name: "United Nigeria", code: "UNN", url: "https://booking.flyunitednigeria.com/VARS/Public/b/Dashboard.aspx", color: "#006633", abbr: "UN" },
-  { name: "Enugu Air", code: "EA", url: "https://booking.enuguairlines.com/vars/public/CustomerPanels/AgentLoginBS.aspx", color: "#8b0000", abbr: "EA" },
+  { name: "Enugu Air", code: "EA", url: "https://booking.enuguairlines.ng/vars/public/CustomerPanels/AgentLoginBS.aspx", color: "#8b0000", abbr: "EA" },
   { name: "ValueJet", code: "VJ", url: "https://kiu.click/login/", color: "#ff6600", abbr: "VJ" },
 ];
 

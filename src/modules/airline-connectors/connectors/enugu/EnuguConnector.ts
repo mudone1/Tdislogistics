@@ -5,7 +5,7 @@ export class EnuguConnector extends BaseVarsConnector {
     super({
       airline: "ENUGU",
       displayName: "Enugu Air",
-      loginUrl: "https://booking.enuguairlines.com/vars/public/CustomerPanels/AgentLoginBS.aspx",
+      loginUrl: "https://booking.enuguairlines.ng/vars/public/CustomerPanels/AgentLoginBS.aspx",
     });
   }
 }

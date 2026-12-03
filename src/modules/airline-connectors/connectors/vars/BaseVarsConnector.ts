@@ -4,7 +4,7 @@ import { ConnectorError } from "../../core/types";
 import type { VarsConnectorConfig } from "./VarsConnectorConfig";
 
 // VERIFIED via live DOM inspection of a real logged-in session against
-// Enugu Air (https://booking.enuguairlines.com) — a VARS/Videcom-style
+// Enugu Air (https://booking.enuguairlines.ng) — a VARS/Videcom-style
 // ASP.NET WebForms agent portal, a completely different platform from the
 // Crane airlines (Aero/AirPeace/Arik/Ibom/NGEagle), hence extending
 // BaseConnector directly rather than BaseCraneConnector. The three other
