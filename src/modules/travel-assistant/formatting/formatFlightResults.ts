@@ -151,10 +151,24 @@ function formatCabinLines(option: FlightOption): string[] {
     return [];
   }
   return buckets.map(({ bucket, fareClass }) => {
-    const seatsSuffix =
+    let seatsSuffix =
       fareClass.seatsLeft != null && fareClass.seatsLeft < 5
         ? ` — ${fareClass.seatsLeft} seat${fareClass.seatsLeft === 1 ? "" : "s"} left`
         : "";
+    // Only 1–2 seats at this price: it can sell out before the customer
+    // books, so also show the next fare up in the same cabin.
+    if (fareClass.seatsLeft != null && fareClass.seatsLeft <= 2) {
+      const next = option.fareClasses
+        .filter(
+          (c) =>
+            !c.soldOut &&
+            c.fare != null &&
+            c.fare > (fareClass.fare as number) &&
+            shortCabinClass(c.name) === bucket
+        )
+        .sort((a, b) => (a.fare as number) - (b.fare as number))[0];
+      if (next) seatsSuffix += ` at this price (then ${formatNaira(next.fare as number)})`;
+    }
     return `${time} @ ${formatNaira(fareClass.fare as number)} - ${bucket}${seatsSuffix}`;
   });
 }
