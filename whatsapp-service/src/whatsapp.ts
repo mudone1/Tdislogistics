@@ -12,7 +12,8 @@ import { getLastImage } from "./lastImageCache";
 import { isPaymentTagReply, handlePaymentTagReply } from "./depositTracking";
 import { isBalanceUpdateMessage, handleBalanceUpdateMessage } from "./balanceUpdateTracking";
 import { startDepositScheduler } from "./depositScheduler";
-import { BOT_MENTION_TRIGGER } from "./config";
+import { BOT_MENTION_TRIGGER, SEARCH_ONLY_MODE } from "./config";
+import { handleSearchOnlyMessage } from "./searchOnly";
 
 // "2348012345678:12@s.whatsapp.net" / "123456789@lid" -> "2348012345678" / "123456789"
 function jidUser(jid: string): string {
@@ -104,7 +105,7 @@ export async function connectWhatsApp(): Promise<void> {
       latestQR = null;
       connectionStatus = "open";
       console.log("[whatsapp] connected");
-      if (!schedulerStarted) {
+      if (!schedulerStarted && !SEARCH_ONLY_MODE) {
         schedulerStarted = true;
         startDepositScheduler((chatId, text) => sock.sendMessage(chatId, { text }).then(() => undefined));
       }
@@ -154,6 +155,21 @@ export async function connectWhatsApp(): Promise<void> {
       };
 
       const isGroup = chatId.endsWith("@g.us");
+
+      // Search-only number: text flight searches are the ONLY thing this
+      // bot does — skip images, deposit tracking, balance updates and the
+      // rest of the full assistant entirely.
+      if (SEARCH_ONLY_MODE) {
+        const raw = m.message.conversation || m.message.extendedTextMessage?.text || "";
+        if (!raw.trim()) continue;
+        const searchText = isGroup
+          ? normalizeNativeBotMention(raw, m.message.extendedTextMessage?.contextInfo?.mentionedJid, sock.user)
+          : raw;
+        await handleSearchOnlyMessage({ chatId, isGroup, senderName: m.pushName ?? null, text: searchText }, sender).catch((err) =>
+          console.error(`[whatsapp] search-only handling failed for ${chatId}:`, err)
+        );
+        continue;
+      }
 
       // Passport photos need no @tdisbot mention even in a group (per
       // product decision — see imageHandler.ts), so this branch runs

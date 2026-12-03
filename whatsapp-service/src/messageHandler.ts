@@ -39,7 +39,7 @@ function buildTriggerPattern(): RegExp {
   return new RegExp(`${BOT_MENTION_TRIGGER.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i");
 }
 
-function stripTrigger(text: string): string {
+export function stripTrigger(text: string): string {
   return text.replace(buildTriggerPattern(), "").trim();
 }
 

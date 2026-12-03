@@ -22,6 +22,7 @@ export async function POST(req: Request) {
     sessionKey?: string;
     displayName?: string | null;
     isAuthenticated?: boolean;
+    searchOnly?: boolean;
   };
   const message = body.message;
   if (!message || !message.trim()) {
@@ -45,6 +46,7 @@ export async function POST(req: Request) {
         displayName: body.displayName ?? null,
         isAuthenticated: body.isAuthenticated ?? false,
         message,
+        searchOnly: body.searchOnly === true,
       });
       return NextResponse.json(result);
     } catch (err) {

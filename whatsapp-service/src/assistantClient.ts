@@ -36,11 +36,16 @@ export interface QuoteResponse {
 // (slots, prior messages) is already handled server-side there via
 // ChatMemoryRepository, so this service holds no state of its own beyond
 // the in-flight Book-on-Hold poll (see bookingPoll.ts).
-export async function askAssistant(sessionKey: string, displayName: string | null, message: string): Promise<QuoteResponse> {
+export async function askAssistant(
+  sessionKey: string,
+  displayName: string | null,
+  message: string,
+  options: { searchOnly?: boolean } = {}
+): Promise<QuoteResponse> {
   const res = await fetch(`${MAIN_APP_URL}/api/assistant/quote`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ message, sessionKey, displayName, isAuthenticated: false }),
+    body: JSON.stringify({ message, sessionKey, displayName, isAuthenticated: false, searchOnly: options.searchOnly === true }),
   });
 
   if (!res.ok) {

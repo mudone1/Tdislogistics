@@ -48,6 +48,10 @@ export interface OrchestratorInput {
   displayName: string | null;
   isAuthenticated: boolean;
   message: string;
+  // Search-only channel (e.g. a WhatsApp number set to BOT_MODE=search-only):
+  // only flight searches are answered — no holds, balance syncs, sales
+  // reports, settings or small talk.
+  searchOnly?: boolean;
 }
 
 export interface OrchestratorOutput {
@@ -225,6 +229,14 @@ const CANCEL_RESET_PATTERN = /\b(?:close\s+session|cancel(?:\s+booking)?|start\s
 // this one is the deterministic override actually deciding routing below.
 const BOOKING_VERB_PATTERN = /\b(book|hold|reserve)\b/i;
 
+const SEARCH_ONLY_REPLY = 'I can only search flights here — send a route and a date, e.g. "Abuja to Lagos tomorrow".';
+
+async function searchOnlyRefusal(sessionId: string, message: string, alreadyLogged = false): Promise<OrchestratorOutput> {
+  if (!alreadyLogged) await ChatMemoryRepository.appendMessage(sessionId, "USER", message);
+  await ChatMemoryRepository.appendMessage(sessionId, "ASSISTANT", SEARCH_ONLY_REPLY);
+  return { reply: SEARCH_ONLY_REPLY };
+}
+
 export async function handleAssistantMessage(input: OrchestratorInput): Promise<OrchestratorOutput> {
   const session = await ChatMemoryRepository.getOrCreateSession(
     input.sessionKey,
@@ -248,6 +260,11 @@ export async function handleAssistantMessage(input: OrchestratorInput): Promise<
       `${record.referenceId} — ${formatRouteHeader(record.origin, record.destination, record.date)}\n${formatLeg(result)}`;
     await ChatMemoryRepository.appendMessage(session.id, "ASSISTANT", reply);
     return { reply, result };
+  }
+
+  const searchOnly = input.searchOnly === true;
+  if (searchOnly && (BALANCE_UPDATE_PATTERN.test(trimmed) || isBookCommand(trimmed) || isSettingsCommand(trimmed))) {
+    return searchOnlyRefusal(session.id, input.message);
   }
 
   if (BALANCE_UPDATE_PATTERN.test(trimmed)) {
@@ -333,7 +350,7 @@ export async function handleAssistantMessage(input: OrchestratorInput): Promise<
     await ChatMemoryRepository.appendMessage(session.id, "ASSISTANT", reply);
     return { reply };
   }
-  const settingsSelectionReply = await tryResolvePendingAccountSelection(
+  const settingsSelectionReply = searchOnly ? null : await tryResolvePendingAccountSelection(
     session.id,
     input.sessionKey,
     session.pendingAction,
@@ -363,11 +380,12 @@ export async function handleAssistantMessage(input: OrchestratorInput): Promise<
   // LLM) entirely whenever one is outstanding — this is unambiguously
   // still the same booking conversation, never a new intent.
   const awaitingBookingFollowUp =
-    !!slots.pendingTitleConfirmation ||
+    !searchOnly &&
+    (!!slots.pendingTitleConfirmation ||
     !!(slots.pendingAdditionalTitleConfirmations && slots.pendingAdditionalTitleConfirmations.length > 0) ||
     !!(slots.pendingAdditionalDateOfBirthConfirmations && slots.pendingAdditionalDateOfBirthConfirmations.length > 0) ||
     !!(slots.pendingDepartureTimeOptions && !slots.selectedDepartureTime) ||
-    !!(slots.isRoundTrip && slots.pendingReturnTimeOptions && !slots.selectedReturnTime);
+    !!(slots.isRoundTrip && slots.pendingReturnTimeOptions && !slots.selectedReturnTime));
 
   // Try the zero-LLM deterministic path first (booking/search only — see
   // its own doc comment for why). Falls through to the LLM for anything
@@ -404,6 +422,15 @@ export async function handleAssistantMessage(input: OrchestratorInput): Promise<
   const looksLikeBookingRequest =
     (BOOKING_VERB_PATTERN.test(input.message) && (EMAIL_SEARCH_RE.test(input.message) || findPhoneInText(input.message) !== null)) ||
     (EMAIL_SEARCH_RE.test(input.message) && findPhoneInText(input.message) !== null);
+  // Search-only channel: anything that isn't a plain flight search (a hold,
+  // sales report, small talk, ...) gets the fixed "search only" reply.
+  if (
+    searchOnly &&
+    (!SEARCH_INTENTS.has(turn.intent) || turn.intent === "BOOK_ON_HOLD" || looksLikeBookingRequest)
+  ) {
+    return searchOnlyRefusal(session.id, input.message, true);
+  }
+
   if (turn.intent === "BOOK_ON_HOLD" || (looksLikeBookingRequest && (SEARCH_INTENTS.has(turn.intent) || turn.intent === "UNKNOWN"))) {
     return handleBookOnHold(session.id, input.sessionKey, slots, turn, input.message);
   }
