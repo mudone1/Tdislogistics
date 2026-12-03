@@ -36,6 +36,13 @@ function visionModels(): string[] {
 }
 
 const RETRY_DELAY_MS = 1500;
+// Vercel kills the whole request at 60s (maxDuration in the quote route).
+// Without a per-call limit one hung Gemini call ate the entire budget
+// (seen live: FUNCTION_INVOCATION_TIMEOUT), so each attempt gets its own
+// cap and the chain stops starting new Gemini attempts once the overall
+// budget is spent, leaving time for the Groq fallback.
+const ATTEMPT_TIMEOUT_MS = { text: 20_000, vision: 30_000 } as const;
+const GEMINI_BUDGET_MS = 40_000;
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function dedupe(list: string[]): string[] {
@@ -114,20 +121,40 @@ async function callGemini(
     generationConfig: { temperature, responseMimeType: "application/json" },
   });
 
+  const startedAt = Date.now();
+  const attemptTimeout = label === "vision" ? ATTEMPT_TIMEOUT_MS.vision : ATTEMPT_TIMEOUT_MS.text;
+  const remaining = () => GEMINI_BUDGET_MS - (Date.now() - startedAt);
+
   for (const model of models) {
-    const send = () =>
-      fetch(`${GEMINI_BASE}/${encodeURIComponent(model)}:generateContent`, {
-        method: "POST",
-        headers: { "content-type": "application/json", "x-goog-api-key": apiKey },
-        body: requestBody,
-      });
+    if (remaining() <= 0) {
+      failures.push(`${model}: skipped (time budget used up)`);
+      continue;
+    }
+
+    const send = async (): Promise<Response | null> => {
+      try {
+        return await fetch(`${GEMINI_BASE}/${encodeURIComponent(model)}:generateContent`, {
+          method: "POST",
+          headers: { "content-type": "application/json", "x-goog-api-key": apiKey },
+          body: requestBody,
+          signal: AbortSignal.timeout(Math.max(1_000, Math.min(attemptTimeout, remaining()))),
+        });
+      } catch (err) {
+        // Timeout or network error — treated like an overload: try the next model.
+        failures.push(`${model}: ${err instanceof Error && err.name === "TimeoutError" ? "timed out" : describe(err)}`);
+        return null;
+      }
+    };
 
     let res = await send();
+    if (!res) continue;
     // One quick retry on a temporary overload/rate limit before moving on —
     // Gemini's 503 "high demand" often clears within a second or two.
-    if (res.status === 503 || res.status === 429) {
+    if ((res.status === 503 || res.status === 429) && remaining() > RETRY_DELAY_MS + 5_000) {
       await sleep(RETRY_DELAY_MS);
-      res = await send();
+      const retried = await send();
+      if (!retried) continue;
+      res = retried;
     }
 
     if (res.ok) {
