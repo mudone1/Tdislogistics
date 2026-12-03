@@ -108,6 +108,7 @@ export async function handleSearchOnlyMessage(msg: IncomingMessage, sender: Mess
   if (!message) return;
 
   const isSearch = looksLikeFlightSearch(message);
+  console.log(`[search-only] tagged=${tagged} routeAndDate=${isSearch} places=${[...placesIn(message)].join("/") || "-"} date=${hasDate(message)}`);
   // Groups: answer search-shaped messages (tagged or not) and tagged
   // messages; stay silent on ordinary group chatter.
   if (msg.isGroup && !isSearch && !tagged) return;

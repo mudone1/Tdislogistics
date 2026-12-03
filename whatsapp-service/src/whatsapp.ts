@@ -3,6 +3,7 @@ import makeWASocket, {
   useMultiFileAuthState,
   fetchLatestBaileysVersion,
   downloadMediaMessage,
+  normalizeMessageContent,
 } from "@whiskeysockets/baileys";
 import qrcode from "qrcode-terminal";
 import P from "pino";
@@ -160,10 +161,17 @@ export async function connectWhatsApp(): Promise<void> {
       // bot does — skip images, deposit tracking, balance updates and the
       // rest of the full assistant entirely.
       if (SEARCH_ONLY_MODE) {
-        const raw = m.message.conversation || m.message.extendedTextMessage?.text || "";
+        // Unwrap disappearing-message / view-once / edited wrappers — in a
+        // group with disappearing messages on, the text sits inside
+        // ephemeralMessage.message and was being missed.
+        const content = normalizeMessageContent(m.message);
+        const raw = content?.conversation || content?.extendedTextMessage?.text || "";
+        console.log(
+          `[search-only] ${isGroup ? "group" : "private"} message (${content ? Object.keys(content).join(",") : "empty"}) len=${raw.length}`
+        );
         if (!raw.trim()) continue;
         const searchText = isGroup
-          ? normalizeNativeBotMention(raw, m.message.extendedTextMessage?.contextInfo?.mentionedJid, sock.user)
+          ? normalizeNativeBotMention(raw, content?.extendedTextMessage?.contextInfo?.mentionedJid, sock.user)
           : raw;
         await handleSearchOnlyMessage({ chatId, isGroup, senderName: m.pushName ?? null, text: searchText }, sender).catch((err) =>
           console.error(`[whatsapp] search-only handling failed for ${chatId}:`, err)
