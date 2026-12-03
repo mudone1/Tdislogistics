@@ -148,13 +148,13 @@ function matchUnsupportedSearchAirline(rawMessage: string): string | null {
 // querying every implemented carrier. Unrecognized names fall back to
 // searching every carrier rather than silently dropping the request.
 // Nigerian domestic airport codes the existing 5 connectors actually fly —
-// used only to decide whether Travelport (GDS, international content)
-// should be added to an unnamed-airline search. Deliberately NOT
-// exhaustive of every Nigerian airport in existence; false positives here
-// just mean Travelport gets skipped for an obscure domestic route (no
-// harm — the 5 domestic connectors still run), and false negatives just
-// mean Travelport runs an extra, harmless ~2-3s search that returns
-// nothing for a route it doesn't cover. Low-stakes either way.
+// used only to decide whether TravelAtal (international content) should be
+// added to an unnamed-airline search. Deliberately NOT exhaustive of every
+// Nigerian airport in existence; false positives here just mean TravelAtal
+// gets skipped for an obscure domestic route (no harm — the 5 domestic
+// connectors still run), and false negatives just mean TravelAtal runs an
+// extra search that returns nothing for a route it doesn't cover.
+// Low-stakes either way.
 const NIGERIAN_DOMESTIC_AIRPORT_CODES = new Set([
   "LOS", "ABV", "PHC", "KAN", "ENU", "CBQ", "ILR", "JOS", "MIU", "QOW",
   "SKO", "MDI", "BNI", "AKR", "YOL", "ABB", "ZAR", "KAD", "GMO", "IBA",
@@ -179,13 +179,13 @@ function airlinesToQuery(
   destination: string | null = null
 ): readonly string[] {
   if (!preference) {
-    return looksInternational(origin, destination) ? [...ALL_AIRLINES, "TRAVELPORT"] : ALL_AIRLINES;
+    return looksInternational(origin, destination) ? [...ALL_AIRLINES, "TRAVELATAL"] : ALL_AIRLINES;
   }
   const p = preference.toLowerCase();
   for (const [name, key] of Object.entries(AIRLINE_NAME_MATCHERS)) {
     if (p.includes(name)) return [key];
   }
-  return looksInternational(origin, destination) ? [...ALL_AIRLINES, "TRAVELPORT"] : ALL_AIRLINES;
+  return looksInternational(origin, destination) ? [...ALL_AIRLINES, "TRAVELATAL"] : ALL_AIRLINES;
 }
 
 const REFERENCE_ID_PATTERN = /^TDIS-\d{8}-\d{3}$/i;
@@ -614,18 +614,18 @@ interface FailedAirline {
 }
 
 function describeAllFailed(failedAirlines: FailedAirline[], queriedAirlines: readonly string[] = []): string {
-  // Travelport (international/GDS) doesn't "fail" the way a domestic
-  // connector does when a route isn't covered — it just returns zero
-  // offers cleanly (see travelportSearch.ts). That means a genuinely
-  // successful-but-empty Travelport check never appears in failedAirlines
-  // at all, so callers naming only the failed domestic airlines would
-  // silently omit it. Surface that it was checked too, so staff don't
-  // assume international search wasn't attempted.
-  const travelportQueried = queriedAirlines.includes("TRAVELPORT");
-  const travelportFailed = failedAirlines.some((f) => f.airline === "TRAVELPORT");
+  // TravelAtal (international) doesn't "fail" the way a domestic connector
+  // does when a route isn't covered — it just returns zero offers cleanly
+  // (see TravelAtalSearch.ts). That means a genuinely successful-but-empty
+  // TravelAtal check never appears in failedAirlines at all, so callers
+  // naming only the failed domestic airlines would silently omit it.
+  // Surface that it was checked too, so staff don't assume international
+  // search wasn't attempted.
+  const travelatalQueried = queriedAirlines.includes("TRAVELATAL");
+  const travelatalFailed = failedAirlines.some((f) => f.airline === "TRAVELATAL");
   const travelportNote =
-    travelportQueried && !travelportFailed
-      ? " I also checked international flights via Travelport but didn't find anything for that route/date."
+    travelatalQueried && !travelatalFailed
+      ? " I also checked international flights via TravelAtal but didn't find anything for that route/date."
       : "";
   if (failedAirlines.length === 0) {
     return `I couldn't find any flights for that search — try a different date or route?${travelportNote}`;

@@ -12,6 +12,7 @@ import { searchXeJetFlights } from "../../src/modules/travel-assistant/search/xe
 import { searchRanoAirFlights } from "../../src/modules/travel-assistant/search/rano/RanoAirSearch";
 import { searchValueJetFlights } from "../../src/modules/travel-assistant/search/valuejet/ValueJetSearch";
 import { searchTravelportForAssistant } from "./travelport/travelportAdapter";
+import { searchTravelAtalForAssistant } from "./travelatal/travelatalAdapter";
 import { bookEnuguAirOnHold } from "../../src/modules/travel-assistant/booking/enugu/EnuguBookOnHold";
 import { bookUnitedNigeriaOnHold } from "../../src/modules/travel-assistant/booking/united/UnitedBookOnHold";
 import { bookRanoAirOnHold } from "../../src/modules/travel-assistant/booking/rano/RanoBookOnHold";
@@ -34,7 +35,8 @@ const TRAVEL_ASSISTANT_SEARCHERS: Record<string, (query: FlightSearchQuery) => P
   XEJET: searchXeJetFlights,
   RANO: searchRanoAirFlights,
   VALUEJET: searchValueJetFlights,
-  TRAVELPORT: searchTravelportForAssistant,
+  TRAVELPORT: searchTravelportForAssistant, // kept registered but no longer selected for international routes — see looksInternational() in ConversationOrchestrator.ts
+  TRAVELATAL: searchTravelAtalForAssistant,
 };
 
 // Short-lived, in-memory, single-process cache — fine for this workload
@@ -542,7 +544,13 @@ app.post("/internal/travel-assistant/book-hold", async (req, res) => {
 });
 
 const PORT = Number(process.env.PORT) || 4100;
+// SEARCH_ONLY=true runs just the public flight search (no airline logins):
+// the balance-sync scheduler never starts, so no DATABASE_URL or airline
+// credentials are needed. Sync/book-hold endpoints still exist but will
+// fail without them.
+const SEARCH_ONLY = process.env.SEARCH_ONLY === "true";
+
 app.listen(PORT, () => {
-  console.log(`[connector-service] listening on :${PORT}`);
-  startScheduler();
+  console.log(`[connector-service] listening on :${PORT}${SEARCH_ONLY ? " (SEARCH_ONLY — scheduler disabled)" : ""}`);
+  if (!SEARCH_ONLY) startScheduler();
 });
