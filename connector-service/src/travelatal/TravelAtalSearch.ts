@@ -189,6 +189,22 @@ function toOption(offer: OfferInfo, query: FlightSearchQuery): FlightOption | nu
   };
 }
 
+// Air Peace fares must come from Air Peace itself, never a third party, so
+// any TravelAtal offer with an Air Peace (P4) leg is dropped entirely.
+const EXCLUDED_CARRIER_CODES = new Set(["P4"]);
+const EXCLUDED_CARRIER_NAME = /air\s*peace/i;
+
+function involvesExcludedCarrier(offer: OfferInfo): boolean {
+  return (offer.itineraries ?? []).some((it) =>
+    (it.segments ?? []).some(
+      (s) =>
+        EXCLUDED_CARRIER_CODES.has((s.carrier?.iataCode ?? "").toUpperCase()) ||
+        EXCLUDED_CARRIER_NAME.test(s.carrier?.name ?? "") ||
+        /^P4\d/i.test(s.number ?? "")
+    )
+  );
+}
+
 // Cheapest offer per (airline, departure time), at most MAX_PER_AIRLINE per
 // airline, for the MAX_AIRLINES cheapest airlines.
 function shortlist(options: FlightOption[]): FlightOption[] {
@@ -235,7 +251,10 @@ export async function searchTravelAtalFlights(query: FlightSearchQuery): Promise
   );
 
   const offers = data.flightOffers?.offerInfos ?? [];
-  const all = offers.map((o) => toOption(o, query)).filter((o): o is FlightOption => o !== null);
+  const all = offers
+    .filter((o) => !involvesExcludedCarrier(o))
+    .map((o) => toOption(o, query))
+    .filter((o): o is FlightOption => o !== null);
   const options = shortlist(all);
   console.log(`${logTag} ${offers.length} offers -> ${all.length} parsed -> ${options.length} shown`);
 
