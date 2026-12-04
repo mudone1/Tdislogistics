@@ -8,7 +8,12 @@ const SEPARATOR = "-----------------------";
 // answered the request. Deliberately compact/WhatsApp-friendly — most
 // responses get copied straight into a WhatsApp chat, so this omits flight
 // numbers, durations, and fare-class detail beyond a short cabin label.
-export function formatLeg(result: FlightSearchResult): string {
+export interface FormatLegOptions {
+  // WhatsApp search-only bot: airline names in capitals and bold (*NAME*).
+  boldAirlineNames?: boolean;
+}
+
+export function formatLeg(result: FlightSearchResult, options: FormatLegOptions = {}): string {
   if (result.options.length === 0) {
     return `No flights found ${result.query.origin} → ${result.query.destination} on ${result.query.date}.`;
   }
@@ -34,7 +39,8 @@ export function formatLeg(result: FlightSearchResult): string {
       const lines = sorted.flatMap((o) => formatCabinLines(o));
       const body = lines.length > 0 ? lines.join("\n") : "No flights available for this route.";
 
-      return `${airline}\n\n${body}`;
+      const heading = options.boldAirlineNames ? `*${airline.toUpperCase()}*` : airline;
+      return `${heading}\n\n${body}`;
     })
     .join(`\n\n${SEPARATOR}\n\n`);
 }

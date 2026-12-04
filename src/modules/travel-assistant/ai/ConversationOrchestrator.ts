@@ -17,6 +17,7 @@ import {
 import { EMAIL_RE, EMAIL_SEARCH_RE, findPhoneInText, normalizePhone } from "../contactFields";
 import { parseFlightQuery } from "../parser/parseFlightQuery";
 import { buildCraneQuoteLink, matchCraneQuoteAirline } from "../search/craneQuoteLink";
+import { directBookingLinksBlock } from "../search/directBookingLinks";
 import {
   ALL_AIRLINES,
   AIRLINE_NAME_MATCHERS,
@@ -180,8 +181,14 @@ function looksInternational(origin: string | null, destination: string | null): 
 function airlinesToQuery(
   preference: string | null,
   origin: string | null = null,
-  destination: string | null = null
+  destination: string | null = null,
+  searchEverything = false
 ): readonly string[] {
+  // Search-only bot: every quote searches every airline, even when the
+  // message names one.
+  if (searchEverything) {
+    return looksInternational(origin, destination) ? [...ALL_AIRLINES, "TRAVELATAL"] : ALL_AIRLINES;
+  }
   if (!preference) {
     return looksInternational(origin, destination) ? [...ALL_AIRLINES, "TRAVELATAL"] : ALL_AIRLINES;
   }
@@ -509,7 +516,9 @@ export async function handleAssistantMessage(input: OrchestratorInput): Promise<
   // pre-filled deep link to the real results page works fine in the
   // agent's OWN browser, since Cloudflare's challenge only triggers for
   // automation. Hand that back instead of running a search.
-  if (craneQuoteAirline) {
+  // Search-only bot: no early return — the full search runs and the quote
+  // carries the Aero/Arik/Air Peace/Ibom links itself.
+  if (craneQuoteAirline && !searchOnly) {
     const displayName = craneQuoteAirline === "AERO" ? "Aero Contractors" : "Arik Air";
     const link = buildCraneQuoteLink(
       craneQuoteAirline,
@@ -540,8 +549,26 @@ export async function handleAssistantMessage(input: OrchestratorInput): Promise<
     return { reply };
   }
 
-  const airlines = airlinesToQuery(slots.airline, slots.origin, slots.destination);
+  const airlines = airlinesToQuery(slots.airline, slots.origin, slots.destination, searchOnly);
   const searchStartedAt = Date.now();
+  // Search-only bot quote extras: bold airline names, a line naming any
+  // airline that couldn't be reached, and the direct booking links.
+  const legText = (leg: FlightSearchResult & { failedAirlines: FailedAirline[] }, from: string, to: string, date: string) => {
+    if (!searchOnly) return formatLeg(leg);
+    const parts: string[] = [];
+    if (leg.options.length > 0) parts.push(formatLeg(leg, { boldAirlineNames: true }));
+    const unreachable = leg.failedAirlines.filter((f) => !/doesn'?t fly/i.test(f.error));
+    if (unreachable.length > 0) {
+      parts.push(`Couldn't reach: ${unreachable.map((f) => AIRLINE_KEY_TO_DISPLAY_NAME[f.airline] ?? f.airline).join(", ")}`);
+    }
+    const links = directBookingLinksBlock(from, to, date);
+    if (links) parts.push(links);
+    if (leg.options.length === 0 && parts.length > 0) parts.unshift(`No live fares found ${from} → ${to} on ${date}.`);
+    return parts.join("\n\n-----------------------\n\n");
+  };
+  // With links, a search-only quote is still worth sending when no live
+  // fares came back.
+  const hasDirectLinks = (from: string, to: string, date: string) => searchOnly && directBookingLinksBlock(from, to, date) !== "";
 
   try {
     if (slots.isRoundTrip) {
@@ -554,8 +581,8 @@ export async function handleAssistantMessage(input: OrchestratorInput): Promise<
       // handle concurrent Chromium" assumption was tested and found false
       // with current resources.
       const [outbound, back] = await Promise.all([
-        searchAllAirlines(airlines, slots.origin!, slots.destination!, slots.date!),
-        searchAllAirlines(airlines, slots.destination!, slots.origin!, slots.returnDate!),
+        searchAllAirlines(airlines, slots.origin!, slots.destination!, slots.date!, searchOnly),
+        searchAllAirlines(airlines, slots.destination!, slots.origin!, slots.returnDate!, searchOnly),
       ]);
       logSearchTiming("round-trip", airlines, searchStartedAt, [outbound, back]);
 
@@ -565,7 +592,12 @@ export async function handleAssistantMessage(input: OrchestratorInput): Promise<
         );
       }
 
-      if (outbound.options.length === 0 && back.options.length === 0) {
+      if (
+        outbound.options.length === 0 &&
+        back.options.length === 0 &&
+        !hasDirectLinks(slots.origin!, slots.destination!, slots.date!) &&
+        !hasDirectLinks(slots.destination!, slots.origin!, slots.returnDate!)
+      ) {
         const reply = describeAllFailed([...outbound.failedAirlines, ...back.failedAirlines], airlines);
         await ChatMemoryRepository.appendMessage(session.id, "ASSISTANT", reply);
         return { reply };
@@ -577,10 +609,10 @@ export async function handleAssistantMessage(input: OrchestratorInput): Promise<
       ]);
 
       const reply =
-        `Outbound — ${formatRouteHeader(slots.origin!, slots.destination!, slots.date!)}\n${formatLeg(outbound)}` +
+        `Outbound — ${formatRouteHeader(slots.origin!, slots.destination!, slots.date!)}\n${legText(outbound, slots.origin!, slots.destination!, slots.date!)}` +
         (outboundRecord ? `\nRef: ${outboundRecord.referenceId}` : "") +
         `\n\n` +
-        `Return — ${formatRouteHeader(slots.destination!, slots.origin!, slots.returnDate!)}\n${formatLeg(back)}` +
+        `Return — ${formatRouteHeader(slots.destination!, slots.origin!, slots.returnDate!)}\n${legText(back, slots.destination!, slots.origin!, slots.returnDate!)}` +
         (backRecord ? `\nRef: ${backRecord.referenceId}` : "");
 
       await NotificationRepository.create(
@@ -597,27 +629,29 @@ export async function handleAssistantMessage(input: OrchestratorInput): Promise<
       return { reply, outbound, return: back };
     }
 
-    const data = await searchAllAirlines(airlines, slots.origin!, slots.destination!, slots.date!);
+    const data = await searchAllAirlines(airlines, slots.origin!, slots.destination!, slots.date!, searchOnly);
     logSearchTiming("one-way", airlines, searchStartedAt, [data]);
 
     if (data.failedAirlines.length > 0) {
       console.warn(`[travel-assistant] partial airline failures: [${data.failedAirlines.map((f) => f.airline).join(", ")}]`);
     }
 
-    if (data.options.length === 0) {
+    if (data.options.length === 0 && !hasDirectLinks(slots.origin!, slots.destination!, slots.date!)) {
       const reply = describeAllFailed(data.failedAirlines, airlines);
       await ChatMemoryRepository.appendMessage(session.id, "ASSISTANT", reply);
       return { reply };
     }
 
-    const record = await FlightSearchHistoryRepository.saveSearch(session.id, data, airlines);
-    const reply = `${formatRouteHeader(slots.origin!, slots.destination!, slots.date!)}\n${formatLeg(data)}\nRef: ${record.referenceId}`;
+    const record = data.options.length > 0 ? await FlightSearchHistoryRepository.saveSearch(session.id, data, airlines) : null;
+    const reply =
+      `${formatRouteHeader(slots.origin!, slots.destination!, slots.date!)}\n${legText(data, slots.origin!, slots.destination!, slots.date!)}` +
+      (record ? `\nRef: ${record.referenceId}` : "");
     await NotificationRepository.create(
       session.id,
       "QUOTE_GENERATED",
       "Flight quote ready",
       `${slots.origin} → ${slots.destination} results are ready`,
-      { referenceId: record.referenceId }
+      { referenceId: record?.referenceId ?? null }
     );
     resetRouteSlots(slots);
     await ChatMemoryRepository.updateSlots(session.id, slots);
@@ -2052,11 +2086,33 @@ async function searchAllAirlines(
   airlines: readonly string[],
   origin: string,
   destination: string,
-  date: string
+  date: string,
+  retryFailures = false
 ): Promise<FlightSearchResult & { failedAirlines: FailedAirline[] }> {
+  const startedAt = Date.now();
   const settled = await Promise.allSettled(
     airlines.map((airline) => callSearch(airline, origin, destination, date))
   );
+
+  // Search-only bot: an airline that failed for any reason other than "it
+  // doesn't fly this route" gets one more try, while there's still time
+  // under Vercel's 60s limit (first round + one 25s attempt).
+  if (retryFailures && Date.now() - startedAt < RETRY_WINDOW_MS) {
+    const retryIdx = settled
+      .map((outcome, i) => {
+        const error =
+          outcome.status === "rejected" ? String(outcome.reason) : outcome.value.error ?? null;
+        return error && !/doesn'?t fly/i.test(error) ? i : -1;
+      })
+      .filter((i) => i >= 0);
+    if (retryIdx.length > 0) {
+      console.warn(`[travel-assistant] retrying ${retryIdx.map((i) => airlines[i]).join(", ")} for ${origin}-${destination} ${date}`);
+      const retried = await Promise.allSettled(retryIdx.map((i) => callSearch(airlines[i], origin, destination, date)));
+      retryIdx.forEach((i, n) => {
+        settled[i] = retried[n];
+      });
+    }
+  }
 
   const options: FlightOption[] = [];
   const failedAirlines: FailedAirline[] = [];
@@ -2112,6 +2168,9 @@ async function callSearchWithRetry(
 // letting the others (and the whole quote) still come back is strictly
 // better than one slow carrier taking the whole reply down with it.
 const PER_AIRLINE_SEARCH_TIMEOUT_MS = 25000;
+// A failed airline is retried only if the first round finished within this
+// time, so first round + one retry (25s) stays under the 60s limit.
+const RETRY_WINDOW_MS = 20000;
 
 async function callSearch(
   airline: string,

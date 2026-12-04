@@ -22,8 +22,8 @@ const OFFERS_URL = `${API_BASE}api/flight-offers/fetch`;
 
 // Under the orchestrator's 25s per-airline timeout so a slow TravelAtal
 // produces a clear error message here rather than a generic timeout.
-const SAVE_TIMEOUT_MS = 6_000;
-const OFFERS_TIMEOUT_MS = 17_000;
+const SAVE_TIMEOUT_MS = 9_000;
+const OFFERS_TIMEOUT_MS = 15_000;
 
 // One search returns 100+ offers. A WhatsApp reply can't usefully list them
 // all, so keep the cheapest few per airline (after collapsing duplicate

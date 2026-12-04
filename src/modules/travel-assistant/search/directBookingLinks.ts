@@ -1,0 +1,122 @@
+import { buildCraneQuoteLink } from "./craneQuoteLink";
+
+// Air Peace, Ibom Air, Aero and Arik can't be searched automatically (their
+// crane.aero booking sites show a Cloudflare check to automated browsers).
+// Quotes instead carry a short link per airline that opens the airline's own
+// results page with the route and date already filled in. A person's own
+// browser passes that check normally.
+//
+// Short link:  <app>/go/<code>/<FROM>-<TO>-<YYYYMMDD>   e.g. /go/ap/LOS-ABV-20261210
+// It redirects to the airline's full booking URL (see src/app/go/...).
+
+export type DirectLinkAirline = "AIRPEACE" | "IBOM" | "AERO" | "ARIK";
+
+interface DirectLinkConfig {
+  name: string;
+  code: string;
+  // Airports the airline flies to. A link is only added when both ends of
+  // the route are in this list. Edit here when an airline's network changes.
+  airports: Set<string>;
+}
+
+export const DIRECT_LINK_AIRLINES: Record<DirectLinkAirline, DirectLinkConfig> = {
+  AIRPEACE: {
+    name: "Air Peace",
+    code: "ap",
+    airports: new Set([
+      "LOS", "ABV", "PHC", "ENU", "QOW", "CBQ", "BNI", "KAN", "ABB", "QUO", "QRW", "YOL", "MIU", "JOS",
+      "SKO", "ILR", "AKR", "GMO", "KAD", "BCU",
+      "ACC", "DKR", "BJL", "FNA", "ROB", "ABJ", "DLA", "JNB", "LGW", "DXB", "SHJ",
+    ]),
+  },
+  IBOM: {
+    name: "Ibom Air",
+    code: "ibom",
+    airports: new Set(["QUO", "LOS", "ABV", "PHC", "CBQ", "ENU", "ACC"]),
+  },
+  AERO: {
+    name: "Aero Contractors",
+    code: "aero",
+    airports: new Set(["LOS", "ABV", "PHC", "BNI", "QOW", "ENU", "KAN", "ABB", "CBQ", "QUO"]),
+  },
+  ARIK: {
+    name: "Arik Air",
+    code: "arik",
+    airports: new Set([
+      "LOS", "ABV", "PHC", "ENU", "QOW", "CBQ", "BNI", "ABB", "QRW", "KAN", "YOL", "MIU", "JOS", "SKO",
+      "ILR", "AKR", "ACC", "DKR", "BJL", "FNA", "ROB",
+    ]),
+  },
+};
+
+// London: Air Peace flies Gatwick, so any London airport maps to LGW.
+function airportFor(airline: DirectLinkAirline, code: string): string {
+  const c = code.toUpperCase();
+  if (airline === "AIRPEACE" && (c === "LON" || c === "LHR" || c === "LCY" || c === "STN")) return "LGW";
+  return c;
+}
+
+export function airlineForShortCode(code: string): DirectLinkAirline | null {
+  const entry = (Object.entries(DIRECT_LINK_AIRLINES) as [DirectLinkAirline, DirectLinkConfig][]).find(
+    ([, cfg]) => cfg.code === code.toLowerCase()
+  );
+  return entry ? entry[0] : null;
+}
+
+function isoToDotDDMMYYYY(dateISO: string): string {
+  const [y, m, d] = dateISO.split("-");
+  return `${d}.${m}.${y}`;
+}
+
+// Full booking-site URL with route and date filled in.
+export function directBookingUrl(airline: DirectLinkAirline, origin: string, destination: string, dateISO: string): string {
+  const from = airportFor(airline, origin);
+  const to = airportFor(airline, destination);
+  if (airline === "AERO" || airline === "ARIK") {
+    return buildCraneQuoteLink(airline, from, to, dateISO, false, null);
+  }
+  const host = airline === "AIRPEACE" ? "book-airpeace.crane.aero" : "book-ibomair.crane.aero";
+  const params = new URLSearchParams({
+    tripType: "ONE_WAY",
+    depPort: from,
+    arrPort: to,
+    departureDate: isoToDotDDMMYYYY(dateISO),
+    adult: "1",
+    child: "0",
+    infant: "0",
+    currency: "NGN",
+    lang: "en",
+  });
+  return `https://${host}/ibe/availability?${params.toString()}`;
+}
+
+function appBaseUrl(): string {
+  const configured = process.env.PUBLIC_APP_URL?.trim();
+  if (configured) return configured.replace(/\/+$/, "");
+  return "https://tdislogistics-sand.vercel.app";
+}
+
+export function directBookingShortLink(airline: DirectLinkAirline, origin: string, destination: string, dateISO: string): string {
+  const cfg = DIRECT_LINK_AIRLINES[airline];
+  return `${appBaseUrl()}/go/${cfg.code}/${origin.toUpperCase()}-${destination.toUpperCase()}-${dateISO.replace(/-/g, "")}`;
+}
+
+export function airlinesServingRoute(origin: string, destination: string): DirectLinkAirline[] {
+  return (Object.keys(DIRECT_LINK_AIRLINES) as DirectLinkAirline[]).filter((airline) => {
+    const airports = DIRECT_LINK_AIRLINES[airline].airports;
+    const from = airportFor(airline, origin);
+    const to = airportFor(airline, destination);
+    return from !== to && airports.has(from) && airports.has(to);
+  });
+}
+
+// One line per airline that flies the route, e.g.
+//   *AIR PEACE*: https://.../go/ap/LOS-ABV-20261210
+// Empty string when none of the four fly it.
+export function directBookingLinksBlock(origin: string, destination: string, dateISO: string): string {
+  const airlines = airlinesServingRoute(origin, destination);
+  if (airlines.length === 0) return "";
+  return airlines
+    .map((a) => `*${DIRECT_LINK_AIRLINES[a].name.toUpperCase()}*: ${directBookingShortLink(a, origin, destination, dateISO)}`)
+    .join("\n");
+}

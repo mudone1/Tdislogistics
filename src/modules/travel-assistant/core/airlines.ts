@@ -5,7 +5,7 @@
 // tables the rest of the assistant already uses, instead of duplicating or
 // drifting from them.
 
-export const ALL_AIRLINES = ["ENUGU", "UNITED", "XEJET", "RANO", "VALUEJET"] as const;
+export const ALL_AIRLINES = ["ENUGU", "UNITED", "XEJET", "RANO", "VALUEJET", "OVERLAND"] as const;
 
 export const AIRLINE_NAME_MATCHERS: Record<string, string> = {
   united: "UNITED",
@@ -16,6 +16,7 @@ export const AIRLINE_NAME_MATCHERS: Record<string, string> = {
   valuejet: "VALUEJET",
   "value jet": "VALUEJET",
   vk: "VALUEJET", // ValueJet's actual IATA code — flight numbers read "VK201" etc.
+  overland: "OVERLAND",
   // International carriers — routed to TravelAtal (travelatal.com), not a
   // domestic Playwright connector. See connector-service/src/travelatal/
   // TravelAtalSearch.ts project notes.
@@ -52,6 +53,7 @@ export const AIRLINE_KEY_TO_DISPLAY_NAME: Record<string, string> = {
   UNITED: "United Nigeria",
   XEJET: "XeJet",
   RANO: "Rano Air",
+  OVERLAND: "Overland Airways",
   TRAVELATAL: "International Flight",
 };
 
