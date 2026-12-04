@@ -556,14 +556,18 @@ export async function handleAssistantMessage(input: OrchestratorInput): Promise<
   const legText = (leg: FlightSearchResult & { failedAirlines: FailedAirline[] }, from: string, to: string, date: string) => {
     if (!searchOnly) return formatLeg(leg);
     const parts: string[] = [];
+    // Fares first; with none, one short status block (the route and date are
+    // already in the header line above).
+    const status: string[] = [];
     if (leg.options.length > 0) parts.push(formatLeg(leg, { boldAirlineNames: true }));
+    else status.push("No live fares found.");
     const unreachable = leg.failedAirlines.filter((f) => !/doesn'?t fly|no flight scheduled/i.test(f.error));
     if (unreachable.length > 0) {
-      parts.push(`Couldn't reach: ${unreachable.map((f) => AIRLINE_KEY_TO_DISPLAY_NAME[f.airline] ?? f.airline).join(", ")}`);
+      status.push(`Couldn't reach: ${unreachable.map((f) => AIRLINE_KEY_TO_DISPLAY_NAME[f.airline] ?? f.airline).join(", ")}`);
     }
+    if (status.length > 0) parts.push(status.join("\n"));
     const links = directBookingLinksBlock(from, to, date);
     if (links) parts.push(links);
-    if (leg.options.length === 0 && parts.length > 0) parts.unshift(`No live fares found ${from} → ${to} on ${date}.`);
     return parts.join("\n\n-----------------------\n\n");
   };
   // With links, a search-only quote is still worth sending when no live
@@ -2091,7 +2095,9 @@ async function searchAllAirlines(
 ): Promise<FlightSearchResult & { failedAirlines: FailedAirline[] }> {
   const startedAt = Date.now();
   const settled = await Promise.allSettled(
-    airlines.map((airline) => callSearch(airline, origin, destination, date))
+    airlines.map((airline) =>
+      callSearch(airline, origin, destination, date, retryFailures ? SEARCH_ONLY_AIRLINE_TIMEOUT_MS : PER_AIRLINE_SEARCH_TIMEOUT_MS)
+    )
   );
 
   // Search-only bot: an airline that failed for any reason other than "it
@@ -2171,12 +2177,17 @@ const PER_AIRLINE_SEARCH_TIMEOUT_MS = 25000;
 // A failed airline is retried only if the first round finished within this
 // time, so first round + one retry (25s) stays under the 60s limit.
 const RETRY_WINDOW_MS = 20000;
+// Search-only bot: airlines get longer, so a slow-but-working site (e.g.
+// the first search after the connector restarts took 36s) still makes the
+// quote. LLM step (~5s) + 38s stays under the 60s limit.
+const SEARCH_ONLY_AIRLINE_TIMEOUT_MS = 38000;
 
 async function callSearch(
   airline: string,
   origin: string,
   destination: string,
-  date: string
+  date: string,
+  timeoutMs: number = PER_AIRLINE_SEARCH_TIMEOUT_MS
 ): Promise<FlightSearchResult & { error?: string }> {
   const startedAt = Date.now();
   try {
@@ -2185,7 +2196,7 @@ async function callSearch(
       headers: { "content-type": "application/json", "x-internal-api-key": API_KEY! },
       body: JSON.stringify({ origin, destination, date, airline }),
       cache: "no-store",
-      signal: AbortSignal.timeout(PER_AIRLINE_SEARCH_TIMEOUT_MS),
+      signal: AbortSignal.timeout(timeoutMs),
     });
 
     let data: (FlightSearchResult & { error?: string; stage?: string }) | null = null;
@@ -2212,7 +2223,7 @@ async function callSearch(
     const durationMs = Date.now() - startedAt;
     const isTimeout = err instanceof Error && err.name === "TimeoutError";
     const message = isTimeout
-      ? `timed out after ${PER_AIRLINE_SEARCH_TIMEOUT_MS / 1000}s`
+      ? `timed out after ${timeoutMs / 1000}s`
       : err instanceof Error
         ? err.message
         : String(err);
