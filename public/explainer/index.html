@@ -234,6 +234,13 @@ ol.script p{margin:0;color:var(--muted)}
   <div class="msgbox" id="msg" role="status"></div>
 </div>
 
+<h2 class="s">Download the video</h2>
+<div class="mine">
+  <p>Turns the explainer into an MP4 video file with your recorded voice, ready to share on WhatsApp. Scenes you haven't recorded yet play silently with captions. Takes about 2 to 4 minutes; keep this tab open until it finishes. Works best in Chrome or Edge on a computer.</p>
+  <div class="ctl"><button class="pri" id="mk">⬇ Download video (MP4)</button><div class="prog"><span id="mkbar"></span></div><span class="lbl" id="mklbl"></span></div>
+  <div class="msgbox" id="mkmsg" role="status"></div>
+</div>
+
 <h2 class="s">Script</h2>
 <ol class="script" id="list"></ol>
 </div>
@@ -384,6 +391,128 @@ $('#dl').addEventListener('click',async()=>{
   const missing=SCRIPT.length-have.length;
   msg.textContent=missing?`Downloaded ${have.length} scene${have.length>1?'s':''} (${missing} still to record).`:'Downloaded all scenes. Send tdis-explainer-voice.zip for the final video.';
 });
+/* ---- Make the MP4 video in the browser ---- */
+const mkBtn=$('#mk'),mkBar=$('#mkbar'),mkLbl=$('#mklbl'),mkMsg=$('#mkmsg');
+const loadJS=src=>new Promise((res,rej)=>{const s=document.createElement('script');s.src=src;s.onload=res;s.onerror=rej;document.head.appendChild(s)});
+const toDataURL=blob=>new Promise(r=>{const f=new FileReader();f.onload=()=>r(f.result);f.readAsDataURL(blob)});
+const breathe=()=>new Promise(r=>{const ch=new MessageChannel();ch.port1.onmessage=()=>r();ch.port2.postMessage(0)});
+function capChunks(text){const parts=text.split(/(?<=[.!?])\s+/),out=[];for(const p of parts){if(out.length&&(out[out.length-1].length<45||p.length<25))out[out.length-1]+=' '+p;else out.push(p)}return out}
+async function makeVideo(){
+  const W=1280,H=720,FPS=30,SR=48000,FADE_IN=0.35,TAIL=0.9,LEAD=0.6,END_HOLD=2;
+  if(!window.VideoEncoder||!window.AudioEncoder||!window.AudioData){mkMsg.textContent='This browser cannot make videos. Please open this page in Chrome or Edge on a computer.';return}
+  mkBtn.disabled=true;stop();mkMsg.textContent='';
+  const step=(t,p)=>{mkLbl.textContent=t;if(p!=null)mkBar.style.width=(p*100).toFixed(1)+'%'};
+  try{
+    step('Preparing…',0);
+    if(!window.Mp4Muxer)await loadJS('https://cdn.jsdelivr.net/npm/mp4-muxer@5.1.3/build/mp4-muxer.min.js');
+    let fonts='';
+    try{fonts=await (await fetch('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;600;700;800&display=swap')).text();
+      for(const u of [...new Set(fonts.match(/https:[^)]+\.woff2/g)||[])])fonts=fonts.split(u).join(await toDataURL(await (await fetch(u)).blob()))}catch(e){fonts=''}
+    const css=document.querySelector('style').textContent;
+    const st=stage.cloneNode(true);
+    st.querySelector('#big')?.remove();st.querySelector('#prompt')?.remove();st.classList.add('caps');
+    st.querySelectorAll('[id]').forEach(e=>{if(e.id!=='cap')e.removeAttribute('id')});
+    const imgCache={};
+    for(const im of st.querySelectorAll('img')){const s=im.getAttribute('src');if(!imgCache[s]){let b=await (await fetch(s)).blob();if(!/^image\//.test(b.type))b=new Blob([b],{type:/\.webp$/i.test(s)?'image/webp':/\.png$/i.test(s)?'image/png':'image/jpeg'});imgCache[s]=await toDataURL(b)}im.setAttribute('src',imgCache[s])}
+    const sc=[...st.querySelectorAll('.scene')],vcap=st.querySelector('.cap');
+    const extra=`.stage{width:${W}px;height:${H}px;border-radius:0;box-shadow:none;font-family:"Plus Jakarta Sans",system-ui,sans-serif;color:#16132b;font-size:16px;line-height:1.55}*{transition:none!important;animation:none!important}.cap{opacity:1}.scene{transition:none}`;
+    const head=`<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}"><foreignObject x="0" y="0" width="${W}" height="${H}"><div xmlns="http://www.w3.org/1999/xhtml" style="width:${W}px;height:${H}px;margin:0"><style><![CDATA[${fonts}${css}${extra}]]></style>`;
+    const tail=`</div></foreignObject></svg>`;
+    async function snap(idx,t,scale,text,maxT){
+      sc.forEach((s,k)=>s.classList.toggle('on',k===idx));
+      sc[idx].querySelectorAll('[data-t]').forEach(el=>{const on=t>=Math.min(parseFloat(el.dataset.t)*scale,maxT)-1e-3;el.classList.toggle('in',on);const m=el.querySelector('.meter span');if(m)m.style.width=on?m.dataset.w:'0'});
+      vcap.textContent=text;
+      const img=new Image();img.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(head+new XMLSerializer().serializeToString(st)+tail);
+      await img.decode();await new Promise(r=>setTimeout(r,30));return img;
+    }
+    // audio: your takes, trimmed and faded; silence where a scene isn't recorded
+    step('Preparing your voice…',0.02);
+    const ac=new AudioContext({sampleRate:SR});const clips=[];
+    for(let k=0;k<SCRIPT.length;k++){
+      const words=SCRIPT[k][1].split(/\s+/).length;
+      if(!takes[k]){clips.push(new Float32Array(Math.round(words*0.4*SR)));continue}
+      const buf=await ac.decodeAudioData(await takes[k].blob.arrayBuffer());
+      const n=buf.length,mono=new Float32Array(n);
+      for(let c=0;c<buf.numberOfChannels;c++){const d=buf.getChannelData(c);for(let j=0;j<n;j++)mono[j]+=d[j]/buf.numberOfChannels}
+      let peak=0;for(let j=0;j<n;j++)peak=Math.max(peak,Math.abs(mono[j]));
+      const thr=Math.max(0.01,peak*0.06),guard=Math.floor(0.15*SR);
+      let a=guard;while(a<n-guard&&Math.abs(mono[a])<thr)a++;
+      let b=n-guard;while(b>a&&Math.abs(mono[b])<thr)b--;
+      a=Math.max(0,a-Math.floor(0.12*SR));b=Math.min(n,b+Math.floor(0.3*SR));
+      const clip=b>a?mono.slice(a,b):mono;
+      const fl=Math.floor(0.02*SR);for(let j=0;j<fl&&j<clip.length;j++){clip[j]*=j/fl;clip[clip.length-1-j]*=j/fl}
+      clips.push(clip);
+    }
+    ac.close();
+    const plan=[];let T=LEAD;
+    clips.forEach((clip,k)=>{
+      const d=clip.length/SR,words=SCRIPT[k][1].split(/\s+/).length,scale=d/(words*0.4);
+      const ts=[...sc[k].querySelectorAll('[data-t]')].map(e=>Math.min(parseFloat(e.dataset.t)*scale,Math.max(0,d-0.6)));
+      const ch=capChunks(SCRIPT[k][1]),tot=ch.reduce((s,c)=>s+c.length,0);
+      let acc=0;const capT=ch.map(c=>{const t0=acc/tot*d;acc+=c.length;return t0});
+      const L=FADE_IN+d+TAIL+(k===clips.length-1?END_HOLD:0);
+      const events=[...new Set([0,...ts.map(t=>+t.toFixed(3)),...capT.map(t=>+t.toFixed(3))])].sort((x,y)=>x-y);
+      plan.push({k,start:T,audio:T+FADE_IN,d,L,scale,ch,capT,events});T+=L;
+    });
+    const total=T;
+    const pcm=new Float32Array(Math.ceil(total*SR));
+    plan.forEach(p=>pcm.set(clips[p.k],Math.floor(p.audio*SR)));
+    let peak=0;for(const v of pcm)peak=Math.max(peak,Math.abs(v));
+    const g=Math.min(4,0.89/(peak||1));for(let j=0;j<pcm.length;j++)pcm[j]*=g;
+    // encoders
+    let vcodec=null;
+    for(const c of ['avc1.640028','avc1.4d0028','avc1.42001f']){if((await VideoEncoder.isConfigSupported({codec:c,width:W,height:H,bitrate:3e6,framerate:FPS})).supported){vcodec=c;break}}
+    if(!vcodec)throw new Error('no H.264');
+    const aac=(await AudioEncoder.isConfigSupported({codec:'mp4a.40.2',sampleRate:SR,numberOfChannels:1,bitrate:128000})).supported;
+    const muxer=new Mp4Muxer.Muxer({target:new Mp4Muxer.ArrayBufferTarget(),video:{codec:'avc',width:W,height:H,frameRate:FPS},audio:{codec:aac?'aac':'opus',numberOfChannels:1,sampleRate:SR},fastStart:'in-memory'});
+    let encErr=null;
+    const ve=new VideoEncoder({output:(c,m)=>muxer.addVideoChunk(c,m),error:e=>encErr=e});
+    ve.configure({codec:vcodec,width:W,height:H,bitrate:3e6,framerate:FPS,avc:{format:'avc'}});
+    const ae=new AudioEncoder({output:(c,m)=>muxer.addAudioChunk(c,m),error:e=>encErr=e});
+    ae.configure({codec:aac?'mp4a.40.2':'opus',sampleRate:SR,numberOfChannels:1,bitrate:128000});
+    for(let j=0;j<pcm.length;j+=1024){
+      const n=Math.min(1024,pcm.length-j);
+      const ad=new AudioData({format:'f32',sampleRate:SR,numberOfFrames:n,numberOfChannels:1,timestamp:Math.round(j/SR*1e6),data:pcm.slice(j,j+n)});
+      ae.encode(ad);ad.close();
+      if(ae.encodeQueueSize>20)await new Promise(r=>ae.addEventListener('dequeue',r,{once:true}));
+    }
+    // frames
+    const cv=document.createElement('canvas');cv.width=W;cv.height=H;const ctx=cv.getContext('2d');
+    let curKey=null,cur=null,prev=null,changeAt=0,fadeDur=0.3;
+    const N=Math.ceil(total*FPS);
+    for(let f=0;f<N;f++){
+      if(encErr)throw encErr;
+      const t=f/FPS;
+      const p=plan.find(q=>t>=q.start&&t<q.start+q.L)||(t<LEAD?plan[0]:plan[plan.length-1]);
+      const local=t-p.audio;let ev=0;for(const e of p.events)if(local>=e)ev=e;
+      const key=p.k+':'+ev;
+      if(key!==curKey){
+        const ci=Math.max(0,p.capT.filter(c=>c<=Math.max(ev,0)+1e-6).length-1);
+        const img=await snap(p.k,Math.max(ev,0)+1e-6,p.scale,p.ch[ci],Math.max(0,p.d-0.6));
+        const sceneChange=!curKey||curKey.split(':')[0]!==String(p.k);
+        prev=f===0?null:cur;cur=img;changeAt=t;fadeDur=sceneChange?0.5:0.3;curKey=key;
+      }
+      const a=Math.min(1,(t-changeAt)/fadeDur);
+      ctx.globalAlpha=1;
+      if(prev&&a<1){ctx.drawImage(prev,0,0,W,H);ctx.globalAlpha=a;ctx.drawImage(cur,0,0,W,H);ctx.globalAlpha=1}
+      else{ctx.fillStyle='#fff';ctx.fillRect(0,0,W,H);if(f<FPS*LEAD)ctx.globalAlpha=Math.min(1,t/LEAD);ctx.drawImage(cur,0,0,W,H);ctx.globalAlpha=1}
+      const vf=new VideoFrame(cv,{timestamp:Math.round(t*1e6),duration:Math.round(1e6/FPS)});
+      ve.encode(vf,{keyFrame:f%(FPS*2)===0});vf.close();
+      if(ve.encodeQueueSize>8)await new Promise(r=>ve.addEventListener('dequeue',r,{once:true}));
+      if(f%30===0){step(`Making video… ${Math.round(f/N*100)}%`,0.05+0.93*f/N);await breathe()}
+    }
+    await ve.flush();await ae.flush();muxer.finalize();
+    const out=new Blob([muxer.target.buffer],{type:'video/mp4'});
+    const a=document.createElement('a');a.href=URL.createObjectURL(out);a.download='TDIS-Partner-Explainer.mp4';document.body.appendChild(a);a.click();a.remove();
+    window.MK_RESULT={total,bytes:out.size};
+    const missing=takes.filter(x=>!x).length;
+    step(`Done · ${fmt(total)} · ${(out.size/1e6).toFixed(0)} MB`,1);
+    mkMsg.textContent=missing?`Saved TDIS-Partner-Explainer.mp4. ${missing} scene${missing>1?'s are':' is'} silent because ${missing>1?'they are':'it is'} not recorded yet.`:'Saved TDIS-Partner-Explainer.mp4 to your downloads.';
+  }catch(e){
+    console.error(e);step('',0);mkMsg.textContent='Something went wrong making the video. Refresh the page and try again in Chrome or Edge on a computer.';
+  }finally{mkBtn.disabled=false}
+}
+mkBtn.addEventListener('click',makeVideo);
 dbAll().then(all=>{for(const k in all)if(all[k]&&all[k].blob)takes[+k]=all[k];if(takes.some(Boolean))useMine=true;renderRec()});
 renderRec();
 show(0,false);
