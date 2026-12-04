@@ -53,9 +53,15 @@ h1{font-size:clamp(26px,4vw,40px);line-height:1.08;margin:0 0 6px;text-wrap:bala
 .hero h2{font-size:3.4cqw;margin:1cqw 0 0;line-height:1.1}
 .hero p{font-size:1.8cqw;color:var(--grey);margin:.6cqw 0 0}
 .grid{display:grid;grid-template-columns:repeat(2,1fr);gap:1.2cqw;width:100%;padding:0 2cqw}
-.air{background:#fff;border-radius:1cqw;padding:1.4cqw;font-size:1.7cqw;font-weight:700;color:var(--navy);text-align:center;box-shadow:0 .3cqw 1cqw #0001;opacity:0;transform:translateY(8px);transition:.4s}
+.air{background:#fff;border-radius:1cqw;padding:.7cqw;font-size:1.3cqw;display:flex;flex-direction:column;align-items:center;gap:.3cqw;font-weight:700;color:var(--navy);text-align:center;box-shadow:0 .3cqw 1cqw #0001;opacity:0;transform:translateY(8px);transition:.4s}
 .air.in{opacity:1;transform:none}
-.air small{display:block;font-size:1.15cqw;color:var(--grey);font-weight:600}
+.lg{position:relative;display:block;width:9cqw;height:5.47cqw;overflow:hidden}
+.lg img{position:absolute;max-width:none}
+.air .nm{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+.air{position:relative}
+.air small{font-weight:800;color:#16132b}
+.hero img.intro{width:33cqw;border-radius:1cqw;box-shadow:0 .6cqw 2cqw #0002}
+.air small{display:block;font-size:1.05cqw;color:var(--grey);font-weight:600}
 .air.hot{background:#fff4c2}
 .poster{position:relative;width:43cqw;padding:0;overflow:hidden;border-radius:1.2cqw}
 .poster img{display:block;width:100%}
@@ -122,13 +128,13 @@ ol.script p{margin:0;color:var(--muted)}
 
 <div class="stage caps" id="stage">
   <section class="scene hero" data-k="intro">
-    <div><img src="/images/Tdis_logo.jpeg" alt="TDIS Logistics logo"><h2>Working with TDIS</h2><p>A quick guide for our partners</p></div>
+    <div><img class="intro" src="/images/partner-airlines.webp" alt="TDIS Logistics: our domestic airline partners"><h2>Working with TDIS</h2></div>
   </section>
 
   <section class="scene">
     <div class="panel"><div class="k">Our airlines</div><h2>What you see is what you pay</h2>
       <ul><li data-t="3">The airline's platform price is the price you pay us</li><li data-t="9">Overland tickets: extra ₦1,000 per ticket</li><li data-t="13">No pressure to pay immediately</li></ul></div>
-    <div class="side"><div class="poster lane" data-t="0.5"><img src="/images/partner-airlines.webp" alt="TDIS domestic airline partners: Air Peace, Aero, Overland, Ibom Air, Arik, XEJet, Rano Air, United Nigeria, Enugu Air, ValueJet"><span class="ring" data-t="9"><b>+ ₦1,000</b></span></div></div>
+    <div class="side"><div class="grid"><div class="air" data-t="1"><i class="lg"><img src="/images/partner-airlines.webp" alt="" style="width:52.74cqw;left:-2.99cqw;top:-28.81cqw"></i><span class="nm">Air Peace</span></div><div class="air" data-t="1.3"><i class="lg"><img src="/images/partner-airlines.webp" alt="" style="width:52.74cqw;left:-12.07cqw;top:-28.81cqw"></i><span class="nm">Aero</span></div><div class="air" data-t="1.6"><i class="lg"><img src="/images/partner-airlines.webp" alt="" style="width:52.74cqw;left:-31.16cqw;top:-29.02cqw"></i><span class="nm">Ibom Air</span></div><div class="air" data-t="1.9"><i class="lg"><img src="/images/partner-airlines.webp" alt="" style="width:52.74cqw;left:-41.34cqw;top:-29.23cqw"></i><span class="nm">Arik Air</span></div><div class="air" data-t="2.2"><i class="lg"><img src="/images/partner-airlines.webp" alt="" style="width:52.74cqw;left:-31.16cqw;top:-36.17cqw"></i><span class="nm">Enugu Air</span></div><div class="air" data-t="2.5"><i class="lg"><img src="/images/partner-airlines.webp" alt="" style="width:52.74cqw;left:-40.84cqw;top:-35.96cqw"></i><span class="nm">ValueJet</span></div><div class="air" data-t="2.8"><i class="lg"><img src="/images/partner-airlines.webp" alt="" style="width:52.74cqw;left:-21.24cqw;top:-36.38cqw"></i><span class="nm">United Nigeria</span></div><div class="air" data-t="3.1"><i class="lg"><img src="/images/partner-airlines.webp" alt="" style="width:52.74cqw;left:-2.90cqw;top:-36.04cqw"></i><span class="nm">XeJet</span></div><div class="air" data-t="3.4"><i class="lg"><img src="/images/partner-airlines.webp" alt="" style="width:52.74cqw;left:-12.07cqw;top:-36.08cqw"></i><span class="nm">Rano Air</span></div><div class="air hot" data-t="3.7"><i class="lg"><img src="/images/partner-airlines.webp" alt="" style="width:52.74cqw;left:-21.57cqw;top:-29.23cqw"></i><span class="nm">Overland</span><small>+ ₦1,000</small></div></div></div>
   </section>
 
   <section class="scene">
