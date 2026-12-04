@@ -1,0 +1,614 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>vPASS Explained · TDIS Logistics</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+/* VOICE: warm, clear onboarding for travel-agency partners.
+   IDEA: a short narrated film; each scene re-enacts a real WhatsApp moment.
+   PICTURE: a 16:9 stage, with the TDIS navy text panel left and a dark WhatsApp phone right.
+   COLOUR and TYPE: TDIS navy #241a6b, logo grey #6e625d, WhatsApp green #1f6e55 accent. Plus Jakarta Sans.
+   LAYOUT: player on top, controls under it, full script list below. */
+:root{color-scheme:light dark;--bg:light-dark(#f4f3f7,#0f0d1d);--ink:light-dark(#16132b,#ecebf5);--muted:light-dark(#5d5873,#a7a3bd);--card:light-dark(#fff,#1a1730);--line:light-dark(#dedbe8,#2c2846);--navy:#241a6b;--grey:#6e625d;--wa:#1f6e55}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Plus Jakarta Sans",system-ui,sans-serif;overflow-x:clip}
+.wrap{max-width:1100px;margin:0 auto;padding:clamp(16px,3vw,36px) max(4vw,14px)}
+h1{font-size:clamp(26px,4vw,40px);line-height:1.08;margin:0 0 6px;text-wrap:balance}
+.sub{color:var(--muted);margin:0 0 18px}
+.stage{position:relative;aspect-ratio:16/9;border-radius:14px;overflow:hidden;background:#fff;container-type:inline-size;box-shadow:0 10px 40px #0002}
+.scene{position:absolute;inset:0;display:grid;grid-template-columns:1.05fr .95fr;opacity:0;transition:opacity .5s;pointer-events:none}
+.scene.on{opacity:1;pointer-events:auto}
+.panel{background:var(--navy);color:#fff;padding:5cqw 4.4cqw;display:flex;flex-direction:column;justify-content:center;gap:1.6cqw}
+.panel .k{font-size:1.5cqw;font-weight:600;color:#c9c3f2}
+.panel h2{font-size:3.6cqw;line-height:1.08;margin:0;text-wrap:balance}
+.panel ul{margin:0;padding:0;list-style:none;display:grid;gap:1.1cqw}
+.panel li{font-size:1.75cqw;line-height:1.35;padding-left:2.4cqw;position:relative;opacity:0;transform:translateY(8px);transition:.5s}
+.panel li::before{content:"";position:absolute;left:0;top:.55cqw;width:1.1cqw;height:1.1cqw;border-radius:50%;background:#8fe0bf}
+.on .panel li.in{opacity:1;transform:none}
+.side{background:#e9e6f2;display:grid;place-items:center;padding:2cqw}
+.phone{width:33cqw;height:47cqw;background:#0b141a;border-radius:2.2cqw;overflow:hidden;display:flex;flex-direction:column;box-shadow:0 1.4cqw 3cqw #0004;border:.5cqw solid #1d1d1f}
+.bar{background:#1f2c34;color:#e9edef;display:flex;align-items:center;gap:1cqw;padding:1.1cqw 1.4cqw;font-size:1.45cqw;font-weight:600}
+.bar i{width:3cqw;height:3cqw;border-radius:50%;background:#3b4a54;display:grid;place-items:center;font-style:normal;font-size:1.3cqw}
+.bar small{display:block;font-weight:400;color:#8696a0;font-size:1.1cqw}
+.chat{flex:1;padding:1.2cqw;display:flex;flex-direction:column;gap:.9cqw;justify-content:flex-end;overflow:hidden;background:#0b141a radial-gradient(#ffffff08 1px,transparent 1px) 0 0/1.6cqw 1.6cqw}
+.msg{max-width:84%;padding:.8cqw 1.1cqw .5cqw;border-radius:1cqw;font-size:1.32cqw;line-height:1.35;color:#e9edef;background:#202c33;align-self:flex-start;opacity:0;transform:translateY(10px) scale(.97);transition:.4s}
+.msg.me{background:#005c4b;align-self:flex-end}
+.msg.in{opacity:1;transform:none}
+.who{font-size:1.1cqw;font-weight:600;color:#53bdeb;margin-bottom:.2cqw}
+.me .who{color:#8fe0bf}
+.t{display:block;text-align:right;font-size:.95cqw;color:#ffffff88;margin-top:.2cqw}
+.blur{filter:blur(.45cqw);user-select:none}
+.mask{display:inline-block;background:#ffffff18;border-radius:.4cqw;padding:0 .4cqw}
+.tk{background:#fff;color:#222;border-radius:.6cqw;padding:1cqw;margin-bottom:.5cqw;font-size:1.1cqw;line-height:1.4}
+.tk b{color:var(--navy)}
+.tk .hd{display:flex;justify-content:space-between;border-bottom:1px solid #ddd;padding-bottom:.5cqw;margin-bottom:.5cqw;font-weight:700}
+.quote{border-left:.35cqw solid #f0b232;background:#ffffff10;padding:.5cqw .8cqw;border-radius:.4cqw;margin-bottom:.5cqw;font-size:1.1cqw;color:#ccc}
+.hero{grid-template-columns:1fr;background:#fff;place-items:center;text-align:center;color:var(--navy)}
+.hero img{width:44cqw;opacity:0;transform:scale(.92);transition:1s}
+.hero.on img{opacity:1;transform:none}
+.hero h2{font-size:3.4cqw;margin:1cqw 0 0;line-height:1.1}
+.hero p{font-size:1.8cqw;color:var(--grey);margin:.6cqw 0 0}
+.grid{display:grid;grid-template-columns:repeat(2,1fr);gap:1.2cqw;width:100%;padding:0 2cqw}
+.air{background:#fff;border-radius:1cqw;padding:.7cqw;font-size:1.3cqw;display:flex;flex-direction:column;align-items:center;gap:.3cqw;font-weight:700;color:var(--navy);text-align:center;box-shadow:0 .3cqw 1cqw #0001;opacity:0;transform:translateY(8px);transition:.4s}
+.air.in{opacity:1;transform:none}
+.lg{position:relative;display:block;width:9cqw;height:5.47cqw;overflow:hidden}
+.lg img{position:absolute;max-width:none}
+.air .nm{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+.air{position:relative}
+.air small{font-weight:800;color:#16132b}
+.hero img.intro{width:33cqw;border-radius:1cqw;box-shadow:0 .6cqw 2cqw #0002}
+.air small{display:block;font-size:1.05cqw;color:var(--grey);font-weight:600}
+.air.hot{background:#fff4c2}
+.poster{position:relative;width:43cqw;padding:0;overflow:hidden;border-radius:1.2cqw}
+.poster img{display:block;width:100%}
+.ring{position:absolute;left:41.5%;top:55.5%;width:17.5%;height:9%;border:.35cqw solid #f0b232;border-radius:1cqw;box-shadow:0 0 0 .4cqw #f0b23255;opacity:0;transition:.5s}
+.ring.in{opacity:1}
+.ring b{position:absolute;right:-1cqw;top:-2.6cqw;background:#f0b232;color:#16132b;font-size:1.4cqw;padding:.2cqw .8cqw;border-radius:.6cqw;white-space:nowrap}
+.cmp{display:grid;gap:1.6cqw;width:100%;padding:0 2cqw}
+.lane{background:#fff;border-radius:1.2cqw;padding:1.8cqw;box-shadow:0 .3cqw 1cqw #0001;opacity:0;transition:.5s}
+.lane.in{opacity:1}
+.lane h3{margin:0 0 .6cqw;font-size:2cqw;color:var(--navy)}
+.lane p{margin:0;font-size:1.45cqw;color:#444}
+.meter{height:1.3cqw;border-radius:1cqw;background:#eee;margin-top:1cqw;overflow:hidden}
+.meter span{display:block;height:100%;width:0;border-radius:1cqw;transition:width 2.5s ease}
+.bill{width:30cqw;background:#fff;border-radius:1.2cqw;padding:2cqw;box-shadow:0 .6cqw 2cqw #0002;font-size:1.4cqw;color:#222}
+.bill h3{margin:0 0 1cqw;color:var(--navy);font-size:2cqw}
+.row{display:flex;justify-content:space-between;padding:.5cqw 0;border-bottom:1px dashed #ddd}
+.row.tot{font-weight:800;border:0;color:var(--navy)}
+.stamp{margin-top:1.2cqw;text-align:center;font-weight:700;color:var(--wa);border:.25cqw solid var(--wa);border-radius:.8cqw;padding:.6cqw;transform:rotate(-3deg)}
+.cap{position:absolute;left:0;right:0;bottom:0;padding:1.4cqw 3cqw;background:linear-gradient(transparent,#000c 35%);color:#fff;font-size:1.65cqw;line-height:1.4;text-align:center;opacity:0;transition:.3s}
+.stage.caps .cap{opacity:1}
+.big{position:absolute;inset:0;display:grid;place-items:center;background:#0006;border:0;cursor:pointer;color:#fff;font:700 2.4cqw "Plus Jakarta Sans",sans-serif}
+.big span{background:var(--navy);padding:1.6cqw 3cqw;border-radius:5cqw;box-shadow:0 0 0 .6cqw #ffffff40}
+.ctl{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:14px 0 6px}
+button{font:600 15px "Plus Jakarta Sans",sans-serif;min-height:44px;padding:0 16px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink);cursor:pointer}
+button.pri{background:var(--navy);color:#fff;border-color:var(--navy)}
+button:focus-visible{outline:3px solid #8fe0bf;outline-offset:2px}
+.prog{flex:1 1 200px;height:8px;background:var(--line);border-radius:8px;overflow:hidden}
+.prog span{display:block;height:100%;width:0;background:var(--navy);transition:width .3s}
+:root[data-theme=dark] .prog span{background:#8f84e8}
+.lbl{font-size:14px;color:var(--muted);white-space:nowrap}
+.note{font-size:14px;color:var(--muted);margin:4px 0 26px}
+h2.s{font-size:22px;margin:24px 0 10px}
+ol.script{padding:0;margin:0;list-style:none;display:grid;gap:10px;counter-reset:n}
+ol.script li{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px;cursor:pointer;counter-increment:n}
+ol.script li.cur{border-color:var(--navy);box-shadow:0 0 0 2px var(--navy) inset}
+ol.script b{display:block;margin-bottom:4px}
+ol.script b::before{content:"Scene " counter(n) " · ";color:var(--muted);font-weight:600}
+ol.script p{margin:0;color:var(--muted)}
+.rec{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px}
+.rec button{min-height:40px;font-size:14px}
+.rec .r{background:#b3261e;color:#fff;border-color:#b3261e}
+.rec .st{font-size:13px;color:var(--muted)}
+.rec .st.ok{color:#1f6e55;font-weight:600}
+:root[data-theme=dark] .rec .st.ok{color:#8fe0bf}
+.prompt{position:absolute;inset:0;background:#0b0820ee;color:#fff;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:2cqw;padding:4cqw 7cqw;text-align:center;z-index:5}
+.prompt[hidden]{display:none}
+.prompt .live{font-size:1.8cqw;font-weight:700;color:#ff8a80}
+.prompt .live::before{content:"";display:inline-block;width:1.4cqw;height:1.4cqw;border-radius:50%;background:#ff5449;margin-right:.8cqw;vertical-align:middle;animation:blink 1s infinite}
+.prompt p{font-size:2.7cqw;line-height:1.45;margin:0;max-width:80cqw}
+.prompt button{font-size:max(15px,1.8cqw)}
+@keyframes blink{50%{opacity:.2}}
+.mine{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px;margin:0 0 14px}
+.mine p{margin:0 0 10px;color:var(--muted)}
+.mine .ctl{margin:0}
+.msgbox{font-size:14px;color:#b3261e;margin-top:8px}
+@media(max-width:600px){.ctl .lbl{width:100%}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+.fx{opacity:0;transform:translateY(1cqw) scale(.97);transition:.45s}
+.fx.in{opacity:1;transform:none}
+.vp-hero{background:radial-gradient(circle at 50% 40%,#fff 0,#eeeaf9 70%)}
+.vp-hero img.vp-logo{width:18cqw;opacity:1;transform:none;margin-bottom:1cqw}
+.vp-title{font-size:11cqw;font-weight:800;line-height:1;color:var(--navy);letter-spacing:-.3cqw}
+.vp-title b{color:#1f6e55}
+.vp-hero h2{font-size:3cqw}
+.vp-badge{display:inline-block;margin-top:2cqw;background:#b3261e;color:#fff;font-weight:800;font-size:2cqw;padding:.9cqw 2.4cqw;border-radius:5cqw}
+.hero p.src{font-size:1.2cqw;margin-top:2cqw;color:#8a8496}
+.flow3{display:flex;flex-direction:column;align-items:center;gap:.6cqw;width:100%}
+.node{display:flex;align-items:center;gap:1.4cqw;background:#fff;border-radius:1.2cqw;padding:1.1cqw 2cqw;width:30cqw;box-shadow:0 .4cqw 1.4cqw #0001;color:var(--navy)}
+.node svg{width:4.4cqw;height:4.4cqw;flex:none}
+.node b{font-size:1.9cqw}
+.node small{margin-left:auto;font-size:1.3cqw;color:var(--grey)}
+.link{width:.5cqw;height:2.6cqw;background:#8fe0bf;border-radius:1cqw}
+.ok{margin-top:1.2cqw;background:#1f6e55;color:#fff;font-weight:800;font-size:2.2cqw;padding:.9cqw 3cqw;border-radius:5cqw}
+.tl{position:relative;display:grid;gap:2cqw;width:100%;padding:0 3cqw 0 6cqw}
+.tl::before{content:"";position:absolute;left:4.1cqw;top:1cqw;bottom:1cqw;width:.4cqw;background:#cfc9e8;border-radius:1cqw}
+.tli{position:relative;background:#fff;border-radius:1.2cqw;padding:1.3cqw 1.8cqw;box-shadow:0 .4cqw 1.4cqw #0001}
+.tli i{position:absolute;left:-2.75cqw;top:1.7cqw;width:1.8cqw;height:1.8cqw;border-radius:50%;background:var(--navy);border:.4cqw solid #e9e6f2}
+.tli b{display:block;font-size:2cqw;color:var(--navy)}
+.tli span{font-size:1.45cqw;color:#444}
+.tli.hot{background:#fff4c2}.tli.hot i{background:#b3261e}
+.checks{display:grid;gap:1.1cqw;width:100%;padding:0 2.5cqw}
+.chk{display:flex;align-items:center;gap:1.4cqw;background:#fff;border-radius:1.2cqw;padding:1.1cqw 1.6cqw;box-shadow:0 .4cqw 1.4cqw #0001}
+.chk i{flex:none;width:3.2cqw;height:3.2cqw;border-radius:50%;background:#1f6e55;color:#fff;display:grid;place-items:center;font-style:normal;font-weight:800;font-size:1.7cqw}
+.chk b{display:block;font-size:1.8cqw;color:var(--navy)}
+.chk span{font-size:1.35cqw;color:#555}
+.chk.hot{background:#fff4c2}.chk.hot i{background:#c9822b}
+.checks.roomy .chk{padding:1.7cqw 2cqw}.checks.roomy .chk b{font-size:2.1cqw}
+.panel ol.steps{margin:0;padding:0;list-style:none;display:grid;gap:1cqw;counter-reset:s}
+.panel ol.steps li{counter-increment:s;padding-left:3.6cqw}
+.panel ol.steps li::before{content:counter(s);width:2.5cqw;height:2.5cqw;top:-.1cqw;background:#8fe0bf;color:var(--navy);font-weight:800;font-size:1.4cqw;display:grid;place-items:center}
+.app{position:relative;width:27cqw;height:48cqw;background:#fff;border:.6cqw solid #1d1d1f;border-radius:3cqw;overflow:hidden;box-shadow:0 1.4cqw 3cqw #0003}
+.scr{position:absolute;inset:0;background:#fff;padding:2cqw 2cqw;display:flex;flex-direction:column;gap:.7cqw;color:#222;font-size:1.3cqw}
+.scr .ah{background:var(--navy);color:#fff;margin:-2cqw -2cqw 1.4cqw;padding:2.4cqw 2cqw 1.2cqw;font-weight:700;font-size:1.5cqw}
+.scr label{font-size:1.1cqw;color:#666;margin-top:.6cqw}
+.scr .fld{border:.15cqw solid #ccc;border-radius:.7cqw;padding:.8cqw 1cqw;font-size:1.4cqw}
+.scr .btn{margin-top:auto;background:#1f6e55;color:#fff;text-align:center;border-radius:.9cqw;padding:1.1cqw;font-weight:700;font-size:1.5cqw}
+.appicon{align-self:center;margin-top:4cqw;width:12cqw;height:12cqw;border-radius:2.6cqw;background:var(--navy);color:#fff;display:grid;place-items:center;font-size:3.4cqw;font-weight:800}
+.appicon b{color:#8fe0bf}
+.an{align-self:center;text-align:center;font-size:1.9cqw;color:var(--navy);margin-top:1cqw}
+.seg{display:flex;border:.15cqw solid var(--navy);border-radius:.8cqw;overflow:hidden;font-size:1.2cqw}
+.seg span{flex:1;text-align:center;padding:.7cqw}.seg .on{background:var(--navy);color:#fff}
+.facecam{position:relative;align-self:center;width:20cqw;height:24cqw;background:#16132b;border-radius:1.5cqw;overflow:hidden;display:grid;place-items:center}
+.facecam svg{width:16cqw}
+.scanline{position:absolute;left:8%;right:8%;top:45%;height:.3cqw;background:#8fe0bf;box-shadow:0 0 1.4cqw #8fe0bf}
+.tip{text-align:center;font-size:1.2cqw;color:#666;margin:.6cqw 0 0}
+.done{align-self:center;margin-top:6cqw;width:12cqw;height:12cqw;border-radius:50%;background:#1f6e55;color:#fff;display:grid;place-items:center;font-size:6cqw;font-weight:800}
+.kids{display:grid;grid-template-columns:1fr 1fr;gap:1.2cqw;width:100%;padding:0 2.5cqw}
+.kio{background:#fff;border-radius:1.2cqw;padding:1.6cqw;text-align:center;color:var(--navy);box-shadow:0 .4cqw 1.4cqw #0001}
+.kio svg{width:6cqw;height:6cqw;display:block;margin:0 auto .6cqw}
+.kio b{font-size:1.8cqw}
+.kh{grid-column:1/-1;margin-top:1.4cqw;font-weight:800;font-size:1.9cqw;color:var(--navy)}
+.kc{grid-column:1/-1;display:flex;align-items:center;gap:1.6cqw;background:#fff;border-radius:1cqw;padding:1cqw 1.6cqw;box-shadow:0 .3cqw 1cqw #0001}
+.kc b{flex:none;width:9cqw;font-size:1.7cqw;color:#1f6e55}
+.kc span{font-size:1.45cqw;color:#333}
+.route{display:flex;flex-direction:column;align-items:stretch;width:100%;padding:0 4cqw}
+.st{position:relative;display:grid;grid-template-columns:4cqw 1fr;column-gap:1.4cqw;align-items:center;background:#fff;border-radius:1.2cqw;padding:1.1cqw 1.6cqw;box-shadow:0 .4cqw 1.4cqw #0001}
+.st .n{grid-row:span 2;width:4cqw;height:4cqw;border-radius:50%;background:var(--navy);color:#fff;display:grid;place-items:center;font-weight:800;font-size:1.8cqw}
+.st b{font-size:1.9cqw;color:var(--navy)}
+.st small{font-size:1.35cqw;color:#555}
+.st .ck{position:absolute;right:1.4cqw;top:50%;margin-top:-1.4cqw;background:#1f6e55;color:#fff;font-style:normal;font-weight:800;font-size:1.3cqw;padding:.5cqw 1.1cqw;border-radius:3cqw}
+.st.go{background:#e3f6ee}.st.go .n{background:#1f6e55}
+.seg2{width:.5cqw;height:2.4cqw;margin-left:3.6cqw;background:#8fe0bf;border-radius:1cqw}
+</style>
+</head>
+<body>
+<div class="wrap">
+<h1>vPASS explained</h1>
+<p class="sub">What travellers need to know about vPASS, Nigeria's airport passenger verification, from 1 January 2027. Press play to hear the AI voiceover (draft).</p>
+
+<div class="stage caps" id="stage">
+  <section class="scene hero vp-hero" data-k="intro">
+    <div>
+      <img class="vp-logo" src="/images/Tdis_logo.jpeg" alt="TDIS Logistics logo">
+      <div class="vp-title fx" data-t="0.3">v<b>PASS</b></div>
+      <h2 class="fx" data-t="1">What every domestic traveller must know</h2>
+      <div class="vp-badge fx" data-t="2.5">No vPASS, no boarding · from 1 January 2027</div>
+    </div>
+  </section>
+
+  <section class="scene">
+    <div class="panel"><div class="k">What is vPASS?</div><h2>Airport Passenger Verification System</h2>
+      <ul><li data-t="2.8">Introduced by FAAN on the Minister of Aviation's directive</li><li data-t="10.6">Links your NIN to your flight and checks your face</li><li data-t="16.8">Stops impersonation, touting and fake identities</li><li data-t="20.8">One-time registration; FAAN says it's free</li></ul></div>
+    <div class="side"><div class="flow3">
+      <div class="node fx" data-t="10.6"><svg viewBox="0 0 48 48"><rect x="4" y="10" width="40" height="28" rx="4" fill="none" stroke="currentColor" stroke-width="3"/><circle cx="16" cy="22" r="5" fill="currentColor"/><path d="M9 33c2-5 12-5 14 0" fill="currentColor"/><path d="M28 19h11M28 25h11M28 31h7" stroke="currentColor" stroke-width="3"/></svg><b>Your NIN</b><small class="blur">12345678901</small></div>
+      <div class="link fx" data-t="12"></div>
+      <div class="node fx" data-t="14"><svg viewBox="0 0 48 48"><path d="M8 16V9h7M33 9h7v7M40 32v7h-7M15 39H8v-7" fill="none" stroke="currentColor" stroke-width="3"/><circle cx="24" cy="21" r="7" fill="none" stroke="currentColor" stroke-width="3"/><path d="M13 36c3-7 19-7 22 0" fill="none" stroke="currentColor" stroke-width="3"/></svg><b>Your face</b><small>live scan</small></div>
+      <div class="link fx" data-t="15"></div>
+      <div class="node fx" data-t="15.6"><svg viewBox="0 0 48 48"><path d="M4 28l16-4 8-16 4 1-4 14 12-3 4-6 3 1-2 9-34 9z" fill="currentColor"/><path d="M6 42h36" stroke="currentColor" stroke-width="3"/></svg><b>Your flight</b><small>boarding pass</small></div>
+      <div class="ok fx" data-t="16.8">✓ Verified</div>
+    </div></div>
+  </section>
+
+  <section class="scene">
+    <div class="panel"><div class="k">Key dates</div><h2>No vPASS, no boarding</h2>
+      <ul><li data-t="0.5">Live now at Lagos and Abuja domestic terminals</li><li data-t="6">Airlines must connect by 31 December 2026</li><li data-t="9.2">From 1 January 2027, no boarding without it</li><li data-t="15.2">Other airports will follow</li></ul></div>
+    <div class="side"><div class="tl">
+      <div class="tli fx" data-t="0.5"><i></i><b>16 Nov 2026</b><span>vPASS goes live · Lagos &amp; Abuja</span></div>
+      <div class="tli fx" data-t="6"><i></i><b>31 Dec 2026</b><span>Deadline for airlines to connect</span></div>
+      <div class="tli fx hot" data-t="9.2"><i></i><b>1 Jan 2027</b><span>No vPASS, no boarding on domestic flights</span></div>
+      <div class="tli fx" data-t="15.2"><i></i><b>Next</b><span>Every domestic airport</span></div>
+    </div></div>
+  </section>
+
+  <section class="scene">
+    <div class="panel"><div class="k">Get these ready</div><h2>What you need</h2>
+      <ul><li data-t="2.4">Nigerians: 11-digit NIN and date of birth</li><li data-t="7.2">Foreign nationals: passport, nationality, date of birth</li><li data-t="12.8">Phone number, email, smartphone with front camera</li><li data-t="20.4">Your name must match your NIN exactly</li></ul></div>
+    <div class="side"><div class="checks">
+      <div class="chk fx" data-t="2.4"><i>✓</i><div><b>NIN</b><span>11 digits + date of birth</span></div></div>
+      <div class="chk fx" data-t="7.2"><i>✓</i><div><b>Foreign nationals</b><span>Passport · nationality · date of birth</span></div></div>
+      <div class="chk fx" data-t="12.8"><i>✓</i><div><b>Contact details</b><span>Phone number and email</span></div></div>
+      <div class="chk fx" data-t="16"><i>✓</i><div><b>Smartphone</b><span>Working front camera and data</span></div></div>
+      <div class="chk fx hot" data-t="20.4"><i>!</i><div><b>Name match</b><span>Exactly as it appears on your NIN</span></div></div>
+    </div></div>
+  </section>
+
+  <section class="scene">
+    <div class="panel"><div class="k">Register on the app</div><h2>Five steps, one time</h2>
+      <ol class="steps"><li data-t="0.5">Download <b>FAAN vPASS</b></li><li data-t="6.8">Create your profile</li><li data-t="10.4">Enter your NIN or passport</li><li data-t="18">Take a live selfie</li><li data-t="23.6">Review and submit</li></ol></div>
+    <div class="side"><div class="app">
+      <div class="scr s1 fx" data-t="0.5"><div class="ah">App Store · Google Play</div><div class="appicon">v<b>PASS</b></div><b class="an">FAAN vPASS</b><span class="btn">Install</span></div>
+      <div class="scr fx" data-t="6.8"><div class="ah">Create profile</div><label>Phone number</label><div class="fld blur">0803 000 0000</div><label>Email</label><div class="fld blur">name@email.com</div><span class="btn">Continue</span></div>
+      <div class="scr fx" data-t="10.4"><div class="ah">Passenger type</div><div class="seg"><span class="on">Nigerian</span><span>Foreign national</span></div><label>NIN (11 digits)</label><div class="fld blur">12345678901</div><label>Date of birth</label><div class="fld blur">01 / 01 / 1990</div><span class="btn">Next</span></div>
+      <div class="scr fx" data-t="18"><div class="ah">Face capture</div><div class="facecam"><svg viewBox="0 0 100 120"><ellipse cx="50" cy="55" rx="34" ry="44" fill="none" stroke="#8fe0bf" stroke-width="3" stroke-dasharray="6 5"/><circle cx="50" cy="48" r="14" fill="#cfd6e4"/><path d="M24 100c6-22 46-22 52 0" fill="#cfd6e4"/></svg><div class="scanline"></div></div><p class="tip">Good light · no glasses · no face covering</p></div>
+      <div class="scr fx" data-t="23.6"><div class="ah">vPASS</div><div class="done">✓</div><b class="an">Your vPASS is active</b><p class="tip">You only do this once</p></div>
+    </div></div>
+  </section>
+
+  <section class="scene">
+    <div class="panel"><div class="k">No smartphone?</div><h2>Register at the airport</h2>
+      <ul><li data-t="0.8">vPASS kiosk or desk at the terminal</li><li data-t="5">Or ask authorised airport staff</li><li data-t="8.4">Bring your NIN slip or passport</li><li data-t="11">Arrive at least 2 hours before your flight</li></ul></div>
+    <div class="side"><div class="kids">
+      <div class="kio fx" data-t="0.8"><svg viewBox="0 0 48 48"><rect x="12" y="4" width="24" height="30" rx="3" fill="none" stroke="currentColor" stroke-width="3"/><rect x="16" y="9" width="16" height="12" rx="1" fill="currentColor"/><path d="M20 34v8h8v-8M14 44h20" stroke="currentColor" stroke-width="3" fill="none"/></svg><b>Airport kiosk</b></div>
+      <div class="kio fx" data-t="5"><svg viewBox="0 0 48 48"><circle cx="24" cy="14" r="8" fill="currentColor"/><path d="M8 44c2-14 30-14 32 0z" fill="currentColor"/><path d="M20 26l4 6 4-6" stroke="#fff" stroke-width="2" fill="none"/></svg><b>Airport staff</b></div>
+      <div class="kh fx" data-t="14.4">Travelling with children</div>
+      <div class="kc fx" data-t="15.6"><b>Under 2</b><span>Linked to the adult's profile</span></div>
+      <div class="kc fx" data-t="19.2"><b>2 to 11</b><span>Registered by a parent or guardian</span></div>
+      <div class="kc fx" data-t="23.2"><b>12 and over</b><span>Register like adults</span></div>
+    </div></div>
+  </section>
+
+  <section class="scene">
+    <div class="panel"><div class="k">Booking with TDIS</div><h2>Send these with every request</h2>
+      <ul><li data-t="1.5">Full name exactly as on the NIN</li><li data-t="8.8">Date of birth</li><li data-t="9.6">Last six digits of the NIN</li><li data-t="12.4">Foreign nationals: passport number and nationality</li><li data-t="16">Each traveller registers themselves; no ticket transfers</li></ul></div>
+    <div class="side"><div class="phone">
+      <div class="bar"><i>👥</i><div>Partner group<small>Partner, TDIS Staff</small></div></div>
+      <div class="chat">
+        <div class="msg" data-t="1"><div class="who">Partner</div>ABV → LOS, 12 Jan, morning<br>Name: <span class="blur">ADEBAYO OLUWASEUN</span><br>DOB: <span class="blur">01-01-1990</span><br>NIN (last 6): <span class="blur">456789</span><span class="t">09:12</span></div>
+        <div class="msg me" data-t="18"><div class="who">TDIS Staff</div>Copy<span class="t">09:12 ✓✓</span></div>
+      </div>
+    </div></div>
+  </section>
+
+  <section class="scene">
+    <div class="panel"><div class="k">At the airport</div><h2>Two quick face checks</h2>
+      <ul><li data-t="0.5">Check in and get your boarding pass</li><li data-t="4.8">Security e-gate: scan pass, look at the camera</li><li data-t="13.6">Same check at the boarding gate</li><li data-t="18.8">Face check fails? Manual processing point</li></ul></div>
+    <div class="side"><div class="route">
+      <div class="st fx" data-t="0.5"><span class="n">1</span><b>Check-in</b><small>Boarding pass</small></div>
+      <div class="seg2 fx" data-t="4.2"></div>
+      <div class="st fx" data-t="4.8"><span class="n">2</span><b>Security e-gate</b><small>Pass + face scan</small><em class="ck fx" data-t="10.4">✓ Matched</em></div>
+      <div class="seg2 fx" data-t="13"></div>
+      <div class="st fx" data-t="13.6"><span class="n">3</span><b>Boarding gate</b><small>Face scan again</small><em class="ck fx" data-t="15.5">✓ Matched</em></div>
+      <div class="seg2 fx" data-t="16.6"></div>
+      <div class="st fx go" data-t="17"><span class="n">✈</span><b>Board</b><small>Have a safe flight</small></div>
+    </div></div>
+  </section>
+
+  <section class="scene">
+    <div class="panel"><div class="k">Your checklist</div><h2>Be ready before 1 January</h2>
+      <ul><li data-t="2">Register on vPASS now</li><li data-t="5.2">Ticket name matches your NIN</li><li data-t="9.2">Send date of birth and last 6 NIN digits</li><li data-t="15.2">Arrive early on your first vPASS trip</li></ul></div>
+    <div class="side"><div class="checks roomy">
+      <div class="chk fx" data-t="2"><i>✓</i><div><b>Registered on vPASS</b></div></div>
+      <div class="chk fx" data-t="5.2"><i>✓</i><div><b>Name matches NIN</b></div></div>
+      <div class="chk fx" data-t="9.2"><i>✓</i><div><b>DOB + last 6 NIN digits sent</b></div></div>
+      <div class="chk fx" data-t="15.2"><i>✓</i><div><b>Arrive early</b></div></div>
+    </div></div>
+  </section>
+
+  <section class="scene hero">
+    <div><img src="/images/Tdis_logo.jpeg" alt="TDIS Logistics logo"><h2>Questions about vPASS?</h2><p>Message TDIS Logistics on WhatsApp</p><p class="src">Based on FAAN and Ministry of Aviation announcements, December 2026</p></div>
+  </section>
+
+  <div class="cap" id="cap"></div>
+  <div class="prompt" id="prompt" hidden><div class="live" id="live">Recording 0:00</div><p id="ptext"></p><button class="pri" id="pstop">■ Stop recording</button></div>
+  <button class="big" id="big" aria-label="Play explainer"><span>▶ Play with voiceover</span></button>
+</div>
+
+<div class="ctl">
+  <button class="pri" id="play">▶ Play</button>
+  <button id="prev" aria-label="Previous scene">◀ Prev</button>
+  <button id="next" aria-label="Next scene">Next ▶</button>
+  <button id="cc" aria-pressed="true">Captions on</button>
+  <button id="voice">Voice: AI</button>
+  <div class="prog"><span id="bar"></span></div>
+  <span class="lbl" id="lbl">Scene 1 of 10</span>
+</div>
+<p class="note">Draft voiceover uses your browser's built-in AI voice, so it sounds different on each device. Information is based on FAAN and Ministry of Aviation announcements as of December 2026; check FAAN for updates. Personal details shown are blurred examples.</p>
+
+<h2 class="s">Record your voice</h2>
+<div class="mine">
+  <p>Press <b>● Record</b> on a scene, read the script shown on screen, then press <b>Stop</b>. Listen back and re-record any scene until you're happy. Your recordings stay saved on this device, so you can do a few scenes at a time. Switch <b>Voice</b> to "Mine" to watch the video with your voice. When all scenes are done, download them and send the file for the final video.</p>
+  <div class="ctl"><button class="pri" id="dl">⬇ Download my recordings</button><span class="lbl" id="count">0 of 10 scenes recorded</span></div>
+  <div class="msgbox" id="msg" role="status"></div>
+</div>
+
+<h2 class="s">Download the video</h2>
+<div class="mine">
+  <p>Turns this explainer into an MP4 video file with your recorded voice, ready to share on WhatsApp. Scenes you haven't recorded yet play silently with captions. Takes about 2 to 4 minutes; keep this tab open until it finishes. Works best in Chrome or Edge on a computer.</p>
+  <div class="ctl"><button class="pri" id="mk">⬇ Download video (MP4)</button><div class="prog"><span id="mkbar"></span></div><span class="lbl" id="mklbl"></span></div>
+  <div class="msgbox" id="mkmsg" role="status"></div>
+</div>
+
+<h2 class="s">Script</h2>
+<ol class="script" id="list"></ol>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<script>
+{
+const SCRIPT=[
+ ["Welcome","From January 1st, 2027, every passenger on a domestic flight in Nigeria must be verified on vPASS before boarding. This short video from TDIS Logistics explains what vPASS is, how to register, and what you need to have ready."],
+ ["What is vPASS?","vPASS is the Airport Passenger Verification System. It was introduced by the Federal Airports Authority of Nigeria, FAAN, on the directive of the Minister of Aviation. It links your National Identification Number to your flight, and checks your face at the airport. The aim is to stop impersonation, touting and fake identities. You register only once, and FAAN says registration is free."],
+ ["Key dates","vPASS went live on November 16th, 2026, at the domestic terminals in Lagos and Abuja. Airlines must connect to it by December 31st. From January 1st, 2027, airlines will not board passengers on scheduled domestic flights without vPASS. Other airports will follow."],
+ ["What you need","Before you register, get these ready. If you are Nigerian, your eleven-digit NIN and your date of birth. If you are a foreign national, your international passport, nationality and date of birth. You also need a phone number, an email address, and a smartphone with a working front camera and data. And your name must match your NIN exactly."],
+ ["Register on the app","To register, download the FAAN vPASS app from the Google Play Store or the Apple App Store. Create your profile with your phone number and email. Choose Nigerian and enter your NIN and date of birth, or choose foreign national and enter your passport details. Then take a live selfie in good light, without glasses or a face covering. Review your details and submit. Your vPASS is now active, and you only do this once."],
+ ["No smartphone?","No smartphone? You can register at a vPASS kiosk or desk at the airport, or with help from authorised airport staff. Bring your NIN slip or passport, and arrive at least two hours before your flight. Travelling with children? Under two, they are linked to the adult's profile. From two to eleven, a parent or guardian registers them. From twelve, they register like adults."],
+ ["Booking with TDIS","When you send us a booking request, include each passenger's full name exactly as it is on their NIN, their date of birth, and the last six digits of their NIN. For foreign nationals, send the passport number and nationality. Every traveller must register on vPASS themselves, and tickets cannot be transferred to someone else."],
+ ["At the airport","At the airport, check in as usual and get your boarding pass. At the security e-gate, scan your boarding pass and look at the camera. Your face is matched to your vPASS in seconds. The same check happens again at the boarding gate, and then you board. If the face check fails, you will be sent to a manual processing point, so give yourself extra time."],
+ ["Your checklist","So, here is your checklist. Register on vPASS now, before the January rush. Make sure the name on the ticket matches the NIN. Send us the date of birth and the last six NIN digits with every booking. And arrive early on your first vPASS trip."],
+ ["Thank you","Thank you for flying with TDIS Logistics. If you have any questions about vPASS, send us a message on WhatsApp."]
+];
+const $=s=>document.querySelector(s);
+const scenes=[...document.querySelectorAll('.scene')];
+const stage=$('#stage'),cap=$('#cap'),big=$('#big'),playBtn=$('#play'),bar=$('#bar'),lbl=$('#lbl'),list=$('#list');
+list.innerHTML=SCRIPT.map(([t,s])=>`<li tabindex="0"><b>${t}</b><p>${s}</p><div class="rec"><button class="r">● Record</button><button class="pl" hidden>▶ Listen</button><button class="del" hidden>Delete</button><span class="st">Not recorded yet</span></div></li>`).join('');
+const items=[...list.children];
+let i=0,playing=false,timers=[],start=0,token=0;
+const synth=window.speechSynthesis;
+let voice=null;
+function pickVoice(){
+  if(!synth)return;const vs=synth.getVoices();
+  voice=vs.find(v=>/en-NG/i.test(v.lang))||vs.find(v=>/en-GB/i.test(v.lang)&&/natural|online/i.test(v.name))||vs.find(v=>/en-(US|GB)/i.test(v.lang)&&/natural|online/i.test(v.name))||vs.find(v=>/^en-GB/i.test(v.lang))||vs.find(v=>/^en/i.test(v.lang))||null;
+}
+if(synth){pickVoice();synth.onvoiceschanged=pickVoice}
+function clearT(){timers.forEach(clearTimeout);timers=[]}
+function reveal(sc,instant){
+  sc.querySelectorAll('[data-t]').forEach(el=>{
+    const go=()=>{el.classList.add('in');const m=el.querySelector('.meter span');if(m)m.style.width=m.dataset.w};
+    if(instant)go();else timers.push(setTimeout(go,parseFloat(el.dataset.t)*1000*pace()));
+  });
+}
+function reset(sc){sc.querySelectorAll('[data-t]').forEach(el=>{el.classList.remove('in');const m=el.querySelector('.meter span');if(m)m.style.width=0})}
+function pace(){return voice&&/natural|online/i.test(voice.name)?1:0.95}
+function show(n,auto){
+  clearT();i=Math.max(0,Math.min(scenes.length-1,n));
+  scenes.forEach((s,k)=>{s.classList.toggle('on',k===i);if(k!==i)reset(s)});
+  items.forEach((li,k)=>li.classList.toggle('cur',k===i));
+  cap.textContent=SCRIPT[i][1];
+  lbl.textContent=`Scene ${i+1} of ${scenes.length}`;
+  bar.style.width=((i+1)/scenes.length*100)+'%';
+  reset(scenes[i]);
+  if(i>0)big.hidden=true;
+  if(auto){reveal(scenes[i],false);speak(i)}else reveal(scenes[i],true);
+}
+function speak(n){
+  const my=++token;
+  const next=()=>{if(my!==token||!playing)return;if(n<scenes.length-1)timers.push(setTimeout(()=>show(n+1,true),900));else stop(true)};
+  if(useMine&&takes[n]){
+    if(synth)synth.cancel();stopAudio();
+    curAudio=new Audio(URL.createObjectURL(takes[n].blob));
+    curAudio.onended=next;curAudio.onerror=next;
+    curAudio.play().catch(()=>stop());
+    return;
+  }
+  if(!synth){timers.push(setTimeout(next,SCRIPT[n][1].split(' ').length*380));return}
+  synth.cancel();stopAudio();
+  const u=new SpeechSynthesisUtterance(SCRIPT[n][1]);
+  if(voice)u.voice=voice;u.lang=voice?voice.lang:'en-GB';u.rate=0.98;
+  u.onend=next;u.onerror=()=>{if(my===token)timers.push(setTimeout(next,SCRIPT[n][1].split(' ').length*380))};
+  synth.speak(u);
+}
+function play(){
+  try{
+    playing=true;big.hidden=true;playBtn.textContent='❚❚ Pause';
+    if(i===scenes.length-1)i=0;
+    show(i,true);
+  }catch(e){stop()}
+}
+function stop(ended){
+  playing=false;token++;clearT();if(synth)synth.cancel();stopAudio();
+  playBtn.textContent=ended?'↺ Replay':'▶ Play';
+  if(ended){big.hidden=false;big.querySelector('span').textContent='↺ Watch again';i=scenes.length-1}
+}
+big.addEventListener('click',play);
+playBtn.addEventListener('click',()=>playing?stop():play());
+$('#prev').addEventListener('click',()=>{if(playing){token++;if(synth)synth.cancel();show(i-1,true)}else show(i-1,false)});
+$('#next').addEventListener('click',()=>{if(playing){token++;if(synth)synth.cancel();show(i+1,true)}else show(i+1,false)});
+$('#cc').addEventListener('click',e=>{const on=stage.classList.toggle('caps');e.target.textContent=on?'Captions on':'Captions off';e.target.setAttribute('aria-pressed',on)});
+items.forEach((li,k)=>{
+  li.querySelector('.r').addEventListener('click',e=>{e.stopPropagation();startRec(k)});
+  li.querySelector('.pl').addEventListener('click',e=>{e.stopPropagation();stop();show(k,false);stopAudio();curAudio=new Audio(URL.createObjectURL(takes[k].blob));curAudio.play().catch(()=>{})});
+  li.querySelector('.del').addEventListener('click',async e=>{e.stopPropagation();const b=e.currentTarget;if(b.dataset.sure!=='1'){b.dataset.sure='1';b.textContent='Tap again to delete';setTimeout(()=>{b.dataset.sure='';b.textContent='Delete'},3000);return}takes[k]=null;await dbDel(k);renderRec()});
+});
+items.forEach((li,k)=>{const go=()=>{if(playing){token++;if(synth)synth.cancel();show(k,true)}else show(k,false);stage.scrollIntoView({behavior:'smooth',block:'center'})};li.addEventListener('click',go);li.addEventListener('keydown',e=>{if(e.key==='Enter')go()})});
+document.addEventListener('keydown',e=>{if(e.target.tagName==='BUTTON'||e.target.tagName==='LI')return;if(e.key==='ArrowRight')$('#next').click();if(e.key==='ArrowLeft')$('#prev').click()});
+/* ---- Recording ---- */
+const takes=new Array(SCRIPT.length).fill(null);
+let useMine=false,curAudio=null,rec=null,recIdx=-1,chunks=[],stream=null,recStart=0,tick=null;
+const prompt=$('#prompt'),live=$('#live'),ptext=$('#ptext'),msg=$('#msg'),voiceBtn=$('#voice');
+function stopAudio(){if(curAudio){curAudio.onended=null;curAudio.pause();curAudio=null}}
+function idb(){return new Promise((res,rej)=>{const r=indexedDB.open('tdis-vpass',1);r.onupgradeneeded=()=>r.result.createObjectStore('takes');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)})}
+async function dbAll(){try{const d=await idb();return await new Promise(r=>{const out={};const q=d.transaction('takes').objectStore('takes').openCursor();q.onsuccess=()=>{const c=q.result;if(c){out[c.key]=c.value;c.continue()}else r(out)};q.onerror=()=>r(out)})}catch(e){return {}}}
+async function dbPut(k,v){try{const d=await idb();await new Promise(r=>{const t=d.transaction('takes','readwrite');t.objectStore('takes').put(v,k);t.oncomplete=r;t.onerror=r})}catch(e){msg.textContent='Could not save on this device; download your recordings before closing the page.'}}
+async function dbDel(k){try{const d=await idb();await new Promise(r=>{const t=d.transaction('takes','readwrite');t.objectStore('takes').delete(k);t.oncomplete=r;t.onerror=r})}catch(e){}}
+const fmt=s=>`${Math.floor(s/60)}:${String(Math.floor(s%60)).padStart(2,'0')}`;
+function renderRec(){
+  let n=0;
+  items.forEach((li,k)=>{const t=takes[k];if(t)n++;
+    li.querySelector('.pl').hidden=!t;li.querySelector('.del').hidden=!t;
+    li.querySelector('.r').textContent=t?'● Re-record':'● Record';
+    const st=li.querySelector('.st');st.textContent=t?`Recorded · ${fmt(t.dur)}`:'Not recorded yet';st.classList.toggle('ok',!!t)});
+  $('#count').textContent=`${n} of ${SCRIPT.length} scenes recorded`;
+  if(!n)useMine=false;
+  voiceBtn.textContent=useMine?'Voice: Mine':'Voice: AI';voiceBtn.disabled=!n;
+}
+voiceBtn.addEventListener('click',()=>{useMine=!useMine;renderRec();if(playing){token++;show(i,true)}});
+async function startRec(k){
+  if(rec)return;
+  msg.textContent='';stop();show(k,false);
+  if(!navigator.mediaDevices||!window.MediaRecorder){msg.textContent='This browser cannot record audio. Please open this page in Chrome.';return}
+  try{stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true}})}
+  catch(e){msg.textContent='Microphone access was blocked. Allow the microphone for this site (padlock icon in the address bar), then press Record again.';return}
+  const type=['audio/webm;codecs=opus','audio/webm','audio/mp4'].find(t=>MediaRecorder.isTypeSupported(t))||'';
+  rec=new MediaRecorder(stream,type?{mimeType:type}:undefined);chunks=[];recIdx=k;
+  rec.ondataavailable=e=>{if(e.data&&e.data.size)chunks.push(e.data)};
+  rec.onstop=async()=>{
+    const blob=new Blob(chunks,{type:rec.mimeType||type||'audio/webm'});
+    const take={blob,dur:(Date.now()-recStart)/1000};
+    stream.getTracks().forEach(t=>t.stop());clearInterval(tick);prompt.hidden=true;rec=null;
+    if(blob.size<1000){msg.textContent='That recording came out empty. Please try again.';return}
+    takes[recIdx]=take;useMine=true;await dbPut(recIdx,take);renderRec();
+    msg.textContent=`Scene ${recIdx+1} saved. Press Listen to check it.`;
+  };
+  ptext.textContent=SCRIPT[k][1];prompt.hidden=false;
+  stage.scrollIntoView({behavior:'smooth',block:'center'});
+  rec.start(500);recStart=Date.now();
+  live.textContent='Recording 0:00';tick=setInterval(()=>live.textContent='Recording '+fmt((Date.now()-recStart)/1000),500);
+}
+$('#pstop').addEventListener('click',()=>{if(rec&&rec.state!=='inactive')rec.stop()});
+$('#dl').addEventListener('click',async()=>{
+  const have=takes.map((t,k)=>[t,k]).filter(([t])=>t);
+  if(!have.length){msg.textContent='Record at least one scene first.';return}
+  if(!window.JSZip){msg.textContent='The download tool did not load. Check your internet and refresh the page.';return}
+  msg.textContent='Preparing your file…';
+  const zip=new JSZip();
+  for(const [t,k] of have){const ext=/mp4/.test(t.blob.type)?'m4a':'webm';const slug=SCRIPT[k][0].toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'');zip.file(`${String(k+1).padStart(2,'0')}-${slug}.${ext}`,t.blob)}
+  zip.file('script.txt',SCRIPT.map(([t,s],k)=>`Scene ${k+1}: ${t}\n${s}\n`).join('\n'));
+  const out=await zip.generateAsync({type:'blob'});
+  const a=document.createElement('a');a.href=URL.createObjectURL(out);a.download='tdis-vpass-voice.zip';document.body.appendChild(a);a.click();a.remove();
+  const missing=SCRIPT.length-have.length;
+  msg.textContent=missing?`Downloaded ${have.length} scene${have.length>1?'s':''} (${missing} still to record).`:'Downloaded all scenes. Send tdis-vpass-voice.zip for the final video.';
+});
+/* ---- Make the MP4 video in the browser ---- */
+const mkBtn=$('#mk'),mkBar=$('#mkbar'),mkLbl=$('#mklbl'),mkMsg=$('#mkmsg');
+const loadJS=src=>new Promise((res,rej)=>{const s=document.createElement('script');s.src=src;s.onload=res;s.onerror=rej;document.head.appendChild(s)});
+const toDataURL=blob=>new Promise(r=>{const f=new FileReader();f.onload=()=>r(f.result);f.readAsDataURL(blob)});
+const breathe=()=>new Promise(r=>{const ch=new MessageChannel();ch.port1.onmessage=()=>r();ch.port2.postMessage(0)});
+function capChunks(text){const parts=text.split(/(?<=[.!?])\s+/),out=[];for(const p of parts){if(out.length&&(out[out.length-1].length<45||p.length<25))out[out.length-1]+=' '+p;else out.push(p)}return out}
+async function makeVideo(){
+  const W=1280,H=720,FPS=30,SR=48000,FADE_IN=0.35,TAIL=0.9,LEAD=0.6,END_HOLD=2;
+  if(!window.VideoEncoder||!window.AudioEncoder||!window.AudioData){mkMsg.textContent='This browser cannot make videos. Please open this page in Chrome or Edge on a computer.';return}
+  mkBtn.disabled=true;stop();mkMsg.textContent='';
+  const step=(t,p)=>{mkLbl.textContent=t;if(p!=null)mkBar.style.width=(p*100).toFixed(1)+'%'};
+  try{
+    step('Preparing…',0);
+    if(!window.Mp4Muxer)await loadJS('https://cdn.jsdelivr.net/npm/mp4-muxer@5.1.3/build/mp4-muxer.min.js');
+    let fonts='';
+    try{fonts=await (await fetch('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;600;700;800&display=swap')).text();
+      for(const u of [...new Set(fonts.match(/https:[^)]+\.woff2/g)||[])])fonts=fonts.split(u).join(await toDataURL(await (await fetch(u)).blob()))}catch(e){fonts=''}
+    const css=document.querySelector('style').textContent;
+    const st=stage.cloneNode(true);
+    st.querySelector('#big')?.remove();st.querySelector('#prompt')?.remove();st.classList.add('caps');
+    st.querySelectorAll('[id]').forEach(e=>{if(e.id!=='cap')e.removeAttribute('id')});
+    const imgCache={};
+    for(const im of st.querySelectorAll('img')){const s=im.getAttribute('src');if(!imgCache[s]){let b=await (await fetch(s)).blob();if(!/^image\//.test(b.type))b=new Blob([b],{type:/\.webp$/i.test(s)?'image/webp':/\.png$/i.test(s)?'image/png':'image/jpeg'});imgCache[s]=await toDataURL(b)}im.setAttribute('src',imgCache[s])}
+    const sc=[...st.querySelectorAll('.scene')],vcap=st.querySelector('.cap');
+    const extra=`.stage{width:${W}px;height:${H}px;border-radius:0;box-shadow:none;font-family:"Plus Jakarta Sans",system-ui,sans-serif;color:#16132b;font-size:16px;line-height:1.55}*{transition:none!important;animation:none!important}.cap{opacity:1}.scene{transition:none}`;
+    const head=`<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}"><foreignObject x="0" y="0" width="${W}" height="${H}"><div xmlns="http://www.w3.org/1999/xhtml" style="width:${W}px;height:${H}px;margin:0"><style><![CDATA[${fonts}${css}${extra}]]></style>`;
+    const tail=`</div></foreignObject></svg>`;
+    async function snap(idx,t,scale,text,maxT){
+      sc.forEach((s,k)=>s.classList.toggle('on',k===idx));
+      sc[idx].querySelectorAll('[data-t]').forEach(el=>{const on=t>=Math.min(parseFloat(el.dataset.t)*scale,maxT)-1e-3;el.classList.toggle('in',on);const m=el.querySelector('.meter span');if(m)m.style.width=on?m.dataset.w:'0'});
+      vcap.textContent=text;
+      const img=new Image();img.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(head+new XMLSerializer().serializeToString(st)+tail);
+      await img.decode();await new Promise(r=>setTimeout(r,30));return img;
+    }
+    // audio: your takes, trimmed and faded; silence where a scene isn't recorded
+    step('Preparing your voice…',0.02);
+    const ac=new AudioContext({sampleRate:SR});const clips=[];
+    for(let k=0;k<SCRIPT.length;k++){
+      const words=SCRIPT[k][1].split(/\s+/).length;
+      if(!takes[k]){clips.push(new Float32Array(Math.round(words*0.4*SR)));continue}
+      const buf=await ac.decodeAudioData(await takes[k].blob.arrayBuffer());
+      const n=buf.length,mono=new Float32Array(n);
+      for(let c=0;c<buf.numberOfChannels;c++){const d=buf.getChannelData(c);for(let j=0;j<n;j++)mono[j]+=d[j]/buf.numberOfChannels}
+      let peak=0;for(let j=0;j<n;j++)peak=Math.max(peak,Math.abs(mono[j]));
+      const thr=Math.max(0.01,peak*0.06),guard=Math.floor(0.15*SR);
+      let a=guard;while(a<n-guard&&Math.abs(mono[a])<thr)a++;
+      let b=n-guard;while(b>a&&Math.abs(mono[b])<thr)b--;
+      a=Math.max(0,a-Math.floor(0.12*SR));b=Math.min(n,b+Math.floor(0.3*SR));
+      const clip=b>a?mono.slice(a,b):mono;
+      const fl=Math.floor(0.02*SR);for(let j=0;j<fl&&j<clip.length;j++){clip[j]*=j/fl;clip[clip.length-1-j]*=j/fl}
+      clips.push(clip);
+    }
+    ac.close();
+    const plan=[];let T=LEAD;
+    clips.forEach((clip,k)=>{
+      const d=clip.length/SR,words=SCRIPT[k][1].split(/\s+/).length,scale=d/(words*0.4);
+      const ts=[...sc[k].querySelectorAll('[data-t]')].map(e=>Math.min(parseFloat(e.dataset.t)*scale,Math.max(0,d-0.6)));
+      const ch=capChunks(SCRIPT[k][1]),tot=ch.reduce((s,c)=>s+c.length,0);
+      let acc=0;const capT=ch.map(c=>{const t0=acc/tot*d;acc+=c.length;return t0});
+      const L=FADE_IN+d+TAIL+(k===clips.length-1?END_HOLD:0);
+      const events=[...new Set([0,...ts.map(t=>+t.toFixed(3)),...capT.map(t=>+t.toFixed(3))])].sort((x,y)=>x-y);
+      plan.push({k,start:T,audio:T+FADE_IN,d,L,scale,ch,capT,events});T+=L;
+    });
+    const total=T;
+    const pcm=new Float32Array(Math.ceil(total*SR));
+    plan.forEach(p=>pcm.set(clips[p.k],Math.floor(p.audio*SR)));
+    let peak=0;for(const v of pcm)peak=Math.max(peak,Math.abs(v));
+    const g=Math.min(4,0.89/(peak||1));for(let j=0;j<pcm.length;j++)pcm[j]*=g;
+    // encoders
+    let vcodec=null;
+    for(const c of ['avc1.640028','avc1.4d0028','avc1.42001f']){if((await VideoEncoder.isConfigSupported({codec:c,width:W,height:H,bitrate:3e6,framerate:FPS})).supported){vcodec=c;break}}
+    if(!vcodec)throw new Error('no H.264');
+    const aac=(await AudioEncoder.isConfigSupported({codec:'mp4a.40.2',sampleRate:SR,numberOfChannels:1,bitrate:128000})).supported;
+    const muxer=new Mp4Muxer.Muxer({target:new Mp4Muxer.ArrayBufferTarget(),video:{codec:'avc',width:W,height:H,frameRate:FPS},audio:{codec:aac?'aac':'opus',numberOfChannels:1,sampleRate:SR},fastStart:'in-memory'});
+    let encErr=null;
+    const ve=new VideoEncoder({output:(c,m)=>muxer.addVideoChunk(c,m),error:e=>encErr=e});
+    ve.configure({codec:vcodec,width:W,height:H,bitrate:3e6,framerate:FPS,avc:{format:'avc'}});
+    const ae=new AudioEncoder({output:(c,m)=>muxer.addAudioChunk(c,m),error:e=>encErr=e});
+    ae.configure({codec:aac?'mp4a.40.2':'opus',sampleRate:SR,numberOfChannels:1,bitrate:128000});
+    for(let j=0;j<pcm.length;j+=1024){
+      const n=Math.min(1024,pcm.length-j);
+      const ad=new AudioData({format:'f32',sampleRate:SR,numberOfFrames:n,numberOfChannels:1,timestamp:Math.round(j/SR*1e6),data:pcm.slice(j,j+n)});
+      ae.encode(ad);ad.close();
+      if(ae.encodeQueueSize>20)await new Promise(r=>ae.addEventListener('dequeue',r,{once:true}));
+    }
+    // frames
+    const cv=document.createElement('canvas');cv.width=W;cv.height=H;const ctx=cv.getContext('2d');
+    let curKey=null,cur=null,prev=null,changeAt=0,fadeDur=0.3;
+    const N=Math.ceil(total*FPS);
+    for(let f=0;f<N;f++){
+      if(encErr)throw encErr;
+      const t=f/FPS;
+      const p=plan.find(q=>t>=q.start&&t<q.start+q.L)||(t<LEAD?plan[0]:plan[plan.length-1]);
+      const local=t-p.audio;let ev=0;for(const e of p.events)if(local>=e)ev=e;
+      const key=p.k+':'+ev;
+      if(key!==curKey){
+        const ci=Math.max(0,p.capT.filter(c=>c<=Math.max(ev,0)+1e-6).length-1);
+        const img=await snap(p.k,Math.max(ev,0)+1e-6,p.scale,p.ch[ci],Math.max(0,p.d-0.6));
+        const sceneChange=!curKey||curKey.split(':')[0]!==String(p.k);
+        prev=f===0?null:cur;cur=img;changeAt=t;fadeDur=sceneChange?0.5:0.3;curKey=key;
+      }
+      const a=Math.min(1,(t-changeAt)/fadeDur);
+      ctx.globalAlpha=1;
+      if(prev&&a<1){ctx.drawImage(prev,0,0,W,H);ctx.globalAlpha=a;ctx.drawImage(cur,0,0,W,H);ctx.globalAlpha=1}
+      else{ctx.fillStyle='#fff';ctx.fillRect(0,0,W,H);if(f<FPS*LEAD)ctx.globalAlpha=Math.min(1,t/LEAD);ctx.drawImage(cur,0,0,W,H);ctx.globalAlpha=1}
+      const vf=new VideoFrame(cv,{timestamp:Math.round(t*1e6),duration:Math.round(1e6/FPS)});
+      ve.encode(vf,{keyFrame:f%(FPS*2)===0});vf.close();
+      if(ve.encodeQueueSize>8)await new Promise(r=>ve.addEventListener('dequeue',r,{once:true}));
+      if(f%30===0){step(`Making video… ${Math.round(f/N*100)}%`,0.05+0.93*f/N);await breathe()}
+    }
+    await ve.flush();await ae.flush();muxer.finalize();
+    const out=new Blob([muxer.target.buffer],{type:'video/mp4'});
+    const a=document.createElement('a');a.href=URL.createObjectURL(out);a.download='TDIS-vPASS-Explainer.mp4';document.body.appendChild(a);a.click();a.remove();
+    window.MK_RESULT={total,bytes:out.size};
+    const missing=takes.filter(x=>!x).length;
+    step(`Done · ${fmt(total)} · ${(out.size/1e6).toFixed(0)} MB`,1);
+    mkMsg.textContent=missing?`Saved TDIS-vPASS-Explainer.mp4. ${missing} scene${missing>1?'s are':' is'} silent because ${missing>1?'they are':'it is'} not recorded yet.`:'Saved TDIS-vPASS-Explainer.mp4 to your downloads.';
+  }catch(e){
+    console.error(e);step('',0);mkMsg.textContent='Something went wrong making the video. Refresh the page and try again in Chrome or Edge on a computer.';
+  }finally{mkBtn.disabled=false}
+}
+mkBtn.addEventListener('click',makeVideo);
+dbAll().then(all=>{for(const k in all)if(all[k]&&all[k].blob)takes[+k]=all[k];if(takes.some(Boolean))useMine=true;renderRec()});
+renderRec();
+show(0,false);
+}
+</script>
+</body>
+</html>
