@@ -1,0 +1,384 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How TDIS Works</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+/* VOICE: warm, clear onboarding for travel-agency partners.
+   IDEA: a short narrated film; each scene re-enacts a real WhatsApp moment.
+   PICTURE: a 16:9 stage, with the TDIS navy text panel left and a dark WhatsApp phone right.
+   COLOUR and TYPE: TDIS navy #241a6b, logo grey #6e625d, WhatsApp green #1f6e55 accent. Plus Jakarta Sans.
+   LAYOUT: player on top, controls under it, full script list below. */
+:root{color-scheme:light dark;--bg:light-dark(#f4f3f7,#0f0d1d);--ink:light-dark(#16132b,#ecebf5);--muted:light-dark(#5d5873,#a7a3bd);--card:light-dark(#fff,#1a1730);--line:light-dark(#dedbe8,#2c2846);--navy:#241a6b;--grey:#6e625d;--wa:#1f6e55}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Plus Jakarta Sans",system-ui,sans-serif;overflow-x:clip}
+.wrap{max-width:1100px;margin:0 auto;padding:clamp(16px,3vw,36px) max(4vw,14px)}
+h1{font-size:clamp(26px,4vw,40px);line-height:1.08;margin:0 0 6px;text-wrap:balance}
+.sub{color:var(--muted);margin:0 0 18px}
+.stage{position:relative;aspect-ratio:16/9;border-radius:14px;overflow:hidden;background:#fff;container-type:inline-size;box-shadow:0 10px 40px #0002}
+.scene{position:absolute;inset:0;display:grid;grid-template-columns:1.05fr .95fr;opacity:0;transition:opacity .5s;pointer-events:none}
+.scene.on{opacity:1;pointer-events:auto}
+.panel{background:var(--navy);color:#fff;padding:5cqw 4.4cqw;display:flex;flex-direction:column;justify-content:center;gap:1.6cqw}
+.panel .k{font-size:1.5cqw;font-weight:600;color:#c9c3f2}
+.panel h2{font-size:3.6cqw;line-height:1.08;margin:0;text-wrap:balance}
+.panel ul{margin:0;padding:0;list-style:none;display:grid;gap:1.1cqw}
+.panel li{font-size:1.75cqw;line-height:1.35;padding-left:2.4cqw;position:relative;opacity:0;transform:translateY(8px);transition:.5s}
+.panel li::before{content:"";position:absolute;left:0;top:.55cqw;width:1.1cqw;height:1.1cqw;border-radius:50%;background:#8fe0bf}
+.on .panel li.in{opacity:1;transform:none}
+.side{background:#e9e6f2;display:grid;place-items:center;padding:2cqw}
+.phone{width:33cqw;height:47cqw;background:#0b141a;border-radius:2.2cqw;overflow:hidden;display:flex;flex-direction:column;box-shadow:0 1.4cqw 3cqw #0004;border:.5cqw solid #1d1d1f}
+.bar{background:#1f2c34;color:#e9edef;display:flex;align-items:center;gap:1cqw;padding:1.1cqw 1.4cqw;font-size:1.45cqw;font-weight:600}
+.bar i{width:3cqw;height:3cqw;border-radius:50%;background:#3b4a54;display:grid;place-items:center;font-style:normal;font-size:1.3cqw}
+.bar small{display:block;font-weight:400;color:#8696a0;font-size:1.1cqw}
+.chat{flex:1;padding:1.2cqw;display:flex;flex-direction:column;gap:.9cqw;justify-content:flex-end;overflow:hidden;background:#0b141a radial-gradient(#ffffff08 1px,transparent 1px) 0 0/1.6cqw 1.6cqw}
+.msg{max-width:84%;padding:.8cqw 1.1cqw .5cqw;border-radius:1cqw;font-size:1.32cqw;line-height:1.35;color:#e9edef;background:#202c33;align-self:flex-start;opacity:0;transform:translateY(10px) scale(.97);transition:.4s}
+.msg.me{background:#005c4b;align-self:flex-end}
+.msg.in{opacity:1;transform:none}
+.who{font-size:1.1cqw;font-weight:600;color:#53bdeb;margin-bottom:.2cqw}
+.me .who{color:#8fe0bf}
+.t{display:block;text-align:right;font-size:.95cqw;color:#ffffff88;margin-top:.2cqw}
+.blur{filter:blur(.45cqw);user-select:none}
+.mask{display:inline-block;background:#ffffff18;border-radius:.4cqw;padding:0 .4cqw}
+.tk{background:#fff;color:#222;border-radius:.6cqw;padding:1cqw;margin-bottom:.5cqw;font-size:1.1cqw;line-height:1.4}
+.tk b{color:var(--navy)}
+.tk .hd{display:flex;justify-content:space-between;border-bottom:1px solid #ddd;padding-bottom:.5cqw;margin-bottom:.5cqw;font-weight:700}
+.quote{border-left:.35cqw solid #f0b232;background:#ffffff10;padding:.5cqw .8cqw;border-radius:.4cqw;margin-bottom:.5cqw;font-size:1.1cqw;color:#ccc}
+.hero{grid-template-columns:1fr;background:#fff;place-items:center;text-align:center;color:var(--navy)}
+.hero img{width:44cqw;opacity:0;transform:scale(.92);transition:1s}
+.hero.on img{opacity:1;transform:none}
+.hero h2{font-size:3.4cqw;margin:1cqw 0 0;line-height:1.1}
+.hero p{font-size:1.8cqw;color:var(--grey);margin:.6cqw 0 0}
+.grid{display:grid;grid-template-columns:repeat(2,1fr);gap:1.2cqw;width:100%;padding:0 2cqw}
+.air{background:#fff;border-radius:1cqw;padding:1.4cqw;font-size:1.7cqw;font-weight:700;color:var(--navy);text-align:center;box-shadow:0 .3cqw 1cqw #0001;opacity:0;transform:translateY(8px);transition:.4s}
+.air.in{opacity:1;transform:none}
+.air small{display:block;font-size:1.15cqw;color:var(--grey);font-weight:600}
+.air.hot{background:#fff4c2}
+.cmp{display:grid;gap:1.6cqw;width:100%;padding:0 2cqw}
+.lane{background:#fff;border-radius:1.2cqw;padding:1.8cqw;box-shadow:0 .3cqw 1cqw #0001;opacity:0;transition:.5s}
+.lane.in{opacity:1}
+.lane h3{margin:0 0 .6cqw;font-size:2cqw;color:var(--navy)}
+.lane p{margin:0;font-size:1.45cqw;color:#444}
+.meter{height:1.3cqw;border-radius:1cqw;background:#eee;margin-top:1cqw;overflow:hidden}
+.meter span{display:block;height:100%;width:0;border-radius:1cqw;transition:width 2.5s ease}
+.bill{width:30cqw;background:#fff;border-radius:1.2cqw;padding:2cqw;box-shadow:0 .6cqw 2cqw #0002;font-size:1.4cqw;color:#222}
+.bill h3{margin:0 0 1cqw;color:var(--navy);font-size:2cqw}
+.row{display:flex;justify-content:space-between;padding:.5cqw 0;border-bottom:1px dashed #ddd}
+.row.tot{font-weight:800;border:0;color:var(--navy)}
+.stamp{margin-top:1.2cqw;text-align:center;font-weight:700;color:var(--wa);border:.25cqw solid var(--wa);border-radius:.8cqw;padding:.6cqw;transform:rotate(-3deg)}
+.cap{position:absolute;left:0;right:0;bottom:0;padding:1.4cqw 3cqw;background:linear-gradient(transparent,#000c 35%);color:#fff;font-size:1.65cqw;line-height:1.4;text-align:center;opacity:0;transition:.3s}
+.stage.caps .cap{opacity:1}
+.big{position:absolute;inset:0;display:grid;place-items:center;background:#0006;border:0;cursor:pointer;color:#fff;font:700 2.4cqw "Plus Jakarta Sans",sans-serif}
+.big span{background:var(--navy);padding:1.6cqw 3cqw;border-radius:5cqw;box-shadow:0 0 0 .6cqw #ffffff40}
+.ctl{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:14px 0 6px}
+button{font:600 15px "Plus Jakarta Sans",sans-serif;min-height:44px;padding:0 16px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink);cursor:pointer}
+button.pri{background:var(--navy);color:#fff;border-color:var(--navy)}
+button:focus-visible{outline:3px solid #8fe0bf;outline-offset:2px}
+.prog{flex:1 1 200px;height:8px;background:var(--line);border-radius:8px;overflow:hidden}
+.prog span{display:block;height:100%;width:0;background:var(--navy);transition:width .3s}
+:root[data-theme=dark] .prog span{background:#8f84e8}
+.lbl{font-size:14px;color:var(--muted);white-space:nowrap}
+.note{font-size:14px;color:var(--muted);margin:4px 0 26px}
+h2.s{font-size:22px;margin:24px 0 10px}
+ol.script{padding:0;margin:0;list-style:none;display:grid;gap:10px;counter-reset:n}
+ol.script li{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px;cursor:pointer;counter-increment:n}
+ol.script li.cur{border-color:var(--navy);box-shadow:0 0 0 2px var(--navy) inset}
+ol.script b{display:block;margin-bottom:4px}
+ol.script b::before{content:"Scene " counter(n) " · ";color:var(--muted);font-weight:600}
+ol.script p{margin:0;color:var(--muted)}
+.rec{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px}
+.rec button{min-height:40px;font-size:14px}
+.rec .r{background:#b3261e;color:#fff;border-color:#b3261e}
+.rec .st{font-size:13px;color:var(--muted)}
+.rec .st.ok{color:#1f6e55;font-weight:600}
+:root[data-theme=dark] .rec .st.ok{color:#8fe0bf}
+.prompt{position:absolute;inset:0;background:#0b0820ee;color:#fff;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:2cqw;padding:4cqw 7cqw;text-align:center;z-index:5}
+.prompt[hidden]{display:none}
+.prompt .live{font-size:1.8cqw;font-weight:700;color:#ff8a80}
+.prompt .live::before{content:"";display:inline-block;width:1.4cqw;height:1.4cqw;border-radius:50%;background:#ff5449;margin-right:.8cqw;vertical-align:middle;animation:blink 1s infinite}
+.prompt p{font-size:2.7cqw;line-height:1.45;margin:0;max-width:80cqw}
+.prompt button{font-size:max(15px,1.8cqw)}
+@keyframes blink{50%{opacity:.2}}
+.mine{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px;margin:0 0 14px}
+.mine p{margin:0 0 10px;color:var(--muted)}
+.mine .ctl{margin:0}
+.msgbox{font-size:14px;color:#b3261e;margin-top:8px}
+@media(max-width:600px){.ctl .lbl{width:100%}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<h1>How TDIS works with partners</h1>
+<p class="sub">An onboarding explainer for new and existing partners. Press play to hear the AI voiceover (draft).</p>
+
+<div class="stage caps" id="stage">
+  <section class="scene hero" data-k="intro">
+    <div><img src="/images/Tdis_logo.jpeg" alt="TDIS Logistics logo"><h2>Working with TDIS</h2><p>A quick guide for our partners</p></div>
+  </section>
+
+  <section class="scene">
+    <div class="panel"><div class="k">Our airlines</div><h2>What you see is what you pay</h2>
+      <ul><li data-t="3">The airline's platform price is the price you pay us</li><li data-t="9">Overland tickets: extra ₦1,000 per ticket</li><li data-t="13">No pressure to pay immediately</li></ul></div>
+    <div class="side"><div class="grid">
+      <div class="air" data-t="1">Air Peace</div><div class="air" data-t="1.3">Aero</div><div class="air" data-t="1.6">Ibom Air</div><div class="air" data-t="1.9">Arik Air</div><div class="air" data-t="2.2">Enugu Air</div><div class="air" data-t="2.5">ValueJet</div><div class="air" data-t="2.8">United Nigeria</div><div class="air" data-t="3.1">XeJet</div><div class="air" data-t="3.4">Rano Air</div><div class="air hot" data-t="3.7">Overland<small>+ ₦1,000</small></div>
+    </div></div>
+  </section>
+
+  <section class="scene">
+    <div class="panel"><div class="k">Step 1 · Send a request</div><h2>Name, route, date</h2>
+      <ul><li data-t="2">Passenger's full name, route and date of travel</li><li data-t="7">We use your default phone and email</li><li data-t="11">Different phone or email? Send it with the request</li><li data-t="17">"Copy" means we're working on it</li></ul></div>
+    <div class="side"><div class="phone"><div class="bar"><i>👥</i><div>Partner group<small>Partner, TDIS Staff</small></div></div><div class="chat">
+      <div class="msg" data-t="2"><div class="who">Partner</div>UNITED NIGERIA<br>BNI-LOS<br>2/12/26 · 3.45pm<br><span class="blur">ADEBAYO OLUWASEUN</span><br><span class="blur">0800 000 0000</span><br><span class="blur">name@email.com</span><span class="t">10:25</span></div>
+      <div class="msg me" data-t="17"><div class="who">TDIS Staff</div>Copy<span class="t">10:25 ✓✓</span></div>
+    </div></div></div>
+  </section>
+
+  <section class="scene">
+    <div class="panel"><div class="k">Step 2 · Booked on hold</div><h2>Please check before you confirm</h2>
+      <ul><li data-t="2">We book on hold and send it back with the price</li><li data-t="7">Cross-check names, route, date and time</li><li data-t="12">An error costs you, us and your customer</li><li data-t="17">No payment until you confirm</li></ul></div>
+    <div class="side"><div class="phone"><div class="bar"><i>👥</i><div>Partner group<small>Partner, TDIS Staff</small></div></div><div class="chat">
+      <div class="msg me" data-t="2"><div class="who">TDIS Staff</div><div class="tk"><div class="hd"><span>United Nigeria</span><span>PNR <span class="blur">XK7Q2M</span></span></div><b>BNI → LOS</b> · 02 Dec · 15:45<br><span class="blur">PASSENGER NAME ONE</span><br><span class="blur">PASSENGER NAME TWO</span><br>Status: On hold</div>360,000. Kindly confirm pax itinerary before advising issuance<span class="t">10:26 ✓✓</span></div>
+    </div></div></div>
+  </section>
+
+  <section class="scene">
+    <div class="panel"><div class="k">Step 3 · Issue</div><h2>We issue only when you say so</h2>
+      <ul><li data-t="1">Say "Issue" or "Go ahead"</li><li data-t="6">"Standby" = we're funding the airline portal</li><li data-t="13">Once funded, we issue straight away</li><li data-t="16">"Paying now" checks your customer still wants it</li></ul></div>
+    <div class="side"><div class="phone"><div class="bar"><i>👥</i><div>Partner group<small>Partner, TDIS Staff</small></div></div><div class="chat">
+      <div class="msg" data-t="1"><div class="who">Partner</div>Issue<span class="t">10:31</span></div>
+      <div class="msg me" data-t="6"><div class="who">TDIS Staff</div>Standby<span class="t">10:31 ✓✓</span></div>
+      <div class="msg me" data-t="16"><div class="who">TDIS Staff</div>Paying now<span class="t">10:44 ✓✓</span></div>
+      <div class="msg me" data-t="19"><div class="who">TDIS Staff</div><div class="tk"><div class="hd"><span>E-ticket</span><span>PNR <span class="blur">XK7Q2M</span></span></div><b>BNI → LOS</b> · Ticketed ✓<br><span class="blur">PASSENGER NAME ONE</span></div>Issued<span class="t">10:46 ✓✓</span></div>
+    </div></div></div>
+  </section>
+
+  <section class="scene">
+    <div class="panel"><div class="k">Aero &amp; Arik Air</div><h2>Book on hold yourself</h2>
+      <ul><li data-t="3">Book on hold on Aero or Arik Air</li><li data-t="6">Don't add any SSR, so we can pay for it</li><li data-t="10">Send the PNR or a screenshot</li><li data-t="15">We pay and tag the price we paid</li></ul></div>
+    <div class="side"><div class="phone"><div class="bar"><i>👥</i><div>Partner group<small>Partner, TDIS Staff</small></div></div><div class="chat">
+      <div class="msg" data-t="10"><div class="who">Partner</div><div class="tk" style="text-align:center"><b style="font-size:1.4cqw">Reservation completed</b><br>PNR: <span class="blur">1Z9K4P</span><br>Outbound flight · <span class="blur">PASSENGER NAME</span></div><span class="t">21:28</span></div>
+      <div class="msg me" data-t="12"><div class="who">TDIS Staff</div>Copy<span class="t">21:28 ✓✓</span></div>
+      <div class="msg me" data-t="15"><div class="who">TDIS Staff</div><div class="quote">PNR <span class="blur">1Z9K4P</span></div>Paid · ₦115,000<span class="t">21:35 ✓✓</span></div>
+    </div></div></div>
+  </section>
+
+  <section class="scene">
+    <div class="panel"><div class="k">Quotes</div><h2>Check prices first, it's faster</h2>
+      <ul><li data-t="2">Check the price yourself, then tell us which to book</li><li data-t="8">Asking us to search takes longer</li><li data-t="11">We compare every airline before we reply</li></ul></div>
+    <div class="side"><div class="cmp">
+      <div class="lane" data-t="2"><h3>You check, we book</h3><p>"Book Aero 7:30am, ABV-LOS"</p><div class="meter"><span style="background:#1f6e55" data-w="25%"></span></div><p style="margin-top:.6cqw;font-size:1.2cqw">Fastest</p></div>
+      <div class="lane" data-t="8"><h3>We search and quote</h3><p>"Quote me ABV-LOS tomorrow"</p><div class="meter"><span style="background:#c9822b" data-w="90%"></span></div><p style="margin-top:.6cqw;font-size:1.2cqw">Takes longer: we compare all airlines</p></div>
+    </div></div>
+  </section>
+
+  <section class="scene">
+    <div class="panel"><div class="k">Changes &amp; refunds</div><h2>Send the ticket, say what you need</h2>
+      <ul><li data-t="2">Send the PNR or a screenshot of the ticket</li><li data-t="6">"Reschedule this ticket to…" or "Change ticket to…"</li><li data-t="12">No charge: done at once, new itinerary sent back</li><li data-t="17">Charge involved: we come back for your advice</li></ul></div>
+    <div class="side"><div class="phone"><div class="bar"><i>👥</i><div>Partner group<small>Partner, TDIS Staff</small></div></div><div class="chat">
+      <div class="msg" data-t="2"><div class="who">Partner</div><div class="quote">📷 Ticket · PNR <span class="blur">8HT3WD</span></div>Please change this ticket to 6th Dec. Thank you<span class="t">20:46</span></div>
+      <div class="msg me" data-t="8"><div class="who">TDIS Staff</div>Copy<span class="t">20:48 ✓✓</span></div>
+      <div class="msg me" data-t="17"><div class="who">TDIS Staff</div>To reschedule this ticket as requested, you have a fare difference of NGN26,000 to pay and it is subject to change. Advise if I should save.<span class="t">21:08 ✓✓</span></div>
+    </div></div></div>
+  </section>
+
+  <section class="scene">
+    <div class="panel"><div class="k">Bills &amp; reminders</div><h2>A bill keeps us both clear</h2>
+      <ul><li data-t="2">After issuing, we send your bill</li><li data-t="7">It is not a demand to pay right away</li><li data-t="12">When we need payment, we send a separate message</li><li data-t="18">Above a set balance, we'll ask for a payment</li><li data-t="23">Reminders aren't meant to offend: pay when convenient, or talk to management</li></ul></div>
+    <div class="side"><div class="bill msg in" style="opacity:1;transform:none">
+      <h3>Account statement</h3>
+      <div class="row"><span>BNI-LOS · 02 Dec</span><span>₦360,000</span></div>
+      <div class="row"><span>SKO-ABV · 09 Dec</span><span>₦115,000</span></div>
+      <div class="row"><span>Reschedule fee</span><span>₦26,000</span></div>
+      <div class="row tot"><span>Balance</span><span>₦501,000</span></div>
+      <div class="stamp">For your records, not a payment demand</div>
+    </div></div>
+  </section>
+
+  <section class="scene hero">
+    <div><img src="/images/Tdis_logo.jpeg" alt="TDIS Logistics logo"><h2>Thank you for partnering with us</h2><p>Send your requests anytime on WhatsApp</p></div>
+  </section>
+
+  <div class="cap" id="cap"></div>
+  <div class="prompt" id="prompt" hidden><div class="live" id="live">Recording 0:00</div><p id="ptext"></p><button class="pri" id="pstop">■ Stop recording</button></div>
+  <button class="big" id="big" aria-label="Play explainer"><span>▶ Play with voiceover</span></button>
+</div>
+
+<div class="ctl">
+  <button class="pri" id="play">▶ Play</button>
+  <button id="prev" aria-label="Previous scene">◀ Prev</button>
+  <button id="next" aria-label="Next scene">Next ▶</button>
+  <button id="cc" aria-pressed="true">Captions on</button>
+  <button id="voice">Voice: AI</button>
+  <div class="prog"><span id="bar"></span></div>
+  <span class="lbl" id="lbl">Scene 1 of 10</span>
+</div>
+<p class="note">Draft voiceover uses your browser's built-in AI voice, so it sounds different on each device. Chats are re-created: partners show as "Partner", staff as "TDIS Staff", and PNRs, passenger names and contacts are blurred.</p>
+
+<h2 class="s">Record your voice</h2>
+<div class="mine">
+  <p>Press <b>● Record</b> on a scene, read the script shown on screen, then press <b>Stop</b>. Listen back and re-record any scene until you're happy. Your recordings stay saved on this device, so you can do a few scenes at a time. Switch <b>Voice</b> to "Mine" to watch the video with your voice. When all scenes are done, download them and send the file for the final video.</p>
+  <div class="ctl"><button class="pri" id="dl">⬇ Download my recordings</button><span class="lbl" id="count">0 of 10 scenes recorded</span></div>
+  <div class="msgbox" id="msg" role="status"></div>
+</div>
+
+<h2 class="s">Script</h2>
+<ol class="script" id="list"></ol>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<script>
+{
+const SCRIPT=[
+ ["Welcome","Welcome to TDIS Logistics. This short video shows how we work with our partners on WhatsApp, from sending a request, to issuing a ticket, to changes, and billing."],
+ ["Our airlines and pricing","We book on Air Peace, Aero, Ibom Air, Arik Air, Enugu Air, ValueJet, United Nigeria, XeJet, Rano Air, and Overland. What you see on the airline's platform is what you pay us. The only difference is Overland, where we add one thousand naira to every ticket. And as a partner, there is no pressure to pay immediately."],
+ ["Sending a request","To make a booking, send the passenger's full name, the route, and the date of travel. We use your default phone number and email address on the booking. If you want a different phone number or email, send it together with the request. It makes the work faster. When a TDIS staff member replies Copy, it means your request is being worked on."],
+ ["Booked on hold","We book the ticket on hold and send it back to you with the price, and ask you to confirm the passenger itinerary. Please cross-check everything: names, route, date and time. Any error costs you, us, and your customer. No payment is made until you confirm."],
+ ["Advising issuance","We will not issue until you give the go-ahead. A simple Issue, or Go ahead, is enough. If we reply Standby, it means we are funding the airline portal, or waiting for the airline to credit it. Once it's funded, we issue straight away. Sometimes we text Paying now, just to be sure your customer still wants that booking."],
+ ["Aero and Arik Air","For Aero and Arik Air, you can book on hold yourself. Just make sure you don't add any SSR to the booking, so we are able to pay for it. Send us the PNR, or a screenshot of it. Once we receive a PNR, we understand it is to be paid. We pay for the ticket, and tag the price we paid."],
+ ["Quotes","For quotes, the fastest way is to check the price yourself, then tell us which flight to book. If you ask us to search or quote, it takes longer, because we go through every airline to compare prices before we reply."],
+ ["Changes and refunds","To open, reschedule, or refund a ticket, send the PNR or a screenshot of the ticket, then tell us what you want. For example: reschedule this ticket to, or change this ticket to. If there's no charge, we do it straight away and send back the new itinerary. If there is a charge, we come back to you for advice before we go ahead."],
+ ["Bills and reminders","After issuing, sometimes after several tickets, we send your bill. This keeps the account transparent and avoids confusion. It does not mean we are asking you to pay immediately. When we need a payment, we send a separate message. If your balance goes beyond a certain amount, we will ask for a payment. A reminder is never meant to offend. Pay at your convenience, or reach out to management if a payment will be delayed. We work on WhatsApp, so these updates make sure nothing gets lost as the chats move on."],
+ ["Thank you","Thank you for partnering with TDIS Logistics. We look forward to working with you."]
+];
+const $=s=>document.querySelector(s);
+const scenes=[...document.querySelectorAll('.scene')];
+const stage=$('#stage'),cap=$('#cap'),big=$('#big'),playBtn=$('#play'),bar=$('#bar'),lbl=$('#lbl'),list=$('#list');
+list.innerHTML=SCRIPT.map(([t,s])=>`<li tabindex="0"><b>${t}</b><p>${s}</p><div class="rec"><button class="r">● Record</button><button class="pl" hidden>▶ Listen</button><button class="del" hidden>Delete</button><span class="st">Not recorded yet</span></div></li>`).join('');
+const items=[...list.children];
+let i=0,playing=false,timers=[],start=0,token=0;
+const synth=window.speechSynthesis;
+let voice=null;
+function pickVoice(){
+  if(!synth)return;const vs=synth.getVoices();
+  voice=vs.find(v=>/en-NG/i.test(v.lang))||vs.find(v=>/en-GB/i.test(v.lang)&&/natural|online/i.test(v.name))||vs.find(v=>/en-(US|GB)/i.test(v.lang)&&/natural|online/i.test(v.name))||vs.find(v=>/^en-GB/i.test(v.lang))||vs.find(v=>/^en/i.test(v.lang))||null;
+}
+if(synth){pickVoice();synth.onvoiceschanged=pickVoice}
+function clearT(){timers.forEach(clearTimeout);timers=[]}
+function reveal(sc,instant){
+  sc.querySelectorAll('[data-t]').forEach(el=>{
+    const go=()=>{el.classList.add('in');const m=el.querySelector('.meter span');if(m)m.style.width=m.dataset.w};
+    if(instant)go();else timers.push(setTimeout(go,parseFloat(el.dataset.t)*1000*pace()));
+  });
+}
+function reset(sc){sc.querySelectorAll('[data-t]').forEach(el=>{el.classList.remove('in');const m=el.querySelector('.meter span');if(m)m.style.width=0})}
+function pace(){return voice&&/natural|online/i.test(voice.name)?1:0.95}
+function show(n,auto){
+  clearT();i=Math.max(0,Math.min(scenes.length-1,n));
+  scenes.forEach((s,k)=>{s.classList.toggle('on',k===i);if(k!==i)reset(s)});
+  items.forEach((li,k)=>li.classList.toggle('cur',k===i));
+  cap.textContent=SCRIPT[i][1];
+  lbl.textContent=`Scene ${i+1} of ${scenes.length}`;
+  bar.style.width=((i+1)/scenes.length*100)+'%';
+  reset(scenes[i]);
+  if(i>0)big.hidden=true;
+  if(auto){reveal(scenes[i],false);speak(i)}else reveal(scenes[i],true);
+}
+function speak(n){
+  const my=++token;
+  const next=()=>{if(my!==token||!playing)return;if(n<scenes.length-1)timers.push(setTimeout(()=>show(n+1,true),900));else stop(true)};
+  if(useMine&&takes[n]){
+    if(synth)synth.cancel();stopAudio();
+    curAudio=new Audio(URL.createObjectURL(takes[n].blob));
+    curAudio.onended=next;curAudio.onerror=next;
+    curAudio.play().catch(()=>stop());
+    return;
+  }
+  if(!synth){timers.push(setTimeout(next,SCRIPT[n][1].split(' ').length*380));return}
+  synth.cancel();stopAudio();
+  const u=new SpeechSynthesisUtterance(SCRIPT[n][1]);
+  if(voice)u.voice=voice;u.lang=voice?voice.lang:'en-GB';u.rate=0.98;
+  u.onend=next;u.onerror=()=>{if(my===token)timers.push(setTimeout(next,SCRIPT[n][1].split(' ').length*380))};
+  synth.speak(u);
+}
+function play(){
+  try{
+    playing=true;big.hidden=true;playBtn.textContent='❚❚ Pause';
+    if(i===scenes.length-1)i=0;
+    show(i,true);
+  }catch(e){stop()}
+}
+function stop(ended){
+  playing=false;token++;clearT();if(synth)synth.cancel();stopAudio();
+  playBtn.textContent=ended?'↺ Replay':'▶ Play';
+  if(ended){big.hidden=false;big.querySelector('span').textContent='↺ Watch again';i=scenes.length-1}
+}
+big.addEventListener('click',play);
+playBtn.addEventListener('click',()=>playing?stop():play());
+$('#prev').addEventListener('click',()=>{if(playing){token++;if(synth)synth.cancel();show(i-1,true)}else show(i-1,false)});
+$('#next').addEventListener('click',()=>{if(playing){token++;if(synth)synth.cancel();show(i+1,true)}else show(i+1,false)});
+$('#cc').addEventListener('click',e=>{const on=stage.classList.toggle('caps');e.target.textContent=on?'Captions on':'Captions off';e.target.setAttribute('aria-pressed',on)});
+items.forEach((li,k)=>{
+  li.querySelector('.r').addEventListener('click',e=>{e.stopPropagation();startRec(k)});
+  li.querySelector('.pl').addEventListener('click',e=>{e.stopPropagation();stop();show(k,false);stopAudio();curAudio=new Audio(URL.createObjectURL(takes[k].blob));curAudio.play().catch(()=>{})});
+  li.querySelector('.del').addEventListener('click',async e=>{e.stopPropagation();const b=e.currentTarget;if(b.dataset.sure!=='1'){b.dataset.sure='1';b.textContent='Tap again to delete';setTimeout(()=>{b.dataset.sure='';b.textContent='Delete'},3000);return}takes[k]=null;await dbDel(k);renderRec()});
+});
+items.forEach((li,k)=>{const go=()=>{if(playing){token++;if(synth)synth.cancel();show(k,true)}else show(k,false);stage.scrollIntoView({behavior:'smooth',block:'center'})};li.addEventListener('click',go);li.addEventListener('keydown',e=>{if(e.key==='Enter')go()})});
+document.addEventListener('keydown',e=>{if(e.target.tagName==='BUTTON'||e.target.tagName==='LI')return;if(e.key==='ArrowRight')$('#next').click();if(e.key==='ArrowLeft')$('#prev').click()});
+/* ---- Recording ---- */
+const takes=new Array(SCRIPT.length).fill(null);
+let useMine=false,curAudio=null,rec=null,recIdx=-1,chunks=[],stream=null,recStart=0,tick=null;
+const prompt=$('#prompt'),live=$('#live'),ptext=$('#ptext'),msg=$('#msg'),voiceBtn=$('#voice');
+function stopAudio(){if(curAudio){curAudio.onended=null;curAudio.pause();curAudio=null}}
+function idb(){return new Promise((res,rej)=>{const r=indexedDB.open('tdis-explainer',1);r.onupgradeneeded=()=>r.result.createObjectStore('takes');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)})}
+async function dbAll(){try{const d=await idb();return await new Promise(r=>{const out={};const q=d.transaction('takes').objectStore('takes').openCursor();q.onsuccess=()=>{const c=q.result;if(c){out[c.key]=c.value;c.continue()}else r(out)};q.onerror=()=>r(out)})}catch(e){return {}}}
+async function dbPut(k,v){try{const d=await idb();await new Promise(r=>{const t=d.transaction('takes','readwrite');t.objectStore('takes').put(v,k);t.oncomplete=r;t.onerror=r})}catch(e){msg.textContent='Could not save on this device; download your recordings before closing the page.'}}
+async function dbDel(k){try{const d=await idb();await new Promise(r=>{const t=d.transaction('takes','readwrite');t.objectStore('takes').delete(k);t.oncomplete=r;t.onerror=r})}catch(e){}}
+const fmt=s=>`${Math.floor(s/60)}:${String(Math.floor(s%60)).padStart(2,'0')}`;
+function renderRec(){
+  let n=0;
+  items.forEach((li,k)=>{const t=takes[k];if(t)n++;
+    li.querySelector('.pl').hidden=!t;li.querySelector('.del').hidden=!t;
+    li.querySelector('.r').textContent=t?'● Re-record':'● Record';
+    const st=li.querySelector('.st');st.textContent=t?`Recorded · ${fmt(t.dur)}`:'Not recorded yet';st.classList.toggle('ok',!!t)});
+  $('#count').textContent=`${n} of ${SCRIPT.length} scenes recorded`;
+  if(!n)useMine=false;
+  voiceBtn.textContent=useMine?'Voice: Mine':'Voice: AI';voiceBtn.disabled=!n;
+}
+voiceBtn.addEventListener('click',()=>{useMine=!useMine;renderRec();if(playing){token++;show(i,true)}});
+async function startRec(k){
+  if(rec)return;
+  msg.textContent='';stop();show(k,false);
+  if(!navigator.mediaDevices||!window.MediaRecorder){msg.textContent='This browser cannot record audio. Please open this page in Chrome.';return}
+  try{stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true}})}
+  catch(e){msg.textContent='Microphone access was blocked. Allow the microphone for this site (padlock icon in the address bar), then press Record again.';return}
+  const type=['audio/webm;codecs=opus','audio/webm','audio/mp4'].find(t=>MediaRecorder.isTypeSupported(t))||'';
+  rec=new MediaRecorder(stream,type?{mimeType:type}:undefined);chunks=[];recIdx=k;
+  rec.ondataavailable=e=>{if(e.data&&e.data.size)chunks.push(e.data)};
+  rec.onstop=async()=>{
+    const blob=new Blob(chunks,{type:rec.mimeType||type||'audio/webm'});
+    const take={blob,dur:(Date.now()-recStart)/1000};
+    stream.getTracks().forEach(t=>t.stop());clearInterval(tick);prompt.hidden=true;rec=null;
+    if(blob.size<1000){msg.textContent='That recording came out empty. Please try again.';return}
+    takes[recIdx]=take;useMine=true;await dbPut(recIdx,take);renderRec();
+    msg.textContent=`Scene ${recIdx+1} saved. Press Listen to check it.`;
+  };
+  ptext.textContent=SCRIPT[k][1];prompt.hidden=false;
+  stage.scrollIntoView({behavior:'smooth',block:'center'});
+  rec.start(500);recStart=Date.now();
+  live.textContent='Recording 0:00';tick=setInterval(()=>live.textContent='Recording '+fmt((Date.now()-recStart)/1000),500);
+}
+$('#pstop').addEventListener('click',()=>{if(rec&&rec.state!=='inactive')rec.stop()});
+$('#dl').addEventListener('click',async()=>{
+  const have=takes.map((t,k)=>[t,k]).filter(([t])=>t);
+  if(!have.length){msg.textContent='Record at least one scene first.';return}
+  if(!window.JSZip){msg.textContent='The download tool did not load. Check your internet and refresh the page.';return}
+  msg.textContent='Preparing your file…';
+  const zip=new JSZip();
+  for(const [t,k] of have){const ext=/mp4/.test(t.blob.type)?'m4a':'webm';const slug=SCRIPT[k][0].toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'');zip.file(`${String(k+1).padStart(2,'0')}-${slug}.${ext}`,t.blob)}
+  zip.file('script.txt',SCRIPT.map(([t,s],k)=>`Scene ${k+1}: ${t}\n${s}\n`).join('\n'));
+  const out=await zip.generateAsync({type:'blob'});
+  const a=document.createElement('a');a.href=URL.createObjectURL(out);a.download='tdis-explainer-voice.zip';document.body.appendChild(a);a.click();a.remove();
+  const missing=SCRIPT.length-have.length;
+  msg.textContent=missing?`Downloaded ${have.length} scene${have.length>1?'s':''} (${missing} still to record).`:'Downloaded all scenes. Send tdis-explainer-voice.zip for the final video.';
+});
+dbAll().then(all=>{for(const k in all)if(all[k]&&all[k].blob)takes[+k]=all[k];if(takes.some(Boolean))useMine=true;renderRec()});
+renderRec();
+show(0,false);
+}
+</script>
+</body>
+</html>
