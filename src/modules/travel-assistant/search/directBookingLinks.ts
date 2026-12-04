@@ -1,4 +1,5 @@
 import { buildCraneQuoteLink } from "./craneQuoteLink";
+import { OVERLAND_AIRPORTS, overlandResultsUrl } from "./overland/overlandSite";
 
 // Air Peace, Ibom Air, Aero and Arik can't be searched automatically (their
 // crane.aero booking sites show a Cloudflare check to automated browsers).
@@ -9,7 +10,10 @@ import { buildCraneQuoteLink } from "./craneQuoteLink";
 // Short link:  <app>/go/<code>/<FROM>-<TO>-<YYYYMMDD>   e.g. /go/ap/LOS-ABV-20261210
 // It redirects to the airline's full booking URL (see src/app/go/...).
 
-export type DirectLinkAirline = "AIRPEACE" | "IBOM" | "AERO" | "ARIK";
+// Overland Airways: its site (AeroCRS, behind Imperva) shows a bot check to
+// the automated browser on Railway (confirmed 2026-12-04), so it gets a link
+// too. Its own results page opens fine in a person's browser.
+export type DirectLinkAirline = "AIRPEACE" | "IBOM" | "AERO" | "ARIK" | "OVERLAND";
 
 interface DirectLinkConfig {
   name: string;
@@ -47,6 +51,11 @@ export const DIRECT_LINK_AIRLINES: Record<DirectLinkAirline, DirectLinkConfig> =
       "ILR", "AKR", "ACC", "DKR", "BJL", "FNA", "ROB",
     ]),
   },
+  OVERLAND: {
+    name: "Overland Airways",
+    code: "ov",
+    airports: OVERLAND_AIRPORTS,
+  },
 };
 
 // London: Air Peace flies Gatwick, so any London airport maps to LGW.
@@ -72,6 +81,9 @@ function isoToDotDDMMYYYY(dateISO: string): string {
 export function directBookingUrl(airline: DirectLinkAirline, origin: string, destination: string, dateISO: string): string {
   const from = airportFor(airline, origin);
   const to = airportFor(airline, destination);
+  if (airline === "OVERLAND") {
+    return overlandResultsUrl(from, to, dateISO);
+  }
   if (airline === "AERO" || airline === "ARIK") {
     return buildCraneQuoteLink(airline, from, to, dateISO, false, null);
   }

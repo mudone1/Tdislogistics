@@ -1,5 +1,6 @@
 import { chromium, type Browser } from "playwright";
 import type { FareClassOption, FlightOption, FlightSearchQuery, FlightSearchResult } from "../../core/types";
+import { OVERLAND_AIRPORTS, overlandResultsUrl } from "./overlandSite";
 
 // Overland Airways runs on AeroCRS. Its public results page
 //   https://www.overlandairways.com/flight-results/LOS-ABV/2026-12-10/NA/1/0/0
@@ -10,18 +11,10 @@ import type { FareClassOption, FlightOption, FlightSearchQuery, FlightSearchResu
 // browser, the search reports an error instead of trying to get around it.
 
 const AIRLINE_LABEL = "Overland Airways";
-const SITE = "https://www.overlandairways.com";
-
-// The airports Overland's own booking widget offers (checked 2026-12-04).
-export const OVERLAND_AIRPORTS = new Set(["ABV", "AKR", "GMO", "IBA", "ILR", "JAL", "LOS", "MXJ", "QRW"]);
 
 const PAGE_TIMEOUT_MS = 20_000;
 // Flight times come back in UTC; Nigeria is UTC+1 all year (no DST).
 const LAGOS_UTC_OFFSET_HOURS = 1;
-
-export function overlandResultsUrl(origin: string, destination: string, dateISO: string): string {
-  return `${SITE}/flight-results/${origin}-${destination}/${dateISO}/NA/1/0/0`;
-}
 
 let sharedBrowser: Browser | null = null;
 async function getBrowser(): Promise<Browser> {
