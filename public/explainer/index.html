@@ -57,6 +57,11 @@ h1{font-size:clamp(26px,4vw,40px);line-height:1.08;margin:0 0 6px;text-wrap:bala
 .air.in{opacity:1;transform:none}
 .air small{display:block;font-size:1.15cqw;color:var(--grey);font-weight:600}
 .air.hot{background:#fff4c2}
+.poster{position:relative;width:43cqw;padding:0;overflow:hidden;border-radius:1.2cqw}
+.poster img{display:block;width:100%}
+.ring{position:absolute;left:41.5%;top:55.5%;width:17.5%;height:9%;border:.35cqw solid #f0b232;border-radius:1cqw;box-shadow:0 0 0 .4cqw #f0b23255;opacity:0;transition:.5s}
+.ring.in{opacity:1}
+.ring b{position:absolute;right:-1cqw;top:-2.6cqw;background:#f0b232;color:#16132b;font-size:1.4cqw;padding:.2cqw .8cqw;border-radius:.6cqw;white-space:nowrap}
 .cmp{display:grid;gap:1.6cqw;width:100%;padding:0 2cqw}
 .lane{background:#fff;border-radius:1.2cqw;padding:1.8cqw;box-shadow:0 .3cqw 1cqw #0001;opacity:0;transition:.5s}
 .lane.in{opacity:1}
@@ -123,9 +128,7 @@ ol.script p{margin:0;color:var(--muted)}
   <section class="scene">
     <div class="panel"><div class="k">Our airlines</div><h2>What you see is what you pay</h2>
       <ul><li data-t="3">The airline's platform price is the price you pay us</li><li data-t="9">Overland tickets: extra ₦1,000 per ticket</li><li data-t="13">No pressure to pay immediately</li></ul></div>
-    <div class="side"><div class="grid">
-      <div class="air" data-t="1">Air Peace</div><div class="air" data-t="1.3">Aero</div><div class="air" data-t="1.6">Ibom Air</div><div class="air" data-t="1.9">Arik Air</div><div class="air" data-t="2.2">Enugu Air</div><div class="air" data-t="2.5">ValueJet</div><div class="air" data-t="2.8">United Nigeria</div><div class="air" data-t="3.1">XeJet</div><div class="air" data-t="3.4">Rano Air</div><div class="air hot" data-t="3.7">Overland<small>+ ₦1,000</small></div>
-    </div></div>
+    <div class="side"><div class="poster lane" data-t="0.5"><img src="/images/partner-airlines.webp" alt="TDIS domestic airline partners: Air Peace, Aero, Overland, Ibom Air, Arik, XEJet, Rano Air, United Nigeria, Enugu Air, ValueJet"><span class="ring" data-t="9"><b>+ ₦1,000</b></span></div></div>
   </section>
 
   <section class="scene">
