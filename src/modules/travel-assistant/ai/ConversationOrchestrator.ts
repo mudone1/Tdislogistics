@@ -16,7 +16,6 @@ import {
 } from "../nameFormat";
 import { EMAIL_RE, EMAIL_SEARCH_RE, findPhoneInText, normalizePhone } from "../contactFields";
 import { parseFlightQuery } from "../parser/parseFlightQuery";
-import { buildCraneQuoteLink, matchCraneQuoteAirline } from "../search/craneQuoteLink";
 import { directBookingLinksBlock } from "../search/directBookingLinks";
 import {
   ALL_AIRLINES,
@@ -108,46 +107,6 @@ export function loadSlots(session: { slots: unknown }): ConversationSlots {
 const REQUIRED_SEARCH_SLOTS = ["origin", "destination", "date"] as const;
 
 const SEARCH_INTENTS = new Set(["FLIGHT_SEARCH_ONE_WAY", "FLIGHT_SEARCH_ROUND_TRIP", "TICKET_AVAILABILITY"]);
-
-// These are real airlines the assistant knows about (their balances sync,
-// and most have sales-report data) but have NO flight-search automation
-// built — a completely different platform (Crane) from the VARS-platform
-// carriers above, and confirmed Cloudflare-blocked on the results step even
-// via their own public sites (live-verified 2026-08-07 and re-confirmed
-// 2026-08-14 for both Aero and Arik specifically — an automated browser
-// clicking each site's own real search widget, not a cold deep-link, still
-// landed on a Cloudflare "Just a moment..." challenge). Live-confirmed bug
-// this fixes: asking for one of these by name (e.g. "quote AirPeace
-// ABV-LOS") silently searched all other carriers instead and said nothing
-// about AirPeace — confusing, since the user gets a real-looking answer to a
-// question they didn't ask. Checked against the raw message text (not
-// slots.airline) so it fires regardless of whether the LLM happened to
-// populate that entity for a name outside its known searchable set.
-//
-// Aero and Arik are deliberately NOT in this list — see
-// matchCraneQuoteAirline/buildCraneQuoteLink (craneQuoteLink.ts) and its
-// call site below: same underlying block, but instead of a flat "can't
-// search this" reply, those two get a pre-filled deep link to the real
-// results page for the agent's own browser to open (which hits no
-// Cloudflare wall — that challenge specifically targets automation
-// signals, not this URL shape, confirmed by the reference videos showing a
-// human completing the same flow cleanly).
-const UNSUPPORTED_SEARCH_AIRLINES: Record<string, string> = {
-  airpeace: "Air Peace",
-  "air peace": "Air Peace",
-  ibom: "Ibom Air",
-  "ibom air": "Ibom Air",
-  ngeagle: "NG Eagle",
-  "ng eagle": "NG Eagle",
-};
-
-function matchUnsupportedSearchAirline(rawMessage: string): string | null {
-  const m = rawMessage.toLowerCase();
-  for (const [alias, displayName] of Object.entries(UNSUPPORTED_SEARCH_AIRLINES)) {
-    if (m.includes(alias)) return displayName;
-  }
-  return null;
-}
 
 // If the user named a specific airline, narrow to just that one instead of
 // querying every implemented carrier. Unrecognized names fall back to
@@ -476,23 +435,7 @@ export async function handleAssistantMessage(input: OrchestratorInput): Promise<
     slots.isRoundTrip = true;
   }
 
-  // Check before asking for any missing route/date — no point collecting
-  // details for a search that can never run. Doesn't touch/clear slots, so
-  // a genuinely supported follow-up in the same conversation isn't affected.
-  const unsupportedAirline = matchUnsupportedSearchAirline(input.message);
-  if (unsupportedAirline) {
-    const reply = `I don't have flight search for ${unsupportedAirline} yet — I can currently search Enugu Air, United Nigeria, XeJet, and Rano Air. Want me to check one of those instead?`;
-    await ChatMemoryRepository.appendMessage(session.id, "ASSISTANT", reply);
-    return { reply };
-  }
 
-  // Checked against both this turn's raw text and whatever preference
-  // already persisted in slots.airline from an earlier turn — same pattern
-  // as unsupportedAirline above, but Aero/Arik still go through the normal
-  // missing-slot collection below (unlike a flatly-unsupported airline,
-  // there IS something useful to do once the route/date are known — see
-  // the crane-quote-link branch right after that check).
-  const craneQuoteAirline = matchCraneQuoteAirline(input.message) ?? matchCraneQuoteAirline(slots.airline);
 
   const required = [...REQUIRED_SEARCH_SLOTS, ...(slots.isRoundTrip ? (["returnDate"] as const) : [])];
   const missing = required.filter((key) => !slots[key as keyof ConversationSlots]);
@@ -511,37 +454,6 @@ export async function handleAssistantMessage(input: OrchestratorInput): Promise<
     return { reply };
   }
 
-  // Route/date are complete and the user asked for Aero or Arik — neither
-  // can be searched (see UNSUPPORTED_SEARCH_AIRLINES comment above), but a
-  // pre-filled deep link to the real results page works fine in the
-  // agent's OWN browser, since Cloudflare's challenge only triggers for
-  // automation. Hand that back instead of running a search.
-  // Search-only bot: no early return — the full search runs and the quote
-  // carries the Aero/Arik/Air Peace/Ibom links itself.
-  if (craneQuoteAirline && !searchOnly) {
-    const displayName = craneQuoteAirline === "AERO" ? "Aero Contractors" : "Arik Air";
-    const link = buildCraneQuoteLink(
-      craneQuoteAirline,
-      slots.origin!,
-      slots.destination!,
-      slots.date!,
-      slots.isRoundTrip,
-      slots.returnDate
-    );
-    // Markdown-style [label](url) — ChatBubble.tsx renders this as a real,
-    // short clickable link on web. WhatsApp can't render custom link text
-    // (no rich-link support there, only bold/italic and bare auto-linked
-    // URLs), so a WhatsApp user sees this literal bracket syntax with the
-    // raw URL still auto-linkified/tappable inside it — not as clean, but
-    // never broken.
-    const reply =
-      `${displayName} blocks automated searches, so I can't pull live fares directly — here's a ready-made ` +
-      `quote link with your route and date already filled in: [Click here](${link})`;
-    resetRouteSlots(slots);
-    await ChatMemoryRepository.updateSlots(session.id, slots);
-    await ChatMemoryRepository.appendMessage(session.id, "ASSISTANT", reply);
-    return { reply };
-  }
 
   if (!BASE_URL || !API_KEY) {
     const reply = "The search service isn't configured yet — ask an admin to check CONNECTOR_SERVICE_URL.";
@@ -549,12 +461,11 @@ export async function handleAssistantMessage(input: OrchestratorInput): Promise<
     return { reply };
   }
 
-  const airlines = airlinesToQuery(slots.airline, slots.origin, slots.destination, searchOnly);
+  const airlines = airlinesToQuery(slots.airline, slots.origin, slots.destination, true);
   const searchStartedAt = Date.now();
-  // Search-only bot quote extras: bold airline names, a line naming any
-  // airline that couldn't be reached, and the direct booking links.
+  // Quote extras (WhatsApp bot and website): bold airline names, a line
+  // naming any airline that couldn't be reached, and direct booking links.
   const legText = (leg: FlightSearchResult & { failedAirlines: FailedAirline[] }, from: string, to: string, date: string) => {
-    if (!searchOnly) return formatLeg(leg);
     const parts: string[] = [];
     // Fares first; with none, one short status block (the route and date are
     // already in the header line above).
@@ -570,9 +481,8 @@ export async function handleAssistantMessage(input: OrchestratorInput): Promise<
     if (links) parts.push(links);
     return parts.join("\n\n-----------------------\n\n");
   };
-  // With links, a search-only quote is still worth sending when no live
-  // fares came back.
-  const hasDirectLinks = (from: string, to: string, date: string) => searchOnly && directBookingLinksBlock(from, to, date) !== "";
+  // With links, a quote is still worth sending when no live fares came back.
+  const hasDirectLinks = (from: string, to: string, date: string) => directBookingLinksBlock(from, to, date) !== "";
 
   try {
     if (slots.isRoundTrip) {
@@ -585,8 +495,8 @@ export async function handleAssistantMessage(input: OrchestratorInput): Promise<
       // handle concurrent Chromium" assumption was tested and found false
       // with current resources.
       const [outbound, back] = await Promise.all([
-        searchAllAirlines(airlines, slots.origin!, slots.destination!, slots.date!, searchOnly),
-        searchAllAirlines(airlines, slots.destination!, slots.origin!, slots.returnDate!, searchOnly),
+        searchAllAirlines(airlines, slots.origin!, slots.destination!, slots.date!, true),
+        searchAllAirlines(airlines, slots.destination!, slots.origin!, slots.returnDate!, true),
       ]);
       logSearchTiming("round-trip", airlines, searchStartedAt, [outbound, back]);
 
@@ -633,7 +543,7 @@ export async function handleAssistantMessage(input: OrchestratorInput): Promise<
       return { reply, outbound, return: back };
     }
 
-    const data = await searchAllAirlines(airlines, slots.origin!, slots.destination!, slots.date!, searchOnly);
+    const data = await searchAllAirlines(airlines, slots.origin!, slots.destination!, slots.date!, true);
     logSearchTiming("one-way", airlines, searchStartedAt, [data]);
 
     if (data.failedAirlines.length > 0) {

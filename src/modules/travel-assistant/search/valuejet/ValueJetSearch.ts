@@ -80,13 +80,25 @@ async function getFareTiers(): Promise<Record<string, ValueJetFareTier>> {
   return fareTierCache;
 }
 
-async function fetchWithTimeout(url: string): Promise<Response> {
+async function fetchOnce(url: string): Promise<Response> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
   try {
     return await fetch(url, { headers: { accept: "application/json" }, signal: controller.signal });
   } finally {
     clearTimeout(timer);
+  }
+}
+
+// One quick retry on a timeout or network error (seen live 2026-12-04: one
+// request aborted at 12s while the connector was starting up, so the quote
+// left ValueJet out). Two attempts still fit inside the caller's 38s limit.
+async function fetchWithTimeout(url: string): Promise<Response> {
+  try {
+    return await fetchOnce(url);
+  } catch (err) {
+    console.warn(`[valuejet] request failed (${err instanceof Error ? err.message : String(err)}), retrying once`);
+    return fetchOnce(url);
   }
 }
 

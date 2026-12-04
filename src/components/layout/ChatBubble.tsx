@@ -128,21 +128,29 @@ function errorContactNote(reason: string): string {
 // pattern the assistant actually emits (see ConversationOrchestrator.ts's
 // crane-quote-link reply for Aero/Arik). Not a general markdown renderer;
 // everything else in a message stays exactly the plain text it always was.
-const MARKDOWN_LINK_RE = /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g;
+// Also: WhatsApp-style *bold* (quotes bold the airline names, so the same
+// text reads right here and when copied/shared to WhatsApp) and bare
+// https:// links (the quote's direct booking links).
+const MESSAGE_MARKUP_RE = /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s)]+)|\*([^*\n]+)\*/g;
 
 function renderMessageText(text: string) {
   const parts: (string | JSX.Element)[] = [];
   let lastIndex = 0;
   let match: RegExpExecArray | null;
   let key = 0;
-  MARKDOWN_LINK_RE.lastIndex = 0;
-  while ((match = MARKDOWN_LINK_RE.exec(text)) !== null) {
+  MESSAGE_MARKUP_RE.lastIndex = 0;
+  while ((match = MESSAGE_MARKUP_RE.exec(text)) !== null) {
     if (match.index > lastIndex) parts.push(text.slice(lastIndex, match.index));
-    parts.push(
-      <a key={key++} href={match[2]} target="_blank" rel="noopener noreferrer" className="chat-bubble-inline-link">
-        {match[1]}
-      </a>
-    );
+    const href = match[2] ?? match[3];
+    if (href) {
+      parts.push(
+        <a key={key++} href={href} target="_blank" rel="noopener noreferrer" className="chat-bubble-inline-link">
+          {match[1] ?? href}
+        </a>
+      );
+    } else {
+      parts.push(<strong key={key++}>{match[4]}</strong>);
+    }
     lastIndex = match.index + match[0].length;
   }
   if (lastIndex < text.length) parts.push(text.slice(lastIndex));

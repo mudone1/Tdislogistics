@@ -201,9 +201,25 @@ export async function searchVarsPlatformFlights(
       input.dispatchEvent(new Event("click", { bubbles: true }));
       input.dispatchEvent(new Event("change", { bubbles: true }));
     });
+    // Put the travel date into the form itself, so the results page opens on
+    // that day (checked live on XeJet, 2026-12-04: 18 Dec opened directly).
+    // Before this, the form always searched from today and the code paged
+    // the date strip forward — the step behind most "No forward control
+    // left" / "Gave up navigating" failures when the site was slow.
+    const formDate = toFormDate(query.date);
+    await page
+      .evaluate((value) => {
+        for (const id of ["departuredate", "returndate"]) {
+          const input = document.getElementById(id) as HTMLInputElement | null;
+          if (!input) continue;
+          input.value = value;
+          input.dispatchEvent(new Event("change", { bubbles: true }));
+        }
+      }, formDate)
+      .catch((err) => console.warn(`[${logTag}] couldn't set departure date ${formDate}:`, err));
     mark("fillForm");
 
-    console.log(`[${logTag}] submitting search`);
+    console.log(`[${logTag}] submitting search for ${formDate}`);
     await Promise.all([
       page.waitForURL(/FlightCal\.aspx/i, { timeout: 20000 }),
       page.locator("#submitButton").evaluate((el) => (el as HTMLButtonElement).click()),
@@ -228,6 +244,23 @@ export async function searchVarsPlatformFlights(
 
 async function navigateToDate(page: Page, targetDateISO: string, logTag: string): Promise<void> {
   const targetLabel = toDayTabLabel(targetDateISO);
+
+  // The form already asked for this date, so the listing normally opens on
+  // it. Wait briefly for that before falling back to the date strip.
+  const targetDayMonth = targetLabel.replace(/\s+\d{4}$/, "");
+  const openedOnDate = await page
+    .waitForFunction(
+      (needle) => (document.querySelector(".tab-pane.active .flt-panel")?.textContent ?? "").includes(needle),
+      targetDayMonth,
+      { timeout: 6000 }
+    )
+    .then(() => true)
+    .catch(() => false);
+  if (openedOnDate) {
+    console.log(`[${logTag}] results opened on ${targetLabel}`);
+    return;
+  }
+
   const deadline = Date.now() + DATE_NAVIGATION_DEADLINE_MS;
 
   // Confirmed live: Rano Air's FlightCal.aspx uses a completely different
@@ -489,6 +522,13 @@ async function navigateToDateBySingleStepForward(
   }
 
   throw new Error(`Could not reach "${targetLabel}" after ${MAX_DAY_FORWARD_CLICKS} single-day forward steps`);
+}
+
+// "2026-12-05" -> "05-Dec-2026", the format the search form's own date
+// fields use on all four VARS sites (Enugu, United, XeJet, Rano).
+function toFormDate(dateISO: string): string {
+  const [y, m, d] = dateISO.split("-");
+  return `${d}-${MONTHS[parseInt(m, 10) - 1]}-${y}`;
 }
 
 function toDayTabLabel(dateISO: string): string {
