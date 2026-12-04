@@ -557,7 +557,7 @@ export async function handleAssistantMessage(input: OrchestratorInput): Promise<
     if (!searchOnly) return formatLeg(leg);
     const parts: string[] = [];
     if (leg.options.length > 0) parts.push(formatLeg(leg, { boldAirlineNames: true }));
-    const unreachable = leg.failedAirlines.filter((f) => !/doesn'?t fly/i.test(f.error));
+    const unreachable = leg.failedAirlines.filter((f) => !/doesn'?t fly|no flight scheduled/i.test(f.error));
     if (unreachable.length > 0) {
       parts.push(`Couldn't reach: ${unreachable.map((f) => AIRLINE_KEY_TO_DISPLAY_NAME[f.airline] ?? f.airline).join(", ")}`);
     }
@@ -2102,7 +2102,7 @@ async function searchAllAirlines(
       .map((outcome, i) => {
         const error =
           outcome.status === "rejected" ? String(outcome.reason) : outcome.value.error ?? null;
-        return error && !/doesn'?t fly/i.test(error) ? i : -1;
+        return error && !/doesn'?t fly|no flight scheduled/i.test(error) ? i : -1;
       })
       .filter((i) => i >= 0);
     if (retryIdx.length > 0) {

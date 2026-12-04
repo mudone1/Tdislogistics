@@ -129,11 +129,21 @@ export async function searchOverlandFlights(query: FlightSearchQuery): Promise<F
     const flightsResponse = page.waitForResponse((r) => r.url().includes("flightList.php") && r.url().includes("flightsPull"), {
       timeout: PAGE_TIMEOUT_MS,
     });
-    await page.goto(overlandResultsUrl(origin, destination, query.date), { waitUntil: "domcontentloaded", timeout: PAGE_TIMEOUT_MS });
+    const doc = await page.goto(overlandResultsUrl(origin, destination, query.date), {
+      waitUntil: "domcontentloaded",
+      timeout: PAGE_TIMEOUT_MS,
+    });
 
     const res = await flightsResponse.catch(async () => {
       const title = await page.title().catch(() => "");
-      throw new Error(`Overland results did not load (page title: "${title}")`);
+      const html = (await page.content().catch(() => "")).replace(/\s+/g, " ").slice(0, 300);
+      console.error(`[overland] results did not load — HTTP ${doc?.status()} title="${title}" html: ${html}`);
+      const blocked = /incapsula|imperva|_Incapsula_Resource|request unsuccessful/i.test(html);
+      throw new Error(
+        blocked
+          ? "Overland's site blocked the automated browser (Imperva bot check)"
+          : `Overland results did not load (HTTP ${doc?.status()}, page title: "${title}")`
+      );
     });
     const body = await res.text();
     let data: { outbound?: OverlandFlight[] };
