@@ -2,6 +2,7 @@ import makeWASocket, {
   DisconnectReason,
   useMultiFileAuthState,
   fetchLatestBaileysVersion,
+  fetchLatestWaWebVersion,
   downloadMediaMessage,
   normalizeMessageContent,
 } from "@whiskeysockets/baileys";
@@ -71,9 +72,40 @@ const RECENT_MESSAGE_IDS_MAX = 500;
 // API, which doesn't support a bot participating in group chats).
 // Reconnects automatically on any disconnect except an explicit logout
 // (scanning a new QR code is only needed after a real logout).
+// The WhatsApp Web version the bot announces. Read from web.whatsapp.com
+// itself: the version list in Baileys' GitHub repo fell below WhatsApp's
+// cutoff on 2026-12-05 and every connect was refused with statusCode=405.
+async function currentWaWebVersion(): Promise<[number, number, number]> {
+  const web = await fetchLatestWaWebVersion({});
+  if (web.isLatest) {
+    console.log(`[whatsapp] using WhatsApp Web version ${web.version.join(".")}`);
+    return web.version as [number, number, number];
+  }
+  const fallback = await fetchLatestBaileysVersion();
+  console.warn(`[whatsapp] couldn't read web.whatsapp.com version, using Baileys' ${fallback.version.join(".")}`);
+  return fallback.version as [number, number, number];
+}
+
+// Reconnects wait a little, growing to a minute, instead of retrying several
+// times a second (which is what happened during the 405 outage).
+let reconnectDelayMs = 2_000;
+let reconnectTimer: NodeJS.Timeout | null = null;
+function scheduleReconnect(): void {
+  if (reconnectTimer) return;
+  const delay = reconnectDelayMs;
+  reconnectDelayMs = Math.min(reconnectDelayMs * 2, 60_000);
+  reconnectTimer = setTimeout(() => {
+    reconnectTimer = null;
+    connectWhatsApp().catch((err) => {
+      console.error("[whatsapp] reconnect failed:", err);
+      scheduleReconnect();
+    });
+  }, delay);
+}
+
 export async function connectWhatsApp(): Promise<void> {
   const { state, saveCreds } = await useMultiFileAuthState(AUTH_DIR);
-  const { version } = await fetchLatestBaileysVersion();
+  const version = await currentWaWebVersion();
 
   const sock = makeWASocket({
     version,
@@ -99,11 +131,10 @@ export async function connectWhatsApp(): Promise<void> {
       const statusCode = (lastDisconnect?.error as { output?: { statusCode?: number } } | undefined)?.output?.statusCode;
       const loggedOut = statusCode === DisconnectReason.loggedOut;
       console.log(`[whatsapp] connection closed (statusCode=${statusCode}) — ${loggedOut ? "logged out, not reconnecting" : "reconnecting"}`);
-      if (!loggedOut) {
-        connectWhatsApp().catch((err) => console.error("[whatsapp] reconnect failed:", err));
-      }
+      if (!loggedOut) scheduleReconnect();
     } else if (connection === "open") {
       latestQR = null;
+      reconnectDelayMs = 2_000;
       connectionStatus = "open";
       console.log("[whatsapp] connected");
       if (!schedulerStarted && !SEARCH_ONLY_MODE) {
