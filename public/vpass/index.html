@@ -321,7 +321,7 @@ ol.script p{margin:0;color:var(--muted)}
 
 <h2 class="s">Record your voice</h2>
 <div class="mine">
-  <p>Press <b>● Record</b> on a scene, read the script shown on screen, then press <b>Stop</b>. Listen back and re-record any scene until you're happy. Your recordings stay saved on this device, so you can do a few scenes at a time. Switch <b>Voice</b> to "Mine" to watch the video with your voice. When all scenes are done, download them and send the file for the final video.</p>
+  <p>Press <b>● Record</b> on a scene, read the script shown on screen, then press <b>Stop</b>. Listen back and re-record any scene until you're happy. Each recording is saved online as soon as you stop, so anyone who opens this page (on any phone or computer) sees the latest takes after a refresh. You can do a few scenes at a time. Switch <b>Voice</b> to "Mine" to watch the video with your voice. When all scenes are done, download them and send the file for the final video.</p>
   <div class="ctl"><button class="pri" id="dl">⬇ Download my recordings</button><span class="lbl" id="count">0 of 10 scenes recorded</span></div>
   <div class="msgbox" id="msg" role="status"></div>
 </div>
@@ -422,7 +422,7 @@ $('#cc').addEventListener('click',e=>{const on=stage.classList.toggle('caps');e.
 items.forEach((li,k)=>{
   li.querySelector('.r').addEventListener('click',e=>{e.stopPropagation();startRec(k)});
   li.querySelector('.pl').addEventListener('click',e=>{e.stopPropagation();stop();show(k,false);stopAudio();curAudio=new Audio(URL.createObjectURL(takes[k].blob));curAudio.play().catch(()=>{})});
-  li.querySelector('.del').addEventListener('click',async e=>{e.stopPropagation();const b=e.currentTarget;if(b.dataset.sure!=='1'){b.dataset.sure='1';b.textContent='Tap again to delete';setTimeout(()=>{b.dataset.sure='';b.textContent='Delete'},3000);return}takes[k]=null;await dbDel(k);renderRec()});
+  li.querySelector('.del').addEventListener('click',async e=>{e.stopPropagation();const b=e.currentTarget;if(b.dataset.sure!=='1'){b.dataset.sure='1';b.textContent='Tap again to delete';setTimeout(()=>{b.dataset.sure='';b.textContent='Delete'},3000);return}takes[k]=null;await dbDel(k);renderRec();fetch(API+"&scene="+k,{method:"DELETE"}).catch(()=>{})});
 });
 items.forEach((li,k)=>{const go=()=>{if(playing){token++;if(synth)synth.cancel();show(k,true)}else show(k,false);stage.scrollIntoView({behavior:'smooth',block:'center'})};li.addEventListener('click',go);li.addEventListener('keydown',e=>{if(e.key==='Enter')go()})});
 document.addEventListener('keydown',e=>{if(e.target.tagName==='BUTTON'||e.target.tagName==='LI')return;if(e.key==='ArrowRight')$('#next').click();if(e.key==='ArrowLeft')$('#prev').click()});
@@ -441,7 +441,7 @@ function renderRec(){
   items.forEach((li,k)=>{const t=takes[k];if(t)n++;
     li.querySelector('.pl').hidden=!t;li.querySelector('.del').hidden=!t;
     li.querySelector('.r').textContent=t?'● Re-record':'● Record';
-    const st=li.querySelector('.st');st.textContent=t?`Recorded · ${fmt(t.dur)}`:'Not recorded yet';st.classList.toggle('ok',!!t)});
+    const st=li.querySelector('.st');st.textContent=t?`Recorded · ${fmt(t.dur)} · ${t.up?"saved online ✓":"on this device only"}`:'Not recorded yet';st.classList.toggle('ok',!!t)});
   $('#count').textContent=`${n} of ${SCRIPT.length} scenes recorded`;
   if(!n)useMine=false;
   voiceBtn.textContent=useMine?'Voice: Mine':'Voice: AI';voiceBtn.disabled=!n;
@@ -458,11 +458,12 @@ async function startRec(k){
   rec.ondataavailable=e=>{if(e.data&&e.data.size)chunks.push(e.data)};
   rec.onstop=async()=>{
     const blob=new Blob(chunks,{type:rec.mimeType||type||'audio/webm'});
-    const take={blob,dur:(Date.now()-recStart)/1000};
+    const take={blob,dur:(Date.now()-recStart)/1000,at:Date.now(),up:false};
     stream.getTracks().forEach(t=>t.stop());clearInterval(tick);prompt.hidden=true;rec=null;
     if(blob.size<1000){msg.textContent='That recording came out empty. Please try again.';return}
     takes[recIdx]=take;useMine=true;await dbPut(recIdx,take);renderRec();
     msg.textContent=`Scene ${recIdx+1} saved. Press Listen to check it.`;
+    const k0=recIdx;msg.textContent=`Scene ${k0+1} saved. Uploading…`;upload(k0).then(ok=>{renderRec();msg.textContent=ok?`Scene ${k0+1} saved online. Anyone who opens this page will see it.`:`Scene ${k0+1} is saved on this device only (no connection). It will upload next time the page opens.`});
   };
   ptext.textContent=SCRIPT[k][1];prompt.hidden=false;
   stage.scrollIntoView({behavior:'smooth',block:'center'});
@@ -605,7 +606,42 @@ async function makeVideo(){
   }finally{mkBtn.disabled=false}
 }
 mkBtn.addEventListener('click',makeVideo);
-dbAll().then(all=>{for(const k in all)if(all[k]&&all[k].blob)takes[+k]=all[k];if(takes.some(Boolean))useMine=true;renderRec()});
+/* ---- Shared online copies: every take uploads, and the page loads the latest takes from the server ---- */
+const API='/api/voice-takes?project=vpass';
+async function upload(k){
+  const t=takes[k];if(!t)return false;
+  try{
+    const r=await fetch(API+'&scene='+k+'&dur='+(t.dur||0).toFixed(1),{method:'PUT',headers:{'Content-Type':(t.blob.type||'audio/webm').split(';')[0]},body:t.blob});
+    if(!r.ok)throw new Error(r.status);
+    const j=await r.json();if(takes[k]!==t)return true;
+    t.up=true;t.at=j.at;await dbPut(k,t);return true;
+  }catch(e){return false}
+}
+let syncing=false,lastSync=0;
+async function syncTakes(){
+  if(syncing||rec)return;syncing=true;lastSync=Date.now();
+  try{
+    const r=await fetch(API,{cache:'no-store'});if(!r.ok)throw new Error(r.status);
+    const srv={};(await r.json()).takes.forEach(x=>srv[x.scene]=x);
+    let pulled=0,pushed=0,failed=0;
+    for(let k=0;k<SCRIPT.length;k++){
+      const s=srv[k],t=takes[k];
+      if(t&&!t.up){if(await upload(k))pushed++;else failed++;continue}
+      if(s&&(!t||s.at>(t.at||0))){
+        const b=await (await fetch(API+'&scene='+k,{cache:'no-store'})).blob();
+        takes[k]={blob:new Blob([b],{type:s.mime}),dur:s.dur,at:s.at,up:true};await dbPut(k,takes[k]);pulled++;
+      }else if(!s&&t&&t.up){takes[k]=null;await dbDel(k)}
+    }
+    if(takes.some(Boolean))useMine=true;renderRec();
+    if(pulled)msg.textContent=`Loaded ${pulled} new recording${pulled>1?'s':''} from online.`;
+    else if(failed)msg.textContent=`${failed} recording${failed>1?'s are':' is'} only on this device. It will upload next time the page opens with internet.`;
+    else if(pushed)msg.textContent=`Uploaded ${pushed} recording${pushed>1?'s':''} from this device.`;
+  }catch(e){msg.textContent='Could not reach the online recordings. Showing recordings saved on this device.'}
+  finally{syncing=false}
+}
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&Date.now()-lastSync>15000)syncTakes()});
+
+dbAll().then(all=>{for(const k in all)if(all[k]&&all[k].blob)takes[+k]=all[k];if(takes.some(Boolean))useMine=true;renderRec();syncTakes()});
 renderRec();
 show(0,false);
 }
