@@ -195,6 +195,44 @@ function toFlightOption(flight: FlyBroFlight, carrier: FlyBroCarrier, query: Fli
   };
 }
 
+// ─── Which airlines fly a route ─────────────────────────────────────────
+// FlyBro's /flights/search lists only the airlines that fly the route
+// (checked 2026-12-08: e.g. Arik on LOS-ABV but not LOS-ILR; Overland on
+// ABV-QRW but not ABV-PHC). Arik and Overland quotes are a booking link
+// only, shown on the routes they fly.
+const ROUTE_TTL_MS = 30 * 60_000;
+const routeAirlines = new Map<string, { codes: Promise<Set<string>>; expiresAt: number }>();
+
+function airlinesOnRoute(query: FlightSearchQuery): Promise<Set<string>> {
+  const key = `${query.origin}-${query.destination}-${query.date}`;
+  const cached = routeAirlines.get(key);
+  if (cached && cached.expiresAt > Date.now()) return cached.codes;
+  const codes = (post("/flights/search", requestBody(query), 20_000) as Promise<{ flights?: Record<string, unknown> }>).then(
+    (data) => new Set(Object.keys(data.flights ?? {}))
+  );
+  routeAirlines.set(key, { codes, expiresAt: Date.now() + ROUTE_TTL_MS });
+  codes.catch(() => routeAirlines.delete(key));
+  return codes;
+}
+
+const LINK_ONLY: Record<"ARIK" | "OVERLAND", { code: string; label: string }> = {
+  ARIK: { code: "arik", label: "Arik Air" },
+  OVERLAND: { code: "overland_airways", label: "Overland Airways" },
+};
+
+// Succeeds with no fares when the airline flies the route (the quote then
+// shows its booking link); throws "doesn't fly" when it doesn't.
+export function flyBroRouteCheck(airline: "ARIK" | "OVERLAND"): (query: FlightSearchQuery) => Promise<FlightSearchResult> {
+  const { code, label } = LINK_ONLY[airline];
+  return async (query) => {
+    const codes = await airlinesOnRoute(query);
+    if (!codes.has(code)) {
+      throw new Error(`${label} doesn't fly ${query.origin} to ${query.destination} (not listed on FlyBro)`);
+    }
+    return { query, options: [], searchedAt: new Date().toISOString() };
+  };
+}
+
 export function flyBroSearcher(airline: FlyBroAirline): (query: FlightSearchQuery) => Promise<FlightSearchResult> {
   const carrier = FLYBRO_CARRIERS[airline];
   return async (query) => {

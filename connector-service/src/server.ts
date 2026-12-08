@@ -11,10 +11,9 @@ import { searchUnitedNigeriaFlights } from "../../src/modules/travel-assistant/s
 import { searchXeJetFlights } from "../../src/modules/travel-assistant/search/xejet/XeJetSearch";
 import { searchRanoAirFlights } from "../../src/modules/travel-assistant/search/rano/RanoAirSearch";
 import { searchValueJetFlights } from "../../src/modules/travel-assistant/search/valuejet/ValueJetSearch";
-import { searchOverlandFlights } from "../../src/modules/travel-assistant/search/overland/OverlandSearch";
 import { searchTravelportForAssistant } from "./travelport/travelportAdapter";
 import { searchTravelAtalForAssistant } from "./travelatal/travelatalAdapter";
-import { flyBroSearcher } from "./flybro/FlyBroSearch";
+import { flyBroSearcher, flyBroRouteCheck } from "./flybro/FlyBroSearch";
 import { bookEnuguAirOnHold } from "../../src/modules/travel-assistant/booking/enugu/EnuguBookOnHold";
 import { bookUnitedNigeriaOnHold } from "../../src/modules/travel-assistant/booking/united/UnitedBookOnHold";
 import { bookRanoAirOnHold } from "../../src/modules/travel-assistant/booking/rano/RanoBookOnHold";
@@ -37,13 +36,15 @@ const TRAVEL_ASSISTANT_SEARCHERS: Record<string, (query: FlightSearchQuery) => P
   XEJET: searchXeJetFlights,
   RANO: searchRanoAirFlights,
   VALUEJET: searchValueJetFlights,
-  OVERLAND: searchOverlandFlights,
+  // Overland and Arik: booking link only, on routes FlyBro lists them for.
+  // (Overland's own site blocks automated browsers.)
+  OVERLAND: flyBroRouteCheck("OVERLAND"),
   TRAVELPORT: searchTravelportForAssistant, // kept registered but no longer selected for international routes — see looksInternational() in ConversationOrchestrator.ts
   TRAVELATAL: searchTravelAtalForAssistant,
   // Air Peace, Aero, Arik, Ibom: fares via FlyBro, with a markup per airline.
   AIRPEACE: flyBroSearcher("AIRPEACE"),
   AERO: flyBroSearcher("AERO"),
-  ARIK: flyBroSearcher("ARIK"),
+  ARIK: flyBroRouteCheck("ARIK"),
   IBOM: flyBroSearcher("IBOM"),
 };
 

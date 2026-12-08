@@ -23,7 +23,7 @@ import {
 } from "../nameFormat";
 import { EMAIL_RE, EMAIL_SEARCH_RE, findPhoneInText, normalizePhone } from "../contactFields";
 import { parseFlightQuery } from "../parser/parseFlightQuery";
-import { directBookingLinksBlock, flyBroAirlinesForRoute, airlinesServingRoute, FLYBRO_AIRLINES } from "../search/directBookingLinks";
+import { directBookingLinksBlock, flyBroAirlinesForRoute, airlinesServingRoute, FLYBRO_AIRLINES, LINK_CHECK_AIRLINES } from "../search/directBookingLinks";
 import {
   ALL_AIRLINES,
   AIRLINE_NAME_MATCHERS,
@@ -156,7 +156,7 @@ function airlinesToQuery(
   const everyAirline = (): readonly string[] =>
     looksInternational(origin, destination)
       ? [...ALL_AIRLINES, "TRAVELATAL"]
-      : [...ALL_AIRLINES, ...(origin && destination ? flyBroAirlinesForRoute(origin, destination) : [])];
+      : [...ALL_AIRLINES, ...(origin && destination ? flyBroAirlinesForRoute(origin, destination) : []), ...LINK_CHECK_AIRLINES];
   if (searchEverything) {
     return everyAirline();
   }
@@ -499,15 +499,23 @@ export async function handleAssistantMessage(input: OrchestratorInput): Promise<
     const pricedAirlines = new Set(
       airlinesServingRoute(from, to).filter((a) => withFares.has(AIRLINE_KEY_TO_DISPLAY_NAME[a] ?? a))
     );
-    const linked = new Set(airlinesServingRoute(from, to).filter((a) => !pricedAirlines.has(a)));
+    // No link for an airline that doesn't fly the route; Arik / Overland
+    // links whenever FlyBro lists them on the route.
+    const doesntFly = leg.failedAirlines.filter((f) => /doesn'?t fly|no flight scheduled/i.test(f.error)).map((f) => f.airline);
+    const skipLinks = new Set<string>([...pricedAirlines, ...doesntFly]);
+    const failed = new Set(leg.failedAirlines.map((f) => f.airline));
+    const flyRoute = new Set<string>(
+      (LINK_CHECK_AIRLINES as readonly string[]).filter((a) => airlines.includes(a) && !failed.has(a))
+    );
+    const linkAirlines = new Set<string>([...FLYBRO_AIRLINES, ...LINK_CHECK_AIRLINES]);
     const unreachable = leg.failedAirlines.filter(
-      (f) => !/doesn'?t fly|no flight scheduled/i.test(f.error) && !(linked as Set<string>).has(f.airline)
+      (f) => !/doesn'?t fly|no flight scheduled/i.test(f.error) && !linkAirlines.has(f.airline)
     );
     if (unreachable.length > 0) {
       status.push(`Couldn't reach: ${unreachable.map((f) => AIRLINE_KEY_TO_DISPLAY_NAME[f.airline] ?? f.airline).join(", ")}`);
     }
     if (status.length > 0) parts.push(status.join("\n"));
-    const links = directBookingLinksBlock(from, to, date, pricedAirlines);
+    const links = directBookingLinksBlock(from, to, date, skipLinks, flyRoute);
     if (links) parts.push(links);
     return parts.join("\n\n-----------------------\n\n");
   };
@@ -2038,7 +2046,7 @@ async function searchAllAirlines(
   // FlyBro airlines (Air Peace, Aero, Arik, Ibom) can take up to ~35s on a
   // cold search, so they run on their own alongside the rest: no retry, and
   // they don't hold up the retry check below.
-  const isFlyBro = (a: string) => (FLYBRO_AIRLINES as readonly string[]).includes(a);
+  const isFlyBro = (a: string) => ([...FLYBRO_AIRLINES, ...LINK_CHECK_AIRLINES] as readonly string[]).includes(a);
   const flyBroSettled = Promise.allSettled(
     airlines.map((airline) =>
       isFlyBro(airline) ? callSearch(airline, origin, destination, date, FLYBRO_TIMEOUT_MS, cabins) : Promise.resolve(null)
