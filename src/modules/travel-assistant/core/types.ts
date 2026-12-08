@@ -2,6 +2,10 @@ export interface FlightSearchQuery {
   origin: string;
   destination: string;
   date: string;
+  // Cabins the quote asked for ("Economy", "Premium Eco", "Business").
+  // Only TravelAtal uses it (domestic searches return every cabin and the
+  // quote is filtered afterwards). Missing means Economy.
+  cabins?: string[];
 }
 
 export interface FareClassOption {

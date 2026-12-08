@@ -75,12 +75,12 @@ interface OfferInfo {
   travelerPricings?: Array<{ fareDetailsBySegment?: FareDetail[] | null }> | null;
 }
 
-function buildFlightRequest(query: FlightSearchQuery) {
+function buildFlightRequest(query: FlightSearchQuery, flightClass: string) {
   // Shape copied from the website's own request (searchMeta.flightRequest in
   // the offers response) — including the API's own "CurrrencyCode" typo.
   return {
     DirectFlightOnly: false,
-    FlightClass: "ECONOMY",
+    FlightClass: flightClass,
     CurrrencyCode: "NGN",
     DateWindow: false,
     Travelers: { NumberOfAdults: 1, NumberOfChildren: 0, NumberOfInfants: 0 },
@@ -228,13 +228,36 @@ function shortlist(options: FlightOption[]): FlightOption[] {
     .flat();
 }
 
+// Quote cabin -> TravelAtal FlightClass. "BUSINESS" checked live 2026-12-08.
+const FLIGHT_CLASS_FOR_CABIN: Record<string, string> = {
+  Economy: "ECONOMY",
+  "Premium Eco": "PREMIUM_ECONOMY",
+  Business: "BUSINESS",
+};
+
+// One TravelAtal search per requested cabin (Economy only by default), run
+// together. Each cabin gets its own shortlist, so Business fares aren't
+// pushed out by cheaper Economy ones.
 export async function searchTravelAtalFlights(query: FlightSearchQuery): Promise<FlightSearchResult> {
-  const logTag = "[TravelAtal]";
+  const classes = Array.from(
+    new Set((query.cabins?.length ? query.cabins : ["Economy"]).map((c) => FLIGHT_CLASS_FOR_CABIN[c]).filter(Boolean))
+  );
+  if (classes.length === 0) classes.push("ECONOMY");
+  const settled = await Promise.allSettled(classes.map((flightClass) => searchOneClass(query, flightClass)));
+  const options = settled.flatMap((s) => (s.status === "fulfilled" ? s.value : []));
+  const firstError = settled.find((s): s is PromiseRejectedResult => s.status === "rejected");
+  // Only fail when every cabin failed; otherwise show what came back.
+  if (options.length === 0 && firstError) throw firstError.reason;
+  return { query, options, searchedAt: new Date().toISOString() };
+}
+
+async function searchOneClass(query: FlightSearchQuery, flightClass: string): Promise<FlightOption[]> {
+  const logTag = `[TravelAtal ${flightClass}]`;
   console.log(`${logTag} search ${query.origin}->${query.destination} on ${query.date}`);
 
   const saved = await fetchJson<{ flightRequestId?: string; sessionId?: string }>(
     SAVE_URL,
-    { method: "POST", headers: HEADERS, body: JSON.stringify(buildFlightRequest(query)) },
+    { method: "POST", headers: HEADERS, body: JSON.stringify(buildFlightRequest(query, flightClass)) },
     SAVE_TIMEOUT_MS,
     "search request"
   );
@@ -257,6 +280,5 @@ export async function searchTravelAtalFlights(query: FlightSearchQuery): Promise
     .filter((o): o is FlightOption => o !== null);
   const options = shortlist(all);
   console.log(`${logTag} ${offers.length} offers -> ${all.length} parsed -> ${options.length} shown`);
-
-  return { query, options, searchedAt: new Date().toISOString() };
+  return options;
 }

@@ -193,3 +193,43 @@ export function formatTime12h(time24: string): string {
 export function formatNaira(amount: number): string {
   return `${NAIRA}${amount.toLocaleString()}`;
 }
+
+// ─── Cabin choice ───────────────────────────────────────────────────────
+// Quotes show Economy only unless the message asks for another cabin:
+//   "biz" / "business" / "business class" / "first class"  -> Business
+//   "premium" / "premium economy"                           -> Premium Eco
+//   "eco" / "economy" / "economy class"                     -> Economy
+// Several can be combined ("biz and eco", "business class and economy").
+export type CabinBucket = "Economy" | "Premium Eco" | "Business";
+
+export function requestedCabins(text: string): CabinBucket[] {
+  const t = text.toLowerCase();
+  const premium = /\bpremium\b/.test(t);
+  // "premium economy" asks for premium, not plain economy.
+  const withoutPremiumEco = t.replace(/\bpremium\s+eco(?:nomy)?\b/g, " ");
+  const economy = /\b(?:eco|economy|econ)\b/.test(withoutPremiumEco);
+  const business = /\b(?:biz|business|bizclass|first\s+class)\b/.test(t);
+  const cabins: CabinBucket[] = [];
+  if (economy) cabins.push("Economy");
+  if (premium) cabins.push("Premium Eco");
+  if (business) cabins.push("Business");
+  return cabins.length > 0 ? cabins : ["Economy"];
+}
+
+// Keeps only the fare classes in the requested cabins; a flight left with
+// no bookable fare in those cabins is dropped.
+export function filterResultByCabins<T extends FlightSearchResult>(result: T, cabins: CabinBucket[]): T {
+  const wanted = new Set<string>(cabins);
+  const options = result.options
+    .map((o) => {
+      const fareClasses = o.fareClasses.filter((c) => wanted.has(shortCabinClass(c.name)));
+      const fares = fareClasses.filter((c) => !c.soldOut && c.fare != null).map((c) => c.fare as number);
+      return { ...o, fareClasses, fare: fares.length > 0 ? Math.min(...fares) : null };
+    })
+    .filter((o) => o.fare != null);
+  return { ...result, options };
+}
+
+export function describeCabins(cabins: CabinBucket[]): string {
+  return cabins.map((c) => (c === "Premium Eco" ? "Premium Economy" : c)).join(" / ");
+}

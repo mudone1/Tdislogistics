@@ -4,7 +4,14 @@ import { STAFF_KNOWLEDGE } from "./staffProfiles";
 import { ChatMemoryRepository } from "../storage/ChatMemoryRepository";
 import { FlightSearchHistoryRepository } from "../storage/FlightSearchHistoryRepository";
 import { NotificationRepository } from "../storage/NotificationRepository";
-import { formatLeg, formatRouteHeader } from "../formatting/formatFlightResults";
+import {
+  formatLeg,
+  formatRouteHeader,
+  requestedCabins,
+  filterResultByCabins,
+  describeCabins,
+  type CabinBucket,
+} from "../formatting/formatFlightResults";
 import { startBookOnHold } from "../booking/startBookOnHold";
 import { ENUGU_SUPPORTED_TITLES } from "../booking/vars-platform/VarsBookOnHold";
 import { handleQuery as handleSalesReportQuery } from "../orchestration/SalesReportAssistant";
@@ -462,6 +469,9 @@ export async function handleAssistantMessage(input: OrchestratorInput): Promise<
   }
 
   const airlines = airlinesToQuery(slots.airline, slots.origin, slots.destination, true);
+  // Economy only unless the message asks for "biz"/"business", "premium", or
+  // several ("biz and eco").
+  const cabins = requestedCabins(input.message);
   const searchStartedAt = Date.now();
   // Quote extras (WhatsApp bot and website): bold airline names, a line
   // naming any airline that couldn't be reached, and direct booking links.
@@ -471,7 +481,7 @@ export async function handleAssistantMessage(input: OrchestratorInput): Promise<
     // already in the header line above).
     const status: string[] = [];
     if (leg.options.length > 0) parts.push(formatLeg(leg, { boldAirlineNames: true }));
-    else status.push("No live fares found.");
+    else status.push(`No live ${describeCabins(cabins)} fares found.`);
     const unreachable = leg.failedAirlines.filter((f) => !/doesn'?t fly|no flight scheduled/i.test(f.error));
     if (unreachable.length > 0) {
       status.push(`Couldn't reach: ${unreachable.map((f) => AIRLINE_KEY_TO_DISPLAY_NAME[f.airline] ?? f.airline).join(", ")}`);
@@ -495,8 +505,8 @@ export async function handleAssistantMessage(input: OrchestratorInput): Promise<
       // handle concurrent Chromium" assumption was tested and found false
       // with current resources.
       const [outbound, back] = await Promise.all([
-        searchAllAirlines(airlines, slots.origin!, slots.destination!, slots.date!, true),
-        searchAllAirlines(airlines, slots.destination!, slots.origin!, slots.returnDate!, true),
+        searchAllAirlines(airlines, slots.origin!, slots.destination!, slots.date!, true, cabins),
+        searchAllAirlines(airlines, slots.destination!, slots.origin!, slots.returnDate!, true, cabins),
       ]);
       logSearchTiming("round-trip", airlines, searchStartedAt, [outbound, back]);
 
@@ -543,7 +553,7 @@ export async function handleAssistantMessage(input: OrchestratorInput): Promise<
       return { reply, outbound, return: back };
     }
 
-    const data = await searchAllAirlines(airlines, slots.origin!, slots.destination!, slots.date!, true);
+    const data = await searchAllAirlines(airlines, slots.origin!, slots.destination!, slots.date!, true, cabins);
     logSearchTiming("one-way", airlines, searchStartedAt, [data]);
 
     if (data.failedAirlines.length > 0) {
@@ -2001,12 +2011,13 @@ async function searchAllAirlines(
   origin: string,
   destination: string,
   date: string,
-  retryFailures = false
+  retryFailures = false,
+  cabins: CabinBucket[] = ["Economy"]
 ): Promise<FlightSearchResult & { failedAirlines: FailedAirline[] }> {
   const startedAt = Date.now();
   const settled = await Promise.allSettled(
     airlines.map((airline) =>
-      callSearch(airline, origin, destination, date, retryFailures ? SEARCH_ONLY_AIRLINE_TIMEOUT_MS : PER_AIRLINE_SEARCH_TIMEOUT_MS)
+      callSearch(airline, origin, destination, date, retryFailures ? SEARCH_ONLY_AIRLINE_TIMEOUT_MS : PER_AIRLINE_SEARCH_TIMEOUT_MS, cabins)
     )
   );
 
@@ -2023,7 +2034,7 @@ async function searchAllAirlines(
       .filter((i) => i >= 0);
     if (retryIdx.length > 0) {
       console.warn(`[travel-assistant] retrying ${retryIdx.map((i) => airlines[i]).join(", ")} for ${origin}-${destination} ${date}`);
-      const retried = await Promise.allSettled(retryIdx.map((i) => callSearch(airlines[i], origin, destination, date)));
+      const retried = await Promise.allSettled(retryIdx.map((i) => callSearch(airlines[i], origin, destination, date, PER_AIRLINE_SEARCH_TIMEOUT_MS, cabins)));
       retryIdx.forEach((i, n) => {
         settled[i] = retried[n];
       });
@@ -2049,7 +2060,11 @@ async function searchAllAirlines(
     options.push(...outcome.value.options);
   });
 
-  return { query: { origin, destination, date }, options, searchedAt: new Date().toISOString(), failedAirlines };
+  // Quotes show only the requested cabins (Economy unless asked).
+  return filterResultByCabins(
+    { query: { origin, destination, date }, options, searchedAt: new Date().toISOString(), failedAirlines },
+    cabins
+  );
 }
 
 // Booking-time disambiguation is more failure-sensitive than a general
@@ -2097,14 +2112,15 @@ async function callSearch(
   origin: string,
   destination: string,
   date: string,
-  timeoutMs: number = PER_AIRLINE_SEARCH_TIMEOUT_MS
+  timeoutMs: number = PER_AIRLINE_SEARCH_TIMEOUT_MS,
+  cabins?: CabinBucket[]
 ): Promise<FlightSearchResult & { error?: string }> {
   const startedAt = Date.now();
   try {
     const res = await fetch(`${BASE_URL}/internal/travel-assistant/search`, {
       method: "POST",
       headers: { "content-type": "application/json", "x-internal-api-key": API_KEY! },
-      body: JSON.stringify({ origin, destination, date, airline }),
+      body: JSON.stringify({ origin, destination, date, airline, cabins }),
       cache: "no-store",
       signal: AbortSignal.timeout(timeoutMs),
     });
