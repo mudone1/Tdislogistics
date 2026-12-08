@@ -1,0 +1,29 @@
+{
+  "name": "skyline",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Skyline: B2C flight search and quotation platform (separate from the TDIS Corporate Website)",
+  "scripts": {
+    "dev": "next dev -p 4610",
+    "build": "next build",
+    "start": "next start -p 4610",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "e2e": "playwright test --project=desktop --project=mobile",
+    "demo": "playwright test --project=demo --workers=1"
+  },
+  "dependencies": {
+    "next": "^15.1.12",
+    "react": "19.0.0",
+    "react-dom": "19.0.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.65.2",
+    "@types/node": "^22.10.2",
+    "@types/react": "^19.0.2",
+    "@types/react-dom": "^19.0.2",
+    "typescript": "^5.7.2",
+    "vitest": "^2.1.8"
+  }
+}
