@@ -335,8 +335,14 @@ export async function handleAssistantMessage(input: OrchestratorInput): Promise<
     return { reply: settingsSelectionReply };
   }
 
-  const priorMessages = await ChatMemoryRepository.getRecentMessages(session.id, 10);
-  const slots: ConversationSlots = loadSlots(session);
+  // Search-only bot: every message is a fresh, self-contained search. A
+  // WhatsApp group shares one session, so earlier chat (other people's
+  // requests, a quote already sent for the same route) or leftover slots
+  // (a return date, an airline) must not steer this one. Live bug
+  // (2026-12-08): a repeat of an already-answered CAI-ABV request in the
+  // group got a reply from chat memory and never searched.
+  const priorMessages = searchOnly ? [] : await ChatMemoryRepository.getRecentMessages(session.id, 10);
+  const slots: ConversationSlots = searchOnly ? { ...EMPTY_SLOTS } : loadSlots(session);
 
   // CORRECTED (2026-08-11, live): a booking already mid-flow and waiting
   // on one specific narrow answer (which departure time, which title,
