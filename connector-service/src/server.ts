@@ -14,6 +14,7 @@ import { searchValueJetFlights } from "../../src/modules/travel-assistant/search
 import { searchOverlandFlights } from "../../src/modules/travel-assistant/search/overland/OverlandSearch";
 import { searchTravelportForAssistant } from "./travelport/travelportAdapter";
 import { searchTravelAtalForAssistant } from "./travelatal/travelatalAdapter";
+import { flyBroSearcher } from "./flybro/FlyBroSearch";
 import { bookEnuguAirOnHold } from "../../src/modules/travel-assistant/booking/enugu/EnuguBookOnHold";
 import { bookUnitedNigeriaOnHold } from "../../src/modules/travel-assistant/booking/united/UnitedBookOnHold";
 import { bookRanoAirOnHold } from "../../src/modules/travel-assistant/booking/rano/RanoBookOnHold";
@@ -39,6 +40,11 @@ const TRAVEL_ASSISTANT_SEARCHERS: Record<string, (query: FlightSearchQuery) => P
   OVERLAND: searchOverlandFlights,
   TRAVELPORT: searchTravelportForAssistant, // kept registered but no longer selected for international routes — see looksInternational() in ConversationOrchestrator.ts
   TRAVELATAL: searchTravelAtalForAssistant,
+  // Air Peace, Aero, Arik, Ibom: fares via FlyBro, with a markup per airline.
+  AIRPEACE: flyBroSearcher("AIRPEACE"),
+  AERO: flyBroSearcher("AERO"),
+  ARIK: flyBroSearcher("ARIK"),
+  IBOM: flyBroSearcher("IBOM"),
 };
 
 // Short-lived, in-memory, single-process cache — fine for this workload

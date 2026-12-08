@@ -23,7 +23,7 @@ import {
 } from "../nameFormat";
 import { EMAIL_RE, EMAIL_SEARCH_RE, findPhoneInText, normalizePhone } from "../contactFields";
 import { parseFlightQuery } from "../parser/parseFlightQuery";
-import { directBookingLinksBlock } from "../search/directBookingLinks";
+import { directBookingLinksBlock, flyBroAirlinesForRoute, airlinesServingRoute, FLYBRO_AIRLINES } from "../search/directBookingLinks";
 import {
   ALL_AIRLINES,
   AIRLINE_NAME_MATCHERS,
@@ -152,11 +152,16 @@ function airlinesToQuery(
 ): readonly string[] {
   // Search-only bot: every quote searches every airline, even when the
   // message names one.
+  // Domestic: also Air Peace / Aero / Arik / Ibom (via FlyBro) where they fly the route.
+  const everyAirline = (): readonly string[] =>
+    looksInternational(origin, destination)
+      ? [...ALL_AIRLINES, "TRAVELATAL"]
+      : [...ALL_AIRLINES, ...(origin && destination ? flyBroAirlinesForRoute(origin, destination) : [])];
   if (searchEverything) {
-    return looksInternational(origin, destination) ? [...ALL_AIRLINES, "TRAVELATAL"] : ALL_AIRLINES;
+    return everyAirline();
   }
   if (!preference) {
-    return looksInternational(origin, destination) ? [...ALL_AIRLINES, "TRAVELATAL"] : ALL_AIRLINES;
+    return everyAirline();
   }
   const p = preference.toLowerCase();
   for (const [name, key] of Object.entries(AIRLINE_NAME_MATCHERS)) {
@@ -488,12 +493,21 @@ export async function handleAssistantMessage(input: OrchestratorInput): Promise<
     const status: string[] = [];
     if (leg.options.length > 0) parts.push(formatLeg(leg, { boldAirlineNames: true }));
     else status.push(`No live ${describeCabins(cabins)} fares found.`);
-    const unreachable = leg.failedAirlines.filter((f) => !/doesn'?t fly|no flight scheduled/i.test(f.error));
+    // Air Peace / Aero / Arik / Ibom: a booking link only when no live fares
+    // came back for them; with a link, they aren't listed as unreachable.
+    const withFares = new Set(leg.options.map((o) => o.airline));
+    const pricedAirlines = new Set(
+      airlinesServingRoute(from, to).filter((a) => withFares.has(AIRLINE_KEY_TO_DISPLAY_NAME[a] ?? a))
+    );
+    const linked = new Set(airlinesServingRoute(from, to).filter((a) => !pricedAirlines.has(a)));
+    const unreachable = leg.failedAirlines.filter(
+      (f) => !/doesn'?t fly|no flight scheduled/i.test(f.error) && !(linked as Set<string>).has(f.airline)
+    );
     if (unreachable.length > 0) {
       status.push(`Couldn't reach: ${unreachable.map((f) => AIRLINE_KEY_TO_DISPLAY_NAME[f.airline] ?? f.airline).join(", ")}`);
     }
     if (status.length > 0) parts.push(status.join("\n"));
-    const links = directBookingLinksBlock(from, to, date);
+    const links = directBookingLinksBlock(from, to, date, pricedAirlines);
     if (links) parts.push(links);
     return parts.join("\n\n-----------------------\n\n");
   };
@@ -2021,9 +2035,20 @@ async function searchAllAirlines(
   cabins: CabinBucket[] = ["Economy"]
 ): Promise<FlightSearchResult & { failedAirlines: FailedAirline[] }> {
   const startedAt = Date.now();
+  // FlyBro airlines (Air Peace, Aero, Arik, Ibom) can take up to ~35s on a
+  // cold search, so they run on their own alongside the rest: no retry, and
+  // they don't hold up the retry check below.
+  const isFlyBro = (a: string) => (FLYBRO_AIRLINES as readonly string[]).includes(a);
+  const flyBroSettled = Promise.allSettled(
+    airlines.map((airline) =>
+      isFlyBro(airline) ? callSearch(airline, origin, destination, date, FLYBRO_TIMEOUT_MS, cabins) : Promise.resolve(null)
+    )
+  );
   const settled = await Promise.allSettled(
     airlines.map((airline) =>
-      callSearch(airline, origin, destination, date, retryFailures ? SEARCH_ONLY_AIRLINE_TIMEOUT_MS : PER_AIRLINE_SEARCH_TIMEOUT_MS, cabins)
+      isFlyBro(airline)
+        ? Promise.resolve(null as unknown as FlightSearchResult & { error?: string })
+        : callSearch(airline, origin, destination, date, retryFailures ? SEARCH_ONLY_AIRLINE_TIMEOUT_MS : PER_AIRLINE_SEARCH_TIMEOUT_MS, cabins)
     )
   );
 
@@ -2033,8 +2058,9 @@ async function searchAllAirlines(
   if (retryFailures && Date.now() - startedAt < RETRY_WINDOW_MS) {
     const retryIdx = settled
       .map((outcome, i) => {
+        if (isFlyBro(airlines[i])) return -1;
         const error =
-          outcome.status === "rejected" ? String(outcome.reason) : outcome.value.error ?? null;
+          outcome.status === "rejected" ? String(outcome.reason) : outcome.value?.error ?? null;
         return error && !/doesn'?t fly|no flight scheduled/i.test(error) ? i : -1;
       })
       .filter((i) => i >= 0);
@@ -2046,6 +2072,10 @@ async function searchAllAirlines(
       });
     }
   }
+
+  (await flyBroSettled).forEach((outcome, i) => {
+    if (isFlyBro(airlines[i])) settled[i] = outcome as (typeof settled)[number];
+  });
 
   const options: FlightOption[] = [];
   const failedAirlines: FailedAirline[] = [];
@@ -2112,6 +2142,8 @@ const RETRY_WINDOW_MS = 20000;
 // the first search after the connector restarts took 36s) still makes the
 // quote. LLM step (~5s) + 38s stays under the 60s limit.
 const SEARCH_ONLY_AIRLINE_TIMEOUT_MS = 38000;
+// FlyBro airlines: the connector waits up to ~36s for FlyBro, then answers.
+const FLYBRO_TIMEOUT_MS = 40000;
 
 async function callSearch(
   airline: string,
