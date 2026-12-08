@@ -31,13 +31,13 @@
   "include": [
     "**/*.ts",
     "**/*.tsx",
+    ".next-session2/types/**/*.ts",
     ".next/types/**/*.ts",
     "next-env.d.ts",
-    ".next-session2/types/**/*.ts"
+    ".next-skyline-e2e/types/**/*.ts"
   ],
   "exclude": [
     "node_modules",
-    "skyline",
     "connector-service",
     "whatsapp-service",
     "src/modules/airline-connectors/services/SyncService.ts",

@@ -11,7 +11,10 @@
     "postinstall": "prisma generate",
     "db:migrate": "prisma migrate dev",
     "db:studio": "prisma studio",
-    "playwright:install": "playwright install --with-deps chromium"
+    "playwright:install": "playwright install --with-deps chromium",
+    "skyline:test": "vitest run --config vitest.skyline.config.ts",
+    "skyline:e2e": "playwright test --config playwright.skyline.config.ts --project=desktop --project=mobile",
+    "skyline:demo": "playwright test --config playwright.skyline.config.ts --project=demo --workers=1"
   },
   "dependencies": {
     "@prisma/client": "^6.1.0",
@@ -36,6 +39,7 @@
   "devDependencies": {
     "@eslint/eslintrc": "^3.2.0",
     "@jest/globals": "^29.7.0",
+    "@playwright/test": "^1.61.1",
     "@testing-library/jest-dom": "^6.6.3",
     "@testing-library/react": "^16.1.0",
     "@types/node": "^22.10.2",
@@ -53,6 +57,7 @@
     "tailwindcss": "^3.4.17",
     "tailwindcss-animate": "^1.0.7",
     "ts-jest": "^29.2.5",
-    "typescript": "^5.7.2"
+    "typescript": "^5.7.2",
+    "vitest": "^2.1.9"
   }
 }

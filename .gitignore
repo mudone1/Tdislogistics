@@ -37,3 +37,7 @@ next-env.d.ts
 # committed — re-include them despite the broad .env* rule above.
 !.env.example
 !**/.env.example
+
+# Skyline e2e (Playwright)
+/.next-skyline-e2e/
+/test-results/
