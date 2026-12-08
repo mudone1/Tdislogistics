@@ -1,0 +1,227 @@
+// Air Peace, Aero Contractors, Arik Air and Ibom Air fares, read from
+// FlyBro (flybro.app) — a Nigerian domestic fare-comparison site. Their own
+// crane.aero booking sites show a Cloudflare check to automated browsers,
+// so we don't search them directly.
+//
+// How FlyBro works (checked 2026-12-08):
+//   POST /api/flights/search       starts a search for every airline on the
+//                                  route (returns in ~10s; these four come
+//                                  back as "pending" there).
+//   POST /api/flights/live-prices  { ..., carriers: ["airpeace", ...] }
+//                                  per carrier: none (not started) |
+//                                  pending | ready (+ airline data) |
+//                                  unavailable (no flights / no data).
+// A cold search takes ~10s (Aero) to ~45s (Arik); repeat searches of the
+// same route and date come back ready straight away.
+//
+// FlyBro shows the airline's base fare; the price the customer actually
+// pays is higher, so each airline's fares get a percentage markup.
+
+import type { FareClassOption, FlightOption, FlightSearchQuery, FlightSearchResult } from "../../../src/modules/travel-assistant/core/types";
+
+const BASE_URL = "https://flybro.app/api";
+const USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36";
+
+export type FlyBroAirline = "AIRPEACE" | "AERO" | "ARIK" | "IBOM";
+
+interface FlyBroCarrier {
+  code: string; // FlyBro's carrier key
+  label: string; // FlightOption.airline
+  markupPercent: number;
+}
+
+// Markup (percent) added to every FlyBro fare to get the real price.
+// Arik: no rate given yet (2026-12-08); set FLYBRO_MARKUP_ARIK to add one.
+function markup(envName: string, fallback: number): number {
+  const v = Number(process.env[envName]);
+  return Number.isFinite(v) && process.env[envName]?.trim() ? v : fallback;
+}
+
+export const FLYBRO_CARRIERS: Record<FlyBroAirline, FlyBroCarrier> = {
+  AIRPEACE: { code: "airpeace", label: "Air Peace", markupPercent: markup("FLYBRO_MARKUP_AIRPEACE", 4.9) },
+  AERO: { code: "aero", label: "Aero Contractors", markupPercent: markup("FLYBRO_MARKUP_AERO", 4.775) },
+  ARIK: { code: "arik", label: "Arik Air", markupPercent: markup("FLYBRO_MARKUP_ARIK", 0) },
+  IBOM: { code: "ibom", label: "Ibom Air", markupPercent: markup("FLYBRO_MARKUP_IBOM", 8.75) },
+};
+
+const ALL_CODES = Object.values(FLYBRO_CARRIERS).map((c) => c.code);
+
+// How long one search waits for a carrier to turn "ready". Kept under the
+// quote's 40s per-airline limit so a slow carrier fails cleanly (the quote
+// then shows that airline's booking link instead).
+const WAIT_MS = 35_000;
+const POLL_EVERY_MS = 3_000;
+// After the search has been started, a carrier still "none" this long is
+// treated as not flying the route.
+const NONE_GRACE_MS = 15_000;
+
+interface FlyBroFare {
+  fare_type?: string;
+  price_value?: number;
+  available?: boolean;
+  available_seats?: number | string;
+}
+interface FlyBroFlight {
+  departure_time?: string;
+  arrival_time?: string;
+  leave_date?: string;
+  flight_number?: string;
+  duration_minutes?: number;
+  number_of_stops?: string | number;
+  flight_type?: string | number;
+  fares?: FlyBroFare[];
+}
+interface CarrierStatus {
+  status: "none" | "pending" | "ready" | "unavailable" | string;
+  airline?: { airline_name?: string; outbound?: FlyBroFlight[] };
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+function requestBody(query: FlightSearchQuery, extra: Record<string, unknown> = {}) {
+  return JSON.stringify({
+    origin: query.origin,
+    destination: query.destination,
+    departure_date: query.date,
+    trip_type: "oneway",
+    adults: 1,
+    children: 0,
+    infants: 0,
+    normalize: true,
+    ...extra,
+  });
+}
+
+async function post(path: string, body: string, timeoutMs: number): Promise<unknown> {
+  const res = await fetch(`${BASE_URL}${path}`, {
+    method: "POST",
+    headers: { "content-type": "application/json", "user-agent": USER_AGENT, accept: "application/json" },
+    body,
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  if (!res.ok) throw new Error(`FlyBro ${path} HTTP ${res.status}`);
+  return res.json();
+}
+
+// One shared poll per route and date: the four carriers' searches run at
+// the same time and read the same statuses instead of each polling FlyBro.
+interface RouteWatch {
+  statuses: Map<string, CarrierStatus>;
+  done: Promise<void>;
+  startedSearchAt: number | null;
+}
+const watches = new Map<string, RouteWatch>();
+
+const isFinal = (s: CarrierStatus | undefined, watch: RouteWatch) =>
+  !!s &&
+  (s.status === "ready" ||
+    s.status === "unavailable" ||
+    (s.status === "none" && watch.startedSearchAt !== null && Date.now() - watch.startedSearchAt > NONE_GRACE_MS));
+
+function watchRoute(query: FlightSearchQuery): RouteWatch {
+  const key = `${query.origin}-${query.destination}-${query.date}`;
+  const existing = watches.get(key);
+  if (existing) return existing;
+
+  const watch: RouteWatch = { statuses: new Map(), done: Promise.resolve(), startedSearchAt: null };
+  watch.done = (async () => {
+    const deadline = Date.now() + WAIT_MS;
+    while (Date.now() < deadline) {
+      try {
+        const data = (await post("/flights/live-prices", requestBody(query, { carriers: ALL_CODES }), 15_000)) as {
+          carriers?: Record<string, CarrierStatus>;
+        };
+        for (const [code, status] of Object.entries(data.carriers ?? {})) watch.statuses.set(code, status);
+      } catch (err) {
+        console.warn(`[flybro] live-prices ${key} failed:`, err instanceof Error ? err.message : err);
+      }
+
+      // Nothing started yet for some carrier: start FlyBro's search (once).
+      const anyNone = ALL_CODES.some((c) => (watch.statuses.get(c)?.status ?? "none") === "none");
+      if (anyNone && watch.startedSearchAt === null) {
+        watch.startedSearchAt = Date.now();
+        console.log(`[flybro] starting search ${key}`);
+        post("/flights/search", requestBody(query), 60_000).catch((err) =>
+          console.warn(`[flybro] search ${key} failed:`, err instanceof Error ? err.message : err)
+        );
+      }
+
+      if (ALL_CODES.every((c) => isFinal(watch.statuses.get(c), watch))) break;
+      await sleep(POLL_EVERY_MS);
+    }
+  })().finally(() => {
+    // Keep the result briefly so the other carriers' calls can read it.
+    setTimeout(() => watches.delete(key), 5_000);
+  });
+  watches.set(key, watch);
+  return watch;
+}
+
+function applyMarkup(price: number, percent: number): number {
+  return Math.round(price * (1 + percent / 100));
+}
+
+function toFlightOption(flight: FlyBroFlight, carrier: FlyBroCarrier, query: FlightSearchQuery): FlightOption | null {
+  const departure = (flight.departure_time ?? "").slice(0, 5);
+  if (!/^\d{2}:\d{2}$/.test(departure)) return null;
+  const fareClasses: FareClassOption[] = (flight.fares ?? [])
+    .filter((f) => typeof f.price_value === "number" && f.price_value > 0)
+    .map((f) => {
+      const seats = typeof f.available_seats === "number" ? f.available_seats : null;
+      return {
+        name: f.fare_type ?? "Economy",
+        fare: applyMarkup(f.price_value as number, carrier.markupPercent),
+        currency: "NGN",
+        soldOut: f.available === false,
+        seatsLeft: seats,
+        refundPolicy: null,
+        baggage: null,
+      };
+    });
+  const bookable = fareClasses.filter((c) => !c.soldOut && c.fare != null).map((c) => c.fare as number);
+  const stops = flight.number_of_stops ?? flight.flight_type;
+  return {
+    airline: carrier.label,
+    flightNumber: flight.flight_number ?? null,
+    departureTime: departure,
+    arrivalTime: flight.arrival_time ? flight.arrival_time.slice(0, 5) : null,
+    date: flight.leave_date ?? query.date,
+    durationMinutes: typeof flight.duration_minutes === "number" ? flight.duration_minutes : null,
+    fare: bookable.length > 0 ? Math.min(...bookable) : null,
+    currency: "NGN",
+    seatStatus: typeof stops === "string" && stops && !/direct|non-?stop/i.test(stops) ? stops : null,
+    fareClasses,
+    raw: `FlyBro ${carrier.code} ${flight.flight_number ?? ""} ${departure}`.trim(),
+  };
+}
+
+export function flyBroSearcher(airline: FlyBroAirline): (query: FlightSearchQuery) => Promise<FlightSearchResult> {
+  const carrier = FLYBRO_CARRIERS[airline];
+  return async (query) => {
+    const watch = watchRoute(query);
+    const deadline = Date.now() + WAIT_MS + 1_000;
+    // Return as soon as this carrier is settled; don't wait for the others.
+    while (!isFinal(watch.statuses.get(carrier.code), watch) && Date.now() < deadline) {
+      const settled = await Promise.race([watch.done.then(() => true), sleep(500).then(() => false)]);
+      if (settled) break;
+    }
+
+    const status = watch.statuses.get(carrier.code);
+    if (!status || status.status === "pending" || (status.status === "none" && watch.startedSearchAt === null)) {
+      throw new Error(`${carrier.label} prices are still loading on FlyBro — try again in a minute`);
+    }
+    if (status.status !== "ready") {
+      throw new Error(`${carrier.label} doesn't fly ${query.origin} to ${query.destination} on ${query.date} (no flight scheduled on FlyBro)`);
+    }
+
+    const options = (status.airline?.outbound ?? [])
+      .filter((f) => !f.leave_date || f.leave_date === query.date)
+      .map((f) => toFlightOption(f, carrier, query))
+      .filter((o): o is FlightOption => o !== null && o.fareClasses.length > 0);
+    if (options.length === 0) {
+      throw new Error(`${carrier.label} doesn't fly ${query.origin} to ${query.destination} on ${query.date} (no flight scheduled on FlyBro)`);
+    }
+    console.log(`[flybro] ${carrier.code} ${query.origin}-${query.destination} ${query.date}: ${options.length} flight(s), +${carrier.markupPercent}%`);
+    return { query, options, searchedAt: new Date().toISOString() };
+  };
+}

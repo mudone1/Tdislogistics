@@ -125,8 +125,27 @@ export function airlinesServingRoute(origin: string, destination: string): Direc
 // One line per airline that flies the route, e.g.
 //   *AIR PEACE*: https://.../go/ap/LOS-ABV-20261210
 // Empty string when none of the four fly it.
-export function directBookingLinksBlock(origin: string, destination: string, dateISO: string): string {
-  const airlines = airlinesServingRoute(origin, destination);
+// Airlines whose fares come from FlyBro (domestic routes only). Their keys
+// match the connector's searcher keys.
+export const FLYBRO_AIRLINES: DirectLinkAirline[] = ["AIRPEACE", "AERO", "ARIK", "IBOM"];
+
+export function flyBroAirlinesForRoute(origin: string, destination: string): DirectLinkAirline[] {
+  return airlinesServingRoute(origin, destination).filter((a) => FLYBRO_AIRLINES.includes(a));
+}
+
+export function directLinkAirlineName(airline: DirectLinkAirline): string {
+  return DIRECT_LINK_AIRLINES[airline].name;
+}
+
+// skipAirlines: airlines left out (e.g. ones whose live fares are already
+// in the quote).
+export function directBookingLinksBlock(
+  origin: string,
+  destination: string,
+  dateISO: string,
+  skipAirlines: ReadonlySet<string> = new Set()
+): string {
+  const airlines = airlinesServingRoute(origin, destination).filter((a) => !skipAirlines.has(a));
   if (airlines.length === 0) return "";
   return airlines
     .map((a) => `*${DIRECT_LINK_AIRLINES[a].name.toUpperCase()}*: ${directBookingShortLink(a, origin, destination, dateISO)}`)

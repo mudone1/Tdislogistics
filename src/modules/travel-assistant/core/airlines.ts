@@ -54,6 +54,11 @@ export const AIRLINE_KEY_TO_DISPLAY_NAME: Record<string, string> = {
   RANO: "Rano Air",
   OVERLAND: "Overland Airways",
   TRAVELATAL: "International Flight",
+  // Fares via FlyBro (connector-service/src/flybro).
+  AIRPEACE: "Air Peace",
+  AERO: "Aero Contractors",
+  ARIK: "Arik Air",
+  IBOM: "Ibom Air",
 };
 
 // Resolve a named carrier to its key, or null if the user didn't name a known
