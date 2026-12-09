@@ -1,12 +1,16 @@
 "use client";
 import { useCallback, useRef, useState } from "react";
-import type { FlightOffer, LegKey, OnRequestAirline, SearchStreamEvent } from "@/flights/features/results/model";
-import type { SearchRequest } from "./model";
+import type { FlightOffer, OnRequestAirline, SearchStreamEvent } from "@/flights/features/results/model";
+import { journeyLegs, type SearchRequest } from "./model";
 
 export interface LegState {
+  /** "Outbound", "Return", "Flight 1", ... */
+  label: string;
   origin: string;
   destination: string;
   date: string;
+  /** Connector keys searched for this leg. */
+  searched: string[];
   pending: string[];
   offers: FlightOffer[];
   failed: string[];
@@ -16,14 +20,16 @@ export interface LegState {
 
 export interface SearchState {
   request: SearchRequest;
-  legs: Partial<Record<LegKey, LegState>>;
+  /** One per flight of the journey, in order. */
+  legs: LegState[];
   source: string | null;
   error: string | null;
   startedAt: Date;
 }
 
-// Runs one search (one or two legs) against /api/flights/search and folds the
-// NDJSON stream into state as each airline answers.
+// Runs one search (every flight of the journey together) against
+// /api/flights/search and folds the NDJSON stream into state as each
+// airline answers.
 export function useFlightSearch() {
   const [state, setState] = useState<SearchState | null>(null);
   const abortRef = useRef<AbortController | null>(null);
@@ -33,15 +39,10 @@ export function useFlightSearch() {
     const abort = new AbortController();
     abortRef.current = abort;
 
-    const legs: { leg: LegKey; origin: string; destination: string; date: string }[] = [
-      { leg: "out", origin: request.origin!, destination: request.destination!, date: request.departDate! },
-    ];
-    if (request.tripType === "ROUND_TRIP" && request.returnDate) {
-      legs.push({ leg: "ret", origin: request.destination!, destination: request.origin!, date: request.returnDate });
-    }
+    const journey = journeyLegs(request);
     const initial: SearchState = {
       request,
-      legs: Object.fromEntries(legs.map((l) => [l.leg, { ...l, pending: [], offers: [], failed: [], onRequest: [], done: false }])),
+      legs: journey.map((l) => ({ ...l, searched: [], pending: [], offers: [], failed: [], onRequest: [], done: false })),
       source: null,
       error: null,
       startedAt: new Date(),
@@ -55,18 +56,24 @@ export function useFlightSearch() {
         const cur = s.legs[e.leg];
         if (!cur) return s;
         let next: LegState = cur;
-        if (e.type === "start") next = { ...cur, pending: e.airlines, onRequest: e.onRequest };
+        if (e.type === "start") next = { ...cur, searched: e.airlines, pending: e.airlines, onRequest: e.onRequest };
         else if (e.type === "airline") next = { ...cur, pending: cur.pending.filter((a) => a !== e.airlineKey), offers: [...cur.offers, ...e.offers] };
         else if (e.type === "airline-error") next = { ...cur, pending: cur.pending.filter((a) => a !== e.airlineKey), failed: [...cur.failed, e.airlineKey] };
+        else if (e.type === "on-request") next = cur.onRequest.some((a) => a.airlineKey === e.airline.airlineKey) ? cur : { ...cur, onRequest: [...cur.onRequest, e.airline] };
         else if (e.type === "done") next = { ...cur, pending: [], done: true };
-        return { ...s, legs: { ...s.legs, [e.leg]: next } };
+        const legs = [...s.legs];
+        legs[e.leg] = next;
+        return { ...s, legs };
       });
 
     try {
       const res = await fetch("/api/flights/search", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ legs }),
+        body: JSON.stringify({
+          legs: journey.map((l, i) => ({ leg: i, origin: l.origin, destination: l.destination, date: l.date })),
+          airlines: request.airlines,
+        }),
         signal: abort.signal,
       });
       if (!res.ok || !res.body) {
@@ -91,10 +98,7 @@ export function useFlightSearch() {
       // A stream that ended early leaves airlines pending: mark them failed.
       setState((s) => {
         if (!s || abort.signal.aborted) return s;
-        const legsDone = Object.fromEntries(
-          Object.entries(s.legs).map(([k, l]) => [k, l!.done ? l : { ...l!, failed: [...l!.failed, ...l!.pending], pending: [], done: true }])
-        );
-        return { ...s, legs: legsDone };
+        return { ...s, legs: s.legs.map((l) => (l.done ? l : { ...l, failed: [...l.failed, ...l.pending], pending: [], done: true })) };
       });
     } catch (err) {
       if (abort.signal.aborted) return;

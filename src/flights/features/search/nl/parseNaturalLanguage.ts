@@ -1,7 +1,8 @@
 import { AIRPORT_ALIASES } from "@/modules/travel-assistant/parser/aliases";
 import { AIRPORTS, isKnownAirport } from "@/flights/lib/airports";
+import { AIRLINE_CHOICES } from "@/flights/lib/airlines";
 import { addDays, fromISODate, startOfToday, toISODate } from "@/flights/lib/dates";
-import type { Passengers, RequiredField, SearchRequest, TripType } from "../model";
+import { MAX_LEGS, type Passengers, type RequiredField, type SearchRequest, type TripType } from "../model";
 
 // Natural-language search. Deterministic: free, instant and unit-tested.
 // Its ONLY output is a partial SearchRequest; it has no search path of its
@@ -13,25 +14,38 @@ export interface ParsedTrip {
   destination?: string;
   departDate?: string;
   returnDate?: string;
+  /** Multi-city: the flights after the first, each from the previous place. */
+  nextLegs?: { destination: string; date?: string }[];
   passengers?: Passengers;
+  /** Airlines the customer named (AIRLINE_CHOICES ids). */
+  airlines?: string[];
   /** A place the customer named that we don't serve (e.g. "Minna"). */
   unknownPlace?: string;
 }
+
+// IATA codes that are also everyday English words: recognised only by the
+// city name ("Manchester", not "man").
+const WORD_CODES = new Set(["ADD", "CAN", "MAN", "ROB", "MED", "DEL", "BOM", "COO", "ANA"]);
 
 // The bot's alias table, limited to airports the flight search offers, plus a few
 // extra spellings and every IATA code we list.
 const ALIASES: Record<string, string> = (() => {
   const out: Record<string, string> = {};
-  for (const [k, v] of Object.entries(AIRPORT_ALIASES)) if (isKnownAirport(v)) out[k] = v;
+  for (const [k, v] of Object.entries(AIRPORT_ALIASES)) if (isKnownAirport(v) && !(WORD_CODES.has(v) && k === v.toLowerCase())) out[k] = v;
   for (const a of AIRPORTS) {
-    out[a.code.toLowerCase()] = a.code;
-    out[a.city.toLowerCase()] = a.code;
+    if (!WORD_CODES.has(a.code)) out[a.code.toLowerCase()] = a.code;
+    out[plain(a.city)] = a.code;
   }
   Object.assign(out, { lasgidi: "LOS", "akwa ibom": "QUO", ibadan: "IBA", "port harcourt": "PHC" });
   return out;
 })();
 const ALIAS_KEYS = Object.keys(ALIASES).sort((a, b) => b.length - a.length);
 const SERVED_ELSEWHERE = Object.entries(AIRPORT_ALIASES).filter(([, v]) => !isKnownAirport(v)).map(([k]) => k);
+
+// Airline names to look for, longest first ("air peace" before "peace").
+const AIRLINE_TERMS: { term: string; id: string }[] = AIRLINE_CHOICES
+  .flatMap((c) => [...new Set([c.name, ...c.match].map(plain))].map((term) => ({ term, id: c.id })))
+  .sort((a, b) => b.term.length - a.term.length);
 
 const NUMW: Record<string, number> = { one: 1, a: 1, an: 1, single: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9 };
 const MONTHS: Record<string, number> = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11 };
@@ -41,39 +55,147 @@ const ROUND_TRIP = /\b(return(?:ing)?|round[\s-]?trip|coming back|back on|and ba
 // Words that introduce the RETURN date. "Round trip" only sets the trip
 // type: "round trip Lagos to Abuja tomorrow" departs tomorrow.
 const RETURN_SPLIT = /\b(return(?:ing)?|coming back|back on|and back)\b/;
+const MULTI_CITY = /\bmulti[\s-]?(city|destination|stop)\b/;
 
 const escapeRe = (s: string) => s.replace(/[-/\\^$*+?.()|[\]{}]/g, "\\$&");
 const toNum = (w: string) => (/^\d+$/.test(w) ? Number(w) : NUMW[w] ?? NaN);
+/** Lower case, accents dropped ("Lomé" → "lome"). */
+function plain(s: string): string {
+  return s.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
+}
 
 export function parseNaturalLanguage(raw: string, today: Date = startOfToday()): ParsedTrip {
-  const t = " " + raw.toLowerCase().replace(/[,.!?;]/g, " ").replace(/\s+/g, " ").trim() + " ";
+  let t = " " + plain(raw).replace(/[–—→>]+/g, " - ").replace(/[,.!?;]/g, " ").replace(/\s+/g, " ").trim() + " ";
   const out: ParsedTrip = {};
+
+  // Airline names first, then blanked out so "Ibom Air" isn't read as Uyo.
+  const named = extractAirlines(t);
+  if (named.ids.length) out.airlines = named.ids;
+  t = named.rest;
 
   const rt = t.match(ROUND_TRIP);
   if (/\bone[\s-]?way\b/.test(t)) out.tripType = "ONE_WAY";
   else if (rt) out.tripType = "ROUND_TRIP";
 
-  const route = extractRoute(t);
-  if (route.origin) out.origin = route.origin;
-  if (route.destination) out.destination = route.destination;
-  if (!route.origin || !route.destination) {
-    const unknown = SERVED_ELSEWHERE.find((k) => new RegExp(`\\b${escapeRe(k)}\\b`).test(t));
-    if (unknown) out.unknownPlace = unknown;
-  }
+  const places = placesInOrder(t);
+  const dates = datesInOrder(t, today);
 
-  const split = out.tripType === "ROUND_TRIP" ? t.match(RETURN_SPLIT) : null;
-  if (split) {
-    const outbound = extractDate(t.slice(0, split.index), today, null);
-    if (outbound) out.departDate = outbound;
-    const back = extractDate(t.slice(split.index), today, outbound ? fromISODate(outbound) : null);
-    if (back) out.returnDate = back;
+  // Three or more places: "Abuja Lagos Abuja" is a round trip; "Abuja to
+  // Lagos, then on to Jos" is multi-city. Dates go to the flights in order.
+  if (places.length >= 3) {
+    out.origin = places[0];
+    out.destination = places[1];
+    if (dates[0]) out.departDate = dates[0];
+    if (places.length === 3 && places[2] === places[0] && !MULTI_CITY.test(t)) {
+      out.tripType = "ROUND_TRIP";
+      if (dates[1]) out.returnDate = dates[1];
+    } else {
+      out.tripType = "MULTI_CITY";
+      out.nextLegs = places.slice(2, MAX_LEGS + 1).map((destination, i) => (dates[i + 1] ? { destination, date: dates[i + 1] } : { destination }));
+    }
   } else {
-    const d = extractDate(t, today, null);
-    if (d) out.departDate = d;
+    const route = extractRoute(t);
+    if (route.origin) out.origin = route.origin;
+    if (route.destination) out.destination = route.destination;
+    if (!route.origin || !route.destination) {
+      const unknown = SERVED_ELSEWHERE.find((k) => new RegExp(`\\b${escapeRe(k)}\\b`).test(t));
+      if (unknown) out.unknownPlace = unknown;
+    }
+
+    if (out.tripType === "ROUND_TRIP" && dates.length >= 2) {
+      out.departDate = dates[0];
+      out.returnDate = dates[1];
+    } else {
+      const split = out.tripType === "ROUND_TRIP" ? t.match(RETURN_SPLIT) : null;
+      if (split) {
+        const outbound = extractDate(t.slice(0, split.index), today, null);
+        if (outbound) out.departDate = outbound;
+        const back = extractDate(t.slice(split.index), today, outbound ? fromISODate(outbound) : null);
+        if (back) out.returnDate = back;
+      } else if (dates[0]) {
+        out.departDate = dates[0];
+      }
+    }
   }
 
   const pax = extractPassengers(t);
   if (pax) out.passengers = pax;
+  return out;
+}
+
+function extractAirlines(t: string): { ids: string[]; rest: string } {
+  const ids: string[] = [];
+  let rest = t;
+  for (const { term, id } of AIRLINE_TERMS) {
+    const re = new RegExp(`(?<![a-z])${escapeRe(term)}(?![a-z])`, "g");
+    if (!re.test(rest)) continue;
+    if (!ids.includes(id)) ids.push(id);
+    rest = rest.replace(re, (m) => " ".repeat(m.length));
+  }
+  // In the order the customer said them.
+  ids.sort((a, b) => t.indexOf(firstTerm(t, a)) - t.indexOf(firstTerm(t, b)));
+  return { ids, rest };
+}
+function firstTerm(t: string, id: string): string {
+  return AIRLINE_TERMS.filter((x) => x.id === id).map((x) => x.term).find((term) => t.includes(term)) ?? "";
+}
+
+/** Every place named, in order; overlapping names count once ("akwa ibom", not also "ibom"). */
+function placesInOrder(t: string): string[] {
+  const taken: boolean[] = [];
+  const hits: { i: number; code: string }[] = [];
+  for (const k of ALIAS_KEYS) {
+    const re = new RegExp(`(?<![a-z])${escapeRe(k)}(?![a-z])`, "g");
+    let x: RegExpExecArray | null;
+    while ((x = re.exec(t))) {
+      const end = x.index + k.length;
+      let free = true;
+      for (let j = x.index; j < end; j++) if (taken[j]) { free = false; break; }
+      if (!free) continue;
+      for (let j = x.index; j < end; j++) taken[j] = true;
+      hits.push({ i: x.index, code: ALIASES[k]! });
+    }
+  }
+  hits.sort((a, b) => a.i - b.i);
+  // "Lagos (LOS)" names one place, not two.
+  return hits.map((h) => h.code).filter((c, i, a) => i === 0 || c !== a[i - 1]);
+}
+
+const DATE_PATTERNS: RegExp[] = [
+  /\bday after tomorrow\b/g,
+  /\b(today|tonight|tomorrow)\b/g,
+  /\bin (\d+|a|one|two|three|four|five|six|seven) (days?|weeks?)\b/g,
+  /\b(\d{1,2})(?:st|nd|rd|th)?(?: of)? (jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b/g,
+  /\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]* (\d{1,2})(?:st|nd|rd|th)?\b/g,
+  /\b(?:next |this )?(sunday|monday|tuesday|wednesday|thursday|friday|saturday)\b/g,
+  /\b(\d{1,2})[/-](\d{1,2})(?:[/-](\d{2,4}))?\b/g,
+  /\b(?:on )?(?:the )?(\d{1,2})(?:st|nd|rd|th)\b/g,
+];
+
+/** Every date in the sentence, in order; each later one counts on from the one before. */
+function datesInOrder(t: string, today: Date): string[] {
+  // Most specific pattern first ("5th of December" beats "the 5th"), then in sentence order.
+  const found: { i: number; end: number; text: string }[] = [];
+  for (const re of DATE_PATTERNS) {
+    for (const m of t.matchAll(re)) {
+      const i = m.index!, end = i + m[0].length;
+      if (!found.some((f) => i < f.end && end > f.i)) found.push({ i, end, text: m[0] });
+    }
+  }
+  found.sort((a, b) => a.i - b.i);
+  const out: string[] = [];
+  let ref: Date | null = null;
+  for (const f of found) {
+    let iso = extractDate(` ${f.text} `, today, ref);
+    if (!iso) continue;
+    // "15 December ... 2 January": the later date is in the next year.
+    while (ref && fromISODate(iso) < ref && /[a-z]{3}/.test(f.text) && !/\b(today|tonight|tomorrow)\b/.test(f.text)) {
+      const d = fromISODate(iso);
+      iso = toISODate(new Date(d.getFullYear() + 1, d.getMonth(), d.getDate()));
+    }
+    out.push(iso);
+    ref = fromISODate(iso);
+  }
   return out;
 }
 
@@ -199,16 +321,26 @@ export interface Interpretation {
 
 export function interpret(text: string, current: SearchRequest, today: Date = startOfToday()): Interpretation {
   const parsed = parseNaturalLanguage(text, today);
-  const next: SearchRequest = { ...current, passengers: { ...current.passengers } };
+  const next: SearchRequest = { ...current, passengers: { ...current.passengers }, nextLegs: [...current.nextLegs], airlines: [...current.airlines] };
   const changed: (keyof SearchRequest)[] = [];
 
   if (parsed.tripType) { next.tripType = parsed.tripType; changed.push("tripType"); }
   else if (parsed.returnDate) { next.tripType = "ROUND_TRIP"; changed.push("tripType"); }
+  else if (current.tripType === "MULTI_CITY" && parsed.destination) { next.tripType = "ONE_WAY"; changed.push("tripType"); }
   for (const k of ["origin", "destination", "departDate", "returnDate"] as const) {
     if (parsed[k]) { next[k] = parsed[k]!; changed.push(k); }
   }
+  if (next.tripType === "MULTI_CITY") {
+    if (parsed.nextLegs) {
+      next.nextLegs = parsed.nextLegs.map((l) => ({ destination: l.destination, date: l.date ?? null }));
+      changed.push("nextLegs");
+    }
+  } else {
+    next.nextLegs = [];
+  }
   if (parsed.passengers) { next.passengers = parsed.passengers; changed.push("passengers"); }
-  if (next.tripType === "ONE_WAY") next.returnDate = null;
+  if (parsed.airlines) { next.airlines = parsed.airlines; changed.push("airlines"); }
+  if (next.tripType !== "ROUND_TRIP") next.returnDate = null;
   if (next.returnDate && next.departDate && next.returnDate < next.departDate) next.returnDate = null;
 
   const ask: RequiredField[] = [];
@@ -218,5 +350,11 @@ export function interpret(text: string, current: SearchRequest, today: Date = st
   // silently searching whatever date was already in the form.
   if (!parsed.departDate) ask.push("departDate");
   if (next.tripType === "ROUND_TRIP" && !next.returnDate) ask.push("returnDate");
+  if (next.tripType === "MULTI_CITY") {
+    next.nextLegs.forEach((l, i) => {
+      if (!l.destination) ask.push(`nextDest${i}`);
+      if (!l.date) ask.push(`nextDate${i}`);
+    });
+  }
   return { request: next, parsed, changed, ask };
 }

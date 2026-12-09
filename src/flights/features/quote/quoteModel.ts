@@ -11,7 +11,8 @@ export interface PassengerDetails {
 }
 
 export interface QuoteLeg {
-  label: "Outbound" | "Return";
+  /** "Outbound", "Return", or "Flight 1", "Flight 2", ... */
+  label: string;
   offer: FlightOffer;
 }
 
@@ -56,7 +57,7 @@ export function buildQuote(
 
 /** The whole search for the comparison graphic. */
 export interface ComparisonLeg {
-  label: "Outbound" | "Return";
+  label: string;
   origin: string;
   destination: string;
   date: string;
@@ -80,3 +81,6 @@ export function quoteTerms(q: Pick<Quote, "validUntil" | "pricing">): string[] {
     "This is a quotation, not a ticket or booking confirmation.",
   ];
 }
+
+/** Shown in bold at the end of every quotation and options graphic. */
+export const FARE_CHANGE_NOTE = "Fares are subject to change at any time. Please request a new quote before you book to get the actual fare.";

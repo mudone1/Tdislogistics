@@ -63,6 +63,18 @@ export class Pen {
   }
 
   /** Wraps text to maxWidth; returns the y after the last line. */
+  /** How many lines para() will wrap this text into. */
+  lines(s: string, maxWidth: number, size: number, weight = 400): number {
+    const c = this.ctx;
+    c.font = `${weight} ${size}px ${this.font}`;
+    let n = 0, line = "";
+    for (const word of s.split(" ")) {
+      const test = line ? `${line} ${word}` : word;
+      if (c.measureText(test).width > maxWidth && line) { n++; line = word; } else line = test;
+    }
+    return n + (line ? 1 : 0);
+  }
+
   para(s: string, x: number, y: number, maxWidth: number, size: number, lineHeight: number, color: string, weight = 400): number {
     const c = this.ctx;
     c.font = `${weight} ${size}px ${this.font}`;

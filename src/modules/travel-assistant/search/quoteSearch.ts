@@ -25,6 +25,7 @@ const API_KEY = process.env.CONNECTOR_SERVICE_API_KEY;
 export const NIGERIAN_DOMESTIC_AIRPORT_CODES = new Set([
   "LOS", "ABV", "PHC", "KAN", "ENU", "CBQ", "ILR", "JOS", "MIU", "QOW",
   "SKO", "MDI", "BNI", "AKR", "YOL", "ABB", "ZAR", "KAD", "GMO", "IBA",
+  "QUO", "QRW", "BCU", // Uyo, Warri, Bauchi
 ]);
 
 export function looksInternational(origin: string | null, destination: string | null): boolean {

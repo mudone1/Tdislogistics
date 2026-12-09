@@ -44,10 +44,12 @@ export type SearchStreamEvent =
   | { type: "start"; leg: LegKey; airlines: string[]; onRequest: OnRequestAirline[] }
   | { type: "airline"; leg: LegKey; airlineKey: string; offers: FlightOffer[] }
   | { type: "airline-error"; leg: LegKey; airlineKey: string; message: string }
+  | { type: "on-request"; leg: LegKey; airline: OnRequestAirline }
   | { type: "done"; leg: LegKey }
   | { type: "error"; message: string };
 
-export type LegKey = "out" | "ret";
+/** Position of the flight in the journey: 0 = first flight. */
+export type LegKey = number;
 
 export type SortKey = "cheapest" | "earliest" | "fastest";
 

@@ -21,7 +21,8 @@ function rng(seed: number) {
   };
 }
 const pad = (n: number) => String(n).padStart(2, "0");
-const IATA: Record<string, string> = { ENUGU: "EA", UNITED: "UN", XEJET: "XE", RANO: "RN", VALUEJET: "VK", OVERLAND: "OF", TRAVELATAL: "ET", AIRPEACE: "P4", IBOM: "QI", ARIK: "W3", AERO: "N2" };
+const INTERNATIONAL_SAMPLE = ["Ethiopian", "Kenya Airways", "Emirates", "Qatar Airways", "Air Peace", "Royal Air Maroc", "Turkish Airlines", "EgyptAir"];
+const IATA: Record<string, string> = { GOOGLEFLIGHTS: "ET", Ethiopian: "ET", "Kenya Airways": "KQ", Emirates: "EK", "Qatar Airways": "QR", "Air Peace": "P4", "Royal Air Maroc": "AT", "Turkish Airlines": "TK", EgyptAir: "MS", ENUGU: "EA", UNITED: "UN", XEJET: "XE", RANO: "RN", VALUEJET: "VK", OVERLAND: "OF", TRAVELATAL: "ET", AIRPEACE: "P4", IBOM: "QI", ARIK: "W3", AERO: "N2" };
 
 export class MockProvider implements FlightProvider {
   readonly name = "mock";
@@ -39,21 +40,25 @@ export class MockProvider implements FlightProvider {
   async searchAirline(airlineKey: string, leg: LegQuery): Promise<AirlineResult> {
     const r = rng(hash(airlineKey + leg.origin + leg.destination + leg.date));
     await new Promise((res) => setTimeout(res, (400 + r() * 2600) * this.delayScale));
-    if (r() > 0.75) return { airlineKey, ok: false, message: "doesn't fly this route" };
+    const international = airlineKey === "GOOGLEFLIGHTS" || airlineKey === "TRAVELATAL";
+    if (airlineKey === "ARIK" || airlineKey === "OVERLAND") return r() > 0.5 ? { airlineKey, ok: true, offers: [] } : { airlineKey, ok: false, message: "doesn't fly this route (not listed on FlyBro)" };
+    if (!international && r() > 0.75) return { airlineKey, ok: false, message: "doesn't fly this route" };
     if (r() < 0.06) return { airlineKey, ok: false, message: "timed out after 38s" };
 
-    const n = 1 + Math.floor(r() * 3);
+    const n = international ? 6 : 1 + Math.floor(r() * 3);
+    const names = international ? [...INTERNATIONAL_SAMPLE].sort(() => r() - 0.5).slice(0, 5) : [];
     const base = 55 + (hash(leg.origin + leg.destination) % 45);
     const options: FlightOption[] = [];
     for (let i = 0; i < n; i++) {
       const dep = (6 + Math.floor(r() * 13)) * 60 + [0, 15, 30, 45][Math.floor(r() * 4)]!;
-      const dur = base + Math.floor(r() * 15);
-      const promo = Math.round((60000 + r() * 110000) / 500) * 500;
+      const dur = international ? 300 + Math.floor(r() * 600) : base + Math.floor(r() * 15);
+      const promo = Math.round(((international ? 600000 : 60000) + r() * (international ? 900000 : 110000)) / 500) * 500;
+      const name = international ? names[i % names.length]! : AIRLINE_NAMES[airlineKey] ?? airlineKey;
       const seats = r() < 0.5 ? 1 + Math.floor(r() * 8) : null;
       const time = (m: number) => `${pad(Math.floor(m / 60) % 24)}:${pad(m % 60)}`;
       options.push({
-        airline: AIRLINE_NAMES[airlineKey] ?? airlineKey,
-        flightNumber: `${IATA[airlineKey] ?? "XX"} ${100 + Math.floor(r() * 800)}`,
+        airline: name,
+        flightNumber: `${IATA[international ? name : airlineKey] ?? "XX"} ${100 + Math.floor(r() * 800)}`,
         departureTime: time(dep),
         arrivalTime: time(dep + dur),
         date: leg.date,

@@ -5,7 +5,7 @@ import { addDays, fromISODate, startOfToday, toISODate } from "@/flights/lib/dat
 import { formatNaira } from "@/flights/lib/money";
 import type { FlightOffer, LegKey, SortKey } from "@/flights/features/results/model";
 import { paxSummary } from "@/flights/features/search/format";
-import { emptyRequest, requestFromQuery, requestToQuery, type SearchRequest } from "@/flights/features/search/model";
+import { emptyRequest, requestFromQuery, requestToQuery, validateRequest, type SearchRequest } from "@/flights/features/search/model";
 import { useFlightSearch } from "@/flights/features/search/useFlightSearch";
 import { priceTrip } from "@/flights/features/quote/pricing";
 import type { Comparison, QuoteLeg } from "@/flights/features/quote/quoteModel";
@@ -16,16 +16,18 @@ import { ComparisonSheet, QuotationSheet } from "./GraphicSheet";
 export function FlightsApp() {
   const [request, setRequest] = useState<SearchRequest>(() => ({ ...emptyRequest(), origin: "ABV" }));
   const { state: search, run } = useFlightSearch();
-  const [leg, setLeg] = useState<LegKey>("out");
+  const [leg, setLeg] = useState<LegKey>(0);
   const [sort, setSort] = useState<SortKey>("cheapest");
   const [airlineFilter, setAirlineFilter] = useState<string | null>(null);
-  const [selected, setSelected] = useState<Partial<Record<LegKey, FlightOffer>>>({});
+  // The flight chosen for each leg of the journey (index = leg).
+  const [selected, setSelected] = useState<(FlightOffer | undefined)[]>([]);
   const [sheet, setSheet] = useState<"quote" | "compare" | null>(null);
   const resultsRef = useRef<HTMLElement>(null);
 
-  const start = (req: SearchRequest, scroll = true) => {
+  const start = (req: SearchRequest, scroll = true, keepLeg = false) => {
     setRequest(req);
-    setLeg("out"); setSelected({}); setAirlineFilter(null); setSheet(null);
+    if (!keepLeg) setLeg(0);
+    setSelected([]); setAirlineFilter(null); setSheet(null);
     run(req);
     window.history.replaceState(null, "", `?${requestToQuery(req)}#results`);
     if (scroll) setTimeout(() => resultsRef.current?.scrollIntoView({ behavior: "smooth" }), 60);
@@ -37,43 +39,62 @@ export function FlightsApp() {
     if (fromUrl) start(fromUrl);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const legCount = search?.legs.length ?? 0;
+
+  // The date strip moves the date of the leg on screen; the rest of the
+  // journey stays as it is (a change that breaks the order is refused).
   const shiftDate = (days: number) => {
-    const key = leg === "out" ? "departDate" : "returnDate";
-    const current = request[key];
-    if (!current) return;
-    const nd = addDays(fromISODate(current), days);
+    if (!search) return;
+    const req = search.request;
+    const cur = search.legs[leg]?.date;
+    if (!cur) return;
+    const nd = addDays(fromISODate(cur), days);
     if (nd < startOfToday()) return;
-    const next = { ...request, [key]: toISODate(nd) };
-    if (key === "departDate" && next.returnDate && next.returnDate < next.departDate!) next.returnDate = next.departDate;
-    if (key === "returnDate" && next.departDate && next.returnDate! < next.departDate) return;
-    start(next, false);
+    const iso = toISODate(nd);
+    let next: SearchRequest;
+    if (leg === 0) {
+      next = { ...req, departDate: iso };
+      if (next.returnDate && next.returnDate < iso) next.returnDate = iso;
+    } else if (req.tripType === "ROUND_TRIP") {
+      next = { ...req, returnDate: iso };
+    } else {
+      next = { ...req, nextLegs: req.nextLegs.map((l, i) => (i === leg - 1 ? { ...l, date: iso } : l)) };
+    }
+    if (!validateRequest(next).ok) return;
+    // Flights already chosen on the other legs stay chosen.
+    const keep = selected.map((s, i) => (i === leg ? undefined : s));
+    start(next, false, true);
+    setSelected(keep);
   };
 
   const onSelect = (o: FlightOffer) => {
-    const next = { ...selected, [leg]: o };
+    const next = [...selected];
+    next[leg] = o;
     setSelected(next);
-    if (search?.request.tripType === "ROUND_TRIP" && leg === "out" && !next.ret) {
-      setLeg("ret"); setAirlineFilter(null);
+    // Move on to the next flight still to choose.
+    const todo = Array.from({ length: legCount }, (_, i) => i).find((i) => i > leg && !next[i]) ??
+      Array.from({ length: legCount }, (_, i) => i).find((i) => !next[i]);
+    if (todo != null && todo !== leg) {
+      setLeg(todo); setAirlineFilter(null);
       resultsRef.current?.scrollIntoView({ behavior: "smooth" });
     }
   };
 
   const chosen: QuoteLeg[] | null = useMemo(() => {
-    if (!search || !selected.out) return null;
-    if (search.request.tripType === "ROUND_TRIP" && !selected.ret) return null;
-    return [{ label: "Outbound" as const, offer: selected.out }, ...(selected.ret ? [{ label: "Return" as const, offer: selected.ret }] : [])];
+    if (!search || search.legs.length === 0) return null;
+    if (search.legs.some((_, i) => !selected[i])) return null;
+    return search.legs.map((l, i) => ({ label: l.label, offer: selected[i]! }));
   }, [search, selected]);
 
   const comparison: Comparison | null = useMemo(() => {
     if (!search) return null;
-    const legs = (["out", "ret"] as const).flatMap((k) => {
-      const l = search.legs[k];
-      return l ? [{ label: k === "out" ? ("Outbound" as const) : ("Return" as const), origin: l.origin, destination: l.destination, date: l.date, offers: l.offers, onRequest: l.onRequest }] : [];
-    });
+    const legs = search.legs.map((l) => ({ label: l.label, origin: l.origin, destination: l.destination, date: l.date, offers: l.offers, onRequest: l.onRequest }));
     return { request: search.request, legs, generatedAt: new Date(), contact: CONTACT };
   }, [search]);
 
-  const total = chosen && search ? priceTrip(chosen, search.request.passengers).total : null;
+  const pricing = chosen && search ? priceTrip(chosen, search.request.passengers) : null;
+  const picked = selected.filter(Boolean).length;
+  const nextToChoose = search ? search.legs.findIndex((_, i) => !selected[i]) : -1;
 
   return (
     <>
@@ -83,10 +104,10 @@ export function FlightsApp() {
           <div>
             <div className="eyebrow"><i /> Flights by TDIS Logistics</div>
             <h1 className="headline">Find your flight.<br /><em>Get your quote</em> in seconds.</h1>
-            <p className="lede">Compare live fares across Nigeria&apos;s airlines, pick the flight that suits you, and download a professional quotation, ready to share on WhatsApp or Instagram.</p>
+            <p className="lede">Compare live fares on domestic and international routes, one-way, return or multi-city, pick the flights that suit you, and download one professional quotation for the whole journey, ready to share on WhatsApp or Instagram.</p>
             <div className="trust">
               <div><b>Live</b>airline fares</div>
-              <div><b>One</b>image for every option</div>
+              <div><b>One</b>quote per journey</div>
               <div><b>1-tap</b>PNG quotation</div>
             </div>
           </div>
@@ -102,6 +123,7 @@ export function FlightsApp() {
               sort={sort} onSort={setSort} airlineFilter={airlineFilter} onFilter={setAirlineFilter}
               selected={selected} onSelect={onSelect} onShiftDate={shiftDate}
               onRetry={() => start(search.request, false)}
+              onSearchAllAirlines={() => start({ ...search.request, airlines: [] }, false, true)}
               onEdit={() => document.getElementById("search")?.scrollIntoView({ behavior: "smooth" })}
               onComparison={() => setSheet("compare")}
             />
@@ -109,25 +131,24 @@ export function FlightsApp() {
         </section>
       </main>
 
-      <div className={`sumbar${search && selected.out ? " show" : ""}`} aria-hidden={!(search && selected.out)}>
+      <div className={`sumbar${search && picked ? " show" : ""}`} aria-hidden={!(search && picked)}>
         <div className="wrap">
           <div className="info">
             <b>
-              {selected.out && `${selected.out.airline} ${selected.out.departure} ${selected.out.origin}→${selected.out.destination}`}
-              {selected.ret && `  +  ${selected.ret.airline} return`}
+              {search?.legs.map((l, i) => selected[i] && `${i ? "  +  " : ""}${selected[i]!.airline} ${selected[i]!.departure} ${l.origin}→${l.destination}`)}
             </b>
-            <span>{chosen ? "Ready for your quotation" : "Now choose your return flight"}</span>
+            <span>{chosen ? `Ready for your quotation${legCount > 1 ? ` · ${legCount} flights` : ""}` : `${picked} of ${legCount} flights chosen · now choose ${search?.legs[nextToChoose]?.label.toLowerCase() ?? "the next flight"}`}</span>
           </div>
           <div style={{ display: "flex", gap: 12, alignItems: "center" }}>
-            {total != null && search && (
+            {pricing && search && (
               <div style={{ textAlign: "right" }}>
-                <div className="tot">{formatNaira(total)}</div>
-                <div className="muted" style={{ fontSize: 11 }}>{paxSummary(search.request.passengers)} · total</div>
+                <div className="tot">{formatNaira(pricing.total)}</div>
+                <div className="muted" style={{ fontSize: 11 }}>{paxSummary(search.request.passengers)} · total{pricing.onRequest.length ? " + on request" : ""}</div>
               </div>
             )}
             <button type="button" className="pill-btn" style={{ padding: "13px 18px" }}
-              onClick={() => (chosen ? setSheet("quote") : (setLeg("ret"), resultsRef.current?.scrollIntoView({ behavior: "smooth" })))}>
-              {chosen ? "Get quotation" : "Choose return"}
+              onClick={() => (chosen ? setSheet("quote") : (setLeg(Math.max(0, nextToChoose)), resultsRef.current?.scrollIntoView({ behavior: "smooth" })))}>
+              {chosen ? "Get quotation" : `Choose ${search?.legs[nextToChoose]?.label.toLowerCase() ?? "next flight"}`}
             </button>
           </div>
         </div>

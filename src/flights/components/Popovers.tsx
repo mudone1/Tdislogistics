@@ -2,6 +2,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AIRPORT_ALIASES } from "@/modules/travel-assistant/parser/aliases";
 import { AIRPORTS } from "@/flights/lib/airports";
+import { AIRLINE_CHOICES, type AirlineChoice } from "@/flights/lib/airlines";
 import { MAX_PASSENGERS, totalPassengers, type Passengers } from "@/flights/features/search/model";
 
 function useOutsideClose(ref: React.RefObject<HTMLElement | null>, onClose: () => void) {
@@ -84,6 +85,48 @@ export function PassengerPicker({ value, onChange, onClose, style }: {
         </div>
       ))}
       <button type="button" className="done" onClick={onClose}>Done</button>
+    </div>
+  );
+}
+
+// Choose which airlines to search. None ticked = every airline for the route.
+// Domestic routes list Nigeria's airlines; international routes list both
+// groups (Nigerian airlines such as Air Peace fly international routes too).
+export function AirlinePicker({ value, international, onChange, onClose, style }: {
+  value: string[]; international: boolean | null; onChange: (ids: string[]) => void; onClose: () => void; style: React.CSSProperties;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [q, setQ] = useState("");
+  useOutsideClose(ref, onClose);
+  const s = q.trim().toLowerCase();
+  const groups = (international === false ? ["Nigerian"] : international ? ["International", "Nigerian"] : ["Nigerian", "International"]) as AirlineChoice["group"][];
+  const toggle = (id: string) => onChange(value.includes(id) ? value.filter((v) => v !== id) : [...value, id]);
+  return (
+    <div className="pop al-pop" role="dialog" aria-label="Choose airlines" ref={ref} style={style}>
+      <input className="q" autoFocus placeholder="Search airlines" aria-label="Search airlines" value={q} onChange={(e) => setQ(e.target.value)} />
+      <button type="button" className={`al-all${value.length === 0 ? " on" : ""}`} aria-pressed={value.length === 0} onClick={() => onChange([])}>
+        <span className="box">{value.length === 0 ? "✓" : ""}</span> All airlines <small>best fares from every airline on the route</small>
+      </button>
+      <div className="ap-list">
+        {groups.map((g) => {
+          const items = AIRLINE_CHOICES.filter((a) => a.group === g && (!s || a.name.toLowerCase().includes(s) || a.match.some((m) => m.includes(s))));
+          if (!items.length) return null;
+          return (
+            <div key={g}>
+              <div className="al-group">{g === "Nigerian" ? "Nigerian airlines" : "International airlines"}</div>
+              {items.map((a) => {
+                const on = value.includes(a.id);
+                return (
+                  <button type="button" role="checkbox" aria-checked={on} key={a.id} className={`al-item${on ? " on" : ""}`} onClick={() => toggle(a.id)}>
+                    <span className="box">{on ? "✓" : ""}</span>{a.name}
+                  </button>
+                );
+              })}
+            </div>
+          );
+        })}
+      </div>
+      <button type="button" className="done" onClick={onClose}>{value.length ? `Search ${value.length} airline${value.length > 1 ? "s" : ""}` : "Search all airlines"}</button>
     </div>
   );
 }

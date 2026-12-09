@@ -5,9 +5,9 @@ import { formatDuration, formatLongDate, MON } from "@/flights/lib/dates";
 import { formatNaira } from "@/flights/lib/money";
 import { cheapestPerAirline, type FlightOffer } from "@/flights/features/results/model";
 import { paxSummary } from "@/flights/features/search/format";
-import { totalPassengers } from "@/flights/features/search/model";
+import { journeyCities, totalPassengers } from "@/flights/features/search/model";
 import { priceTrip } from "../pricing";
-import type { Comparison } from "../quoteModel";
+import { FARE_CHANGE_NOTE, type Comparison } from "../quoteModel";
 import { C, ensureFonts, footerBand, GRAPHIC, headerBand, loadImage, makeCanvas, Pen, logoWatermark } from "./canvasKit";
 
 // The whole search in one 1080 × 1350 graphic: every airline's cheapest
@@ -16,7 +16,7 @@ import { C, ensureFonts, footerBand, GRAPHIC, headerBand, loadImage, makeCanvas,
 const HEADER_H = 250;
 const FOOTER_H = 84;
 const SECTION_HEAD = 58;
-const NOTE_H = 46;
+const NOTE_H = 74;
 const MIN_ROW = 66;
 const MAX_ROW = 112;
 
@@ -38,11 +38,16 @@ export async function renderComparison(canvas: HTMLCanvasElement, cmp: Compariso
     paxSummary(r.passengers),
     `Fares checked ${g.getDate()} ${MON[g.getMonth()]}, ${String(g.getHours()).padStart(2, "0")}:${String(g.getMinutes()).padStart(2, "0")}`,
   ]);
-  pen.text(`${r.origin}`, 56, 212, 64, C.white, 800);
-  const ow = pen.width(`${r.origin}`, 64, 800);
+  const multiCity = r.tripType === "MULTI_CITY";
+  const first = cmp.legs[0]?.origin ?? r.origin!, last = multiCity ? cmp.legs.at(-1)?.destination ?? r.destination! : r.destination!;
+  pen.text(first, 56, 212, 64, C.white, 800);
+  const ow = pen.width(first, 64, 800);
   pen.plane(56 + ow + 44, 190, 34, C.goldLight);
-  pen.text(`${r.destination}`, 56 + ow + 88, 212, 64, C.white, 800);
-  pen.text(`${cityOf(r.origin!)} to ${cityOf(r.destination!)}${r.tripType === "ROUND_TRIP" ? " · Round trip" : ""}`, 1024, 212, 18, C.mist, 600, "right");
+  pen.text(last, 56 + ow + 88, 212, 64, C.white, 800);
+  const sub = multiCity
+    ? `${journeyCities(r)} · Multi-city`
+    : `${cityOf(r.origin!)} to ${cityOf(r.destination!)}${r.tripType === "ROUND_TRIP" ? " · Round trip" : ""}`;
+  pen.fit(sub, 1024, 212, 560, 18, C.mist, 600, "right");
 
   // How many rows fit?
   const onRequestLines = cmp.legs.map((l): number => (l.onRequest.length ? 30 : 0));
@@ -89,6 +94,7 @@ export async function renderComparison(canvas: HTMLCanvasElement, cmp: Compariso
     r.passengers.children || r.passengers.infants ? comparisonPaxNote() : "",
   ].filter(Boolean).join(" ");
   pen.para(note, 56, GRAPHIC.H - FOOTER_H - NOTE_H + 18, 968, 13.5, 19, C.grey);
+  pen.para(FARE_CHANGE_NOTE, 56, GRAPHIC.H - FOOTER_H - 14, 968, 14.5, 19, C.ink, 800);
   footerBand(pen, GRAPHIC.H - FOOTER_H, cmp.contact);
   logoWatermark(pen, logo, HEADER_H, GRAPHIC.H - FOOTER_H);
 }

@@ -7,8 +7,13 @@ export interface LegQuery {
 }
 
 export type AirlineResult =
-  | { airlineKey: string; ok: true; offers: FlightOffer[] }
+  | { airlineKey: string; ok: true; offers: FlightOffer[]; /** Route check only: flies the route, fare on request. */ onRequest?: boolean }
   | { airlineKey: string; ok: false; message: string };
+
+export interface SearchOptions {
+  /** Airlines the customer named, so the international search keeps them in its shortlist. */
+  airlineHint?: string;
+}
 
 // A source of flight fares for one leg. It searches the given airlines and
 // reports each airline's result through onResult as soon as that airline
@@ -21,6 +26,7 @@ export interface FlightProvider {
     airlineKeys: string[],
     leg: LegQuery,
     onResult: (result: AirlineResult) => void,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    options?: SearchOptions
   ): Promise<void>;
 }

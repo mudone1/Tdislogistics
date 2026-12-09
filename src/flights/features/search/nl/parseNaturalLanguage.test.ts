@@ -132,3 +132,72 @@ describe("interpret: applying a sentence to the form", () => {
     expect(interpret("Lagos to Lagos tomorrow", base, TODAY).ask).toContain("destination");
   });
 });
+
+describe("parseNaturalLanguage: journeys", () => {
+  it("return flight with departing / returning dates", () => {
+    expect(p("Book a return flight from Abuja to Lagos, departing 15 December and returning 17 January")).toMatchObject({
+      tripType: "ROUND_TRIP", origin: "ABV", destination: "LOS", departDate: "2026-12-15", returnDate: "2027-01-17",
+    });
+  });
+  it("Abuja Lagos Abuja is a round trip", () => {
+    expect(p("Abuja Lagos Abuja, 15th December to 17th January")).toEqual({
+      tripType: "ROUND_TRIP", origin: "ABV", destination: "LOS", departDate: "2026-12-15", returnDate: "2027-01-17",
+    });
+    expect(p("Abuja – Lagos – Abuja, departing 15 December and returning 17 January")).toMatchObject({ tripType: "ROUND_TRIP", returnDate: "2027-01-17" });
+  });
+  it("continue to a third city is multi-city", () => {
+    expect(p("I want to travel from Abuja to Lagos on 15 December and continue to Jos on 2 January")).toEqual({
+      tripType: "MULTI_CITY", origin: "ABV", destination: "LOS", departDate: "2026-12-15",
+      nextLegs: [{ destination: "JOS", date: "2027-01-02" }],
+    });
+  });
+  it("arrows, four cities, a missing date", () => {
+    expect(p("Lagos → Abuja → Kano → Lagos on 20 Dec, 22 Dec")).toEqual({
+      tripType: "MULTI_CITY", origin: "LOS", destination: "ABV", departDate: "2026-12-20",
+      nextLegs: [{ destination: "KAN", date: "2026-12-22" }, { destination: "LOS" }],
+    });
+  });
+  it("international round trip", () => {
+    expect(p("Find flights from Lagos to London on 10 January and return on 25 January")).toMatchObject({
+      tripType: "ROUND_TRIP", origin: "LOS", destination: "LON", departDate: "2027-01-10", returnDate: "2027-01-25",
+    });
+  });
+  it("English words that are airport codes aren't places", () => {
+    expect(p("can you add a flight from Lagos to Abuja tomorrow").origin).toBe("LOS");
+    expect(p("can you add a flight from Lagos to Abuja tomorrow").tripType).toBeUndefined();
+  });
+});
+
+describe("parseNaturalLanguage: airlines", () => {
+  it("one airline", () => expect(p("Air Peace from Lagos to Abuja tomorrow")).toMatchObject({ airlines: ["AIRPEACE"], origin: "LOS", destination: "ABV" }));
+  it("two airlines, in the order said", () => {
+    expect(p("Lagos to Abuja tomorrow on United Nigeria or Air Peace").airlines).toEqual(["UNITED", "AIRPEACE"]);
+  });
+  it("Ibom Air is an airline, not Uyo", () => {
+    expect(p("Ibom Air Lagos to Abuja tomorrow")).toMatchObject({ airlines: ["IBOM"], origin: "LOS", destination: "ABV" });
+  });
+  it("international airline names", () => {
+    expect(p("Emirates Lagos to Dubai on 20 December").airlines).toEqual(["EMIRATES"]);
+    expect(p("Lagos to London with KLM or Virgin Atlantic").airlines).toEqual(["KLM", "VIRGIN"]);
+  });
+  it("no airline named", () => expect(p("Lagos to Abuja tomorrow").airlines).toBeUndefined());
+});
+
+describe("interpret: journeys and airlines", () => {
+  const base = { ...emptyRequest(TODAY), origin: "ABV" };
+  it("multi-city fills the extra flights and asks for a missing date", () => {
+    const r = interpret("Abuja to Lagos on 15 December, then Jos", base, TODAY);
+    expect(r.request.tripType).toBe("MULTI_CITY");
+    expect(r.request.nextLegs).toEqual([{ destination: "JOS", date: null }]);
+    expect(r.ask).toEqual(["nextDate0"]);
+  });
+  it("a plain route after a multi-city search goes back to one-way", () => {
+    const multi = { ...base, tripType: "MULTI_CITY" as const, destination: "LOS", nextLegs: [{ destination: "JOS", date: "2027-01-02" }] };
+    const r = interpret("Lagos to Kano tomorrow", multi, TODAY);
+    expect(r.request.tripType).toBe("ONE_WAY");
+    expect(r.request.nextLegs).toEqual([]);
+  });
+  it("sets the chosen airlines", () => {
+    expect(interpret("Air Peace Lagos to Abuja tomorrow", base, TODAY).request.airlines).toEqual(["AIRPEACE"]);
+  });
+});

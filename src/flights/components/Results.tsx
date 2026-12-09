@@ -1,15 +1,33 @@
 "use client";
 import { useEffect, useRef } from "react";
-import { airlineLogo, AIRLINE_NAMES, airlineInitials } from "@/flights/lib/airlines";
-import { cityOf } from "@/flights/lib/airports";
-import { addDays, DOW, formatDuration, formatLongDate, fromISODate, MON, startOfToday, toISODate } from "@/flights/lib/dates";
+import { airlineChoice, airlineLogo, AIRLINE_NAMES, airlineInitials, offerMatchesChoice } from "@/flights/lib/airlines";
+import { cityOf, isInternationalRoute } from "@/flights/lib/airports";
+import { addDays, DOW, formatDuration, formatLongDate, formatShortDate, fromISODate, MON, startOfToday, toISODate } from "@/flights/lib/dates";
 import { formatNaira } from "@/flights/lib/money";
 import { sortOffers, type FlightOffer, type LegKey, type SortKey } from "@/flights/features/results/model";
 import { paxSummary } from "@/flights/features/search/format";
-import { totalPassengers } from "@/flights/features/search/model";
+import { journeyCities, totalPassengers } from "@/flights/features/search/model";
 import { priceTrip } from "@/flights/features/quote/pricing";
-import type { SearchState } from "@/flights/features/search/useFlightSearch";
+import type { LegState, SearchState } from "@/flights/features/search/useFlightSearch";
 import { FlightLine } from "./Icons";
+
+const INTERNATIONAL_KEYS = ["GOOGLEFLIGHTS", "TRAVELATAL"];
+
+/** For each airline the customer chose: why it shows no fares on this leg (nothing = it has fares, or is still being checked). */
+export function chosenAirlineNotices(airlines: string[], L: LegState): { id: string; text: string; wait: boolean }[] {
+  const international = isInternationalRoute(L.origin, L.destination);
+  const route = `${cityOf(L.origin)} to ${cityOf(L.destination)} on ${formatShortDate(L.date)}`;
+  return airlines.flatMap((id): { id: string; text: string; wait: boolean }[] => {
+    const c = airlineChoice(id);
+    if (!c) return [];
+    if (L.offers.some((o) => offerMatchesChoice(o, c)) || L.onRequest.some((a) => a.airlineKey === c.id)) return [];
+    const keys = L.searched.filter((k) => k === c.key || (international && INTERNATIONAL_KEYS.includes(k)));
+    if (keys.some((k) => L.pending.includes(k))) return [{ id, text: `Checking ${c.name}…`, wait: true }];
+    if (!L.done && keys.length === 0 && L.searched.length === 0) return [{ id, text: `Checking ${c.name}…`, wait: true }];
+    if (keys.length && keys.every((k) => L.failed.includes(k))) return [{ id, text: `We couldn't reach ${c.name} for ${route} just now. Try searching again.`, wait: false }];
+    return [{ id, text: `No ${c.name} flights available for ${route}.`, wait: false }];
+  });
+}
 
 export function Results(props: {
   search: SearchState;
@@ -19,10 +37,11 @@ export function Results(props: {
   onSort: (s: SortKey) => void;
   airlineFilter: string | null;
   onFilter: (a: string | null) => void;
-  selected: Partial<Record<LegKey, FlightOffer>>;
+  selected: (FlightOffer | undefined)[];
   onSelect: (o: FlightOffer) => void;
   onShiftDate: (days: number) => void;
   onRetry: () => void;
+  onSearchAllAirlines: () => void;
   onEdit: () => void;
   onComparison: () => void;
 }) {
@@ -44,14 +63,24 @@ export function Results(props: {
   const base = fromISODate(L.date);
   const today = startOfToday();
   const strip = [-3, -2, -1, 0, 1, 2, 3].map((i) => addDays(base, i)).filter((d) => d >= today);
-  const anyDone = Object.values(search.legs).some((l) => l && (l.offers.length > 0 || l.done));
+  const anyDone = search.legs.some((l) => l.offers.length > 0 || l.done);
+  const multiLeg = search.legs.length > 1;
+  const chosenNames = req.airlines.map((id) => airlineChoice(id)?.name ?? id);
+  const notices = chosenAirlineNotices(req.airlines, L);
+  const legSelections = search.legs.map((_, i) => props.selected[i]);
+  const allChosen = legSelections.every(Boolean);
+  const journeyTotal = allChosen ? priceTrip(search.legs.map((l, i) => ({ label: l.label, offer: legSelections[i]! })), req.passengers) : null;
 
   return (
     <>
       <div className="res-head">
         <div>
           <div className="res-route">{L.origin} <span className="arr">✈</span> {L.destination}</div>
-          <div className="res-sub">{cityOf(L.origin)} to {cityOf(L.destination)} · {formatLongDate(L.date)} · {paxSummary(req.passengers)}</div>
+          <div className="res-sub">
+            {multiLeg && <>{L.label} of {search.legs.length} · </>}
+            {cityOf(L.origin)} to {cityOf(L.destination)} · {formatLongDate(L.date)} · {paxSummary(req.passengers)}
+          </div>
+          {multiLeg && <div className="res-sub">Journey: {journeyCities(req)}</div>}
         </div>
         <div className="res-actions">
           {search.source === "mock" && <span className="src-badge" title="Local development: these are not real fares">Sample fares</span>}
@@ -62,18 +91,22 @@ export function Results(props: {
 
       {search.error && <div className="err-box" role="alert">{search.error} <button type="button" className="ghost-btn" onClick={props.onRetry}>Try again</button></div>}
 
-      {req.tripType === "ROUND_TRIP" && (
-        <div className="legtabs" role="tablist">
-          {(["out", "ret"] as const).map((k, i) => {
-            const l = search.legs[k];
-            if (!l) return null;
-            return (
-              <button key={k} type="button" role="tab" aria-selected={leg === k} className={leg === k ? "on" : ""} onClick={() => props.onLeg(k)}>
-                <small>{i + 1} · {k === "out" ? "Outbound" : "Return"}</small>
-                <b>{l.origin} → {l.destination}</b> {props.selected[k] && <span className="tick">✓ selected</span>}
-              </button>
-            );
-          })}
+      {chosenNames.length > 0 && (
+        <div className="picked">
+          <span className="muted">Showing only:</span>
+          {chosenNames.map((n) => <span className="chip" key={n}>{n}</span>)}
+          <button type="button" className="ghost-btn" onClick={props.onSearchAllAirlines}>Search all airlines</button>
+        </div>
+      )}
+
+      {multiLeg && (
+        <div className="legtabs" role="tablist" aria-label="Flights in this journey">
+          {search.legs.map((l, i) => (
+            <button key={i} type="button" role="tab" aria-selected={leg === i} className={leg === i ? "on" : ""} onClick={() => props.onLeg(i)}>
+              <small>{i + 1} · {l.label} · {formatShortDate(l.date)}</small>
+              <b>{l.origin} → {l.destination}</b> {props.selected[i] && <span className="tick">✓ {formatNaira(props.selected[i]!.fare)}</span>}
+            </button>
+          ))}
         </div>
       )}
 
@@ -110,6 +143,12 @@ export function Results(props: {
           : L.done ? <>✓ {shown.length} flight{shown.length === 1 ? "" : "s"} with live fares</> : <><span className="dot" />Starting search…</>}
       </div>
 
+      {notices.length > 0 && (
+        <div className="al-status" aria-live="polite">
+          {notices.map((n) => <div key={n.id} className={n.wait ? "wait" : ""}>{n.text}</div>)}
+        </div>
+      )}
+
       <div className="list" style={{ marginTop: 12 }}>
         {shown.map((o) => (
           <FlightCard key={o.id} offer={o} cheapest={o.fare === cheapest} selected={props.selected[leg]?.id === o.id} pax={req.passengers} onSelect={() => props.onSelect(o)} />
@@ -118,7 +157,13 @@ export function Results(props: {
           <div className="skel" key={k}><p><span className="dot" />Checking {AIRLINE_NAMES[k] ?? k}…</p></div>
         ))}
       </div>
-      {L.done && shown.length === 0 && <div className="noresults">No bookable fares found for this date. Try a nearby date above.</div>}
+      {L.done && shown.length === 0 && (
+        <div className="noresults">
+          {chosenNames.length
+            ? <>None of the airlines you chose has bookable fares for this date. Try a nearby date above, or <button type="button" className="linkish" onClick={props.onSearchAllAirlines}>search all airlines</button>.</>
+            : "No bookable fares found for this date. Try a nearby date above."}
+        </div>
+      )}
 
       {L.onRequest.length > 0 && (
         <>
@@ -141,6 +186,21 @@ export function Results(props: {
         <div className="fail" style={{ marginTop: 12 }}>
           Couldn&apos;t reach {L.failed.map((k) => AIRLINE_NAMES[k] ?? k).join(", ")} just now. Other results are unaffected.{" "}
           <button type="button" onClick={props.onRetry} style={{ background: "none" }}>Search again</button>
+        </div>
+      )}
+
+      {multiLeg && (
+        <div className="journey" aria-label="Your journey">
+          {search.legs.map((l, i) => (
+            <div className="jl" key={i}>
+              <span>{l.label} · {l.origin} → {l.destination} · {formatShortDate(l.date)}</span>
+              <span>{legSelections[i] ? `${legSelections[i]!.airline} ${legSelections[i]!.departure} · ${formatNaira(legSelections[i]!.fare)}` : <button type="button" className="linkish" onClick={() => props.onLeg(i)}>Choose a flight</button>}</span>
+            </div>
+          ))}
+          <div className="jl tot">
+            <span>Journey total · {paxSummary(req.passengers)}</span>
+            <span>{journeyTotal ? `${formatNaira(journeyTotal.total)}${journeyTotal.onRequest.length ? " + on request" : ""}` : `${legSelections.filter(Boolean).length} of ${search.legs.length} flights chosen`}</span>
+          </div>
         </div>
       )}
     </>
