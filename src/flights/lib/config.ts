@@ -20,7 +20,7 @@ export const CONTACT = {
   phone: or(process.env.NEXT_PUBLIC_TDIS_FLIGHTS_CONTACT_PHONE, "+234 814 684 1993"),
   whatsapp: or(process.env.NEXT_PUBLIC_TDIS_FLIGHTS_CONTACT_WHATSAPP, "+234 814 684 1993"),
   email: or(process.env.NEXT_PUBLIC_TDIS_FLIGHTS_CONTACT_EMAIL, "contactus@tdislogistics.com"),
-  instagram: or(process.env.NEXT_PUBLIC_TDIS_FLIGHTS_CONTACT_INSTAGRAM, "@tdis.logistcis"),
+  instagram: or(process.env.NEXT_PUBLIC_TDIS_FLIGHTS_CONTACT_INSTAGRAM, "@tdis.logistics"),
   /** Optional: shown in the page footer only when set. */
   address: or(process.env.NEXT_PUBLIC_TDIS_FLIGHTS_CONTACT_ADDRESS, ""),
 };
