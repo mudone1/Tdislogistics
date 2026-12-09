@@ -286,7 +286,7 @@ Each result is priced with the bot's own functions from `formatFlightResults.ts`
 4. ~~Service charge~~: none added by the page; charges come only from existing TDIS pricing (9 December 2026).
 5. ~~**Child and infant pricing**~~ Decided 9 December 2026: the airline's published rule where it has one (Air Peace, Ibom Air, Overland: child 75%, infant 10%); "on request" for every other airline. Next step: ask the airlines for real child and infant prices ([03](03-child-and-infant-fares.md)).
 6. **Quotation validity:** how many hours?
-7. ~~**Contact details for the quotation**~~ Given 9 December 2026: call or WhatsApp +234 814 684 1993, contactus@tdislogistics.com, Instagram @tdis.logistcis. No address yet (shown only if set).
+7. ~~**Contact details for the quotation**~~ Given 9 December 2026: call or WhatsApp +234 814 684 1993, contactus@tdislogistics.com, Instagram @tdis.logistics. No address yet (shown only if set).
 8. ~~Air Peace / Ibom / Arik / Aero~~: now searched live through FlyBro, as the bot does.
 9. **International routes** (TravelAtal): in version 1, or domestic only?
 10. **"Next Friday":** said on a Tuesday, should it mean this coming Friday (the current behaviour) or the Friday of next week? Customers use both; the form always shows the date it picked so they can correct it.
