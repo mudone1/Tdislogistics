@@ -148,14 +148,14 @@ export function headerBand(pen: Pen, logo: HTMLImageElement | null, height: numb
   right.forEach((line, i) => pen.text(line, 1024, 108 + i * 28, i === 0 ? 24 : 16, i === 0 ? C.white : C.mist, i === 0 ? 700 : 500, "right"));
 }
 
-export function footerBand(pen: Pen, y: number, contact: { company: string; rc: string; phone: string; whatsapp: string; email: string; site: string }) {
+export function footerBand(pen: Pen, y: number, contact: { company: string; rc: string; phone: string; whatsapp: string; email: string; instagram: string }) {
   const c = pen.ctx;
   c.fillStyle = C.night; c.fillRect(0, y, GRAPHIC.W, GRAPHIC.H - y);
   const mid = y + (GRAPHIC.H - y) / 2;
   pen.text(contact.company, 56, mid - 4, 22, C.white, 800);
   pen.text(contact.rc, 56, mid + 22, 14, C.mist, 500);
-  pen.text(`Call ${contact.phone}  ·  WhatsApp ${contact.whatsapp}`, 1024, mid - 6, 16, C.white, 500, "right");
-  pen.text(`${contact.email}  ·  ${contact.site}`, 1024, mid + 20, 15, C.mist, 500, "right");
+  pen.text(contact.phone === contact.whatsapp ? `Call or WhatsApp ${contact.phone}` : `Call ${contact.phone}  ·  WhatsApp ${contact.whatsapp}`, 1024, mid - 6, 16, C.white, 600, "right");
+  pen.text(`${contact.email}  ·  Instagram ${contact.instagram}`, 1024, mid + 20, 15, C.mist, 500, "right");
 }
 
 /**

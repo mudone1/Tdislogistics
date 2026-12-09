@@ -4,8 +4,8 @@ A new customer-facing **flight search and quotation page inside the existing TDI
 
 | Address | What it shows |
 |---|---|
-| `https://tdislogistics.vercel.app/` | The existing TDIS site, unchanged |
-| `https://tdislogistics.vercel.app/flight` | The new flight search and quotation page |
+| `https://tdislogistics-sand.vercel.app/` | The existing TDIS site, unchanged |
+| `https://tdislogistics-sand.vercel.app/flight` | The new flight search and quotation page |
 
 When TDIS buys a domain for it, that domain is pointed at `/flight` on the same Vercel project. No second app is needed.
 

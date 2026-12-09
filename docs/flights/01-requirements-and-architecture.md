@@ -13,8 +13,8 @@
 | Rule | What it means in practice |
 |---|---|
 | Existing codebase | All code is in this repository: the page in `src/app/(flights)/flight`, its components in `src/flights`. No new repository. |
-| Existing infrastructure and deployment | Same Next.js app, same Vercel project (`tdislogistics.vercel.app`), same connector service. No separate deployment. |
-| Its own route | The page is at `/flight`, e.g. `tdislogistics.vercel.app/flight`. A domain bought later is pointed at this route on the same project; no new app is needed for that. |
+| Existing infrastructure and deployment | Same Next.js app, same Vercel project (`tdislogistics-sand.vercel.app`), same connector service. No separate deployment. |
+| Its own route | The page is at `/flight`, e.g. `tdislogistics-sand.vercel.app/flight`. A domain bought later is pointed at this route on the same project; no new app is needed for that. |
 | Existing landing page unchanged | `/` and every other existing page and API stay exactly as they are. |
 | TDIS branding | TDIS logo, TDIS navy and gold palette, TDIS Logistics name. No other product name. |
 | Existing search and quotation mechanism | See the table below. The page never calls an airline itself and never prices a fare itself. |
@@ -228,7 +228,7 @@ Each result is priced with the bot's own functions from `formatFlightResults.ts`
 **Known issue in the Corporate Website's parser (not changed here):** `parseFlightQuery.ts` reads "15th **of** January" as 15 December, because its date pattern doesn't allow "of". The flight search's parser handles it.
 
 ### 4.7 Hosting (confirmed 9 December 2026)
-- Deployed **with the TDIS app** on its existing Vercel project (`tdislogistics.vercel.app`). No separate project, no subdomain: the page is at `/flight`.
+- Deployed **with the TDIS app** on its existing Vercel project (`tdislogistics-sand.vercel.app`). No separate project, no subdomain: the page is at `/flight`.
 - Later, a separate domain is added to the same Vercel project and pointed at `/flight`.
 - Environment variables (same Vercel project): `CONNECTOR_SERVICE_URL` and `CONNECTOR_SERVICE_API_KEY` are already set for the bot, so live fares need nothing new. Add `TDIS_FLIGHTS_SEARCH_RATE_LIMIT` and the `NEXT_PUBLIC_TDIS_FLIGHTS_*` contact settings (see `env.example`).
 
@@ -286,7 +286,7 @@ Each result is priced with the bot's own functions from `formatFlightResults.ts`
 4. ~~Service charge~~: none added by the page; charges come only from existing TDIS pricing (9 December 2026).
 5. ~~**Child and infant pricing**~~ Decided 9 December 2026: the airline's published rule where it has one (Air Peace, Ibom Air, Overland: child 75%, infant 10%); "on request" for every other airline. Next step: ask the airlines for real child and infant prices ([03](03-child-and-infant-fares.md)).
 6. **Quotation validity:** how many hours?
-7. **Contact details for the quotation:** phone, WhatsApp, email, address.
+7. ~~**Contact details for the quotation**~~ Given 9 December 2026: call or WhatsApp +234 814 684 1993, contactus@tdislogistics.com, Instagram @tdis.logistcis. No address yet (shown only if set).
 8. ~~Air Peace / Ibom / Arik / Aero~~: now searched live through FlyBro, as the bot does.
 9. **International routes** (TravelAtal): in version 1, or domestic only?
 10. **"Next Friday":** said on a Tuesday, should it mean this coming Friday (the current behaviour) or the Friday of next week? Customers use both; the form always shows the date it picked so they can correct it.
