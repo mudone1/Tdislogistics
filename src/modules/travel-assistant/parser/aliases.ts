@@ -47,7 +47,7 @@ export const AIRPORT_ALIASES: Record<string, string> = {
   accra: "ACC",
   ibadan: "IBA",
 
-  // International (searched via TravelAtal). Recognising these here keeps
+  // International (searched via Google Flights). Recognising these here keeps
   // "Lagos to Dubai 20th Dec" on the fast no-AI path — the AI step can take
   // most of the 60s request budget when Gemini is slow, leaving no time to
   // search. Only full names and codes that aren't English words.
