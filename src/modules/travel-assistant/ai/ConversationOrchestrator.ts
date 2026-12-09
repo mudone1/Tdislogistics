@@ -8,7 +8,6 @@ import {
   formatLeg,
   formatRouteHeader,
   requestedCabins,
-  filterResultByCabins,
   describeCabins,
   type CabinBucket,
 } from "../formatting/formatFlightResults";
@@ -23,9 +22,9 @@ import {
 } from "../nameFormat";
 import { EMAIL_RE, EMAIL_SEARCH_RE, findPhoneInText, normalizePhone } from "../contactFields";
 import { parseFlightQuery } from "../parser/parseFlightQuery";
-import { directBookingLinksBlock, flyBroAirlinesForRoute, airlinesServingRoute, FLYBRO_AIRLINES } from "../search/directBookingLinks";
+import { directBookingLinksBlock, airlinesServingRoute } from "../search/directBookingLinks";
+import { airlinesToQuery, searchAllAirlines, callSearchWithRetry, type FailedAirline } from "../search/quoteSearch";
 import {
-  ALL_AIRLINES,
   AIRLINE_NAME_MATCHERS,
   BOOKABLE_AIRLINE_KEYS,
   AIRLINE_KEY_TO_DISPLAY_NAME,
@@ -114,61 +113,6 @@ export function loadSlots(session: { slots: unknown }): ConversationSlots {
 const REQUIRED_SEARCH_SLOTS = ["origin", "destination", "date"] as const;
 
 const SEARCH_INTENTS = new Set(["FLIGHT_SEARCH_ONE_WAY", "FLIGHT_SEARCH_ROUND_TRIP", "TICKET_AVAILABILITY"]);
-
-// If the user named a specific airline, narrow to just that one instead of
-// querying every implemented carrier. Unrecognized names fall back to
-// searching every carrier rather than silently dropping the request.
-// Nigerian domestic airport codes the existing 5 connectors actually fly —
-// used only to decide whether TravelAtal (international content) should be
-// added to an unnamed-airline search. Deliberately NOT exhaustive of every
-// Nigerian airport in existence; false positives here just mean TravelAtal
-// gets skipped for an obscure domestic route (no harm — the 5 domestic
-// connectors still run), and false negatives just mean TravelAtal runs an
-// extra search that returns nothing for a route it doesn't cover.
-// Low-stakes either way.
-const NIGERIAN_DOMESTIC_AIRPORT_CODES = new Set([
-  "LOS", "ABV", "PHC", "KAN", "ENU", "CBQ", "ILR", "JOS", "MIU", "QOW",
-  "SKO", "MDI", "BNI", "AKR", "YOL", "ABB", "ZAR", "KAD", "GMO", "IBA",
-]);
-
-function looksInternational(origin: string | null, destination: string | null): boolean {
-  const isDomestic = (code: string | null) =>
-    !!code && NIGERIAN_DOMESTIC_AIRPORT_CODES.has(code.toUpperCase());
-  // International if either end isn't a recognized Nigerian airport —
-  // covers both "flying out of Nigeria" and "flying into Nigeria from
-  // abroad" cases.
-  return !isDomestic(origin) || !isDomestic(destination);
-}
-
-// Round-trip and one-way both search the same full set now — searches run
-// fully concurrently (see searchAllAirlines below), so even a round-trip's
-// 8 simultaneous Playwright runs (4 airlines x 2 legs) complete in ~25-31s,
-// well under the 60s timeout that made this a real concern before.
-function airlinesToQuery(
-  preference: string | null,
-  origin: string | null = null,
-  destination: string | null = null,
-  searchEverything = false
-): readonly string[] {
-  // Search-only bot: every quote searches every airline, even when the
-  // message names one.
-  // Domestic: also Air Peace / Aero / Arik / Ibom (via FlyBro) where they fly the route.
-  const everyAirline = (): readonly string[] =>
-    looksInternational(origin, destination)
-      ? [...ALL_AIRLINES, "TRAVELATAL"]
-      : [...ALL_AIRLINES, ...(origin && destination ? flyBroAirlinesForRoute(origin, destination) : [])];
-  if (searchEverything) {
-    return everyAirline();
-  }
-  if (!preference) {
-    return everyAirline();
-  }
-  const p = preference.toLowerCase();
-  for (const [name, key] of Object.entries(AIRLINE_NAME_MATCHERS)) {
-    if (p.includes(name)) return [key];
-  }
-  return looksInternational(origin, destination) ? [...ALL_AIRLINES, "TRAVELATAL"] : ALL_AIRLINES;
-}
 
 const REFERENCE_ID_PATTERN = /^TDIS-\d{8}-\d{3}$/i;
 
@@ -611,11 +555,6 @@ export async function handleAssistantMessage(input: OrchestratorInput): Promise<
     await ChatMemoryRepository.appendMessage(session.id, "ASSISTANT", reply);
     return { reply };
   }
-}
-
-interface FailedAirline {
-  airline: string;
-  error: string;
 }
 
 function describeAllFailed(failedAirlines: FailedAirline[], queriedAirlines: readonly string[] = []): string {
@@ -2016,187 +1955,4 @@ async function handleBookOnHold(
   const reply = "Copy";
   await ChatMemoryRepository.appendMessage(sessionId, "ASSISTANT", reply);
   return { reply, bookingJobId: result.jobId };
-}
-
-// Queries every requested airline CONCURRENTLY (Promise.allSettled — never
-// rejects, so one slow/broken carrier can't take the others down with it)
-// and merges their flight options into one result. Verified against the
-// real deployed connector-service: 4-way and even 8-way concurrent
-// Playwright searches both completed reliably in ~20-31s total, vs.
-// sequential summing past the 60s Vercel function timeout — that timeout
-// (not a code exception) was the actual cause of "Something went wrong"
-// on unscoped searches like "Kano to Lagos tomorrow".
-async function searchAllAirlines(
-  airlines: readonly string[],
-  origin: string,
-  destination: string,
-  date: string,
-  retryFailures = false,
-  cabins: CabinBucket[] = ["Economy"]
-): Promise<FlightSearchResult & { failedAirlines: FailedAirline[] }> {
-  const startedAt = Date.now();
-  // FlyBro airlines (Air Peace, Aero, Arik, Ibom) can take up to ~35s on a
-  // cold search, so they run on their own alongside the rest: no retry, and
-  // they don't hold up the retry check below.
-  const isFlyBro = (a: string) => (FLYBRO_AIRLINES as readonly string[]).includes(a);
-  const flyBroSettled = Promise.allSettled(
-    airlines.map((airline) =>
-      isFlyBro(airline) ? callSearch(airline, origin, destination, date, FLYBRO_TIMEOUT_MS, cabins) : Promise.resolve(null)
-    )
-  );
-  const settled = await Promise.allSettled(
-    airlines.map((airline) =>
-      isFlyBro(airline)
-        ? Promise.resolve(null as unknown as FlightSearchResult & { error?: string })
-        : callSearch(airline, origin, destination, date, retryFailures ? SEARCH_ONLY_AIRLINE_TIMEOUT_MS : PER_AIRLINE_SEARCH_TIMEOUT_MS, cabins)
-    )
-  );
-
-  // Search-only bot: an airline that failed for any reason other than "it
-  // doesn't fly this route" gets one more try, while there's still time
-  // under Vercel's 60s limit (first round + one 25s attempt).
-  if (retryFailures && Date.now() - startedAt < RETRY_WINDOW_MS) {
-    const retryIdx = settled
-      .map((outcome, i) => {
-        if (isFlyBro(airlines[i])) return -1;
-        const error =
-          outcome.status === "rejected" ? String(outcome.reason) : outcome.value?.error ?? null;
-        return error && !/doesn'?t fly|no flight scheduled/i.test(error) ? i : -1;
-      })
-      .filter((i) => i >= 0);
-    if (retryIdx.length > 0) {
-      console.warn(`[travel-assistant] retrying ${retryIdx.map((i) => airlines[i]).join(", ")} for ${origin}-${destination} ${date}`);
-      const retried = await Promise.allSettled(retryIdx.map((i) => callSearch(airlines[i], origin, destination, date, PER_AIRLINE_SEARCH_TIMEOUT_MS, cabins)));
-      retryIdx.forEach((i, n) => {
-        settled[i] = retried[n];
-      });
-    }
-  }
-
-  (await flyBroSettled).forEach((outcome, i) => {
-    if (isFlyBro(airlines[i])) settled[i] = outcome as (typeof settled)[number];
-  });
-
-  const options: FlightOption[] = [];
-  const failedAirlines: FailedAirline[] = [];
-
-  settled.forEach((outcome, i) => {
-    const airline = airlines[i];
-    if (outcome.status === "rejected") {
-      const error = outcome.reason instanceof Error ? outcome.reason.message : String(outcome.reason);
-      console.error(`[travel-assistant] ${airline} search threw:`, outcome.reason);
-      failedAirlines.push({ airline, error });
-      return;
-    }
-    if (outcome.value.error) {
-      console.error(`[travel-assistant] ${airline} search failed:`, outcome.value.error);
-      failedAirlines.push({ airline, error: outcome.value.error });
-      return;
-    }
-    options.push(...outcome.value.options);
-  });
-
-  // Quotes show only the requested cabins (Economy unless asked).
-  return filterResultByCabins(
-    { query: { origin, destination, date }, options, searchedAt: new Date().toISOString(), failedAirlines },
-    cabins
-  );
-}
-
-// Booking-time disambiguation is more failure-sensitive than a general
-// flight search — confirmed live that a single flaky attempt here doesn't
-// just miss a result, it can let a multi-flight booking automation run
-// blind and fail confusingly deep inside Playwright (see
-// resolveLegFlightChoice's search-error handling). One retry after a short
-// delay costs a couple of seconds but closes most of that gap for a
-// transient portal hiccup — used only at the two booking-disambiguation
-// call sites, not the general multi-airline search path.
-async function callSearchWithRetry(
-  airline: string,
-  origin: string,
-  destination: string,
-  date: string
-): Promise<FlightSearchResult & { error?: string }> {
-  const first = await callSearch(airline, origin, destination, date);
-  if (!first.error) return first;
-  console.warn(`[travel-assistant] ${airline} disambiguation search failed once, retrying: ${first.error}`);
-  await new Promise((resolve) => setTimeout(resolve, 1500));
-  return callSearch(airline, origin, destination, date);
-}
-
-// One airline's search having no ceiling of its own meant a single
-// hung/slow carrier (a genuinely flaky external portal, confirmed live
-// more than once) could drag the ENTIRE search past Vercel's 60s function
-// limit — searchAllAirlines already isolates a failed airline gracefully
-// via Promise.allSettled, but only if that airline actually settles.
-// 25s leaves real headroom under the 60s ceiling even for the round-trip
-// path (2 legs x up to 4 airlines, all concurrent) — a carrier this slow
-// wasn't going to return usably fast anyway, so failing it fast and
-// letting the others (and the whole quote) still come back is strictly
-// better than one slow carrier taking the whole reply down with it.
-const PER_AIRLINE_SEARCH_TIMEOUT_MS = 25000;
-// A failed airline is retried only if the first round finished within this
-// time, so first round + one retry (25s) stays under the 60s limit.
-const RETRY_WINDOW_MS = 20000;
-// Search-only bot: airlines get longer, so a slow-but-working site (e.g.
-// the first search after the connector restarts took 36s) still makes the
-// quote. LLM step (~5s) + 38s stays under the 60s limit.
-const SEARCH_ONLY_AIRLINE_TIMEOUT_MS = 38000;
-// FlyBro airlines: the connector waits up to ~36s for FlyBro, then answers.
-const FLYBRO_TIMEOUT_MS = 40000;
-
-async function callSearch(
-  airline: string,
-  origin: string,
-  destination: string,
-  date: string,
-  timeoutMs: number = PER_AIRLINE_SEARCH_TIMEOUT_MS,
-  cabins?: CabinBucket[]
-): Promise<FlightSearchResult & { error?: string }> {
-  const startedAt = Date.now();
-  try {
-    const res = await fetch(`${BASE_URL}/internal/travel-assistant/search`, {
-      method: "POST",
-      headers: { "content-type": "application/json", "x-internal-api-key": API_KEY! },
-      body: JSON.stringify({ origin, destination, date, airline, cabins }),
-      cache: "no-store",
-      signal: AbortSignal.timeout(timeoutMs),
-    });
-
-    let data: (FlightSearchResult & { error?: string; stage?: string }) | null = null;
-    try {
-      data = await res.json();
-    } catch {
-      // Non-JSON body — e.g. a platform-level error page (timeout,
-      // gateway error) rather than a structured response from our own code.
-      return {
-        query: { origin, destination, date },
-        options: [],
-        searchedAt: new Date().toISOString(),
-        error: `HTTP ${res.status}: non-JSON response (likely upstream timeout/gateway error)`,
-      };
-    }
-
-    if (!res.ok && data && !data.error) return { ...data, error: `HTTP ${res.status}` };
-    return data as FlightSearchResult & { error?: string };
-  } catch (err) {
-    // fetch() itself threw — network failure, DNS, connector-service down,
-    // or (AbortError, name-checked so the message is actually informative
-    // instead of a generic "This operation was aborted") the per-airline
-    // timeout above firing on a genuinely hung/slow carrier.
-    const durationMs = Date.now() - startedAt;
-    const isTimeout = err instanceof Error && err.name === "TimeoutError";
-    const message = isTimeout
-      ? `timed out after ${timeoutMs / 1000}s`
-      : err instanceof Error
-        ? err.message
-        : String(err);
-    console.error(`[travel-assistant] ${airline} fetch failed after ${durationMs}ms:`, err);
-    return {
-      query: { origin, destination, date },
-      options: [],
-      searchedAt: new Date().toISOString(),
-      error: message,
-    };
-  }
 }

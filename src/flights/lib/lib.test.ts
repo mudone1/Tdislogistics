@@ -1,0 +1,63 @@
+import { describe, expect, it } from "vitest";
+import { RateLimiter } from "./rateLimit";
+import { TtlCache } from "./ttlCache";
+import { formatNaira, percentOf } from "./money";
+import { isISODate, timeToMinutes } from "./dates";
+import { isInternationalRoute } from "./airports";
+import { onRequestAirlinesForRoute } from "./airlines";
+import { TdisSearchProvider } from "@/flights/providers/TdisSearchProvider";
+
+const liveAirlinesForRoute = (origin: string, destination: string) =>
+  new TdisSearchProvider().airlinesFor({ origin, destination, date: "2030-01-10" });
+
+describe("RateLimiter", () => {
+  it("allows up to the limit in the window, then recovers", () => {
+    const rl = new RateLimiter(3, 1000);
+    expect(rl.take("ip", 2, 0)).toBe(true);
+    expect(rl.take("ip", 2, 10)).toBe(false);
+    expect(rl.take("ip", 1, 20)).toBe(true);
+    expect(rl.take("ip", 1, 30)).toBe(false);
+    expect(rl.take("other", 1, 30)).toBe(true);
+    expect(rl.take("ip", 3, 1100)).toBe(true);
+  });
+});
+
+describe("TtlCache", () => {
+  it("expires entries and caps size", () => {
+    const c = new TtlCache<number>(100, 2);
+    c.set("a", 1, 0);
+    expect(c.get("a", 50)).toBe(1);
+    expect(c.get("a", 150)).toBeUndefined();
+    c.set("a", 1, 0); c.set("b", 2, 0); c.set("c", 3, 0);
+    expect(c.get("a", 1)).toBeUndefined();
+    expect(c.get("c", 1)).toBe(3);
+  });
+});
+
+describe("money and dates", () => {
+  it("formats naira", () => expect(formatNaira(1234567)).toBe("₦1,234,567"));
+  it("percentOf rounds to whole naira", () => expect(percentOf(85555, 10)).toBe(8556));
+  it("isISODate rejects impossible dates", () => {
+    expect(isISODate("2026-02-30")).toBe(false);
+    expect(isISODate("2026-12-09")).toBe(true);
+  });
+  it("timeToMinutes", () => {
+    expect(timeToMinutes("07:05")).toBe(425);
+    expect(timeToMinutes("")).toBeNull();
+  });
+});
+
+describe("airline selection (same as the bot)", () => {
+  it("domestic routes search the bot's airline list, Air Peace/Aero/Arik/Ibom included where they fly", () => {
+    expect(isInternationalRoute("ABV", "LOS")).toBe(false);
+    expect(liveAirlinesForRoute("ABV", "LOS")).toEqual(["ENUGU", "UNITED", "XEJET", "RANO", "VALUEJET", "AIRPEACE", "IBOM", "AERO", "ARIK"]);
+  });
+  it("international routes add TravelAtal", () => {
+    expect(liveAirlinesForRoute("LOS", "ACC")).toContain("TRAVELATAL");
+    expect(liveAirlinesForRoute("LOS", "ACC")).not.toContain("AIRPEACE");
+  });
+  it("on-request airlines follow their route lists", () => {
+    expect(onRequestAirlinesForRoute("QUO", "LOS").map((a) => a.name)).toContain("Ibom Air");
+    expect(onRequestAirlinesForRoute("SKO", "BCU").map((a) => a.name)).not.toContain("Ibom Air");
+  });
+});

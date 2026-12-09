@@ -12,9 +12,9 @@
     "db:migrate": "prisma migrate dev",
     "db:studio": "prisma studio",
     "playwright:install": "playwright install --with-deps chromium",
-    "skyline:test": "vitest run --config vitest.skyline.config.ts",
-    "skyline:e2e": "playwright test --config playwright.skyline.config.ts --project=desktop --project=mobile",
-    "skyline:demo": "playwright test --config playwright.skyline.config.ts --project=demo --workers=1"
+    "flights:test": "vitest run --config vitest.flights.config.ts",
+    "flights:e2e": "playwright test --config playwright.flights.config.ts --project=desktop --project=mobile",
+    "flights:demo": "playwright test --config playwright.flights.config.ts --project=demo --workers=1"
   },
   "dependencies": {
     "@prisma/client": "^6.1.0",

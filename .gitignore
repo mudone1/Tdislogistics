@@ -38,6 +38,6 @@ next-env.d.ts
 !.env.example
 !**/.env.example
 
-# Skyline e2e (Playwright)
-/.next-skyline-e2e/
+# TDIS flight search e2e (Playwright)
+/.next-flights-e2e/
 /test-results/
