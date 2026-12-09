@@ -161,6 +161,22 @@ function applyMarkup(price: number, percent: number): number {
   return Math.round(price * (1 + percent / 100));
 }
 
+// Air Peace only: final fare to a ₦100 step. Under ₦10 past the last
+// ₦100 rounds down, ₦10 or more rounds up (105,109 -> 105,100;
+// 105,110 -> 105,200; 105,200 stays).
+export function roundAirPeaceFare(fare: number): number {
+  const whole = Math.round(fare);
+  const rest = whole % 100;
+  if (rest === 0) return whole;
+  return rest < 10 ? whole - rest : whole - rest + 100;
+}
+
+// Price shown to the customer: markup, then Air Peace's rounding.
+function finalFare(carrier: FlyBroCarrier, price: number): number {
+  const marked = applyMarkup(price, carrier.markupPercent);
+  return carrier.code === "airpeace" ? roundAirPeaceFare(marked) : marked;
+}
+
 function toFlightOption(flight: FlyBroFlight, carrier: FlyBroCarrier, query: FlightSearchQuery): FlightOption | null {
   const departure = (flight.departure_time ?? "").slice(0, 5);
   if (!/^\d{2}:\d{2}$/.test(departure)) return null;
@@ -170,7 +186,7 @@ function toFlightOption(flight: FlyBroFlight, carrier: FlyBroCarrier, query: Fli
       const seats = typeof f.available_seats === "number" ? f.available_seats : null;
       return {
         name: f.fare_type ?? "Economy",
-        fare: applyMarkup(f.price_value as number, carrier.markupPercent),
+        fare: finalFare(carrier, f.price_value as number),
         currency: "NGN",
         soldOut: f.available === false,
         seatsLeft: seats,
