@@ -150,6 +150,9 @@ app.post("/internal/travel-assistant/search", async (req, res) => {
   const cabins: string[] | undefined = Array.isArray(req.body?.cabins)
     ? req.body.cabins.filter((c: unknown): c is string => typeof c === "string")
     : undefined;
+  // International search only: the customer's message (named airlines stay in the quote).
+  const airlineHint: string | undefined =
+    typeof req.body?.airlineHint === "string" && req.body.airlineHint.trim() ? req.body.airlineHint.slice(0, 300) : undefined;
   if (!origin || !destination || !date) {
     res.status(400).json({ error: "origin, destination, and date are all required", stage: "VALIDATION" });
     return;
@@ -164,7 +167,7 @@ app.post("/internal/travel-assistant/search", async (req, res) => {
     return;
   }
 
-  const key = cacheKey(airlineKey, origin, destination, date) + (cabins?.length ? `:${[...cabins].sort().join("+")}` : "");
+  const key = cacheKey(airlineKey, origin, destination, date) + (cabins?.length ? `:${[...cabins].sort().join("+")}` : "") + (airlineHint ? `:${airlineHint.toLowerCase().replace(/\s+/g, " ").trim()}` : "");
   const cached = searchCache.get(key);
   if (cached && cached.expiresAt > Date.now()) {
     console.log(`[travel-assistant] cache HIT ${key}`);
@@ -176,7 +179,7 @@ app.post("/internal/travel-assistant/search", async (req, res) => {
   console.log(`[travel-assistant] search START ${key}`);
 
   try {
-    const result = await search({ origin, destination, date, cabins });
+    const result = await search({ origin, destination, date, cabins, airlineHint });
     const durationMs = Date.now() - startedAt;
     console.log(`[travel-assistant] search OK ${key} in ${durationMs}ms, ${result.options.length} option(s)`);
 

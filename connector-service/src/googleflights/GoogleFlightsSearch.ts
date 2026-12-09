@@ -98,9 +98,28 @@ function toOption(item: Json, query: FlightSearchQuery, fareName: string, pct: n
   };
 }
 
-// Cheapest few per airline, cheapest airlines first. Air Peace is always
-// kept when it's in the results.
-function shortlist(options: FlightOption[]): FlightOption[] {
+// Does the customer's message name this airline? Compares the airline's
+// distinctive words ("Kenya Airways" -> kenya, "EgyptAir" -> egyptair,
+// "Air Peace" -> peace) with the message, so "Emirates", "egypt air" or
+// "virgin" all count.
+const GENERIC_WORDS = new Set(["air", "airline", "airlines", "airways", "international", "the", "and"]);
+const WEAK_WORDS = new Set(["south", "north", "east", "west", "united", "royal", "middle", "express", "african"]);
+
+function namedInMessage(airline: string, hint: string | undefined): boolean {
+  if (!hint) return false;
+  const msgWords = new Set(hint.toLowerCase().split(/[^a-z]+/).filter(Boolean));
+  const msgCompact = hint.toLowerCase().replace(/[^a-z]/g, "");
+  return airline.split("/").some((part) => {
+    const words = part.toLowerCase().split(/[^a-z]+/).filter((w) => w && !GENERIC_WORDS.has(w));
+    if (words.some((w) => w.length >= 4 && !WEAK_WORDS.has(w) && msgWords.has(w))) return true;
+    const compact = words.join("");
+    return compact.length >= 5 && msgCompact.includes(compact);
+  });
+}
+
+// Cheapest few per airline, cheapest airlines first. Air Peace, and any
+// airline the customer named, are always kept when they're in the results.
+function shortlist(options: FlightOption[], hint?: string): FlightOption[] {
   const byKey = new Map<string, FlightOption>();
   for (const o of options) {
     const key = `${o.airline}|${o.departureTime}`;
@@ -116,8 +135,10 @@ function shortlist(options: FlightOption[]): FlightOption[] {
     .map((opts) => opts.sort((a, b) => (a.fare ?? Infinity) - (b.fare ?? Infinity)).slice(0, MAX_PER_AIRLINE))
     .sort((a, b) => (a[0].fare ?? Infinity) - (b[0].fare ?? Infinity));
   const kept = groups.slice(0, MAX_AIRLINES);
-  const airPeace = groups.find((g) => /air peace/i.test(g[0].airline));
-  if (airPeace && !kept.includes(airPeace)) kept.push(airPeace);
+  for (const g of groups) {
+    if (kept.includes(g)) continue;
+    if (/air peace/i.test(g[0].airline) || namedInMessage(g[0].airline, hint)) kept.push(g);
+  }
   return kept.flat();
 }
 
@@ -140,7 +161,7 @@ async function searchCabin(query: FlightSearchQuery, cabin: string, pct: number)
     .map((it) => toOption(it, query, cfg.name, pct))
     .filter((o): o is FlightOption => o !== null);
   console.log(`[google-flights ${cfg.name}] ${query.origin}->${query.destination} ${query.date}: ${items.length} found, ${options.length} priced`);
-  return shortlist(options);
+  return shortlist(options, query.airlineHint);
 }
 
 export async function searchGoogleFlights(query: FlightSearchQuery): Promise<FlightSearchResult> {

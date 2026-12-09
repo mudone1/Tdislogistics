@@ -533,8 +533,8 @@ export async function handleAssistantMessage(input: OrchestratorInput): Promise<
       // handle concurrent Chromium" assumption was tested and found false
       // with current resources.
       const [outbound, back] = await Promise.all([
-        searchAllAirlines(airlines, slots.origin!, slots.destination!, slots.date!, true, cabins),
-        searchAllAirlines(airlines, slots.destination!, slots.origin!, slots.returnDate!, true, cabins),
+        searchAllAirlines(airlines, slots.origin!, slots.destination!, slots.date!, true, cabins, input.message),
+        searchAllAirlines(airlines, slots.destination!, slots.origin!, slots.returnDate!, true, cabins, input.message),
       ]);
       logSearchTiming("round-trip", airlines, searchStartedAt, [outbound, back]);
 
@@ -581,7 +581,7 @@ export async function handleAssistantMessage(input: OrchestratorInput): Promise<
       return { reply, outbound, return: back };
     }
 
-    const data = await searchAllAirlines(airlines, slots.origin!, slots.destination!, slots.date!, true, cabins);
+    const data = await searchAllAirlines(airlines, slots.origin!, slots.destination!, slots.date!, true, cabins, input.message);
     logSearchTiming("one-way", airlines, searchStartedAt, [data]);
 
     if (data.failedAirlines.length > 0) {
@@ -2040,7 +2040,8 @@ async function searchAllAirlines(
   destination: string,
   date: string,
   retryFailures = false,
-  cabins: CabinBucket[] = ["Economy"]
+  cabins: CabinBucket[] = ["Economy"],
+  airlineHint?: string
 ): Promise<FlightSearchResult & { failedAirlines: FailedAirline[] }> {
   const startedAt = Date.now();
   // FlyBro airlines (Air Peace, Aero, Arik, Ibom) can take up to ~35s on a
@@ -2049,14 +2050,14 @@ async function searchAllAirlines(
   const isFlyBro = (a: string) => ([...FLYBRO_AIRLINES, ...LINK_CHECK_AIRLINES] as readonly string[]).includes(a);
   const flyBroSettled = Promise.allSettled(
     airlines.map((airline) =>
-      isFlyBro(airline) ? callSearch(airline, origin, destination, date, FLYBRO_TIMEOUT_MS, cabins) : Promise.resolve(null)
+      isFlyBro(airline) ? callSearch(airline, origin, destination, date, FLYBRO_TIMEOUT_MS, cabins, airlineHint) : Promise.resolve(null)
     )
   );
   const settled = await Promise.allSettled(
     airlines.map((airline) =>
       isFlyBro(airline)
         ? Promise.resolve(null as unknown as FlightSearchResult & { error?: string })
-        : callSearch(airline, origin, destination, date, retryFailures ? SEARCH_ONLY_AIRLINE_TIMEOUT_MS : PER_AIRLINE_SEARCH_TIMEOUT_MS, cabins)
+        : callSearch(airline, origin, destination, date, retryFailures ? SEARCH_ONLY_AIRLINE_TIMEOUT_MS : PER_AIRLINE_SEARCH_TIMEOUT_MS, cabins, airlineHint)
     )
   );
 
@@ -2074,7 +2075,7 @@ async function searchAllAirlines(
       .filter((i) => i >= 0);
     if (retryIdx.length > 0) {
       console.warn(`[travel-assistant] retrying ${retryIdx.map((i) => airlines[i]).join(", ")} for ${origin}-${destination} ${date}`);
-      const retried = await Promise.allSettled(retryIdx.map((i) => callSearch(airlines[i], origin, destination, date, PER_AIRLINE_SEARCH_TIMEOUT_MS, cabins)));
+      const retried = await Promise.allSettled(retryIdx.map((i) => callSearch(airlines[i], origin, destination, date, PER_AIRLINE_SEARCH_TIMEOUT_MS, cabins, airlineHint)));
       retryIdx.forEach((i, n) => {
         settled[i] = retried[n];
       });
@@ -2159,14 +2160,15 @@ async function callSearch(
   destination: string,
   date: string,
   timeoutMs: number = PER_AIRLINE_SEARCH_TIMEOUT_MS,
-  cabins?: CabinBucket[]
+  cabins?: CabinBucket[],
+  airlineHint?: string
 ): Promise<FlightSearchResult & { error?: string }> {
   const startedAt = Date.now();
   try {
     const res = await fetch(`${BASE_URL}/internal/travel-assistant/search`, {
       method: "POST",
       headers: { "content-type": "application/json", "x-internal-api-key": API_KEY! },
-      body: JSON.stringify({ origin, destination, date, airline, cabins }),
+      body: JSON.stringify({ origin, destination, date, airline, cabins, airlineHint: airline === "GOOGLEFLIGHTS" ? airlineHint : undefined }),
       cache: "no-store",
       signal: AbortSignal.timeout(timeoutMs),
     });

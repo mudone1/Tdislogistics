@@ -6,6 +6,9 @@ export interface FlightSearchQuery {
   // Only the international search (Google Flights) uses it (domestic searches return every cabin and the
   // quote is filtered afterwards). Missing means Economy.
   cabins?: string[];
+  // International search: the customer's message, so an airline they name
+  // stays in the quote even when it isn't among the cheapest.
+  airlineHint?: string;
 }
 
 export interface FareClassOption {
