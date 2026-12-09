@@ -155,7 +155,7 @@ function airlinesToQuery(
   // Domestic: also Air Peace / Aero / Arik / Ibom (via FlyBro) where they fly the route.
   const everyAirline = (): readonly string[] =>
     looksInternational(origin, destination)
-      ? [...ALL_AIRLINES, "TRAVELATAL"]
+      ? [...ALL_AIRLINES, "GOOGLEFLIGHTS"]
       : [...ALL_AIRLINES, ...(origin && destination ? flyBroAirlinesForRoute(origin, destination) : []), ...LINK_CHECK_AIRLINES];
   if (searchEverything) {
     return everyAirline();
@@ -167,7 +167,7 @@ function airlinesToQuery(
   for (const [name, key] of Object.entries(AIRLINE_NAME_MATCHERS)) {
     if (p.includes(name)) return [key];
   }
-  return looksInternational(origin, destination) ? [...ALL_AIRLINES, "TRAVELATAL"] : ALL_AIRLINES;
+  return looksInternational(origin, destination) ? [...ALL_AIRLINES, "GOOGLEFLIGHTS"] : ALL_AIRLINES;
 }
 
 const REFERENCE_ID_PATTERN = /^TDIS-\d{8}-\d{3}$/i;
@@ -634,11 +634,11 @@ function describeAllFailed(failedAirlines: FailedAirline[], queriedAirlines: rea
   // naming only the failed domestic airlines would silently omit it.
   // Surface that it was checked too, so staff don't assume international
   // search wasn't attempted.
-  const travelatalQueried = queriedAirlines.includes("TRAVELATAL");
-  const travelatalFailed = failedAirlines.some((f) => f.airline === "TRAVELATAL");
+  const travelatalQueried = queriedAirlines.includes("GOOGLEFLIGHTS");
+  const travelatalFailed = failedAirlines.some((f) => f.airline === "GOOGLEFLIGHTS");
   const travelportNote =
     travelatalQueried && !travelatalFailed
-      ? " I also checked international flights via TravelAtal but didn't find anything for that route/date."
+      ? " I also checked international flights on Google Flights but didn't find anything for that route/date."
       : "";
   if (failedAirlines.length === 0) {
     return `I couldn't find any flights for that search — try a different date or route?${travelportNote}`;

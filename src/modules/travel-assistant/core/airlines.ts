@@ -16,21 +16,21 @@ export const AIRLINE_NAME_MATCHERS: Record<string, string> = {
   valuejet: "VALUEJET",
   "value jet": "VALUEJET",
   vk: "VALUEJET", // ValueJet's actual IATA code — flight numbers read "VK201" etc.
-  // International carriers — routed to TravelAtal (travelatal.com), not a
+  // International carriers — routed to Google Flights, not a
   // domestic Playwright connector. See connector-service/src/travelatal/
   // TravelAtalSearch.ts project notes.
-  "qatar airways": "TRAVELATAL",
-  qatar: "TRAVELATAL",
-  emirates: "TRAVELATAL",
-  "turkish airlines": "TRAVELATAL",
-  turkish: "TRAVELATAL",
-  "egypt air": "TRAVELATAL",
-  egyptair: "TRAVELATAL",
-  "ethiopian airlines": "TRAVELATAL",
-  ethiopian: "TRAVELATAL",
-  "kenya airways": "TRAVELATAL",
-  "saudia": "TRAVELATAL",
-  "air india": "TRAVELATAL",
+  "qatar airways": "GOOGLEFLIGHTS",
+  qatar: "GOOGLEFLIGHTS",
+  emirates: "GOOGLEFLIGHTS",
+  "turkish airlines": "GOOGLEFLIGHTS",
+  turkish: "GOOGLEFLIGHTS",
+  "egypt air": "GOOGLEFLIGHTS",
+  egyptair: "GOOGLEFLIGHTS",
+  "ethiopian airlines": "GOOGLEFLIGHTS",
+  ethiopian: "GOOGLEFLIGHTS",
+  "kenya airways": "GOOGLEFLIGHTS",
+  "saudia": "GOOGLEFLIGHTS",
+  "air india": "GOOGLEFLIGHTS",
 };
 
 // Airlines the Book-on-Hold flow can actually place a hold with — kept in
@@ -54,6 +54,7 @@ export const AIRLINE_KEY_TO_DISPLAY_NAME: Record<string, string> = {
   RANO: "Rano Air",
   OVERLAND: "Overland Airways",
   TRAVELATAL: "International Flight",
+  GOOGLEFLIGHTS: "International Flight",
   // Fares via FlyBro (connector-service/src/flybro).
   AIRPEACE: "Air Peace",
   AERO: "Aero Contractors",

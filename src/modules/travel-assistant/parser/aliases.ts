@@ -51,7 +51,7 @@ export const AIRPORT_ALIASES: Record<string, string> = {
   // "Lagos to Dubai 20th Dec" on the fast no-AI path — the AI step can take
   // most of the 60s request budget when Gemini is slow, leaving no time to
   // search. Only full names and codes that aren't English words.
-  london: "LHR",
+  london: "LON", // all London airports (Air Peace flies Gatwick)
   heathrow: "LHR",
   gatwick: "LGW",
   lhr: "LHR",
