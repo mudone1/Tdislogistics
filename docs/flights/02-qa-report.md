@@ -8,7 +8,7 @@
 | Suite | Result |
 |---|---|
 | Unit tests (`npm run flights:test`, Vitest) | **105 / 105 passed** (8 files, incl. the live provider on the bot’s quote search with a fake connector) |
-| End-to-end QA (`npm run flights:e2e`, Playwright) | **27 / 27 passed** (desktop 24, phone 3), run on `localhost/flights` |
+| End-to-end QA (`npm run flights:e2e`, Playwright) | **27 / 27 passed** (desktop 24, phone 3), run on `localhost/flight` |
 | Type check (`tsc --noEmit`) | no errors in the flight search’s files; dashboard Jest suite 111 / 111 passed |
 | Production build of the whole TDIS app (`npm run build`) | builds; all dashboard routes present and unchanged |
 
@@ -23,6 +23,8 @@ The suites can be re-run at any time from the repository root: `npm run flights:
 | Form and NL with the same inputs give identical result links | e2e: "Abuja to Lagos tomorrow" typed vs. picked in the form, compared URLs | ✅ |
 | Prices: 1A · 2A · 2A+1C · 2A+1C+1I · round trip × 3A | e2e for each: summary-bar total = expected; quotation lines add up to the total | ✅ |
 | Same city · past date · return before departure · infants > adults | e2e in the form, on tampered result links and directly on `/api/flights/search` | ✅ (see note 1) |
+| No "sample" branding; TDIS logo watermark on both images | Sample PNGs regenerated and reviewed (`docs/flights/samples/`) | ✅ |
+| Page fares equal the TDIS quote code | Unit tests: the page prices with `cabinBucketsForFlight` / `nextFareInCabin` from `formatFlightResults.ts`; bot Jest suite 111 / 111 | ✅ |
 | PNG size | e2e downloads both PNGs and reads the file header: **2160 × 2700** (1080 × 1350 at 2×) | ✅ |
 | PNG opens and reads clearly in WhatsApp on Android and iOS | Needs a real phone | ⏳ **manual** |
 | Layout at 360, 390, 768, 1024, 1440 px | e2e: no sideways scrolling on the landing page or results; screenshots reviewed | ✅ |
@@ -33,8 +35,8 @@ The suites can be re-run at any time from the repository root: `npm run flights:
 
 **Note 1:** the form stops impossible input before it happens. A return date earlier than the departure date snaps to the departure date, and the "+" button for infants is disabled once infants equal adults. Results links and the API reject the same cases independently.
 
-## Re-run after the rename (8 December 2026)
-The page is now TDIS Logistics at `/flights` (no subdomain) and searches through the bot’s own quote search (`quoteSearch.ts`). All suites were re-run. Two checks replace the old subdomain ones: `/flights` serves the TDIS Logistics page, and the dashboard at `/` still shows its login and not the flight search.
+## Re-run after the direction update (9 December 2026)
+The page moved to `/flight` on the existing TDIS site. It now takes its fares only from the existing TDIS code: the bot’s quote search, plus the bot’s own fare-class and “next fare up” functions, now exported and used directly. The page’s own service-charge setting was removed, and the quotation and comparison images carry a faint TDIS logo watermark instead of a “SAMPLE FARES” stamp. All suites were re-run: Vitest 105 / 105, Jest 111 / 111, Playwright 27 / 27 (incl. `/flight` serves the page and `/` is unchanged).
 
 ## Issues found and fixed
 

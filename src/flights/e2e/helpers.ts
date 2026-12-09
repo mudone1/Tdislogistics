@@ -18,7 +18,7 @@ export function resultsUrl(from: string, to: string, d: string, pax: Pax, r?: st
   q.set("a", String(pax.a));
   if (pax.c) q.set("c", String(pax.c));
   if (pax.i) q.set("i", String(pax.i));
-  return `/flights?${q}`;
+  return `/flight?${q}`;
 }
 
 /** Waits until every airline on the visible leg has answered. */

@@ -2,7 +2,7 @@ import { defineConfig, devices } from "@playwright/test";
 
 // End-to-end QA for the TDIS flight search (docs/flights/01 §9) and the recorded
 // feature demo. Builds the TDIS app into its own folder and serves it, then opens
-// /flights with SAMPLE fares,
+// /flight with SAMPLE fares,
 // using the Microsoft Edge that ships with Windows (no browser download needed).
 //   npm run flights:e2e    → QA suite
 //   npm run flights:demo   → records docs/flights/demo/*.webm
@@ -23,7 +23,7 @@ export default defineConfig({
   use: { baseURL: `http://localhost:${PORT}`, channel, trace: "retain-on-failure" },
   webServer: {
     command: process.env.FLIGHTS_E2E_NO_BUILD ? start : `${next} build && ${start}`,
-    url: `http://localhost:${PORT}/flights`,
+    url: `http://localhost:${PORT}/flight`,
     reuseExistingServer: false,
     timeout: 600_000,
     env: {

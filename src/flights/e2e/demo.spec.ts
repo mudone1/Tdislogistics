@@ -71,7 +71,7 @@ async function record(browser: Browser, name: string, size: { width: number; hei
   mkdirSync(OUT, { recursive: true });
   // Warm the server first so the recording doesn't open on a loading screen.
   const warm = await browser.newPage();
-  await warm.goto("/flights");
+  await warm.goto("/flight");
   await warm.close();
   const dir = join(OUT, ".tmp-" + name);
   const ctx = await browser.newContext({ viewport: size, recordVideo: { dir, size }, acceptDownloads: true, deviceScaleFactor: 1 });
@@ -93,7 +93,7 @@ async function record(browser: Browser, name: string, size: { width: number; hei
 
 test("desktop walkthrough", async ({ browser }) => {
   await record(browser, "tdis-flights-demo-desktop", { width: 1280, height: 800 }, async (page) => {
-    await page.goto("/flights");
+    await page.goto("/flight");
     await page.mouse.move(640, 300);
     await page.waitForTimeout(600);
     await caption(page, "<b>TDIS Logistics</b>: compare airline fares and get a quotation in seconds", 2600);
@@ -142,13 +142,13 @@ test("desktop walkthrough", async ({ browser }) => {
     await (await dl2).saveAs(join(SAMPLES, "all-options-round-trip.png"));
     await caption(page, "Downloaded ✓", 1400);
     await tap(page, page.getByRole("button", { name: "Close" }), 600);
-    await caption(page, "<b>TDIS Logistics</b> · tdislogistics.vercel.app/flights", 2400);
+    await caption(page, "<b>TDIS Logistics</b> · tdislogistics.vercel.app/flight", 2400);
   });
 });
 
 test("phone walkthrough", async ({ browser }) => {
   await record(browser, "tdis-flights-demo-phone", { width: 390, height: 844 }, async (page) => {
-    await page.goto("/flights");
+    await page.goto("/flight");
     await page.mouse.move(195, 300);
     await caption(page, "On your phone, with the classic form", 2000);
     await smoothScroll(page, page.locator(".search-card"));

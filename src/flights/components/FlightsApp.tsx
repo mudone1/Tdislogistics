@@ -70,7 +70,7 @@ export function FlightsApp() {
       const l = search.legs[k];
       return l ? [{ label: k === "out" ? ("Outbound" as const) : ("Return" as const), origin: l.origin, destination: l.destination, date: l.date, offers: l.offers, onRequest: l.onRequest }] : [];
     });
-    return { request: search.request, legs, generatedAt: new Date(), contact: CONTACT, sample: search.source === "mock", config: PRICING_CONFIG };
+    return { request: search.request, legs, generatedAt: new Date(), contact: CONTACT, config: PRICING_CONFIG };
   }, [search]);
 
   const total = chosen && search ? priceTrip(chosen, search.request.passengers, PRICING_CONFIG).total : null;

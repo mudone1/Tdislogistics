@@ -1,12 +1,13 @@
-// Public configuration (safe for the browser). Pricing values are
-// placeholders until the open decisions in docs/flights/01 §8 are settled.
+// Public configuration (safe for the browser). The page adds no charges of
+// its own: fares, markups and charges come from the existing TDIS pricing.
+// Child and infant percentages are placeholders until docs/flights/01 §8
+// item 5 is decided.
 const num = (v: string | undefined, fallback: number) => {
   const n = Number(v);
   return v != null && v !== "" && Number.isFinite(n) ? n : fallback;
 };
 
 export const PRICING_CONFIG = {
-  serviceChargePerPax: num(process.env.NEXT_PUBLIC_TDIS_FLIGHTS_SERVICE_CHARGE_PER_PAX_NGN, 0),
   childFarePercent: num(process.env.NEXT_PUBLIC_TDIS_FLIGHTS_CHILD_FARE_PERCENT, 100),
   infantFarePercent: num(process.env.NEXT_PUBLIC_TDIS_FLIGHTS_INFANT_FARE_PERCENT, 10),
   quoteValidityHours: num(process.env.NEXT_PUBLIC_TDIS_FLIGHTS_QUOTE_VALIDITY_HOURS, 24),

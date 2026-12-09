@@ -36,7 +36,7 @@ test.describe("prices (docs/flights/01 §9)", () => {
 
 test.describe("validation", () => {
   test("same airport for departure and destination", async ({ page }) => {
-    await page.goto("/flights");
+    await page.goto("/flight");
     await page.getByRole("button", { name: /^Destination airport/ }).click();
     await page.getByLabel("Search airports").fill("Abuja");
     await page.keyboard.press("Enter");
@@ -49,7 +49,7 @@ test.describe("validation", () => {
   });
 
   test("past departure date", async ({ page }) => {
-    await page.goto("/flights");
+    await page.goto("/flight");
     await page.getByRole("button", { name: /^Destination airport/ }).click();
     await page.getByLabel("Search airports").fill("Lagos");
     await page.keyboard.press("Enter");
@@ -60,7 +60,7 @@ test.describe("validation", () => {
   });
 
   test("return before departure is corrected to the departure date", async ({ page }) => {
-    await page.goto("/flights");
+    await page.goto("/flight");
     await page.getByRole("radio", { name: "Round trip" }).click();
     await page.getByLabel("Departure date").fill(isoInDays(10));
     await page.getByLabel("Return date").fill(isoInDays(5));
@@ -68,7 +68,7 @@ test.describe("validation", () => {
   });
 
   test("infants can't outnumber adults; at most 9 seats", async ({ page }) => {
-    await page.goto("/flights");
+    await page.goto("/flight");
     await page.locator(".pax-btn").click();
     const pax = page.getByRole("dialog", { name: "Passengers" });
     await pax.getByRole("button", { name: "More Infants" }).click();
@@ -97,13 +97,13 @@ test.describe("validation", () => {
 });
 
 test("form and typed search give the same results link", async ({ page }) => {
-  await page.goto("/flights");
+  await page.goto("/flight");
   await page.getByPlaceholder(/Lagos to Abuja next Friday/).fill("Abuja to Lagos tomorrow");
   await page.getByRole("button", { name: "Fill in" }).click();
   await expect(page).toHaveURL(/from=/);
   const typed = page.url();
 
-  await page.goto("/flights");
+  await page.goto("/flight");
   await page.getByRole("button", { name: /^Destination airport/ }).click();
   await page.getByLabel("Search airports").fill("LOS");
   await page.keyboard.press("Enter");
@@ -142,7 +142,7 @@ test.describe("layout widths", () => {
   for (const width of [360, 390, 768, 1024, 1440]) {
     test(`${width}px: no sideways scrolling on the landing page or results`, async ({ page }) => {
       await page.setViewportSize({ width, height: 900 });
-      await page.goto("/flights");
+      await page.goto("/flight");
       expect(await horizontalOverflow(page)).toEqual([]);
       await page.goto(resultsUrl("LOS", "ABV", isoInDays(8), { a: 2, c: 1 }, isoInDays(11)));
       await waitForLeg(page);
@@ -159,7 +159,7 @@ test.describe("layout widths", () => {
 });
 
 test("keyboard: the whole search can be done without a mouse, with visible focus", async ({ page }) => {
-  await page.goto("/flights");
+  await page.goto("/flight");
   const dest = page.getByRole("button", { name: /^Destination airport/ });
   await page.getByRole("button", { name: "Swap airports" }).focus();
   await page.keyboard.press("Shift+Tab"); // back onto Departure, then forward twice → Destination (keyboard focus, so :focus-visible applies)
@@ -183,8 +183,8 @@ test("keyboard: the whole search can be done without a mouse, with visible focus
 });
 
 test.describe("place in the TDIS site", () => {
-  test("/flights serves the TDIS Logistics flight search", async ({ page }) => {
-    await page.goto("/flights");
+  test("/flight serves the TDIS Logistics flight search", async ({ page }) => {
+    await page.goto("/flight");
     await expect(page).toHaveTitle(/TDIS Logistics/);
     await expect(page.getByRole("button", { name: "Search flights" })).toBeVisible();
   });

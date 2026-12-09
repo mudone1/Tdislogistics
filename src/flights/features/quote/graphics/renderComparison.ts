@@ -7,7 +7,7 @@ import { paxSummary } from "@/flights/features/search/format";
 import { totalPassengers } from "@/flights/features/search/model";
 import { priceTrip } from "../pricing";
 import type { Comparison } from "../quoteModel";
-import { C, ensureFonts, footerBand, GRAPHIC, headerBand, loadImage, makeCanvas, Pen, sampleStamp } from "./canvasKit";
+import { C, ensureFonts, footerBand, GRAPHIC, headerBand, loadImage, makeCanvas, Pen, logoWatermark } from "./canvasKit";
 
 // The whole search in one 1080 × 1350 graphic: every airline's cheapest
 // fare on each leg, side by side. Rows shrink to fit; if a round trip has
@@ -89,7 +89,7 @@ export async function renderComparison(canvas: HTMLCanvasElement, cmp: Compariso
   ].filter(Boolean).join(" ");
   pen.para(note, 56, GRAPHIC.H - FOOTER_H - NOTE_H + 18, 968, 13.5, 19, C.grey);
   footerBand(pen, GRAPHIC.H - FOOTER_H, cmp.contact);
-  if (cmp.sample) sampleStamp(pen);
+  logoWatermark(pen, logo, HEADER_H, GRAPHIC.H - FOOTER_H);
 }
 
 function drawRow(pen: Pen, o: FlightOffer, y: number, h: number, mark: HTMLImageElement | null, legOffers: FlightOffer[], cmp: Comparison, cheapest: boolean) {

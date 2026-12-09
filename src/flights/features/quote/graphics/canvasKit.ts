@@ -146,11 +146,20 @@ export function footerBand(pen: Pen, y: number, contact: { company: string; rc: 
   pen.text(`${contact.email}  ·  ${contact.site}`, 1024, mid + 20, 15, C.mist, 500, "right");
 }
 
-export function sampleStamp(pen: Pen) {
+/**
+ * The official TDIS Logistics logo as a faint watermark, centred in the body
+ * of the graphic (between the header and footer bands). Drawn last with
+ * "multiply", so the logo's white background vanishes and only its marks
+ * show, lightly, over every card, without hiding any text.
+ */
+export function logoWatermark(pen: Pen, logo: HTMLImageElement | null, top: number, bottom: number) {
+  if (!logo) return;
   const c = pen.ctx;
+  const w = 760, h = (w * logo.naturalHeight) / logo.naturalWidth;
+  const x = (GRAPHIC.W - w) / 2, y = top + (bottom - top - h) / 2;
   c.save();
-  c.translate(GRAPHIC.W / 2, GRAPHIC.H / 2); c.rotate(-0.35);
-  c.globalAlpha = 0.12;
-  pen.text("SAMPLE FARES", 0, 0, 120, "#C0392B", 800, "center", 6);
+  c.globalCompositeOperation = "multiply";
+  c.globalAlpha = 0.07;
+  c.drawImage(logo, x, y, w, h);
   c.restore();
 }

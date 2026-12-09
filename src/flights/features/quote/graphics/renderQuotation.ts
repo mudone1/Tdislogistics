@@ -4,7 +4,7 @@ import { formatDuration, formatLongDate, MON } from "@/flights/lib/dates";
 import { formatNaira } from "@/flights/lib/money";
 import { paxSummary } from "@/flights/features/search/format";
 import { quoteTerms, type Quote } from "../quoteModel";
-import { C, ensureFonts, footerBand, GRAPHIC, headerBand, loadImage, makeCanvas, Pen, sampleStamp } from "./canvasKit";
+import { C, ensureFonts, footerBand, GRAPHIC, headerBand, loadImage, makeCanvas, Pen, logoWatermark } from "./canvasKit";
 
 // The single-trip quotation, 1080 × 1350 (Instagram portrait). Laid out as
 // blocks whose spacing stretches or shrinks so one-way and round-trip
@@ -52,7 +52,7 @@ export async function renderQuotation(canvas: HTMLCanvasElement, q: Quote, font:
   for (const b of blocks) { b.draw(y); y += b.h + gap; }
 
   footerBand(pen, GRAPHIC.H - FOOTER_H, q.contact);
-  if (q.sample) sampleStamp(pen);
+  logoWatermark(pen, logo, TOP, GRAPHIC.H - FOOTER_H);
 }
 
 function drawPassengers(pen: Pen, q: Quote, y: number) {
@@ -107,8 +107,8 @@ function drawBreakdown(pen: Pen, q: Quote, y: number) {
     pen.text(formatNaira(l.amount), 992, ly, 19, C.ink, 700, "right");
     ly += 34;
   }
-  pen.text(p.serviceCharge ? `Service charge (${p.passengers} × ${formatNaira(p.serviceCharge / p.passengers)})` : "Taxes & charges", 88, ly, 18, C.ink, 600);
-  pen.text(p.serviceCharge ? formatNaira(p.serviceCharge) : "Included in fare", 992, ly, 17, C.grey, 600, "right");
+  pen.text("Taxes & charges", 88, ly, 18, C.ink, 600);
+  pen.text("Included in fare", 992, ly, 17, C.grey, 600, "right");
   const ty = top + h - 62;
   pen.rect(56, ty, 968, 62, [0, 0, 20, 20], C.night);
   pen.text("TOTAL", 88, ty + 40, 18, C.goldLight, 800, "left", 3);

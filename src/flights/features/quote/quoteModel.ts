@@ -25,7 +25,6 @@ export interface Quote {
   passenger: PassengerDetails;
   pricing: PriceBreakdown;
   contact: typeof CONTACT;
-  sample: boolean;
 }
 
 export function newQuoteRef(now = new Date()): string {
@@ -53,7 +52,6 @@ export function buildQuote(
     passenger,
     pricing: priceTrip(legs, request.passengers, cfg),
     contact: CONTACT,
-    sample: legs.some((l) => l.offer.provider === "mock"),
   };
 }
 
@@ -72,7 +70,6 @@ export interface Comparison {
   legs: ComparisonLeg[];
   generatedAt: Date;
   contact: typeof CONTACT;
-  sample: boolean;
   config: PricingConfig;
 }
 

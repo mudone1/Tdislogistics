@@ -1,41 +1,31 @@
-import type { FareClassOption, FlightOption } from "@/modules/travel-assistant/core/types";
-import { shortCabinClass } from "@/modules/travel-assistant/formatting/formatFlightResults";
+import type { FlightOption } from "@/modules/travel-assistant/core/types";
+import { cabinBucketsForFlight, nextFareInCabin } from "@/modules/travel-assistant/formatting/formatFlightResults";
 import { timeToMinutes } from "@/flights/lib/dates";
 import type { Cabin, FlightOffer } from "./model";
 
-// Turns one connector FlightOption into flight offers, using the same fare
-// rule as the WhatsApp bot (formatFlightResults.ts → cabinBucketsForFlight):
-// one offer per cabin, priced at that cabin's cheapest fare class that is
-// not sold out. A departure with every class sold out produces nothing.
-// This is what keeps a /flights quote equal to the bot's quote.
+// Turns one FlightOption from the TDIS quote search into flight offers. The
+// fare is chosen by the existing TDIS code, not here: cabinBucketsForFlight
+// (one offer per cabin, at that cabin's cheapest fare class that is not sold
+// out) and nextFareInCabin, both from formatFlightResults.ts, the same
+// functions the WhatsApp bot quotes with. This file only reshapes the result
+// for the page.
 export function normaliseFlightOption(
   option: FlightOption,
   ctx: { airlineKey: string; origin: string; destination: string; date: string; provider: string }
 ): FlightOffer[] {
   if (timeToMinutes(option.departureTime) == null) return [];
-  const available = option.fareClasses.filter((c) => !c.soldOut && c.fare != null && c.fare > 0);
-  const byCabin = new Map<Cabin, FareClassOption>();
-  for (const fc of available) {
-    const cabin = shortCabinClass(fc.name) as Cabin;
-    const cur = byCabin.get(cabin);
-    if (!cur || (fc.fare as number) < (cur.fare as number)) byCabin.set(cabin, fc);
-  }
 
   const { stops, via } = parseStops(option.seatStatus);
   const arrival = option.arrivalTime && timeToMinutes(option.arrivalTime) != null ? option.arrivalTime : null;
   const duration = option.durationMinutes ?? durationFromTimes(option.departureTime, arrival);
 
-  return [...byCabin.entries()]
-    .sort((a, b) => (a[1].fare as number) - (b[1].fare as number))
-    .map(([cabin, fc]) => {
+  return cabinBucketsForFlight(option)
+    .filter(({ fareClass }) => (fareClass.fare as number) > 0)
+    .map(({ bucket, fareClass: fc }) => {
+      const cabin = bucket as Cabin;
       const fare = Math.round(fc.fare as number);
-      const nextFare =
-        fc.seatsLeft != null && fc.seatsLeft <= 2
-          ? option.fareClasses
-              .filter((c) => !c.soldOut && c.fare != null && (c.fare as number) > fare && shortCabinClass(c.name) === cabin)
-              .map((c) => Math.round(c.fare as number))
-              .sort((a, b) => a - b)[0] ?? null
-          : null;
+      const next = fc.seatsLeft != null && fc.seatsLeft <= 2 ? nextFareInCabin(option, bucket, fc.fare as number) : null;
+      const nextFare = next != null ? Math.round(next) : null;
       return {
         id: [ctx.airlineKey, ctx.origin, ctx.destination, ctx.date, option.flightNumber ?? option.departureTime, cabin].join("|"),
         provider: ctx.provider,

@@ -2,11 +2,12 @@ import { percentOf, toNaira } from "@/flights/lib/money";
 import type { FlightOffer } from "@/flights/features/results/model";
 import type { Passengers } from "@/flights/features/search/model";
 
-// THE ONLY PLACE THE FLIGHT SEARCH CALCULATES MONEY. Whole naira, integers only.
-// The UI, the quotation and the comparison graphic all read these numbers.
+// Traveller totals. The fare itself comes from the existing TDIS quote code
+// (see normalise.ts); this only multiplies it by the number of travellers.
+// No service charge or markup is added here. Whole naira, integers only. The
+// UI, the quotation and the comparison graphic all read these numbers.
 
 export interface PricingConfig {
-  serviceChargePerPax: number;
   /** Child fare as % of adult fare. The airline searches return adult fares only. */
   childFarePercent: number;
   /** Infant fare as % of adult fare. */
@@ -30,7 +31,6 @@ export interface PriceBreakdown {
   legSubtotals: { leg: string; amount: number }[];
   /** Adult fare across all legs (outbound + return). */
   perAdult: number;
-  serviceCharge: number;
   total: number;
   passengers: number;
   hasEstimates: boolean;
@@ -69,14 +69,12 @@ export function priceTrip(legs: PricedLeg[], pax: Passengers, config: PricingCon
   }
 
   const passengers = pax.adults + pax.children + pax.infants;
-  const serviceCharge = toNaira(config.serviceChargePerPax) * passengers;
-  const fares = legSubtotals.reduce((s, l) => s + l.amount, 0);
+  const total = legSubtotals.reduce((s, l) => s + l.amount, 0);
   return {
     lines,
     legSubtotals,
     perAdult: legs.reduce((s, l) => s + toNaira(l.offer.fare), 0),
-    serviceCharge,
-    total: fares + serviceCharge,
+    total,
     passengers,
     hasEstimates: lines.some((l) => l.estimate),
   };

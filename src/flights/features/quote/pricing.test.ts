@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { priceTrip, type PricingConfig } from "./pricing";
 
-const cfg: PricingConfig = { serviceChargePerPax: 0, childFarePercent: 100, infantFarePercent: 10 };
+const cfg: PricingConfig = { childFarePercent: 100, infantFarePercent: 10 };
 const leg = (label: string, fare: number) => ({ label, offer: { fare } });
 const pax = (adults: number, children = 0, infants = 0) => ({ adults, children, infants });
 
@@ -42,10 +42,10 @@ describe("priceTrip", () => {
     expect(priceTrip([leg("Outbound", 91500), leg("Return", 88000)], pax(3), cfg).total).toBe(538500);
   });
 
-  it("service charge per passenger", () => {
-    const p = priceTrip([leg("Outbound", 100000)], pax(2, 1), { ...cfg, serviceChargePerPax: 5000 });
-    expect(p.serviceCharge).toBe(15000);
-    expect(p.total).toBe(315000);
+  it("adds no charges of its own: the total is only travellers × the TDIS fare", () => {
+    const p = priceTrip([leg("Outbound", 100000)], pax(2, 1), cfg);
+    expect(p.total).toBe(300000);
+    expect(p).not.toHaveProperty("serviceCharge");
   });
 
   it("child and infant percentages round to whole naira", () => {
@@ -54,10 +54,10 @@ describe("priceTrip", () => {
     expect(p.total).toBe(85555 + 64166 + 8556);
   });
 
-  it("total always equals the sum of the lines plus charges", () => {
+  it("total always equals the sum of the lines", () => {
     for (let a = 1; a <= 5; a++) for (let c = 0; c <= 3; c++) for (let i = 0; i <= a; i++) {
-      const p = priceTrip([leg("Outbound", 73500), leg("Return", 69000)], pax(a, c, i), { ...cfg, serviceChargePerPax: 2500 });
-      expect(p.total).toBe(p.lines.reduce((s, l) => s + l.amount, 0) + p.serviceCharge);
+      const p = priceTrip([leg("Outbound", 73500), leg("Return", 69000)], pax(a, c, i), cfg);
+      expect(p.total).toBe(p.lines.reduce((s, l) => s + l.amount, 0));
       p.lines.forEach((l) => expect(l.amount).toBe(l.count * l.unit));
       expect(Number.isInteger(p.total)).toBe(true);
     }

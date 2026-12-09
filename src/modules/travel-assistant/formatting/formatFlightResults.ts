@@ -128,7 +128,9 @@ export function shortCabinClass(rawName: string | null): string {
 // only the Economy line, silently hiding the Business option from the
 // comparison. Bucket order in the output always leads with the cheapest
 // bucket first (almost always Economy, but not assumed).
-function cabinBucketsForFlight(option: FlightOption): { bucket: string; fareClass: FareClassOption }[] {
+// Exported so the public flight search (/flight) prices flights with this
+// exact rule instead of a copy.
+export function cabinBucketsForFlight(option: FlightOption): { bucket: string; fareClass: FareClassOption }[] {
   const available = option.fareClasses.filter((c) => !c.soldOut && c.fare != null);
   const cheapestPerBucket = new Map<string, FareClassOption>();
   for (const fc of available) {
@@ -164,19 +166,20 @@ function formatCabinLines(option: FlightOption): string[] {
     // Only 1–2 seats at this price: it can sell out before the customer
     // books, so also show the next fare up in the same cabin.
     if (fareClass.seatsLeft != null && fareClass.seatsLeft <= 2) {
-      const next = option.fareClasses
-        .filter(
-          (c) =>
-            !c.soldOut &&
-            c.fare != null &&
-            c.fare > (fareClass.fare as number) &&
-            shortCabinClass(c.name) === bucket
-        )
-        .sort((a, b) => (a.fare as number) - (b.fare as number))[0];
-      if (next) seatsSuffix += ` at this price (then ${formatNaira(next.fare as number)})`;
+      const next = nextFareInCabin(option, bucket, fareClass.fare as number);
+      if (next != null) seatsSuffix += ` at this price (then ${formatNaira(next)})`;
     }
     return `${time} @ ${formatNaira(fareClass.fare as number)} - ${bucket}${seatsSuffix}`;
   });
+}
+
+// The next available fare above `fare` in the same cabin bucket, or null.
+// Shown when only 1–2 seats are left at the cheaper price.
+export function nextFareInCabin(option: FlightOption, bucket: string, fare: number): number | null {
+  const next = option.fareClasses
+    .filter((c) => !c.soldOut && c.fare != null && c.fare > fare && shortCabinClass(c.name) === bucket)
+    .sort((a, b) => (a.fare as number) - (b.fare as number))[0];
+  return next ? (next.fare as number) : null;
 }
 
 export function formatTime12h(time24: string): string {

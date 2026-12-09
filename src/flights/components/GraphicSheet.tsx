@@ -88,7 +88,7 @@ export function QuotationSheet({ request, legs, onClose }: { request: SearchRequ
                 <span>{formatNaira(l.amount)}</span>
               </div>
             ))}
-            <div className="l"><span>{p.serviceCharge ? "Service charge" : "Taxes & charges"}</span><span>{p.serviceCharge ? formatNaira(p.serviceCharge) : "Included"}</span></div>
+            <div className="l"><span>Taxes & charges</span><span>Included in fare</span></div>
             <div className="l t"><span>Total</span><span>{formatNaira(p.total)}</span></div>
           </div>
           {p.hasEstimates && <div className="note">* Child fares are {PRICING_CONFIG.childFarePercent}% and infant fares {PRICING_CONFIG.infantFarePercent}% of the adult fare: estimates until confirmed with the airline.</div>}

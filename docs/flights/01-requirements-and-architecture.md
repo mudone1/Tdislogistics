@@ -1,23 +1,53 @@
-# TDIS Logistics flight search — Requirements, Architecture & Implementation Plan
+# TDIS Logistics flight search (`/flight`) — Requirements, Architecture & Implementation Plan
 
-> **Project:** the **B2C Platform**: a customer-facing flight search and quotation page on the TDIS site, branded **TDIS Logistics**, at **`/flights`**.
-> **Status:** Stages 1–2 approved (8 December 2026). Stage 3 built. Stage 4 end-to-end suite and Stage 6 QA done on sample fares (see `02-qa-report.md`). Stage 5 demo recorded: `docs/flights/demo/tdis-flights-demo-desktop.webm` and `tdis-flights-demo-phone.webm`; re-record with `npm run flights:demo`. **8 December 2026: renamed to TDIS Logistics, moved to `/flights` on the main TDIS address (no subdomain), and switched to the bot's own quote search code (see §4.6a and §4.7).**
-> **Date:** 8 December 2026
+> **Project:** a customer-facing flight search and quotation experience **added to the existing TDIS Logistics website**, at the route **`/flight`**.
+> **Status:** Stages 1–2 approved (8 December 2026). Stage 3 built; Stage 4 tests, Stage 5 demo and Stage 6 QA done on sample fares (see `02-qa-report.md`). **9 December 2026: direction confirmed by the owner (§0): one route inside the existing site, the existing TDIS search and quotation code as the single source of truth for fares, and a TDIS logo watermark on quotations.**
+> **Date:** 9 December 2026
 
 ---
 
-## 0. Project identity and naming convention
+## 0. Project direction (confirmed 9 December 2026)
 
-| Name in every task, commit and bug report | What it means | Where it lives |
-|---|---|---|
-| **TDIS Corporate Website** | The existing TDIS Logistics website, landing page and staff dashboard (sales reports, airline balances, travel assistant, WhatsApp bot, explainers) | Repository root (`/src`, `/connector-service`, `/whatsapp-service`) |
-| **TDIS flight search** (the **B2C Platform**) | The public page where anyone can search for flights and download a quotation | Inside the TDIS app (`src/flights`, `src/app/(flights)/flights`), at `/flights` |
+**This is not a separate website.** It is a new route on the existing TDIS Logistics website, built in the existing codebase and shipped with the existing deployment.
 
-**Name (decided 8 December 2026):** the page carries the **TDIS Logistics** name and logo. It has no separate product name. An earlier working name was dropped at the owner's request.
+| Rule | What it means in practice |
+|---|---|
+| Existing codebase | All code is in this repository: the page in `src/app/(flights)/flight`, its components in `src/flights`. No new repository. |
+| Existing infrastructure and deployment | Same Next.js app, same Vercel project (`tdislogistics.vercel.app`), same connector service. No separate deployment. |
+| Its own route | The page is at `/flight`, e.g. `tdislogistics.vercel.app/flight`. A domain bought later is pointed at this route on the same project; no new app is needed for that. |
+| Existing landing page unchanged | `/` and every other existing page and API stay exactly as they are. |
+| TDIS branding | TDIS logo, TDIS navy and gold palette, TDIS Logistics name. No other product name. |
+| Existing search and quotation mechanism | See the table below. The page never calls an airline itself and never prices a fare itself. |
 
-Conventions:
-- Commits for this project start with `Flights:` (for example `Flights: add NL parser tests`).
-- Bug reports and requests say **"flight search"** or **"Corporate Website"**, never just "the website".
+### 0.1 How a search flows through the existing TDIS code
+
+1. The customer gives route, dates, trip type and passengers (form or typed sentence).
+2. The page passes route and date to the **existing TDIS quote search**, the same functions the WhatsApp bot uses:
+
+| Step | Existing TDIS code (single source of truth) |
+|---|---|
+| Airlines to search for the route | `airlinesToQuery` — `src/modules/travel-assistant/search/quoteSearch.ts` |
+| Searching each airline, timeouts, one retry | `searchAllAirlines` — same file, through the connector service's existing airline integrations |
+| Airline markups (FlyBro: Air Peace, Aero, Ibom, Arik) and the TravelAtal charge | Connector service, unchanged |
+| The fare quoted for a flight in each cabin | `cabinBucketsForFlight` — `formatting/formatFlightResults.ts` |
+| "Next fare up" when only 1–2 seats are left | `nextFareInCabin` — same file |
+| Cabin names | `shortCabinClass` — same file |
+| Money formatting | `formatNaira` — same file |
+
+3. The results come back airline by airline and are shown in the new interface.
+4. The customer picks flights and downloads a quotation.
+
+**Changes to existing code are limited to sharing it**, never to changing what it does: `quoteSearch.ts` was moved unchanged out of `ConversationOrchestrator.ts` (with an optional callback the bot doesn't use), and `cabinBucketsForFlight` / `nextFareInCabin` are now exported from `formatFlightResults.ts` so the page calls them instead of keeping its own copies. The bot's tests (Jest) run on every change to prove its quotes are unchanged.
+
+### 0.2 What the page adds (only what TDIS doesn't have yet)
+
+- The customer-facing screens.
+- **Traveller totals.** TDIS quotes a fare per adult; it has no rule for several travellers. The page multiplies the TDIS fare by the number of travellers and nothing else: no service charge, no markup of its own. 🔶 Children and infants: see §8, item 5.
+- The 1080 × 1350 quotation and comparison images (§5).
+
+### 0.3 Naming
+
+- In tasks, commits and bug reports: **"flight search"** (this page) or **"Corporate Website"** (everything else). Commits start with `Flights:`.
 - The flight search code never imports staff-only features (booking automation, sales reports, deposits, staff profiles).
 
 ---
@@ -69,7 +99,7 @@ Conventions:
 - **Cost:** no paid flight-data API in version 1. Reuse the existing connector service. Avoid duplicate searches (see §4.4).
 - **Accessibility:** WCAG AA contrast, full keyboard use, labelled controls, visible focus.
 - **Privacy:** passenger details stay in the browser and are only drawn onto the quotation. Nothing is stored in version 1.
-- **Part of the TDIS site:** the page lives at `/flights` with its own root layout. The staff dashboard looks and behaves exactly as before, and the page never loads the dashboard's login, Firebase, service worker or styles.
+- **Part of the TDIS site:** the page lives at `/flight` with its own root layout. The staff dashboard looks and behaves exactly as before, and the page never loads the dashboard's login, Firebase, service worker or styles.
 
 ### 2.3 Out of scope for version 1 (designed for, not built)
 Booking, passenger details for ticketing, payment, ticket issuing, customer accounts, booking history, booking management.
@@ -97,7 +127,7 @@ Booking, passenger details for ticketing, payment, ticket issuing, customer acco
 ## 4. Proposed architecture
 
 ### 4.1 Stack
-- **Next.js 15 (App Router) + React 19 + Tailwind**, the same stack as the TDIS Corporate Website, so the team already knows it. It is built **inside the TDIS app** (same repository, dependencies and Vercel project) and served at **`/flights`** (§4.7). It has its own root layout, so it never loads the dashboard's login, Firebase, service worker or styles.
+- **Next.js 15 (App Router) + React 19 + Tailwind**, the same stack as the TDIS Corporate Website, so the team already knows it. It is built **inside the TDIS app** (same repository, dependencies and Vercel project) and served at **`/flight`** (§4.7). It has its own root layout, so it never loads the dashboard's login, Firebase, service worker or styles.
 - No database in version 1. Search results are temporary, and quotations are built from the selected offer in the browser.
 - Graphics (quotation and comparison): drawn **in the browser on a canvas** at 1080 × 1350, 2× density. Changed from the server-side `next/og` plan: no server cost or extra API call per download, it works the moment the customer taps Download, and the browser font has the ₦ glyph. Same-origin logos only, so the canvas can always be exported.
 
@@ -107,7 +137,7 @@ Booking, passenger details for ticketing, payment, ticket issuing, customer acco
 src/
   app/
     (dashboard)/              the staff dashboard, unchanged (own root layout)
-    (flights)/flights/        the page's root layout, page, styles and icon
+    (flights)/flight/        the page's root layout, page, styles and icon
     api/flights/search/       streams results (NDJSON), one line per airline
   flights/
     components/               search card, pickers, results, quotation sheets
@@ -130,7 +160,7 @@ docs/flights/                 these docs, QA report, prototype, demo videos
 
 ```
  [Form fields]──┐
-                ├─► SearchRequest ─► validate ─► GET /flights?… ─► POST /api/flights/search ─► providers (parallel)
+                ├─► SearchRequest ─► validate ─► GET /flight?… ─► POST /api/flights/search ─► providers (parallel)
  [NL text box]──┘        ▲                                                     │
    parseNaturalLanguage  │ fills the form visibly,                              ▼
    → {request, missing}  │ asks only for missing fields         FlightOffer[] (normalised) streamed
@@ -169,24 +199,23 @@ The existing searches run a headless browser per airline (up to about 38 s per a
 4. **Rate limiting:** a limit per IP (for example 10 searches per 10 minutes), plus a Turnstile check only after unusual volume.
 5. **Connector queue:** the connector service gets its own queue for public search traffic, so public searches can never block staff Book-on-Hold jobs. 🔶 *We need to agree on Railway sizing.*
 
-### 4.5 Pricing engine (`features/quote/pricing.ts`)
-This is one pure, unit-tested function. The UI never does its own price arithmetic.
+### 4.5 Traveller totals (`features/quote/pricing.ts`)
+The fare itself always comes from the existing TDIS code (§0.1). This file only works out totals for the party, in one pure, unit-tested function; the UI never does its own price arithmetic.
 
 ```
-perPaxFare[type]  = base fare for that passenger type (from the fare class; fallback below)
-legTotal          = Σ over passenger types (count × perPaxFare[type])
-charges           = service charge (configurable, per passenger or per booking) + taxes if itemised
-grandTotal        = Σ legs + charges
+fare              = the TDIS fare for the chosen flight and cabin (per adult)
+legTotal          = adults × fare + children × childFare + infants × infantFare
+grandTotal        = Σ legs
 ```
-- **Adult** fare is used as returned by the airline.
-- **Child and infant** fares: the scrapers currently return adult fares only. Version 1 shows child fares **equal to the adult fare**, and infants as **"priced on request"** (or a configurable percentage). It labels these clearly as estimates and does not guess silently. 🔶 *Needs a decision (see §8).*
+- **No service charge and no markup are added by the page.** Charges and markups belong to the existing TDIS pricing (the connector's FlyBro markups; TravelAtal's charge is inside its fares). The page's earlier optional service-charge setting was removed so it can't become a second pricing mechanism.
+- **Children and infants:** the airlines return adult fares only, and TDIS has no rule yet. Until one is decided (§8, item 5) the page uses placeholder settings (child = 100% of the adult fare, infant = 10%) and marks those lines as estimates on screen and on the quotation.
 - All amounts are whole naira (integers). No floating-point currency.
-- Round trip: outbound plus return, each with its own per-passenger and total lines.
-- The quotation shows a per-passenger price, a subtotal per leg, charges and a **grand total**. Each line is printed as `count × unit = total` so anyone can check it.
+- Round trip: outbound plus return, each with its own lines. Each line is printed as `count × unit = total` so anyone can check it.
 
 ### 4.6 Quotation
 - Reference number `TDIS-YYMMDD-XXXX`; the PNG is saved as `TDIS-Quote-YYMMDD-XXXX.png` (date plus random suffix). Valid until the end of the next business day, or "subject to availability" (configurable).
 - The image is built from `QuoteModel`, not from a screenshot.
+- **Watermark:** the official TDIS Logistics logo, large, centred and faint behind the content, so the document is clearly a TDIS quotation without getting in the way of the details. There is no "sample" stamp or any other branding on quotations.
 - 1080 × 1350 px (Instagram portrait), 2× density. Sections stretch or shrink so one-way and round-trip quotations both fill the frame.
 
 ### 4.6a Fare accuracy: the bot's own search code (8 December 2026)
@@ -194,13 +223,14 @@ The page searches with **the WhatsApp bot's own quote search code**, not a copy.
 
 `searchAllAirlines` gained one optional argument, `onAirline`, called with each airline's result as soon as it is final. The page uses it to stream results; the bot doesn't pass it, so the bot behaves exactly as before. The page asks for all three cabins (Economy, Premium Economy, Business), as the bot does when a customer asks for them, and shows Economy first with the higher cabins tagged.
 
-Each result is priced with the bot's own rule from `formatFlightResults.ts`: per cabin, the cheapest fare class that isn't sold out, and when only 1–2 seats are left, the next fare up is shown too. A quote on the page therefore equals the bot's quote for the same route and date. Sample fares (`MockProvider`) exist only for local development and tests; the server refuses them on the production deployment, and every sample graphic is stamped "SAMPLE FARES".
+Each result is priced with the bot's own functions from `formatFlightResults.ts` (`cabinBucketsForFlight`, `nextFareInCabin`): per cabin, the cheapest fare class that isn't sold out, and when only 1–2 seats are left, the next fare up is shown too. A quote on the page therefore equals the bot's quote for the same route and date. Sample fares (`MockProvider`) exist only for local development and tests; the server refuses them on the production deployment, so the live site can only quote real TDIS fares.
 
 **Known issue in the Corporate Website's parser (not changed here):** `parseFlightQuery.ts` reads "15th **of** January" as 15 December, because its date pattern doesn't allow "of". The flight search's parser handles it.
 
-### 4.7 Hosting (changed 8 December 2026)
-- Deployed **with the TDIS app** on its existing Vercel project (`tdislogistics.vercel.app`). No separate project and **no subdomain**: the page is at `/flights` on the main address.
-- Environment variables (same Vercel project): `CONNECTOR_SERVICE_URL` and `CONNECTOR_SERVICE_API_KEY` are already set for the bot, so live fares need nothing new. Add `TDIS_FLIGHTS_SEARCH_RATE_LIMIT` and the `NEXT_PUBLIC_TDIS_FLIGHTS_*` pricing and contact settings (see `env.example`).
+### 4.7 Hosting (confirmed 9 December 2026)
+- Deployed **with the TDIS app** on its existing Vercel project (`tdislogistics.vercel.app`). No separate project, no subdomain: the page is at `/flight`.
+- Later, a separate domain is added to the same Vercel project and pointed at `/flight`.
+- Environment variables (same Vercel project): `CONNECTOR_SERVICE_URL` and `CONNECTOR_SERVICE_API_KEY` are already set for the bot, so live fares need nothing new. Add `TDIS_FLIGHTS_SEARCH_RATE_LIMIT` and the `NEXT_PUBLIC_TDIS_FLIGHTS_*` contact settings (see `env.example`).
 
 ---
 
@@ -210,9 +240,10 @@ Each result is priced with the bot's own rule from `formatFlightResults.ts`: per
 2. **Route hero:** big codes `ABV ✈ LOS`, city names, trip type and date(s)
 3. **Passengers:** lead name (if given) and counts per type
 4. **Flight segment(s):** a ticket-style block with a perforated edge: airline and logo, flight number, departure and arrival times, duration, stops, cabin/fare class, baggage
-5. **Fare breakdown:** `2 × Adult @ ₦85,000 = ₦170,000`, then charges, then a **TOTAL** in gold
+5. **Fare breakdown:** `2 × Adult @ ₦85,000 = ₦170,000`, then "Taxes & charges: included in fare", then a **TOTAL** in gold
 6. **Terms:** fares subject to availability until ticketed, validity, fare rules belong to the airline, child/infant fares are estimates
 7. **Footer:** TDIS phone, WhatsApp, email, address and website
+8. **Watermark:** the TDIS logo, faint and centred behind the content
 
 ---
 
@@ -249,11 +280,11 @@ Each result is priced with the bot's own rule from `formatFlightResults.ts`: per
 
 ## 8. Open decisions (Stage 3 uses the placeholder defaults; all are settings in `.env`)
 
-1. ~~Name~~: **TDIS Logistics**, at `/flights` (decided 8 December 2026).
+1. ~~Name~~: **TDIS Logistics**, at `/flight` (decided 8 December 2026).
 2. **Palette:** confirm navy/gold, as used by the TDIS Corporate Website.
 3. **Logo:** a vector or transparent-background version, if available.
-4. **Service charge:** shown as a separate line, or built into the fare? How much, and per passenger or per booking? (TravelAtal fares already include ₦150,000.)
-5. **Child and infant pricing:** equal to adult, a percentage, or "on request"?
+4. ~~Service charge~~: none added by the page; charges come only from existing TDIS pricing (9 December 2026).
+5. **Child and infant pricing:** TDIS has no rule yet. Equal to adult, a percentage, or "on request"? (Placeholders today: child 100%, infant 10%, marked as estimates.)
 6. **Quotation validity:** how many hours?
 7. **Contact details for the quotation:** phone, WhatsApp, email, address.
 8. ~~Air Peace / Ibom / Arik / Aero~~: now searched live through FlyBro, as the bot does.

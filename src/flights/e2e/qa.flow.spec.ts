@@ -10,7 +10,7 @@ async function pickAirport(page: Page, which: "Departure" | "Destination", text:
 }
 
 test("form search → select → quotation PNG and all-options PNG", async ({ page }, info) => {
-  await page.goto("/flights");
+  await page.goto("/flight");
   await pickAirport(page, "Departure", "Lagos");
   await pickAirport(page, "Destination", "Port Harcourt");
   await expect(page.getByRole("button", { name: "Departure airport: Lagos" })).toBeVisible();
@@ -50,7 +50,7 @@ test("form search → select → quotation PNG and all-options PNG", async ({ pa
 });
 
 test("typed search asks for what's missing, then searches", async ({ page }) => {
-  await page.goto("/flights");
+  await page.goto("/flight");
   await page.getByPlaceholder(/Lagos to Abuja next Friday/).fill("to Owerri on Saturday");
   await page.getByRole("button", { name: "Fill in" }).click();
   // Abuja is pre-filled as the departure, so nothing is missing: it searches straight away.
@@ -58,7 +58,7 @@ test("typed search asks for what's missing, then searches", async ({ page }) => 
   await expect(page).toHaveURL(/from=ABV&to=QOW/);
   await waitForLeg(page);
 
-  await page.goto("/flights");
+  await page.goto("/flight");
   await page.getByRole("button", { name: "Swap airports" }).click(); // departure is now empty
   await page.getByPlaceholder(/Lagos to Abuja next Friday/).fill("to Kano tomorrow");
   await page.getByRole("button", { name: "Fill in" }).click();
@@ -71,7 +71,7 @@ test("typed search asks for what's missing, then searches", async ({ page }) => 
 });
 
 test("round trip, 2 adults + 1 child + 1 infant: totals add up on screen and in the quotation", async ({ page }) => {
-  await page.goto("/flights");
+  await page.goto("/flight");
   await page.getByPlaceholder(/Lagos to Abuja next Friday/).fill(`Lagos to Abuja in 5 days and return in 9 days, 2 adults 1 child 1 infant`);
   await page.getByRole("button", { name: "Fill in" }).click();
   // "return in 9 days" counts from the outbound date (5 + 9 = 14 days from today).
