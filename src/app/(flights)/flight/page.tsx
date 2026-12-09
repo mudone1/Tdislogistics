@@ -44,7 +44,7 @@ export default function Home() {
       <footer id="contact">
         <div className="wrap">
           <b style={{ color: "#fff" }}>{CONTACT.company}</b> · {CONTACT.rc}<br />
-          Phone: {CONTACT.phone} · WhatsApp: {CONTACT.whatsapp} · Email: {CONTACT.email} · {CONTACT.address}<br />
+          Call or WhatsApp: <a href={`tel:${CONTACT.phone.replace(/\s/g, "")}`} style={{ color: "inherit" }}>{CONTACT.phone}</a> · Email: <a href={`mailto:${CONTACT.email}`} style={{ color: "inherit" }}>{CONTACT.email}</a> · Instagram: <a href={`https://www.instagram.com/${CONTACT.instagram.replace(/^@/, "")}/`} style={{ color: "inherit" }}>{CONTACT.instagram}</a>{CONTACT.address ? <> · {CONTACT.address}</> : null}<br />
           <span style={{ opacity: 0.7 }}>Quotations are not tickets. Fares are subject to availability until ticketed.</span>
         </div>
       </footer>

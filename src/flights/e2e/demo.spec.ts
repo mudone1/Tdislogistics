@@ -142,7 +142,7 @@ test("desktop walkthrough", async ({ browser }) => {
     await (await dl2).saveAs(join(SAMPLES, "all-options-round-trip.png"));
     await caption(page, "Downloaded ✓", 1400);
     await tap(page, page.getByRole("button", { name: "Close" }), 600);
-    await caption(page, "<b>TDIS Logistics</b> · tdislogistics.vercel.app/flight", 2400);
+    await caption(page, "<b>TDIS Logistics</b> · tdislogistics-sand.vercel.app/flight", 2400);
   });
 });
 
