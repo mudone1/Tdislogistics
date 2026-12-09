@@ -22,8 +22,9 @@ import {
 } from "../nameFormat";
 import { EMAIL_RE, EMAIL_SEARCH_RE, findPhoneInText, normalizePhone } from "../contactFields";
 import { parseFlightQuery } from "../parser/parseFlightQuery";
-import { directBookingLinksBlock, airlinesServingRoute, FLYBRO_AIRLINES, LINK_CHECK_AIRLINES } from "../search/directBookingLinks";
-import { airlinesToQuery, searchAllAirlines, callSearchWithRetry, type FailedAirline } from "../search/quoteSearch";
+import { directBookingLinksBlock, airlinesServingRoute, DIRECT_LINK_AIRLINES, FLYBRO_AIRLINES, LINK_CHECK_AIRLINES } from "../search/directBookingLinks";
+import { airlinesForChosen, airlinesToQuery, chosenWithoutFares, keepChosenAirlines, searchAllAirlines, callSearchWithRetry, type FailedAirline } from "../search/quoteSearch";
+import { airlineChoice, airlinesNamedIn } from "@/flights/lib/airlines";
 import {
   AIRLINE_NAME_MATCHERS,
   BOOKABLE_AIRLINE_KEYS,
@@ -423,7 +424,19 @@ export async function handleAssistantMessage(input: OrchestratorInput): Promise<
     return { reply };
   }
 
-  const airlines = airlinesToQuery(slots.airline, slots.origin, slots.destination, true);
+  // Airlines the customer named ("airpeace lagos to abuja 15 dec"): only those
+  // are searched and shown. Named in this message, or earlier in this same
+  // request (the airline slot is cleared after every quote).
+  const chosen = airlinesNamedIn(input.message).length > 0 ? airlinesNamedIn(input.message) : airlinesNamedIn(slots.airline);
+  const chosenNames = chosen.map((id) => airlineChoice(id)?.name ?? id);
+  const airlines = airlinesForChosen(chosen, airlinesToQuery(null, slots.origin, slots.destination, true));
+  if (chosen.length > 0 && airlines.length === 0) {
+    const reply = `${joinNames(chosenNames)} ${chosenNames.length > 1 ? "don't" : "doesn't"} fly ${slots.origin} to ${slots.destination}. Send the route again without the airline name to see every airline on it.`;
+    resetRouteSlots(slots);
+    await ChatMemoryRepository.updateSlots(session.id, slots);
+    await ChatMemoryRepository.appendMessage(session.id, "ASSISTANT", reply);
+    return { reply };
+  }
   // Economy only unless the message asks for "biz"/"business", "premium", or
   // several ("biz and eco").
   const cabins = requestedCabins(input.message);
@@ -435,8 +448,14 @@ export async function handleAssistantMessage(input: OrchestratorInput): Promise<
     // Fares first; with none, one short status block (the route and date are
     // already in the header line above).
     const status: string[] = [];
+    if (chosen.length > 0) parts.push(`Showing only: ${joinNames(chosenNames)}`);
     if (leg.options.length > 0) parts.push(formatLeg(leg, { boldAirlineNames: true }));
-    else status.push(`No live ${describeCabins(cabins)} fares found.`);
+    else if (chosen.length === 0) status.push(`No live ${describeCabins(cabins)} fares found.`);
+    // A chosen airline with no fare is named (Arik / Overland never have live
+    // fares: their booking link below says it).
+    for (const id of chosenWithoutFares(leg, chosen)) {
+      if (!(LINK_CHECK_AIRLINES as readonly string[]).includes(id)) status.push(`No ${airlineChoice(id)?.name ?? id} flights available for this date.`);
+    }
     // Air Peace / Aero / Arik / Ibom: a booking link only when no live fares
     // came back for them; with a link, they aren't listed as unreachable.
     const withFares = new Set(leg.options.map((o) => o.airline));
@@ -446,7 +465,9 @@ export async function handleAssistantMessage(input: OrchestratorInput): Promise<
     // No link for an airline that doesn't fly the route; Arik / Overland
     // links whenever FlyBro lists them on the route.
     const doesntFly = leg.failedAirlines.filter((f) => /doesn'?t fly|no flight scheduled/i.test(f.error)).map((f) => f.airline);
-    const skipLinks = new Set<string>([...pricedAirlines, ...doesntFly]);
+    // With airlines chosen, booking links only for those.
+    const notChosen = chosen.length > 0 ? Object.keys(DIRECT_LINK_AIRLINES).filter((a) => !chosen.includes(a)) : [];
+    const skipLinks = new Set<string>([...pricedAirlines, ...doesntFly, ...notChosen]);
     const failed = new Set(leg.failedAirlines.map((f) => f.airline));
     const flyRoute = new Set<string>(
       (LINK_CHECK_AIRLINES as readonly string[]).filter((a) => airlines.includes(a) && !failed.has(a))
@@ -464,7 +485,8 @@ export async function handleAssistantMessage(input: OrchestratorInput): Promise<
     return parts.join("\n\n-----------------------\n\n");
   };
   // With links, a quote is still worth sending when no live fares came back.
-  const hasDirectLinks = (from: string, to: string, date: string) => directBookingLinksBlock(from, to, date) !== "";
+  const hasDirectLinks = (from: string, to: string, date: string) =>
+    directBookingLinksBlock(from, to, date, new Set(chosen.length > 0 ? Object.keys(DIRECT_LINK_AIRLINES).filter((a) => !chosen.includes(a)) : [])) !== "";
 
   try {
     if (slots.isRoundTrip) {
@@ -476,10 +498,10 @@ export async function handleAssistantMessage(input: OrchestratorInput): Promise<
       // went wrong" failures this replaces). The old "Railway can't
       // handle concurrent Chromium" assumption was tested and found false
       // with current resources.
-      const [outbound, back] = await Promise.all([
+      const [outbound, back] = (await Promise.all([
         searchAllAirlines(airlines, slots.origin!, slots.destination!, slots.date!, true, cabins, { airlineHint: input.message }),
         searchAllAirlines(airlines, slots.destination!, slots.origin!, slots.returnDate!, true, cabins, { airlineHint: input.message }),
-      ]);
+      ])).map((r) => keepChosenAirlines(r, chosen));
       logSearchTiming("round-trip", airlines, searchStartedAt, [outbound, back]);
 
       if (outbound.failedAirlines.length + back.failedAirlines.length > 0) {
@@ -488,7 +510,9 @@ export async function handleAssistantMessage(input: OrchestratorInput): Promise<
         );
       }
 
+      // With airlines chosen, the quote itself says which have no flights.
       if (
+        chosen.length === 0 &&
         outbound.options.length === 0 &&
         back.options.length === 0 &&
         !hasDirectLinks(slots.origin!, slots.destination!, slots.date!) &&
@@ -525,14 +549,14 @@ export async function handleAssistantMessage(input: OrchestratorInput): Promise<
       return { reply, outbound, return: back };
     }
 
-    const data = await searchAllAirlines(airlines, slots.origin!, slots.destination!, slots.date!, true, cabins, { airlineHint: input.message });
+    const data = keepChosenAirlines(await searchAllAirlines(airlines, slots.origin!, slots.destination!, slots.date!, true, cabins, { airlineHint: input.message }), chosen);
     logSearchTiming("one-way", airlines, searchStartedAt, [data]);
 
     if (data.failedAirlines.length > 0) {
       console.warn(`[travel-assistant] partial airline failures: [${data.failedAirlines.map((f) => f.airline).join(", ")}]`);
     }
 
-    if (data.options.length === 0 && !hasDirectLinks(slots.origin!, slots.destination!, slots.date!)) {
+    if (chosen.length === 0 && data.options.length === 0 && !hasDirectLinks(slots.origin!, slots.destination!, slots.date!)) {
       const reply = describeAllFailed(data.failedAirlines, airlines);
       await ChatMemoryRepository.appendMessage(session.id, "ASSISTANT", reply);
       return { reply };
@@ -1963,4 +1987,9 @@ async function handleBookOnHold(
   const reply = "Copy";
   await ChatMemoryRepository.appendMessage(sessionId, "ASSISTANT", reply);
   return { reply, bookingJobId: result.jobId };
+}
+
+/** "Air Peace", "Air Peace and Ibom Air", "Air Peace, Ibom Air and Aero Contractors". */
+function joinNames(names: string[]): string {
+  return names.length <= 1 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
 }

@@ -1,6 +1,6 @@
 import { AIRPORT_ALIASES } from "@/modules/travel-assistant/parser/aliases";
 import { AIRPORTS, isKnownAirport } from "@/flights/lib/airports";
-import { AIRLINE_CHOICES } from "@/flights/lib/airlines";
+import { findAirlineNames } from "@/flights/lib/airlines";
 import { addDays, fromISODate, startOfToday, toISODate } from "@/flights/lib/dates";
 import { MAX_LEGS, type Passengers, type RequiredField, type SearchRequest, type TripType } from "../model";
 
@@ -41,11 +41,6 @@ const ALIASES: Record<string, string> = (() => {
 })();
 const ALIAS_KEYS = Object.keys(ALIASES).sort((a, b) => b.length - a.length);
 const SERVED_ELSEWHERE = Object.entries(AIRPORT_ALIASES).filter(([, v]) => !isKnownAirport(v)).map(([k]) => k);
-
-// Airline names to look for, longest first ("air peace" before "peace").
-const AIRLINE_TERMS: { term: string; id: string }[] = AIRLINE_CHOICES
-  .flatMap((c) => [...new Set([c.name, ...c.match].map(plain))].map((term) => ({ term, id: c.id })))
-  .sort((a, b) => b.term.length - a.term.length);
 
 const NUMW: Record<string, number> = { one: 1, a: 1, an: 1, single: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9 };
 const MONTHS: Record<string, number> = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11 };
@@ -124,20 +119,7 @@ export function parseNaturalLanguage(raw: string, today: Date = startOfToday()):
 }
 
 function extractAirlines(t: string): { ids: string[]; rest: string } {
-  const ids: string[] = [];
-  let rest = t;
-  for (const { term, id } of AIRLINE_TERMS) {
-    const re = new RegExp(`(?<![a-z])${escapeRe(term)}(?![a-z])`, "g");
-    if (!re.test(rest)) continue;
-    if (!ids.includes(id)) ids.push(id);
-    rest = rest.replace(re, (m) => " ".repeat(m.length));
-  }
-  // In the order the customer said them.
-  ids.sort((a, b) => t.indexOf(firstTerm(t, a)) - t.indexOf(firstTerm(t, b)));
-  return { ids, rest };
-}
-function firstTerm(t: string, id: string): string {
-  return AIRLINE_TERMS.filter((x) => x.id === id).map((x) => x.term).find((term) => t.includes(term)) ?? "";
+  return findAirlineNames(t);
 }
 
 /** Every place named, in order; overlapping names count once ("akwa ibom", not also "ibom"). */

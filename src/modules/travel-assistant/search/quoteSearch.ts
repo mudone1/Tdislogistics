@@ -7,6 +7,7 @@ import { ALL_AIRLINES, AIRLINE_NAME_MATCHERS } from "../core/airlines";
 import { flyBroAirlinesForRoute, FLYBRO_AIRLINES, LINK_CHECK_AIRLINES } from "./directBookingLinks";
 import { filterResultByCabins, type CabinBucket } from "../formatting/formatFlightResults";
 import type { FlightOption, FlightSearchResult } from "../core/types";
+import { airlineChoice, offerMatchesAny } from "@/flights/lib/airlines";
 
 const BASE_URL = process.env.CONNECTOR_SERVICE_URL;
 const API_KEY = process.env.CONNECTOR_SERVICE_API_KEY;
@@ -294,4 +295,33 @@ export async function callSearch(
       error: message,
     };
   }
+}
+
+// ---------------------------------------------------------------------------
+// Airlines the customer named ("Air Peace Lagos to Abuja 15 Dec"): search and
+// show only those. `chosen` are airline ids from airlinesNamedIn
+// (src/flights/lib/airlines.ts), the same list the /flight page uses.
+// ---------------------------------------------------------------------------
+
+/**
+ * Which of the route's airlines to search for the chosen ones. Nigerian
+ * airlines are searched directly; on international routes the international
+ * search covers every chosen airline (its fares are filtered by name after).
+ * Empty when none of the chosen airlines can be searched on this route.
+ */
+export function airlinesForChosen(chosen: readonly string[], routeAirlines: readonly string[]): string[] {
+  if (chosen.length === 0) return [...routeAirlines];
+  const keys = new Set(chosen.map((id) => airlineChoice(id)?.key).filter((k): k is string => !!k));
+  return routeAirlines.filter((k) => keys.has(k) || k === "GOOGLEFLIGHTS");
+}
+
+/** Only the fares of the chosen airlines (all fares when none chosen). */
+export function keepChosenAirlines<T extends FlightSearchResult>(result: T, chosen: readonly string[]): T {
+  if (chosen.length === 0) return result;
+  return { ...result, options: result.options.filter((o) => offerMatchesAny({ airline: o.airline, airlineKey: "" }, [...chosen])) };
+}
+
+/** The chosen airlines with no fare in this result. */
+export function chosenWithoutFares(result: FlightSearchResult, chosen: readonly string[]): string[] {
+  return chosen.filter((id) => !result.options.some((o) => offerMatchesAny({ airline: o.airline, airlineKey: "" }, [id])));
 }
