@@ -161,6 +161,22 @@ function applyMarkup(price: number, percent: number): number {
   return Math.round(price * (1 + percent / 100));
 }
 
+// Air Peace only: final fare to a ₦100 step. Under ₦10 past the last
+// ₦100 rounds down, ₦10 or more rounds up (105,109 -> 105,100;
+// 105,110 -> 105,200; 105,200 stays).
+export function roundAirPeaceFare(fare: number): number {
+  const whole = Math.round(fare);
+  const rest = whole % 100;
+  if (rest === 0) return whole;
+  return rest < 10 ? whole - rest : whole - rest + 100;
+}
+
+// Price shown to the customer: markup, then Air Peace's rounding.
+function finalFare(carrier: FlyBroCarrier, price: number): number {
+  const marked = applyMarkup(price, carrier.markupPercent);
+  return carrier.code === "airpeace" ? roundAirPeaceFare(marked) : marked;
+}
+
 function toFlightOption(flight: FlyBroFlight, carrier: FlyBroCarrier, query: FlightSearchQuery): FlightOption | null {
   const departure = (flight.departure_time ?? "").slice(0, 5);
   if (!/^\d{2}:\d{2}$/.test(departure)) return null;
@@ -170,7 +186,7 @@ function toFlightOption(flight: FlyBroFlight, carrier: FlyBroCarrier, query: Fli
       const seats = typeof f.available_seats === "number" ? f.available_seats : null;
       return {
         name: f.fare_type ?? "Economy",
-        fare: applyMarkup(f.price_value as number, carrier.markupPercent),
+        fare: finalFare(carrier, f.price_value as number),
         currency: "NGN",
         soldOut: f.available === false,
         seatsLeft: seats,
@@ -192,6 +208,44 @@ function toFlightOption(flight: FlyBroFlight, carrier: FlyBroCarrier, query: Fli
     seatStatus: typeof stops === "string" && stops && !/direct|non-?stop/i.test(stops) ? stops : null,
     fareClasses,
     raw: `FlyBro ${carrier.code} ${flight.flight_number ?? ""} ${departure}`.trim(),
+  };
+}
+
+// ─── Which airlines fly a route ─────────────────────────────────────────
+// FlyBro's /flights/search lists only the airlines that fly the route
+// (checked 2026-12-08: e.g. Arik on LOS-ABV but not LOS-ILR; Overland on
+// ABV-QRW but not ABV-PHC). Arik and Overland quotes are a booking link
+// only, shown on the routes they fly.
+const ROUTE_TTL_MS = 30 * 60_000;
+const routeAirlines = new Map<string, { codes: Promise<Set<string>>; expiresAt: number }>();
+
+function airlinesOnRoute(query: FlightSearchQuery): Promise<Set<string>> {
+  const key = `${query.origin}-${query.destination}-${query.date}`;
+  const cached = routeAirlines.get(key);
+  if (cached && cached.expiresAt > Date.now()) return cached.codes;
+  const codes = (post("/flights/search", requestBody(query), 20_000) as Promise<{ flights?: Record<string, unknown> }>).then(
+    (data) => new Set(Object.keys(data.flights ?? {}))
+  );
+  routeAirlines.set(key, { codes, expiresAt: Date.now() + ROUTE_TTL_MS });
+  codes.catch(() => routeAirlines.delete(key));
+  return codes;
+}
+
+const LINK_ONLY: Record<"ARIK" | "OVERLAND", { code: string; label: string }> = {
+  ARIK: { code: "arik", label: "Arik Air" },
+  OVERLAND: { code: "overland_airways", label: "Overland Airways" },
+};
+
+// Succeeds with no fares when the airline flies the route (the quote then
+// shows its booking link); throws "doesn't fly" when it doesn't.
+export function flyBroRouteCheck(airline: "ARIK" | "OVERLAND"): (query: FlightSearchQuery) => Promise<FlightSearchResult> {
+  const { code, label } = LINK_ONLY[airline];
+  return async (query) => {
+    const codes = await airlinesOnRoute(query);
+    if (!codes.has(code)) {
+      throw new Error(`${label} doesn't fly ${query.origin} to ${query.destination} (not listed on FlyBro)`);
+    }
+    return { query, options: [], searchedAt: new Date().toISOString() };
   };
 }
 

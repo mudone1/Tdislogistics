@@ -22,7 +22,7 @@ import {
 } from "../nameFormat";
 import { EMAIL_RE, EMAIL_SEARCH_RE, findPhoneInText, normalizePhone } from "../contactFields";
 import { parseFlightQuery } from "../parser/parseFlightQuery";
-import { directBookingLinksBlock, airlinesServingRoute } from "../search/directBookingLinks";
+import { directBookingLinksBlock, airlinesServingRoute, FLYBRO_AIRLINES, LINK_CHECK_AIRLINES } from "../search/directBookingLinks";
 import { airlinesToQuery, searchAllAirlines, callSearchWithRetry, type FailedAirline } from "../search/quoteSearch";
 import {
   AIRLINE_NAME_MATCHERS,
@@ -443,15 +443,23 @@ export async function handleAssistantMessage(input: OrchestratorInput): Promise<
     const pricedAirlines = new Set(
       airlinesServingRoute(from, to).filter((a) => withFares.has(AIRLINE_KEY_TO_DISPLAY_NAME[a] ?? a))
     );
-    const linked = new Set(airlinesServingRoute(from, to).filter((a) => !pricedAirlines.has(a)));
+    // No link for an airline that doesn't fly the route; Arik / Overland
+    // links whenever FlyBro lists them on the route.
+    const doesntFly = leg.failedAirlines.filter((f) => /doesn'?t fly|no flight scheduled/i.test(f.error)).map((f) => f.airline);
+    const skipLinks = new Set<string>([...pricedAirlines, ...doesntFly]);
+    const failed = new Set(leg.failedAirlines.map((f) => f.airline));
+    const flyRoute = new Set<string>(
+      (LINK_CHECK_AIRLINES as readonly string[]).filter((a) => airlines.includes(a) && !failed.has(a))
+    );
+    const linkAirlines = new Set<string>([...FLYBRO_AIRLINES, ...LINK_CHECK_AIRLINES]);
     const unreachable = leg.failedAirlines.filter(
-      (f) => !/doesn'?t fly|no flight scheduled/i.test(f.error) && !(linked as Set<string>).has(f.airline)
+      (f) => !/doesn'?t fly|no flight scheduled/i.test(f.error) && !linkAirlines.has(f.airline)
     );
     if (unreachable.length > 0) {
       status.push(`Couldn't reach: ${unreachable.map((f) => AIRLINE_KEY_TO_DISPLAY_NAME[f.airline] ?? f.airline).join(", ")}`);
     }
     if (status.length > 0) parts.push(status.join("\n"));
-    const links = directBookingLinksBlock(from, to, date, pricedAirlines);
+    const links = directBookingLinksBlock(from, to, date, skipLinks, flyRoute);
     if (links) parts.push(links);
     return parts.join("\n\n-----------------------\n\n");
   };
@@ -469,8 +477,8 @@ export async function handleAssistantMessage(input: OrchestratorInput): Promise<
       // handle concurrent Chromium" assumption was tested and found false
       // with current resources.
       const [outbound, back] = await Promise.all([
-        searchAllAirlines(airlines, slots.origin!, slots.destination!, slots.date!, true, cabins),
-        searchAllAirlines(airlines, slots.destination!, slots.origin!, slots.returnDate!, true, cabins),
+        searchAllAirlines(airlines, slots.origin!, slots.destination!, slots.date!, true, cabins, { airlineHint: input.message }),
+        searchAllAirlines(airlines, slots.destination!, slots.origin!, slots.returnDate!, true, cabins, { airlineHint: input.message }),
       ]);
       logSearchTiming("round-trip", airlines, searchStartedAt, [outbound, back]);
 
@@ -517,7 +525,7 @@ export async function handleAssistantMessage(input: OrchestratorInput): Promise<
       return { reply, outbound, return: back };
     }
 
-    const data = await searchAllAirlines(airlines, slots.origin!, slots.destination!, slots.date!, true, cabins);
+    const data = await searchAllAirlines(airlines, slots.origin!, slots.destination!, slots.date!, true, cabins, { airlineHint: input.message });
     logSearchTiming("one-way", airlines, searchStartedAt, [data]);
 
     if (data.failedAirlines.length > 0) {
@@ -565,11 +573,11 @@ function describeAllFailed(failedAirlines: FailedAirline[], queriedAirlines: rea
   // naming only the failed domestic airlines would silently omit it.
   // Surface that it was checked too, so staff don't assume international
   // search wasn't attempted.
-  const travelatalQueried = queriedAirlines.includes("TRAVELATAL");
-  const travelatalFailed = failedAirlines.some((f) => f.airline === "TRAVELATAL");
+  const travelatalQueried = queriedAirlines.includes("GOOGLEFLIGHTS");
+  const travelatalFailed = failedAirlines.some((f) => f.airline === "GOOGLEFLIGHTS");
   const travelportNote =
     travelatalQueried && !travelatalFailed
-      ? " I also checked international flights via TravelAtal but didn't find anything for that route/date."
+      ? " I also checked international flights on Google Flights but didn't find anything for that route/date."
       : "";
   if (failedAirlines.length === 0) {
     return `I couldn't find any flights for that search — try a different date or route?${travelportNote}`;

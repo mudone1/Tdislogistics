@@ -127,7 +127,11 @@ export function airlinesServingRoute(origin: string, destination: string): Direc
 // Empty string when none of the four fly it.
 // Airlines whose fares come from FlyBro (domestic routes only). Their keys
 // match the connector's searcher keys.
-export const FLYBRO_AIRLINES: DirectLinkAirline[] = ["AIRPEACE", "AERO", "ARIK", "IBOM"];
+export const FLYBRO_AIRLINES: DirectLinkAirline[] = ["AIRPEACE", "AERO", "IBOM"];
+
+// Arik and Overland: booking link only. The connector checks FlyBro for
+// whether they fly the route; their links are shown only then.
+export const LINK_CHECK_AIRLINES: DirectLinkAirline[] = ["ARIK", "OVERLAND"];
 
 export function flyBroAirlinesForRoute(origin: string, destination: string): DirectLinkAirline[] {
   return airlinesServingRoute(origin, destination).filter((a) => FLYBRO_AIRLINES.includes(a));
@@ -137,15 +141,20 @@ export function directLinkAirlineName(airline: DirectLinkAirline): string {
   return DIRECT_LINK_AIRLINES[airline].name;
 }
 
-// skipAirlines: airlines left out (e.g. ones whose live fares are already
-// in the quote).
+// skipAirlines: left out (live fares already in the quote, or the airline
+// doesn't fly the route). addAirlines: known to fly the route even if the
+// airport lists above don't say so.
 export function directBookingLinksBlock(
   origin: string,
   destination: string,
   dateISO: string,
-  skipAirlines: ReadonlySet<string> = new Set()
+  skipAirlines: ReadonlySet<string> = new Set(),
+  addAirlines: ReadonlySet<string> = new Set()
 ): string {
-  const airlines = airlinesServingRoute(origin, destination).filter((a) => !skipAirlines.has(a));
+  const serving = new Set<string>([...airlinesServingRoute(origin, destination), ...addAirlines]);
+  const airlines = (Object.keys(DIRECT_LINK_AIRLINES) as DirectLinkAirline[]).filter(
+    (a) => serving.has(a) && !skipAirlines.has(a)
+  );
   if (airlines.length === 0) return "";
   return airlines
     .map((a) => `*${DIRECT_LINK_AIRLINES[a].name.toUpperCase()}*: ${directBookingShortLink(a, origin, destination, dateISO)}`)

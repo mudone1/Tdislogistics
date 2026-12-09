@@ -11,10 +11,10 @@ import { searchUnitedNigeriaFlights } from "../../src/modules/travel-assistant/s
 import { searchXeJetFlights } from "../../src/modules/travel-assistant/search/xejet/XeJetSearch";
 import { searchRanoAirFlights } from "../../src/modules/travel-assistant/search/rano/RanoAirSearch";
 import { searchValueJetFlights } from "../../src/modules/travel-assistant/search/valuejet/ValueJetSearch";
-import { searchOverlandFlights } from "../../src/modules/travel-assistant/search/overland/OverlandSearch";
 import { searchTravelportForAssistant } from "./travelport/travelportAdapter";
 import { searchTravelAtalForAssistant } from "./travelatal/travelatalAdapter";
-import { flyBroSearcher } from "./flybro/FlyBroSearch";
+import { searchGoogleFlights } from "./googleflights/GoogleFlightsSearch";
+import { flyBroSearcher, flyBroRouteCheck } from "./flybro/FlyBroSearch";
 import { bookEnuguAirOnHold } from "../../src/modules/travel-assistant/booking/enugu/EnuguBookOnHold";
 import { bookUnitedNigeriaOnHold } from "../../src/modules/travel-assistant/booking/united/UnitedBookOnHold";
 import { bookRanoAirOnHold } from "../../src/modules/travel-assistant/booking/rano/RanoBookOnHold";
@@ -37,13 +37,17 @@ const TRAVEL_ASSISTANT_SEARCHERS: Record<string, (query: FlightSearchQuery) => P
   XEJET: searchXeJetFlights,
   RANO: searchRanoAirFlights,
   VALUEJET: searchValueJetFlights,
-  OVERLAND: searchOverlandFlights,
+  // Overland and Arik: booking link only, on routes FlyBro lists them for.
+  // (Overland's own site blocks automated browsers.)
+  OVERLAND: flyBroRouteCheck("OVERLAND"),
   TRAVELPORT: searchTravelportForAssistant, // kept registered but no longer selected for international routes — see looksInternational() in ConversationOrchestrator.ts
   TRAVELATAL: searchTravelAtalForAssistant,
+  // International quotes: Google Flights, +4.5%, Air Peace included.
+  GOOGLEFLIGHTS: searchGoogleFlights,
   // Air Peace, Aero, Arik, Ibom: fares via FlyBro, with a markup per airline.
   AIRPEACE: flyBroSearcher("AIRPEACE"),
   AERO: flyBroSearcher("AERO"),
-  ARIK: flyBroSearcher("ARIK"),
+  ARIK: flyBroRouteCheck("ARIK"),
   IBOM: flyBroSearcher("IBOM"),
 };
 
@@ -146,6 +150,9 @@ app.post("/internal/travel-assistant/search", async (req, res) => {
   const cabins: string[] | undefined = Array.isArray(req.body?.cabins)
     ? req.body.cabins.filter((c: unknown): c is string => typeof c === "string")
     : undefined;
+  // International search only: the customer's message (named airlines stay in the quote).
+  const airlineHint: string | undefined =
+    typeof req.body?.airlineHint === "string" && req.body.airlineHint.trim() ? req.body.airlineHint.slice(0, 300) : undefined;
   if (!origin || !destination || !date) {
     res.status(400).json({ error: "origin, destination, and date are all required", stage: "VALIDATION" });
     return;
@@ -160,7 +167,7 @@ app.post("/internal/travel-assistant/search", async (req, res) => {
     return;
   }
 
-  const key = cacheKey(airlineKey, origin, destination, date) + (cabins?.length ? `:${[...cabins].sort().join("+")}` : "");
+  const key = cacheKey(airlineKey, origin, destination, date) + (cabins?.length ? `:${[...cabins].sort().join("+")}` : "") + (airlineHint ? `:${airlineHint.toLowerCase().replace(/\s+/g, " ").trim()}` : "");
   const cached = searchCache.get(key);
   if (cached && cached.expiresAt > Date.now()) {
     console.log(`[travel-assistant] cache HIT ${key}`);
@@ -172,7 +179,7 @@ app.post("/internal/travel-assistant/search", async (req, res) => {
   console.log(`[travel-assistant] search START ${key}`);
 
   try {
-    const result = await search({ origin, destination, date, cabins });
+    const result = await search({ origin, destination, date, cabins, airlineHint });
     const durationMs = Date.now() - startedAt;
     console.log(`[travel-assistant] search OK ${key} in ${durationMs}ms, ${result.options.length} option(s)`);
 

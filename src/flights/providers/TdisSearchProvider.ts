@@ -27,11 +27,11 @@ export class TdisSearchProvider implements FlightProvider {
   ): Promise<void> {
     if (airlineKeys.length === 0) return;
     // retryFailures = true: the bot's search-only settings (longer timeout, one retry).
-    await searchAllAirlines(airlineKeys, leg.origin, leg.destination, leg.date, true, ALL_CABINS, (airlineKey, result) => {
+    await searchAllAirlines(airlineKeys, leg.origin, leg.destination, leg.date, true, ALL_CABINS, { onAirline: (airlineKey, result) => {
       if (signal?.aborted) return;
       if (result.error) return onResult({ airlineKey, ok: false, message: result.error });
       const offers = result.options.flatMap((o) => normaliseFlightOption(o, { ...leg, airlineKey, provider: this.name }));
       onResult({ airlineKey, ok: true, offers });
-    });
+    } });
   }
 }

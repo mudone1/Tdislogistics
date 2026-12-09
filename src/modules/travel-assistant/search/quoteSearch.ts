@@ -4,7 +4,7 @@
 // ai/ConversationOrchestrator.ts so the WhatsApp bot and the public flight
 // search page (/flights) run the very same search code.
 import { ALL_AIRLINES, AIRLINE_NAME_MATCHERS } from "../core/airlines";
-import { flyBroAirlinesForRoute, FLYBRO_AIRLINES } from "./directBookingLinks";
+import { flyBroAirlinesForRoute, FLYBRO_AIRLINES, LINK_CHECK_AIRLINES } from "./directBookingLinks";
 import { filterResultByCabins, type CabinBucket } from "../formatting/formatFlightResults";
 import type { FlightOption, FlightSearchResult } from "../core/types";
 
@@ -51,8 +51,8 @@ export function airlinesToQuery(
   // Domestic: also Air Peace / Aero / Arik / Ibom (via FlyBro) where they fly the route.
   const everyAirline = (): readonly string[] =>
     looksInternational(origin, destination)
-      ? [...ALL_AIRLINES, "TRAVELATAL"]
-      : [...ALL_AIRLINES, ...(origin && destination ? flyBroAirlinesForRoute(origin, destination) : [])];
+      ? [...ALL_AIRLINES, "GOOGLEFLIGHTS"]
+      : [...ALL_AIRLINES, ...(origin && destination ? flyBroAirlinesForRoute(origin, destination) : []), ...LINK_CHECK_AIRLINES];
   if (searchEverything) {
     return everyAirline();
   }
@@ -63,7 +63,7 @@ export function airlinesToQuery(
   for (const [name, key] of Object.entries(AIRLINE_NAME_MATCHERS)) {
     if (p.includes(name)) return [key];
   }
-  return looksInternational(origin, destination) ? [...ALL_AIRLINES, "TRAVELATAL"] : ALL_AIRLINES;
+  return looksInternational(origin, destination) ? [...ALL_AIRLINES, "GOOGLEFLIGHTS"] : ALL_AIRLINES;
 }
 
 export interface FailedAirline {
@@ -80,7 +80,8 @@ export interface FailedAirline {
 // (not a code exception) was the actual cause of "Something went wrong"
 // on unscoped searches like "Kano to Lagos tomorrow".
 //
-// onAirline (optional, used by the public /flights page to show each airline
+// extra.airlineHint: the customer's words, so the international search keeps
+// an airline they named. extra.onAirline (optional, used by the public /flights page to show each airline
 // as soon as it answers): called once per airline with its final result,
 // cabin-filtered the same way as the merged result. It changes nothing about
 // the search itself; without it this function behaves exactly as before.
@@ -93,9 +94,10 @@ export async function searchAllAirlines(
   date: string,
   retryFailures = false,
   cabins: CabinBucket[] = ["Economy"],
-  onAirline?: (airline: string, result: AirlineSearchResult) => void
+  extra: { airlineHint?: string; onAirline?: (airline: string, result: AirlineSearchResult) => void } = {}
 ): Promise<FlightSearchResult & { failedAirlines: FailedAirline[] }> {
   const startedAt = Date.now();
+  const { onAirline } = extra;
   const reported = new Set<number>();
   const report = (i: number, outcome: PromiseSettledResult<AirlineSearchResult | null>) => {
     if (!onAirline || reported.has(i)) return;
@@ -116,11 +118,11 @@ export async function searchAllAirlines(
   // FlyBro airlines (Air Peace, Aero, Arik, Ibom) can take up to ~35s on a
   // cold search, so they run on their own alongside the rest: no retry, and
   // they don't hold up the retry check below.
-  const isFlyBro = (a: string) => (FLYBRO_AIRLINES as readonly string[]).includes(a);
+  const isFlyBro = (a: string) => ([...FLYBRO_AIRLINES, ...LINK_CHECK_AIRLINES] as readonly string[]).includes(a);
   const flyBroSettled = Promise.allSettled(
     airlines.map((airline, i) =>
       isFlyBro(airline)
-        ? callSearch(airline, origin, destination, date, FLYBRO_TIMEOUT_MS, cabins).then((r) => {
+        ? callSearch(airline, origin, destination, date, FLYBRO_TIMEOUT_MS, cabins, extra.airlineHint).then((r) => {
             report(i, { status: "fulfilled", value: r });
             return r;
           })
@@ -131,7 +133,7 @@ export async function searchAllAirlines(
     airlines.map((airline, i) =>
       isFlyBro(airline)
         ? Promise.resolve(null as unknown as FlightSearchResult & { error?: string })
-        : callSearch(airline, origin, destination, date, retryFailures ? SEARCH_ONLY_AIRLINE_TIMEOUT_MS : PER_AIRLINE_SEARCH_TIMEOUT_MS, cabins).then((r) => {
+        : callSearch(airline, origin, destination, date, retryFailures ? SEARCH_ONLY_AIRLINE_TIMEOUT_MS : PER_AIRLINE_SEARCH_TIMEOUT_MS, cabins, extra.airlineHint).then((r) => {
             if (isFinalFirstTry(r)) report(i, { status: "fulfilled", value: r });
             return r;
           })
@@ -152,7 +154,7 @@ export async function searchAllAirlines(
       .filter((i) => i >= 0);
     if (retryIdx.length > 0) {
       console.warn(`[travel-assistant] retrying ${retryIdx.map((i) => airlines[i]).join(", ")} for ${origin}-${destination} ${date}`);
-      const retried = await Promise.allSettled(retryIdx.map((i) => callSearch(airlines[i], origin, destination, date, PER_AIRLINE_SEARCH_TIMEOUT_MS, cabins)));
+      const retried = await Promise.allSettled(retryIdx.map((i) => callSearch(airlines[i], origin, destination, date, PER_AIRLINE_SEARCH_TIMEOUT_MS, cabins, extra.airlineHint)));
       retryIdx.forEach((i, n) => {
         settled[i] = retried[n];
       });
@@ -242,14 +244,15 @@ export async function callSearch(
   destination: string,
   date: string,
   timeoutMs: number = PER_AIRLINE_SEARCH_TIMEOUT_MS,
-  cabins?: CabinBucket[]
+  cabins?: CabinBucket[],
+  airlineHint?: string
 ): Promise<FlightSearchResult & { error?: string }> {
   const startedAt = Date.now();
   try {
     const res = await fetch(`${BASE_URL}/internal/travel-assistant/search`, {
       method: "POST",
       headers: { "content-type": "application/json", "x-internal-api-key": API_KEY! },
-      body: JSON.stringify({ origin, destination, date, airline, cabins }),
+      body: JSON.stringify({ origin, destination, date, airline, cabins, airlineHint: airline === "GOOGLEFLIGHTS" ? airlineHint : undefined }),
       cache: "no-store",
       signal: AbortSignal.timeout(timeoutMs),
     });
