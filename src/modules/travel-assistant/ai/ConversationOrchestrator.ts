@@ -544,10 +544,9 @@ export async function handleAssistantMessage(input: OrchestratorInput): Promise<
         return { reply };
       }
 
-      const [outboundRecord, backRecord] = await Promise.all([
-        outbound.options.length > 0 ? FlightSearchHistoryRepository.saveSearch(session.id, outbound, airlines) : null,
-        back.options.length > 0 ? FlightSearchHistoryRepository.saveSearch(session.id, back, airlines) : null,
-      ]);
+      // One after the other, so the two legs get consecutive reference numbers.
+      const outboundRecord = outbound.options.length > 0 ? await FlightSearchHistoryRepository.saveSearch(session.id, outbound, airlines) : null;
+      const backRecord = back.options.length > 0 ? await FlightSearchHistoryRepository.saveSearch(session.id, back, airlines) : null;
 
       const reply =
         `Outbound — ${formatRouteHeader(slots.origin!, slots.destination!, slots.date!)}\n${out.note}${legText(outbound, slots.origin!, slots.destination!, slots.date!, outboundAll)}` +
