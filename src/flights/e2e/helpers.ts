@@ -28,17 +28,22 @@ export async function waitForLeg(page: Page): Promise<void> {
 
 export const naira = (s: string): number => Number(s.replace(/[^\d]/g, ""));
 
-/** Per-adult fare of a result card, read from its accessible name. */
-export async function cardFare(page: Page, index = 0): Promise<number> {
+/** Airline and per-adult fare of a result card, read from its accessible name. */
+export async function cardFare(page: Page, index = 0): Promise<{ airline: string; fare: number }> {
   const label = (await page.locator("button.fcard").nth(index).getAttribute("aria-label")) ?? "";
-  const m = label.match(/₦([\d,]+) per adult/);
+  const m = label.match(/^(.+?) \d\d:\d\d.*₦([\d,]+) per adult/);
   if (!m) throw new Error(`No fare in card label: ${label}`);
-  return naira(m[1]!);
+  return { airline: m[1]!, fare: naira(m[2]!) };
 }
 
-/** The pricing rule (placeholder defaults: child 100%, infant 10%, no service charge). */
-export function expectedTotal(fares: number[], pax: Pax): number {
-  return fares.reduce((sum, f) => sum + pax.a * f + (pax.c ?? 0) * f + (pax.i ?? 0) * Math.round(f * 0.1), 0);
+// Airlines that publish child 75% / infant 10% (src/flights/lib/fareRules.ts).
+// Every other airline's child and infant prices are on request, not in the total.
+const PUBLISHED = new Set(["Air Peace", "Ibom Air", "Overland Airways"]);
+
+/** The expected total: adults at the fare, children/infants by the airline's published rule. */
+export function expectedTotal(cards: { airline: string; fare: number }[], pax: Pax): number {
+  return cards.reduce((sum, { airline, fare: f }) => sum + pax.a * f
+    + (PUBLISHED.has(airline) ? (pax.c ?? 0) * Math.round(f * 0.75) + (pax.i ?? 0) * Math.round(f * 0.1) : 0), 0);
 }
 
 /** Width and height from a PNG's IHDR chunk. */

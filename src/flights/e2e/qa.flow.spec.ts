@@ -88,7 +88,7 @@ test("round trip, 2 adults + 1 child + 1 infant: totals add up on screen and in 
 
   await page.getByRole("button", { name: "Get quotation" }).click();
   const lines = page.locator(".breakdown .l:not(.t)");
-  const amounts = (await lines.allInnerTexts()).filter((t) => /@/.test(t)).map((t) => naira(t.split(/\t|\n/).pop()!));
+  const amounts = (await lines.allInnerTexts()).filter((t) => /@/.test(t)).map((t) => naira(t.split(/\t|\n/).pop()!) || 0);
   expect(amounts).toHaveLength(6);
   expect(amounts.reduce((a, b) => a + b, 0)).toBe(want);
   await expect(page.locator(".breakdown .l.t")).toContainText(`₦${want.toLocaleString("en-US")}`);

@@ -4,7 +4,6 @@ import { airlineLogo, AIRLINE_NAMES, airlineInitials } from "@/flights/lib/airli
 import { cityOf } from "@/flights/lib/airports";
 import { addDays, DOW, formatDuration, formatLongDate, fromISODate, MON, startOfToday, toISODate } from "@/flights/lib/dates";
 import { formatNaira } from "@/flights/lib/money";
-import { PRICING_CONFIG } from "@/flights/lib/config";
 import { sortOffers, type FlightOffer, type LegKey, type SortKey } from "@/flights/features/results/model";
 import { paxSummary } from "@/flights/features/search/format";
 import { totalPassengers } from "@/flights/features/search/model";
@@ -161,7 +160,8 @@ function FlightCard({ offer: f, cheapest, selected, pax, onSelect }: {
   offer: FlightOffer; cheapest: boolean; selected: boolean; pax: SearchState["request"]["passengers"]; onSelect: () => void;
 }) {
   const many = totalPassengers(pax) > 1;
-  const total = many ? priceTrip([{ label: "Leg", offer: f }], pax, PRICING_CONFIG).total : f.fare;
+  const priced = many ? priceTrip([{ label: "Leg", offer: f }], pax) : null;
+  const total = priced ? priced.total : f.fare;
   const stops = f.stops == null ? "" : f.stops === 0 ? "Direct" : `${f.stops} stop${f.stops > 1 ? "s" : ""}${f.via ? ` · ${f.via}` : ""}`;
   return (
     <button type="button" className={`fcard${selected ? " sel" : ""}`} aria-pressed={selected} onClick={onSelect}
@@ -188,7 +188,7 @@ function FlightCard({ offer: f, cheapest, selected, pax, onSelect }: {
         </div>
         <div className="price">
           <b>{formatNaira(f.fare)}</b>
-          <small>per adult{many ? ` · ${formatNaira(total)} total` : ""}</small>
+          <small>per adult{many ? ` · ${formatNaira(total)} total${priced?.onRequest.length ? " + children/infants on request" : ""}` : ""}</small>
         </div>
       </div>
     </button>

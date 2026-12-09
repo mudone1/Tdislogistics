@@ -46,4 +46,4 @@ Every airline booking system TDIS already searches accepts children and infants.
 1. **Now:** price children and infants per airline from this table, instead of one rule for everyone. Use 10% / 75% for Air Peace, Ibom and Overland (published by the airlines). Show every other airline's child and infant prices as "**confirmed by TDIS before ticketing**", rather than inventing a figure.
 2. **Next, for exact prices:** have the existing TDIS searches ask each airline for the real child and infant prices when the customer has any. This changes the shared search code in the connector, so the WhatsApp bot gets the same accurate prices too. Start with ValueJet (an API parameter) and FlyBro (four airlines in one place), then VARS, Videcom, Overland and TravelAtal. It needs live testing against each airline, so it goes in its own change with the bot's tests.
 
-Until then, quotations keep marking child and infant lines as estimates.
+**Status (9 December 2026):** step 1 is applied on `/flight`. Step 2 is not started.

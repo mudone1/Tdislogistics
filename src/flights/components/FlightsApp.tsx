@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { PRICING_CONFIG, CONTACT } from "@/flights/lib/config";
+import { CONTACT } from "@/flights/lib/config";
 import { addDays, fromISODate, startOfToday, toISODate } from "@/flights/lib/dates";
 import { formatNaira } from "@/flights/lib/money";
 import type { FlightOffer, LegKey, SortKey } from "@/flights/features/results/model";
@@ -70,10 +70,10 @@ export function FlightsApp() {
       const l = search.legs[k];
       return l ? [{ label: k === "out" ? ("Outbound" as const) : ("Return" as const), origin: l.origin, destination: l.destination, date: l.date, offers: l.offers, onRequest: l.onRequest }] : [];
     });
-    return { request: search.request, legs, generatedAt: new Date(), contact: CONTACT, config: PRICING_CONFIG };
+    return { request: search.request, legs, generatedAt: new Date(), contact: CONTACT };
   }, [search]);
 
-  const total = chosen && search ? priceTrip(chosen, search.request.passengers, PRICING_CONFIG).total : null;
+  const total = chosen && search ? priceTrip(chosen, search.request.passengers).total : null;
 
   return (
     <>

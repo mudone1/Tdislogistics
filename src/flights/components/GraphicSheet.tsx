@@ -1,8 +1,8 @@
 "use client";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { formatNaira } from "@/flights/lib/money";
-import { PRICING_CONFIG } from "@/flights/lib/config";
 import { buildQuote, newQuoteRef, type Comparison, type PassengerDetails, type QuoteLeg } from "@/flights/features/quote/quoteModel";
+import { pricingNotes } from "@/flights/features/quote/pricing";
 import { renderQuotation } from "@/flights/features/quote/graphics/renderQuotation";
 import { renderComparison } from "@/flights/features/quote/graphics/renderComparison";
 import { canShareFiles, downloadPng, sharePng } from "@/flights/features/quote/download";
@@ -84,14 +84,14 @@ export function QuotationSheet({ request, legs, onClose }: { request: SearchRequ
           <div className="breakdown">
             {p.lines.map((l, i) => (
               <div className="l" key={i}>
-                <span>{legs.length > 1 ? `${l.leg} · ` : ""}{l.count} × {l.type} @ {formatNaira(l.unit)}{l.estimate ? " *" : ""}</span>
-                <span>{formatNaira(l.amount)}</span>
+                <span>{legs.length > 1 ? `${l.leg} · ` : ""}{l.count} × {l.type} @ {l.unit == null ? "on request" : formatNaira(l.unit)}{l.type !== "Adult" ? " *" : ""}</span>
+                <span>{l.amount == null ? "On request" : formatNaira(l.amount)}</span>
               </div>
             ))}
             <div className="l"><span>Taxes & charges</span><span>Included in fare</span></div>
             <div className="l t"><span>Total</span><span>{formatNaira(p.total)}</span></div>
           </div>
-          {p.hasEstimates && <div className="note">* Child fares are {PRICING_CONFIG.childFarePercent}% and infant fares {PRICING_CONFIG.infantFarePercent}% of the adult fare: estimates until confirmed with the airline.</div>}
+          {pricingNotes(p).map((n) => <div className="note" key={n}>* {n}</div>)}
           <Actions canvas={canvas} ready={ready} filename={`TDIS-Quote-${ref.replace(/^TDIS-/, "")}.png`} title="Flight quotation" />
         </div>
         <div className="q-preview"><canvas ref={canvas} aria-label="Quotation preview" /></div>

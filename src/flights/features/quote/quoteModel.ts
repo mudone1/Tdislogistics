@@ -1,7 +1,7 @@
 import { CONTACT, PRICING_CONFIG } from "@/flights/lib/config";
 import type { FlightOffer, OnRequestAirline } from "@/flights/features/results/model";
 import type { SearchRequest } from "@/flights/features/search/model";
-import { priceTrip, type PriceBreakdown, type PricingConfig } from "./pricing";
+import { priceTrip, pricingNotes, type PriceBreakdown } from "./pricing";
 
 export interface PassengerDetails {
   title: string;
@@ -39,18 +39,17 @@ export function buildQuote(
   request: SearchRequest,
   legs: QuoteLeg[],
   passenger: PassengerDetails,
-  opts: { ref: string; now?: Date; pricing?: PricingConfig & { quoteValidityHours: number } }
+  opts: { ref: string; now?: Date; validityHours?: number }
 ): Quote {
   const now = opts.now ?? new Date();
-  const cfg = opts.pricing ?? PRICING_CONFIG;
   return {
     ref: opts.ref,
     issuedAt: now,
-    validUntil: new Date(now.getTime() + cfg.quoteValidityHours * 3600 * 1000),
+    validUntil: new Date(now.getTime() + (opts.validityHours ?? PRICING_CONFIG.quoteValidityHours) * 3600 * 1000),
     request,
     legs,
     passenger,
-    pricing: priceTrip(legs, request.passengers, cfg),
+    pricing: priceTrip(legs, request.passengers),
     contact: CONTACT,
   };
 }
@@ -70,7 +69,6 @@ export interface Comparison {
   legs: ComparisonLeg[];
   generatedAt: Date;
   contact: typeof CONTACT;
-  config: PricingConfig;
 }
 
 export function quoteTerms(q: Pick<Quote, "validUntil" | "pricing">): string[] {
@@ -78,7 +76,7 @@ export function quoteTerms(q: Pick<Quote, "validUntil" | "pricing">): string[] {
   return [
     `Valid for ${hours} hours from issue. Fares are subject to availability and are not guaranteed until the ticket is issued.`,
     "Fare rules, baggage allowances and change or refund conditions are set by the airline and may change.",
-    ...(q.pricing.hasEstimates ? ["* Child and infant fares are estimates, confirmed with the airline before ticketing."] : []),
+    ...pricingNotes(q.pricing).map((n) => `* ${n}`),
     "This is a quotation, not a ticket or booking confirmation.",
   ];
 }

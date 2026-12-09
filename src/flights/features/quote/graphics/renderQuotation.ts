@@ -102,9 +102,9 @@ function drawBreakdown(pen: Pen, q: Quote, y: number) {
   pen.rect(56, top, 968, h, 20, C.white);
   let ly = top + 40;
   for (const l of p.lines) {
-    pen.text(`${multi ? `${l.leg} · ` : ""}${l.count} × ${l.type}${l.estimate ? " *" : ""}`, 88, ly, 18, C.ink, 600);
-    pen.text(`@ ${formatNaira(l.unit)}`, 640, ly, 17, C.grey, 500, "right");
-    pen.text(formatNaira(l.amount), 992, ly, 19, C.ink, 700, "right");
+    pen.text(`${multi ? `${l.leg} · ` : ""}${l.count} × ${l.type}${l.type !== "Adult" ? " *" : ""}`, 88, ly, 18, C.ink, 600);
+    pen.text(l.unit == null ? "on request" : `@ ${formatNaira(l.unit)}`, 640, ly, 17, C.grey, 500, "right");
+    pen.text(l.amount == null ? "On request" : formatNaira(l.amount), 992, ly, l.amount == null ? 17 : 19, l.amount == null ? C.grey : C.ink, 700, "right");
     ly += 34;
   }
   pen.text("Taxes & charges", 88, ly, 18, C.ink, 600);

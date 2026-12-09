@@ -1,4 +1,5 @@
-import { airlineInitials, airlineLogo } from "@/flights/lib/airlines";
+import { AIRLINE_NAMES, airlineInitials, airlineLogo } from "@/flights/lib/airlines";
+import { PUBLISHED_PAX_FARE_RULES } from "@/flights/lib/fareRules";
 import { cityOf } from "@/flights/lib/airports";
 import { formatDuration, formatLongDate, MON } from "@/flights/lib/dates";
 import { formatNaira } from "@/flights/lib/money";
@@ -85,7 +86,7 @@ export async function renderComparison(canvas: HTMLCanvasElement, cmp: Compariso
 
   const note = [
     "Fares are per adult at the time shown and change with availability until ticketed.",
-    r.passengers.children || r.passengers.infants ? "Child and infant fares in totals are estimates." : "",
+    r.passengers.children || r.passengers.infants ? comparisonPaxNote() : "",
   ].filter(Boolean).join(" ");
   pen.para(note, 56, GRAPHIC.H - FOOTER_H - NOTE_H + 18, 968, 13.5, 19, C.grey);
   footerBand(pen, GRAPHIC.H - FOOTER_H, cmp.contact);
@@ -110,10 +111,11 @@ function drawRow(pen: Pen, o: FlightOffer, y: number, h: number, mark: HTMLImage
   const seats = o.seatsLeft != null && o.seatsLeft <= 4 ? `${o.seatsLeft} seat${o.seatsLeft > 1 ? "s" : ""} left` : "";
   if (seats) pen.text(seats, 540, mid + 24, 12, "#B5452F", 700, "center");
 
-  const total = priceTrip([{ label: "Leg", offer: o }], cmp.request.passengers, cmp.config).total;
+  const priced = priceTrip([{ label: "Leg", offer: o }], cmp.request.passengers);
+  const total = priced.total;
   const multi = totalPassengers(cmp.request.passengers) > 1;
   pen.text(formatNaira(o.fare), 992, mid + (multi ? -2 : 8), big ? 28 : 24, cheapest ? C.gold : C.ink, 800, "right");
-  if (multi) pen.text(formatNaira(total), 992, mid + (big ? 24 : 20), big ? 15 : 13, C.grey, 600, "right");
+  if (multi) pen.text(`${formatNaira(total)}${priced.onRequest.length ? " + on request" : ""}`, 992, mid + (big ? 24 : 20), big ? 15 : 13, C.grey, 600, "right");
   if (cheapest) {
     pen.rect(700, mid - 13, 96, 26, 13, "#E6F5ED");
     pen.text("CHEAPEST", 748, mid + 5, 11.5, "#2E8F63", 800, "center", 1);
@@ -131,4 +133,10 @@ export function shareRows(needs: number[], capacity: number): number[] {
     if (shares.every((s, j) => s >= needs[j]!)) break;
   }
   return shares;
+}
+
+/** Children and infants on the comparison: whose published rule applies; the rest are on request. */
+function comparisonPaxNote(): string {
+  const rules = Object.entries(PUBLISHED_PAX_FARE_RULES).map(([k, r]) => `${AIRLINE_NAMES[k] ?? k} ${r.childPercent}% / ${r.infantPercent}%`);
+  return `Child / infant fares follow each airline's published rule (${rules.join(", ")} of the adult fare); other airlines' child and infant fares are on request and not in the totals.`;
 }

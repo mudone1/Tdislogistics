@@ -208,7 +208,7 @@ legTotal          = adults × fare + children × childFare + infants × infantFa
 grandTotal        = Σ legs
 ```
 - **No service charge and no markup are added by the page.** Charges and markups belong to the existing TDIS pricing (the connector's FlyBro markups; TravelAtal's charge is inside its fares). The page's earlier optional service-charge setting was removed so it can't become a second pricing mechanism.
-- **Children and infants:** the airlines return adult fares only, and TDIS has no rule yet. Until one is decided (§8, item 5) the page uses placeholder settings (child = 100% of the adult fare, infant = 10%) and marks those lines as estimates on screen and on the quotation.
+- **Children and infants:** the airlines return adult fares only. Each airline's own published rule is applied (`src/flights/lib/fareRules.ts`): Air Peace, Ibom Air and Overland charge 75% of the adult fare for a child and 10% for an infant. Every other airline publishes no figure, so its child and infant lines say "on request" and are left out of the total, with a note on screen and on the quotation. Research and sources: [03-child-and-infant-fares.md](03-child-and-infant-fares.md).
 - All amounts are whole naira (integers). No floating-point currency.
 - Round trip: outbound plus return, each with its own lines. Each line is printed as `count × unit = total` so anyone can check it.
 
@@ -284,7 +284,7 @@ Each result is priced with the bot's own functions from `formatFlightResults.ts`
 2. **Palette:** confirm navy/gold, as used by the TDIS Corporate Website.
 3. **Logo:** a vector or transparent-background version, if available.
 4. ~~Service charge~~: none added by the page; charges come only from existing TDIS pricing (9 December 2026).
-5. **Child and infant pricing:** TDIS has no rule yet. Equal to adult, a percentage, or "on request"? (Placeholders today: child 100%, infant 10%, marked as estimates.)
+5. ~~**Child and infant pricing**~~ Decided 9 December 2026: the airline's published rule where it has one (Air Peace, Ibom Air, Overland: child 75%, infant 10%); "on request" for every other airline. Next step: ask the airlines for real child and infant prices ([03](03-child-and-infant-fares.md)).
 6. **Quotation validity:** how many hours?
 7. **Contact details for the quotation:** phone, WhatsApp, email, address.
 8. ~~Air Peace / Ibom / Arik / Aero~~: now searched live through FlyBro, as the bot does.
