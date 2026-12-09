@@ -114,6 +114,9 @@ export interface ConversationSlots {
   // date of birth wasn't given (or wasn't extractable) when they were
   // named — resolved one at a time, after any pending title confirmations.
   pendingAdditionalDateOfBirthConfirmations: { index: number; firstName: string; lastName: string }[] | null;
+  // Time-of-day preference ("afternoon"), per direction: only flights
+  // DEPARTING in that window are shown. Cleared after each quote.
+  timeOfDay?: { outbound: "morning" | "afternoon" | "evening" | null; return: "morning" | "afternoon" | "evening" | null } | null;
 }
 
 export interface ChatEntities {

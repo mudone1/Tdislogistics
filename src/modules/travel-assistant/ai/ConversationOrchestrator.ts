@@ -38,6 +38,7 @@ import {
   tryResolvePendingAccountSelection,
 } from "../commands/handleSettingsCommand";
 import { BookingJobRepository } from "../storage/BookingJobRepository";
+import { applyTimePreference, timePreferences, timeWindowLabel, type TimeOfDay } from "../search/timeOfDay";
 import {
   emptyChatEntities,
   type AssistantTurn,
@@ -440,25 +441,40 @@ export async function handleAssistantMessage(input: OrchestratorInput): Promise<
   // Economy only unless the message asks for "biz"/"business", "premium", or
   // several ("biz and eco").
   const cabins = requestedCabins(input.message);
+  // Time of day ("afternoon"): each direction keeps only the flights that
+  // DEPART in its window, with a line saying so (or that none depart then).
+  const timePref = slots.timeOfDay ?? timePreferences(input.message);
+  const withinTime = <T extends FlightSearchResult>(leg: T, pref: TimeOfDay | null) => {
+    const { result, hidden } = applyTimePreference(leg, pref);
+    if (!pref) return { leg: result, note: "" };
+    const none =
+      result.options.length === 0 && hidden > 0
+        ? `No flights depart in this window. ${hidden} other flight${hidden === 1 ? "" : "s"} that day — ask without the time to see ${hidden === 1 ? "it" : "them"}.\n`
+        : "";
+    return { leg: result, note: `${timeWindowLabel(pref)}\n${none}` };
+  };
   const searchStartedAt = Date.now();
   // Quote extras (WhatsApp bot and website): bold airline names, a line
   // naming any airline that couldn't be reached, and direct booking links.
-  const legText = (leg: FlightSearchResult & { failedAirlines: FailedAirline[] }, from: string, to: string, date: string) => {
+  const legText = (leg: FlightSearchResult & { failedAirlines: FailedAirline[] }, from: string, to: string, date: string, all: FlightSearchResult = leg) => {
+    // `all`: the same leg before the time-of-day filter — an airline with fares
+    // only outside the window still counts as having fares (no "no flights"
+    // line, no booking link); the time note above the quote explains it.
     const parts: string[] = [];
     // Fares first; with none, one short status block (the route and date are
     // already in the header line above).
     const status: string[] = [];
     if (chosen.length > 0) parts.push(`Showing only: ${joinNames(chosenNames)}`);
     if (leg.options.length > 0) parts.push(formatLeg(leg, { boldAirlineNames: true }));
-    else if (chosen.length === 0) status.push(`No live ${describeCabins(cabins)} fares found.`);
+    else if (chosen.length === 0 && all.options.length === 0) status.push(`No live ${describeCabins(cabins)} fares found.`);
     // A chosen airline with no fare is named (Arik / Overland never have live
     // fares: their booking link below says it).
-    for (const id of chosenWithoutFares(leg, chosen)) {
+    for (const id of chosenWithoutFares({ ...leg, options: all.options }, chosen)) {
       if (!(LINK_CHECK_AIRLINES as readonly string[]).includes(id)) status.push(`No ${airlineChoice(id)?.name ?? id} flights available for this date.`);
     }
     // Air Peace / Aero / Arik / Ibom: a booking link only when no live fares
     // came back for them; with a link, they aren't listed as unreachable.
-    const withFares = new Set(leg.options.map((o) => o.airline));
+    const withFares = new Set(all.options.map((o) => o.airline));
     const pricedAirlines = new Set(
       airlinesServingRoute(from, to).filter((a) => withFares.has(AIRLINE_KEY_TO_DISPLAY_NAME[a] ?? a))
     );
@@ -498,11 +514,16 @@ export async function handleAssistantMessage(input: OrchestratorInput): Promise<
       // went wrong" failures this replaces). The old "Railway can't
       // handle concurrent Chromium" assumption was tested and found false
       // with current resources.
-      const [outbound, back] = (await Promise.all([
+      const [outboundAll, backAll] = (await Promise.all([
         searchAllAirlines(airlines, slots.origin!, slots.destination!, slots.date!, true, cabins, { airlineHint: input.message }),
         searchAllAirlines(airlines, slots.destination!, slots.origin!, slots.returnDate!, true, cabins, { airlineHint: input.message }),
       ])).map((r) => keepChosenAirlines(r, chosen));
-      logSearchTiming("round-trip", airlines, searchStartedAt, [outbound, back]);
+      logSearchTiming("round-trip", airlines, searchStartedAt, [outboundAll, backAll]);
+      // Each direction filtered on its own (same time unless the customer gave two).
+      const out = withinTime(outboundAll, timePref.outbound);
+      const ret = withinTime(backAll, timePref.return);
+      const outbound = out.leg;
+      const back = ret.leg;
 
       if (outbound.failedAirlines.length + back.failedAirlines.length > 0) {
         console.warn(
@@ -513,8 +534,8 @@ export async function handleAssistantMessage(input: OrchestratorInput): Promise<
       // With airlines chosen, the quote itself says which have no flights.
       if (
         chosen.length === 0 &&
-        outbound.options.length === 0 &&
-        back.options.length === 0 &&
+        outboundAll.options.length === 0 &&
+        backAll.options.length === 0 &&
         !hasDirectLinks(slots.origin!, slots.destination!, slots.date!) &&
         !hasDirectLinks(slots.destination!, slots.origin!, slots.returnDate!)
       ) {
@@ -529,10 +550,10 @@ export async function handleAssistantMessage(input: OrchestratorInput): Promise<
       ]);
 
       const reply =
-        `Outbound — ${formatRouteHeader(slots.origin!, slots.destination!, slots.date!)}\n${legText(outbound, slots.origin!, slots.destination!, slots.date!)}` +
+        `Outbound — ${formatRouteHeader(slots.origin!, slots.destination!, slots.date!)}\n${out.note}${legText(outbound, slots.origin!, slots.destination!, slots.date!, outboundAll)}` +
         (outboundRecord ? `\nRef: ${outboundRecord.referenceId}` : "") +
         `\n\n` +
-        `Return — ${formatRouteHeader(slots.destination!, slots.origin!, slots.returnDate!)}\n${legText(back, slots.destination!, slots.origin!, slots.returnDate!)}` +
+        `Return — ${formatRouteHeader(slots.destination!, slots.origin!, slots.returnDate!)}\n${ret.note}${legText(back, slots.destination!, slots.origin!, slots.returnDate!, backAll)}` +
         (backRecord ? `\nRef: ${backRecord.referenceId}` : "");
 
       await NotificationRepository.create(
@@ -549,14 +570,16 @@ export async function handleAssistantMessage(input: OrchestratorInput): Promise<
       return { reply, outbound, return: back };
     }
 
-    const data = keepChosenAirlines(await searchAllAirlines(airlines, slots.origin!, slots.destination!, slots.date!, true, cabins, { airlineHint: input.message }), chosen);
-    logSearchTiming("one-way", airlines, searchStartedAt, [data]);
+    const dataAll = keepChosenAirlines(await searchAllAirlines(airlines, slots.origin!, slots.destination!, slots.date!, true, cabins, { airlineHint: input.message }), chosen);
+    logSearchTiming("one-way", airlines, searchStartedAt, [dataAll]);
+    const one = withinTime(dataAll, timePref.outbound);
+    const data = one.leg;
 
     if (data.failedAirlines.length > 0) {
       console.warn(`[travel-assistant] partial airline failures: [${data.failedAirlines.map((f) => f.airline).join(", ")}]`);
     }
 
-    if (chosen.length === 0 && data.options.length === 0 && !hasDirectLinks(slots.origin!, slots.destination!, slots.date!)) {
+    if (chosen.length === 0 && dataAll.options.length === 0 && !hasDirectLinks(slots.origin!, slots.destination!, slots.date!)) {
       const reply = describeAllFailed(data.failedAirlines, airlines);
       await ChatMemoryRepository.appendMessage(session.id, "ASSISTANT", reply);
       return { reply };
@@ -564,7 +587,7 @@ export async function handleAssistantMessage(input: OrchestratorInput): Promise<
 
     const record = data.options.length > 0 ? await FlightSearchHistoryRepository.saveSearch(session.id, data, airlines) : null;
     const reply =
-      `${formatRouteHeader(slots.origin!, slots.destination!, slots.date!)}\n${legText(data, slots.origin!, slots.destination!, slots.date!)}` +
+      `${formatRouteHeader(slots.origin!, slots.destination!, slots.date!)}\n${one.note}${legText(data, slots.origin!, slots.destination!, slots.date!, dataAll)}` +
       (record ? `\nRef: ${record.referenceId}` : "");
     await NotificationRepository.create(
       session.id,
@@ -1093,6 +1116,9 @@ function mergeEntitiesIntoSlots(slots: ConversationSlots, turn: AssistantTurn, r
   if (e.adults != null) slots.adults = e.adults;
   if (e.children != null) slots.children = e.children;
   if (e.infants != null) slots.infants = e.infants;
+  // "Afternoon" etc. may come in any message of the request; kept until the quote.
+  const tod = timePreferences(rawMessage);
+  if (tod.outbound || tod.return) slots.timeOfDay = tod;
   // Reproduced bug (two rounds): the LLM would re-extract an airline
   // entity on a totally unrelated later turn just because that airline
   // was mentioned earlier in conversation HISTORY, not because the
@@ -1323,6 +1349,7 @@ function resetRouteSlots(slots: ConversationSlots): void {
   slots.isRoundTrip = false;
   slots.airline = null;
   slots.cabinClass = null;
+  slots.timeOfDay = null;
 }
 
 // ─── Book-on-Hold ───────────────────────────────────────────────────────
