@@ -111,7 +111,7 @@ function namedInMessage(airline: string, hint: string | undefined): boolean {
   const msgCompact = hint.toLowerCase().replace(/[^a-z]/g, "");
   return airline.split("/").some((part) => {
     const words = part.toLowerCase().split(/[^a-z]+/).filter((w) => w && !GENERIC_WORDS.has(w));
-    if (words.some((w) => w.length >= 4 && !WEAK_WORDS.has(w) && msgWords.has(w))) return true;
+    if (words.some((w) => w.length >= 3 && !WEAK_WORDS.has(w) && msgWords.has(w))) return true;
     const compact = words.join("");
     return compact.length >= 5 && msgCompact.includes(compact);
   });
