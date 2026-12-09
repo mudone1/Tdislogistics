@@ -139,3 +139,52 @@ export function airlineInitials(name: string): string {
     .map((w) => w[0]!.toUpperCase())
     .join("");
 }
+
+// ---------------------------------------------------------------------------
+// Airlines named in free text: the page's typed search and the WhatsApp /
+// website bot both use this, so "airpeace", "Air Peace" and "air peace only"
+// pick the same airline everywhere.
+// ---------------------------------------------------------------------------
+const plainText = (s: string) => s.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
+const escapeRe = (s: string) => s.replace(/[-/\^$*+?.()|[\]{}]/g, "\$&");
+
+/** Every way of writing each airline, longest first ("air peace" before "aero"). */
+const AIRLINE_TERMS: { term: string; id: string; re: RegExp }[] = AIRLINE_CHOICES
+  .flatMap((c) => {
+    const names = [c.name, ...c.match].map(plainText);
+    // Also written as one word: "airpeace", "ibomair", "xejet".
+    const terms = new Set([...names, ...names.filter((n) => n.includes(" ")).map((n) => n.replace(/ /g, ""))]);
+    if (c.id === "UNITED") terms.add("united");
+    return [...terms].map((term) => ({ term, id: c.id }));
+  })
+  .sort((a, b) => b.term.length - a.term.length)
+  .map(({ term, id }) => ({
+    term,
+    id,
+    // "United" alone is United Nigeria, but not "United Kingdom/States/Arab Emirates/Airlines".
+    re: new RegExp(`(?<![a-z])${escapeRe(term)}(?![a-z])${term === "united" ? "(?! (?:kingdom|states|arab|airlines))" : ""}`, "g"),
+  }));
+
+/**
+ * The airlines named in the text, in the order they appear, and the text
+ * with those names blanked out (so "Ibom Air" is not also read as Uyo).
+ * The text should already be lower case.
+ */
+export function findAirlineNames(text: string): { ids: string[]; rest: string } {
+  const t = plainText(text);
+  const found: { id: string; at: number }[] = [];
+  let rest = t;
+  for (const { id, re } of AIRLINE_TERMS) {
+    re.lastIndex = 0;
+    const m = re.exec(rest);
+    if (!m) continue;
+    if (!found.some((f) => f.id === id)) found.push({ id, at: m.index });
+    rest = rest.replace(re, (x) => " ".repeat(x.length));
+  }
+  return { ids: found.sort((a, b) => a.at - b.at).map((f) => f.id), rest };
+}
+
+/** Ids of the airlines named in the text (empty = none named). */
+export function airlinesNamedIn(text: string | null | undefined): string[] {
+  return text ? findAirlineNames(text).ids : [];
+}
