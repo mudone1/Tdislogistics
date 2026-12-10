@@ -1,4 +1,6 @@
 FROM node:24-slim AS base
+# pdftoppm: renders PDF pages to images for ID / ticket / name extraction.
+RUN apt-get update && apt-get install -y --no-install-recommends poppler-utils && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY whatsapp-service/package.json whatsapp-service/package-lock.json* ./whatsapp-service/
 COPY package.json ./package.json

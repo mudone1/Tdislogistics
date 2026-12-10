@@ -28,20 +28,63 @@ interface FlyBroCarrier {
   code: string; // FlyBro's carrier key
   label: string; // FlightOption.airline
   markupPercent: number;
+  // Exact price from the FlyBro fare, used instead of the markup.
+  finalFrom?: (flyBroPrice: number, query: FlightSearchQuery) => number;
 }
 
 // Markup (percent) added to every FlyBro fare to get the real price.
-// Arik: no rate given yet (2026-12-08); set FLYBRO_MARKUP_ARIK to add one.
+// Arik: not a markup, see arikFinalFare.
 function markup(envName: string, fallback: number): number {
   const v = Number(process.env[envName]);
   return Number.isFinite(v) && process.env[envName]?.trim() ? v : fallback;
 }
 
+// Arik (arikair.com fare breakdowns, PHC-LOS 2026-12-11): FlyBro price =
+// base fare + ₦2,000 tax + surcharge. Arik then adds ticket-based taxes of
+// 5% and 7.5% of (base + surcharge), each rounded up to the naira.
+// FlyBro 114,381 -> 128,430 and 142,952 -> 160,572, both exact.
+export function arikFinalFare(flyBroPrice: number): number {
+  const taxable = flyBroPrice - 2_000;
+  return Math.round(flyBroPrice + Math.ceil(taxable * 0.05 - 1e-9) + Math.ceil(taxable * 0.075 - 1e-9));
+}
+
+// Aero (fare breakdowns 2026-12-11): FlyBro price = base fare + tax +
+// surcharge. Aero adds a ticket-based tax of 5% of (base + surcharge).
+// The tax differs by route: LOS-KAN 9,857 (exact breakdown), LOS-ABV 9,488
+// (from FlyBro 100,988 -> 105,563), ABV-LOS 7,678 (agent portal, Premium
+// Economy 148,388 -> 155,424, 2026-12-11). Other routes use 9,700, which is within
+// about N20 of the real price for taxes in that range.
+const AERO_ROUTE_TAX: Record<string, number> = { "LOS-KAN": 9_857, "LOS-ABV": 9_488, "ABV-LOS": 7_678 };
+const AERO_DEFAULT_TAX = 9_700;
+export function aeroFinalFare(flyBroPrice: number, query: Pick<FlightSearchQuery, "origin" | "destination">): number {
+  const tax = AERO_ROUTE_TAX[`${query.origin}-${query.destination}`] ?? AERO_DEFAULT_TAX;
+  return Math.round(flyBroPrice + Math.round((flyBroPrice - tax) * 0.05));
+}
+
+// Air Peace (fare breakdown ABV-LOS 2026-12-11): FlyBro price = base fare +
+// N2,000 tax + surcharge (157,600 + 2,000 + 52,000 = 211,600). Air Peace adds
+// 5% of (base + surcharge) and rounds the total to N100 (roundAirPeaceFare):
+// 211,600 + 10,480 = 222,080 -> 222,100. The old flat 4.9% only matched at
+// a FlyBro price near N100,000.
+export function airPeaceFinalFare(flyBroPrice: number): number {
+  return roundAirPeaceFare(flyBroPrice + (flyBroPrice - 2_000) * 0.05);
+}
+
+// Ibom (breakdowns ABV-LOS 2026-12-12, QI-559 and QI-553): FlyBro price =
+// base + N2,000 tax + surcharge. Ibom adds 5% of (base + surcharge) + 7.5% of
+// base, rounded up to N100. FlyBro gives no base, but it was ~51% of
+// base + surcharge on both, so the tax is ~8.85% of (FlyBro - 2,000):
+// 143,000 -> 155,500 and 200,100 -> 217,700, both exact. A route where the
+// base share differs would be off: ~N150 per point of base share at N200k.
+export function ibomFinalFare(flyBroPrice: number): number {
+  return flyBroPrice + Math.ceil(((flyBroPrice - 2_000) * 0.0885) / 100 - 1e-9) * 100;
+}
+
 export const FLYBRO_CARRIERS: Record<FlyBroAirline, FlyBroCarrier> = {
-  AIRPEACE: { code: "airpeace", label: "Air Peace", markupPercent: markup("FLYBRO_MARKUP_AIRPEACE", 4.9) },
-  AERO: { code: "aero", label: "Aero Contractors", markupPercent: markup("FLYBRO_MARKUP_AERO", 4.775) },
-  ARIK: { code: "arik", label: "Arik Air", markupPercent: markup("FLYBRO_MARKUP_ARIK", 0) },
-  IBOM: { code: "ibom", label: "Ibom Air", markupPercent: markup("FLYBRO_MARKUP_IBOM", 8.75) },
+  AIRPEACE: { code: "airpeace", label: "Air Peace", markupPercent: markup("FLYBRO_MARKUP_AIRPEACE", 0), finalFrom: airPeaceFinalFare },
+  AERO: { code: "aero", label: "Aero Contractors", markupPercent: markup("FLYBRO_MARKUP_AERO", 0), finalFrom: aeroFinalFare },
+  ARIK: { code: "arik", label: "Arik Air", markupPercent: markup("FLYBRO_MARKUP_ARIK", 0), finalFrom: arikFinalFare },
+  IBOM: { code: "ibom", label: "Ibom Air", markupPercent: markup("FLYBRO_MARKUP_IBOM", 0), finalFrom: ibomFinalFare },
 };
 
 const ALL_CODES = Object.values(FLYBRO_CARRIERS).map((c) => c.code);
@@ -49,7 +92,9 @@ const ALL_CODES = Object.values(FLYBRO_CARRIERS).map((c) => c.code);
 // How long one search waits for a carrier to turn "ready". Kept under the
 // quote's 40s per-airline limit so a slow carrier fails cleanly (the quote
 // then shows that airline's booking link instead).
-const WAIT_MS = 35_000;
+// Air Peace / Ibom / Aero prices can take FlyBro 30s+ on a cold route;
+// the caller (quoteSearch FLYBRO_TIMEOUT_MS) waits a little longer than this.
+const WAIT_MS = 42_000;
 const POLL_EVERY_MS = 3_000;
 // After the search has been started, a carrier still "none" this long is
 // treated as not flying the route.
@@ -109,6 +154,11 @@ interface RouteWatch {
   statuses: Map<string, CarrierStatus>;
   done: Promise<void>;
   startedSearchAt: number | null;
+  // When FlyBro last answered a live-prices poll. "none" only means "no
+  // flights" if FlyBro said so AFTER its search had time to run — when its
+  // polls were timing out, "none" is just a stale answer (2026-12-10: Air
+  // Peace / Ibom LOS-ABV were wrongly reported as "doesn't fly").
+  lastOkAt: number | null;
 }
 const watches = new Map<string, RouteWatch>();
 
@@ -116,14 +166,17 @@ const isFinal = (s: CarrierStatus | undefined, watch: RouteWatch) =>
   !!s &&
   (s.status === "ready" ||
     s.status === "unavailable" ||
-    (s.status === "none" && watch.startedSearchAt !== null && Date.now() - watch.startedSearchAt > NONE_GRACE_MS));
+    (s.status === "none" &&
+      watch.startedSearchAt !== null &&
+      watch.lastOkAt !== null &&
+      watch.lastOkAt - watch.startedSearchAt > NONE_GRACE_MS));
 
 function watchRoute(query: FlightSearchQuery): RouteWatch {
   const key = `${query.origin}-${query.destination}-${query.date}`;
   const existing = watches.get(key);
   if (existing) return existing;
 
-  const watch: RouteWatch = { statuses: new Map(), done: Promise.resolve(), startedSearchAt: null };
+  const watch: RouteWatch = { statuses: new Map(), done: Promise.resolve(), startedSearchAt: null, lastOkAt: null };
   watch.done = (async () => {
     const deadline = Date.now() + WAIT_MS;
     while (Date.now() < deadline) {
@@ -132,6 +185,7 @@ function watchRoute(query: FlightSearchQuery): RouteWatch {
           carriers?: Record<string, CarrierStatus>;
         };
         for (const [code, status] of Object.entries(data.carriers ?? {})) watch.statuses.set(code, status);
+        watch.lastOkAt = Date.now();
       } catch (err) {
         console.warn(`[flybro] live-prices ${key} failed:`, err instanceof Error ? err.message : err);
       }
@@ -172,7 +226,8 @@ export function roundAirPeaceFare(fare: number): number {
 }
 
 // Price shown to the customer: markup, then Air Peace's rounding.
-function finalFare(carrier: FlyBroCarrier, price: number): number {
+function finalFare(carrier: FlyBroCarrier, price: number, query: FlightSearchQuery): number {
+  if (carrier.finalFrom) return carrier.finalFrom(price, query);
   const marked = applyMarkup(price, carrier.markupPercent);
   return carrier.code === "airpeace" ? roundAirPeaceFare(marked) : marked;
 }
@@ -186,7 +241,7 @@ function toFlightOption(flight: FlyBroFlight, carrier: FlyBroCarrier, query: Fli
       const seats = typeof f.available_seats === "number" ? f.available_seats : null;
       return {
         name: f.fare_type ?? "Economy",
-        fare: finalFare(carrier, f.price_value as number),
+        fare: finalFare(carrier, f.price_value as number, query),
         currency: "NGN",
         soldOut: f.available === false,
         seatsLeft: seats,
@@ -261,8 +316,10 @@ export function flyBroSearcher(airline: FlyBroAirline): (query: FlightSearchQuer
     }
 
     const status = watch.statuses.get(carrier.code);
-    if (!status || status.status === "pending" || (status.status === "none" && watch.startedSearchAt === null)) {
-      throw new Error(`${carrier.label} prices are still loading on FlyBro — try again in a minute`);
+    // Not settled in time (still loading, or FlyBro stopped answering): a
+    // failure, never "doesn't fly".
+    if (!status || !isFinal(status, watch)) {
+      throw new Error(`${carrier.label} prices didn't load on FlyBro in time (status: ${status?.status ?? "no answer"})`);
     }
     if (status.status !== "ready") {
       throw new Error(`${carrier.label} doesn't fly ${query.origin} to ${query.destination} on ${query.date} (no flight scheduled on FlyBro)`);

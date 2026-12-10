@@ -10,6 +10,12 @@ import qrcode from "qrcode-terminal";
 import P from "pino";
 import { handleIncomingMessage, type IncomingMessage } from "./messageHandler";
 import { handleIncomingImage, isExtractCommand } from "./imageHandler";
+import { handleIncomingPdf } from "./pdfHandler";
+import { isAlertsOnCommand, registerAlertChat, saveAdminChatIfNew, startOpsAlerts } from "./opsAlerts";
+
+// The live connection's send, for alerts that outlive one socket (it is
+// replaced on every reconnect).
+let liveSendText: ((chatId: string, text: string) => Promise<void>) | null = null;
 import { getLastImage } from "./lastImageCache";
 import { isPaymentTagReply, handlePaymentTagReply } from "./depositTracking";
 import { isBalanceUpdateMessage, handleBalanceUpdateMessage } from "./balanceUpdateTracking";
@@ -173,6 +179,21 @@ export async function connectWhatsApp(): Promise<void> {
       console.log("[whatsapp] connected");
       opsEvent("CONNECTION_OPEN", "INFO");
       setConnectionState("OPEN");
+      // A phone-number chat is looked up first: WhatsApp answered a raw
+      // number with "bad-request" (2026-12-10, first alert).
+      liveSendText = async (chatId, text) => {
+        let target = chatId;
+        if (chatId.endsWith("@s.whatsapp.net")) {
+          const number = chatId.split("@")[0];
+          const own = (sock.user?.id ?? "").split(/[:@]/)[0];
+          if (own && own === number) console.warn("[ops-alerts] the alert number is the bot's own number");
+          const [found] = (await sock.onWhatsApp(number)) ?? [];
+          if (!found?.exists) throw new Error(`${number} is not on WhatsApp`);
+          target = found.jid;
+        }
+        await sock.sendMessage(target, { text });
+      };
+      startOpsAlerts((chatId, text) => (liveSendText ? liveSendText(chatId, text) : Promise.reject(new Error("WhatsApp not connected"))));
       if (!schedulerStarted && !SEARCH_ONLY_MODE) {
         schedulerStarted = true;
         startDepositScheduler((chatId, text, workflow) => gateway.send(chatId, { kind: "text", text }, { workflow }).then(() => undefined));
@@ -273,24 +294,146 @@ export async function connectWhatsApp(): Promise<void> {
 
       const isGroup = chatId.endsWith("@g.us");
 
-      // Search-only number: text flight searches are the ONLY thing this
-      // bot does — skip images, deposit tracking, balance updates and the
-      // rest of the full assistant entirely.
+      // Search-only number: flight searches plus ID / ticket extraction from
+      // images (same as the main bot). No deposit tracking, balance updates
+      // or the rest of the full assistant.
       if (SEARCH_ONLY_MODE) {
         workflow = "FLIGHT_SEARCH";
-        if (deferredFor("FLIGHT_SEARCH")) continue;
         // Unwrap disappearing-message / view-once / edited wrappers — in a
         // group with disappearing messages on, the text sits inside
         // ephemeralMessage.message and was being missed.
         const content = normalizeMessageContent(m.message);
-        const raw = content?.conversation || content?.extendedTextMessage?.text || "";
+        const raw = content?.conversation || content?.extendedTextMessage?.text || content?.imageMessage?.caption || content?.documentMessage?.caption || "";
         console.log(
           `[search-only] ${isGroup ? "group" : "private"} message (${content ? Object.keys(content).join(",") : "empty"}) len=${raw.length}`
         );
+        // A file sent as a document: PDFs are rendered page by page; a photo
+        // sent "as document" is read like any other photo.
+        const doc = content?.documentMessage;
+        const docMime = doc?.mimetype ?? "";
+        if (doc && (docMime === "application/pdf" || docMime.startsWith("image/"))) {
+          workflow = "OCR";
+          if (deferredFor("OCR")) continue;
+          const buffer = await downloadMediaMessage({ ...m, message: content } as never, "buffer", {}).catch((err) => {
+            console.error(`[search-only] document download failed for ${chatId}:`, err);
+            return null;
+          });
+          if (buffer) {
+            const hasExplicitCommand = isExtractCommand(doc.caption ?? "");
+            const task =
+              docMime === "application/pdf"
+                ? handleIncomingPdf({ chatId, isGroup, senderName: m.pushName ?? null, buffer, hasExplicitCommand }, sender)
+                : handleIncomingImage(
+                    {
+                      chatId,
+                      isGroup,
+                      senderName: m.pushName ?? null,
+                      buffer,
+                      mimeType: docMime,
+                      hasExplicitCommand,
+                      messageId: m.key.id ?? null,
+                      skipDepositTracking: true,
+                      checkNote: true,
+                    },
+                    sender
+                  );
+            await task.catch((err) => console.error(`[search-only] document handling failed for ${chatId}:`, err));
+          }
+          continue;
+        }
+        if (content?.imageMessage) {
+          workflow = "OCR";
+          if (deferredFor("OCR")) continue;
+          const image = content.imageMessage;
+          const buffer = await downloadMediaMessage({ ...m, message: content } as never, "buffer", {}).catch((err) => {
+            console.error(`[search-only] image download failed for ${chatId}:`, err);
+            return null;
+          });
+          if (buffer) {
+            await handleIncomingImage(
+              {
+                chatId,
+                isGroup,
+                senderName: m.pushName ?? null,
+                buffer,
+                mimeType: image.mimetype || "image/jpeg",
+                hasExplicitCommand: isExtractCommand(image.caption ?? ""),
+                messageId: m.key.id ?? null,
+                skipDepositTracking: true,
+                checkNote: true,
+              },
+              sender
+            ).catch((err) => console.error(`[search-only] image handling failed for ${chatId}:`, err));
+          }
+          continue;
+        }
+        // Extract/X/"use this name" as its own message: the replied-to image,
+        // or (private chat) the last image sent here.
+        if (isExtractCommand(raw)) {
+          if (deferredFor("OCR")) continue;
+          workflow = "OCR";
+          const contextInfo = content?.extendedTextMessage?.contextInfo;
+          const quotedImage = contextInfo?.quotedMessage?.imageMessage;
+          let buffer: Buffer | null = null;
+          let mimeType = "image/jpeg";
+          if (quotedImage && contextInfo) {
+            const quotedMsg = {
+              key: { remoteJid: chatId, id: contextInfo.stanzaId ?? undefined, participant: contextInfo.participant ?? undefined },
+              message: contextInfo.quotedMessage ?? undefined,
+            };
+            buffer = await downloadMediaMessage(quotedMsg as never, "buffer", {}).catch(() => null);
+            mimeType = quotedImage.mimetype || "image/jpeg";
+          } else if (!isGroup) {
+            const cached = getLastImage(chatId);
+            if (cached) {
+              buffer = cached.buffer;
+              mimeType = cached.mimeType;
+            }
+          }
+          if (buffer) {
+            await handleIncomingImage(
+              {
+                chatId,
+                isGroup,
+                senderName: m.pushName ?? null,
+                buffer,
+                mimeType,
+                hasExplicitCommand: true,
+                messageId: (quotedImage ? contextInfo?.stanzaId : m.key.id) ?? null,
+                skipDepositTracking: true,
+                checkNote: true,
+              },
+              sender
+            ).catch((err) => console.error(`[search-only] extract command failed for ${chatId}:`, err));
+            continue;
+          }
+        }
+        const senderKey = m.key as typeof m.key & { senderPn?: string; participantPn?: string; remoteJidAlt?: string };
+        const senderIds = [senderKey.remoteJid, senderKey.senderPn, senderKey.participantPn, senderKey.remoteJidAlt];
+        // The admin's first private message: alerts go to this chat from now on.
+        if (!isGroup && saveAdminChatIfNew(chatId, senderIds)) {
+          await sender
+            .sendText(chatId, "✅ Alerts are on — this is your test alert. You'll get a message here if the flight search service restarts, stops answering, runs low on memory or has searches queuing.")
+            .catch((err) => console.error("[ops-alerts] test alert reply failed:", err));
+          continue;
+        }
+        // "alerts on" from the admin in a private chat: alerts go to this chat.
+        if (!isGroup && isAlertsOnCommand(raw)) {
+          const result = registerAlertChat(chatId, senderIds);
+          const text =
+            result === "ok"
+              ? "✅ Alerts are on. You'll get a message here if the flight search service restarts, stops answering, runs low on memory or has searches queuing."
+              : result === "off"
+                ? "Alerts aren't set up on this bot."
+                : "Sorry, only the admin number can turn alerts on.";
+          await sender.sendText(chatId, text).catch((err) => console.error("[ops-alerts] alerts-on reply failed:", err));
+          continue;
+        }
         if (!raw.trim()) {
           markInbound(inboundId, "IGNORED", "not_text");
           continue;
         }
+        if (deferredFor("FLIGHT_SEARCH")) continue;
         const searchText = isGroup
           ? normalizeNativeBotMention(raw, content?.extendedTextMessage?.contextInfo?.mentionedJid, sock.user)
           : raw;

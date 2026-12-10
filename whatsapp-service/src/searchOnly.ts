@@ -1,5 +1,5 @@
 import { SEARCH_ONLY_MODE } from "./config";
-import { askAssistant } from "./assistantClient";
+import { askAssistant, askReturnLeg } from "./assistantClient";
 import { mentionsBot, stripTrigger } from "./messageHandler";
 import type { IncomingMessage, MessageSender } from "./messageHandler";
 
@@ -155,17 +155,77 @@ export async function handleSearchOnlyMessage(msg: IncomingMessage, sender: Mess
   const reply = (text: string) =>
     sender.sendText(msg.chatId, text).catch((err) => console.error(`[whatsapp] reply failed for chat ${msg.chatId}:`, err));
 
-  if (isSearch) await reply("Copy");
-
-  const stopTyping = keepTyping(() => sender.setTyping(msg.chatId));
+  // One search at a time per chat: a group shares one conversation memory,
+  // so two searches running together could mix up each other's route and
+  // date. Later ones wait their turn; the same message sent again while it
+  // is still waiting or running is ignored; past MAX_QUEUED_PER_CHAT the
+  // sender is asked to resend in a minute.
+  const queue = chatQueues.get(msg.chatId) ?? { tail: Promise.resolve(), size: 0, texts: new Set<string>() };
+  chatQueues.set(msg.chatId, queue);
+  const textKey = message.toLowerCase().replace(/\s+/g, " ").trim();
+  if (queue.texts.has(textKey)) {
+    console.log(`[search-only] duplicate of a search already in progress in ${msg.chatId}, ignored`);
+    return;
+  }
+  if (queue.size >= MAX_QUEUED_PER_CHAT) {
+    await reply("I'm still working on the searches already sent here. Please send this one again in a minute.");
+    return;
+  }
+  const waitsBehind = queue.size;
+  queue.size++;
+  queue.texts.add(textKey);
+  // Acknowledge now, even when it has to wait its turn.
+  if (isSearch) await reply(waitsBehind > 0 ? "Copy — I'll search this right after the one in progress." : "Copy");
+  const turn = queue.tail.then(() => runSearchOnly(msg, message, reply, sender));
+  queue.tail = turn.catch(() => {});
   try {
-    const result = await askAssistant(`whatsapp:${msg.chatId}`, msg.senderName, message, { searchOnly: true });
+    await turn;
+  } finally {
+    queue.size--;
+    queue.texts.delete(textKey);
+    if (queue.size === 0) chatQueues.delete(msg.chatId);
+  }
+}
+
+const MAX_QUEUED_PER_CHAT = 3;
+const chatQueues = new Map<string, { tail: Promise<void>; size: number; texts: Set<string> }>();
+
+async function runSearchOnly(
+  msg: IncomingMessage,
+  message: string,
+  reply: (text: string) => Promise<void>,
+  sender: MessageSender
+): Promise<void> {
+  const sessionKey = `whatsapp:${msg.chatId}`;
+  let stopTyping = keepTyping(() => sender.setTyping(msg.chatId));
+  let followUp: Awaited<ReturnType<typeof askAssistant>>["followUp"];
+  try {
+    // Round trips come back as two messages: the outbound quote now, then
+    // the return quote from a second request (see askReturnLeg).
+    const result = await askAssistant(sessionKey, msg.senderName, message, { searchOnly: true, splitRoundTrip: true });
     stopTyping();
     await reply(result.reply);
+    followUp = result.followUp;
   } catch (err) {
     stopTyping();
     console.error(`[whatsapp] search-only assistant call failed for chat ${msg.chatId}:`, err);
     sender.markInbound?.("FAILED", "assistant_error", err instanceof Error ? err.message : String(err));
     await reply("Sorry, unable to reach the airline sites. Can you try again later?");
+    return;
+  }
+  if (!followUp) return;
+
+  // The return leg: its own request and its own error message — the
+  // outbound quote above is already sent whatever happens here.
+  console.log(`[search-only] return leg ${followUp.origin}-${followUp.destination} ${followUp.date}`);
+  stopTyping = keepTyping(() => sender.setTyping(msg.chatId));
+  try {
+    const returnReply = await askReturnLeg(sessionKey, msg.senderName, followUp, { searchOnly: true });
+    stopTyping();
+    await reply(returnReply);
+  } catch (err) {
+    stopTyping();
+    console.error(`[whatsapp] return-leg call failed for chat ${msg.chatId}:`, err);
+    await reply(`Sorry, I couldn't get the return flights ${followUp.origin} → ${followUp.destination} on ${followUp.date}. Send that route and date to try again.`);
   }
 }

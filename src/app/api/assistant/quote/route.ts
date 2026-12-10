@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { parseFlightQuery } from "@/modules/travel-assistant/parser/parseFlightQuery";
-import { handleAssistantMessage } from "@/modules/travel-assistant/ai/ConversationOrchestrator";
+import { handleAssistantMessage, handleReturnLeg, type ReturnLegFollowUp } from "@/modules/travel-assistant/ai/ConversationOrchestrator";
 import { formatLeg, formatRouteHeader } from "@/modules/travel-assistant/formatting/formatFlightResults";
 import type { FlightSearchResult } from "@/modules/travel-assistant/core/types";
 
@@ -17,7 +17,13 @@ interface PendingRoundTrip {
   date: string;
 }
 
+// WhatsApp search-only bot: airline searches must finish by this long after
+// the request arrived, leaving room to save and send the reply inside the
+// 60s limit above. Slow airlines get their own longer waits within it.
+const SEARCH_ONLY_DEADLINE_MS = 54_000;
+
 export async function POST(req: Request) {
+  const receivedAt = Date.now();
   const body = (await req.json().catch(() => ({}))) as {
     message?: string;
     pending?: PendingRoundTrip;
@@ -25,7 +31,43 @@ export async function POST(req: Request) {
     displayName?: string | null;
     isAuthenticated?: boolean;
     searchOnly?: boolean;
+    splitRoundTrip?: boolean;
+    returnLeg?: ReturnLegFollowUp;
   };
+
+  // Second half of a split round trip (see OrchestratorInput.splitRoundTrip):
+  // the return leg only, with its own 60s and its own error reply.
+  if (body.returnLeg && body.sessionKey) {
+    const leg = body.returnLeg;
+    const valid =
+      /^[A-Z]{3}$/.test(leg.origin ?? "") && /^[A-Z]{3}$/.test(leg.destination ?? "") && /^\d{4}-\d{2}-\d{2}$/.test(leg.date ?? "") && typeof leg.message === "string";
+    if (!valid) return NextResponse.json({ error: "invalid returnLeg" }, { status: 400 });
+    const legError = `Sorry, I couldn't get the return flights ${leg.origin} → ${leg.destination} on ${leg.date}. Send that route and date to try again.`;
+    try {
+      const result = await handleReturnLeg(
+        {
+          sessionKey: body.sessionKey,
+          displayName: body.displayName ?? null,
+          isAuthenticated: body.isAuthenticated ?? false,
+          searchOnly: body.searchOnly === true,
+          deadlineAt: body.searchOnly === true ? receivedAt + SEARCH_ONLY_DEADLINE_MS : undefined,
+        },
+        { ...leg, timeOfDay: leg.timeOfDay ?? null, airline: leg.airline ?? null }
+      );
+      if (body.searchOnly === true && result.reply.includes("Please tell Muhammed")) {
+        console.warn("[assistant] return-leg error reply replaced:", result.reply);
+        return NextResponse.json({ ...result, reply: legError });
+      }
+      if (body.searchOnly === true) {
+        return NextResponse.json({ ...result, reply: result.reply.replace(/\n?Ref: TDIS-\d{8}-\d{3}[ \t]*/gi, "").trim() });
+      }
+      return NextResponse.json(result);
+    } catch (err) {
+      console.error("[assistant] return leg failed:", err);
+      return NextResponse.json({ reply: legError });
+    }
+  }
+
   const message = body.message;
   if (!message || !message.trim()) {
     return NextResponse.json({ reply: 'Send me a route and a date, e.g. "Enugu ABV-LOS today".' });
@@ -49,6 +91,8 @@ export async function POST(req: Request) {
         isAuthenticated: body.isAuthenticated ?? false,
         message,
         searchOnly: body.searchOnly === true,
+        splitRoundTrip: body.splitRoundTrip === true,
+        deadlineAt: body.searchOnly === true ? receivedAt + SEARCH_ONLY_DEADLINE_MS : undefined,
       });
       // Search-only bot: staff-facing error details ("Please tell Muhammed
       // the reason...") are replaced with one plain message. The real reason

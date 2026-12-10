@@ -36,7 +36,7 @@ export function formatLeg(result: FlightSearchResult, options: FormatLegOptions 
       // A departure with every fare class sold out contributes no line at
       // all (see formatCabinLines) — if that leaves the whole airline with
       // nothing to show, say so explicitly instead of an empty section.
-      const lines = sorted.flatMap((o) => formatCabinLines(o));
+      const lines = [...new Set(sorted.flatMap((o) => formatCabinLines(o, isLongerSameTime(o, sorted))))]; // same time and price twice (airline lists the flight twice): once
       const body = lines.length > 0 ? lines.join("\n") : "No flights available for this route.";
 
       const heading = options.boldAirlineNames ? `*${airline.toUpperCase()}*` : airline;
@@ -150,7 +150,22 @@ export function cabinBucketsForFlight(option: FlightOption): { bucket: string; f
 // lines at the same departure time, so neither gets hidden behind the
 // other. Appends the exact remaining-seat count only when it's below 5
 // AND the source actually reported a number (never invented/estimated).
-function formatCabinLines(option: FlightOption): string[] {
+// Two flights of one airline leaving at the same time (ValueJet VK217 4:00-5:15
+// and VK241 4:00-6:15): the one that arrives later, likely with a stop, is
+// marked "+1" after its time.
+function isLongerSameTime(option: FlightOption, all: FlightOption[]): boolean {
+  const length = (o: FlightOption) => o.durationMinutes ?? arrivalMinutes(o);
+  const mine = length(option);
+  if (mine == null) return false;
+  return all.some((o) => o !== option && o.departureTime === option.departureTime && (length(o) ?? Infinity) < mine);
+}
+
+function arrivalMinutes(o: FlightOption): number | null {
+  const m = /^(\d{1,2}):(\d{2})/.exec(o.arrivalTime ?? "");
+  return m ? Number(m[1]) * 60 + Number(m[2]) : null;
+}
+
+function formatCabinLines(option: FlightOption, longer = false): string[] {
   const time = formatTime12h(option.departureTime);
   const buckets = cabinBucketsForFlight(option);
   if (buckets.length === 0) {
@@ -158,19 +173,22 @@ function formatCabinLines(option: FlightOption): string[] {
     // doesn't appear, rather than showing an "unavailable" line.
     return [];
   }
+  // "01:05 PM @146,000" (departure time only, no ₦ sign), plus "| 3 seats left" only
+  // when the airline reports fewer than 5 (never guessed). Economy is the
+  // default and isn't named; other cabins lead the line ("Business | ...").
   return buckets.map(({ bucket, fareClass }) => {
-    let seatsSuffix =
-      fareClass.seatsLeft != null && fareClass.seatsLeft < 5
-        ? ` — ${fareClass.seatsLeft} seat${fareClass.seatsLeft === 1 ? "" : "s"} left`
-        : "";
-    // Only 1–2 seats at this price: it can sell out before the customer
-    // books, so also show the next fare up in the same cabin.
-    if (fareClass.seatsLeft != null && fareClass.seatsLeft <= 2) {
-      const next = nextFareInCabin(option, bucket, fareClass.fare as number);
-      if (next != null) seatsSuffix += ` at this price (then ${formatNaira(next)})`;
+    let line = `${padHour(time)}${longer ? " +1" : ""} @${Math.round(fareClass.fare as number).toLocaleString("en-US")}`;
+    if (bucket !== "Economy") line = `${bucket === "Premium Eco" ? "Premium Economy" : bucket} | ${line}`;
+    if (fareClass.seatsLeft != null && fareClass.seatsLeft > 0 && fareClass.seatsLeft < 5) {
+      line += ` | ${fareClass.seatsLeft} seat${fareClass.seatsLeft === 1 ? "" : "s"} left`;
     }
-    return `${time} @ ${formatNaira(fareClass.fare as number)} - ${bucket}${seatsSuffix}`;
+    return line;
   });
+}
+
+// "8:30 AM" -> "08:30 AM", so quote lines line up.
+function padHour(time12: string): string {
+  return /^\d:/.test(time12) ? `0${time12}` : time12;
 }
 
 // The next available fare above `fare` in the same cabin bucket, or null.

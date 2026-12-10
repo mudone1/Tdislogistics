@@ -38,6 +38,7 @@ import {
   tryResolvePendingAccountSelection,
 } from "../commands/handleSettingsCommand";
 import { BookingJobRepository } from "../storage/BookingJobRepository";
+import { applyTimePreference, timePreferences, timeWindowLabel, type TimeOfDay } from "../search/timeOfDay";
 import {
   emptyChatEntities,
   type AssistantTurn,
@@ -59,10 +60,30 @@ export interface OrchestratorInput {
   // only flight searches are answered — no holds, balance syncs, sales
   // reports, settings or small talk.
   searchOnly?: boolean;
+  // Round trip in two replies (WhatsApp bot): this call searches and quotes
+  // the outbound only and returns `followUp`; the caller sends that reply,
+  // then calls handleReturnLeg(followUp) for the return quote. Each
+  // direction gets its own time limit and its own errors.
+  splitRoundTrip?: boolean;
+  // Epoch ms by which the airline searches must be done (the caller's own
+  // time limit, less room for the reply); see searchAllAirlines.
+  deadlineAt?: number;
+}
+
+// What the return-leg call needs (see splitRoundTrip).
+export interface ReturnLegFollowUp {
+  origin: string;
+  destination: string;
+  date: string;
+  timeOfDay: TimeOfDay | null;
+  airline: string | null;
+  // The customer's words: cabin ("biz") and airline names are read from it.
+  message: string;
 }
 
 export interface OrchestratorOutput {
   reply: string;
+  followUp?: ReturnLegFollowUp;
   outbound?: FlightSearchResult;
   return?: FlightSearchResult;
   result?: FlightSearchResult;
@@ -418,6 +439,60 @@ export async function handleAssistantMessage(input: OrchestratorInput): Promise<
   }
 
 
+  // Round trip in two replies: the outbound is quoted here as a one-way
+  // search; the return leg is described in followUp, quoted by a separate
+  // call (handleReturnLeg) — whatever happens to the outbound.
+  if (input.splitRoundTrip === true && slots.isRoundTrip && slots.returnDate) {
+    const tod = slots.timeOfDay ?? timePreferences(input.message);
+    const followUp: ReturnLegFollowUp = {
+      origin: slots.destination!,
+      destination: slots.origin!,
+      date: slots.returnDate,
+      timeOfDay: tod.return,
+      airline: slots.airline,
+      message: input.message,
+    };
+    const outboundSlots: ConversationSlots = { ...slots, isRoundTrip: false, returnDate: null, timeOfDay: { outbound: tod.outbound, return: null } };
+    const out = await runFlightQuote(session.id, outboundSlots, input.message, { legLabel: "Outbound — ", deadlineAt: input.deadlineAt });
+    return { ...out, followUp };
+  }
+  return runFlightQuote(session.id, slots, input.message, { deadlineAt: input.deadlineAt });
+}
+
+// The return half of a split round trip: a one-way search of the return
+// leg, quoted under "Return — ...". Same search, filters and format as any
+// quote; its own errors never touch the outbound reply already sent.
+export async function handleReturnLeg(
+  input: { sessionKey: string; displayName: string | null; isAuthenticated: boolean; searchOnly?: boolean; deadlineAt?: number },
+  followUp: ReturnLegFollowUp
+): Promise<OrchestratorOutput> {
+  const session = await ChatMemoryRepository.getOrCreateSession(input.sessionKey, input.displayName, input.isAuthenticated);
+  const base: ConversationSlots = input.searchOnly ? { ...EMPTY_SLOTS } : loadSlots(session);
+  const slots: ConversationSlots = {
+    ...base,
+    origin: followUp.origin,
+    destination: followUp.destination,
+    date: followUp.date,
+    returnDate: null,
+    isRoundTrip: false,
+    airline: followUp.airline,
+    timeOfDay: { outbound: followUp.timeOfDay, return: null },
+  };
+  return runFlightQuote(session.id, slots, followUp.message, { legLabel: "Return — ", deadlineAt: input.deadlineAt });
+}
+
+// Searches the route in `slots` (one-way, or both legs of a round trip in
+// one reply) and builds the quote. legLabel prefixes a one-way quote's
+// header ("Outbound — " / "Return — ") when it is half of a round trip.
+async function runFlightQuote(
+  sessionId: string,
+  slots: ConversationSlots,
+  message: string,
+  opts: { legLabel?: string; deadlineAt?: number } = {}
+): Promise<OrchestratorOutput> {
+  const session = { id: sessionId };
+  const input = { message };
+
   if (!BASE_URL || !API_KEY) {
     const reply = "The search service isn't configured yet — ask an admin to check CONNECTOR_SERVICE_URL.";
     await ChatMemoryRepository.appendMessage(session.id, "ASSISTANT", reply);
@@ -440,25 +515,40 @@ export async function handleAssistantMessage(input: OrchestratorInput): Promise<
   // Economy only unless the message asks for "biz"/"business", "premium", or
   // several ("biz and eco").
   const cabins = requestedCabins(input.message);
+  // Time of day ("afternoon"): each direction keeps only the flights that
+  // DEPART in its window, with a line saying so (or that none depart then).
+  const timePref = slots.timeOfDay ?? timePreferences(input.message);
+  const withinTime = <T extends FlightSearchResult>(leg: T, pref: TimeOfDay | null) => {
+    const { result, hidden } = applyTimePreference(leg, pref);
+    if (!pref) return { leg: result, note: "" };
+    const none =
+      result.options.length === 0 && hidden > 0
+        ? `No flights depart in this window. ${hidden} other flight${hidden === 1 ? "" : "s"} that day — ask without the time to see ${hidden === 1 ? "it" : "them"}.\n`
+        : "";
+    return { leg: result, note: `${timeWindowLabel(pref)}\n${none}` };
+  };
   const searchStartedAt = Date.now();
   // Quote extras (WhatsApp bot and website): bold airline names, a line
   // naming any airline that couldn't be reached, and direct booking links.
-  const legText = (leg: FlightSearchResult & { failedAirlines: FailedAirline[] }, from: string, to: string, date: string) => {
+  const legText = (leg: FlightSearchResult & { failedAirlines: FailedAirline[] }, from: string, to: string, date: string, all: FlightSearchResult = leg) => {
+    // `all`: the same leg before the time-of-day filter — an airline with fares
+    // only outside the window still counts as having fares (no "no flights"
+    // line, no booking link); the time note above the quote explains it.
     const parts: string[] = [];
     // Fares first; with none, one short status block (the route and date are
     // already in the header line above).
     const status: string[] = [];
     if (chosen.length > 0) parts.push(`Showing only: ${joinNames(chosenNames)}`);
     if (leg.options.length > 0) parts.push(formatLeg(leg, { boldAirlineNames: true }));
-    else if (chosen.length === 0) status.push(`No live ${describeCabins(cabins)} fares found.`);
+    else if (chosen.length === 0 && all.options.length === 0) status.push(`No live ${describeCabins(cabins)} fares found.`);
     // A chosen airline with no fare is named (Arik / Overland never have live
     // fares: their booking link below says it).
-    for (const id of chosenWithoutFares(leg, chosen)) {
+    for (const id of chosenWithoutFares({ ...leg, options: all.options }, chosen)) {
       if (!(LINK_CHECK_AIRLINES as readonly string[]).includes(id)) status.push(`No ${airlineChoice(id)?.name ?? id} flights available for this date.`);
     }
     // Air Peace / Aero / Arik / Ibom: a booking link only when no live fares
     // came back for them; with a link, they aren't listed as unreachable.
-    const withFares = new Set(leg.options.map((o) => o.airline));
+    const withFares = new Set(all.options.map((o) => o.airline));
     const pricedAirlines = new Set(
       airlinesServingRoute(from, to).filter((a) => withFares.has(AIRLINE_KEY_TO_DISPLAY_NAME[a] ?? a))
     );
@@ -498,11 +588,16 @@ export async function handleAssistantMessage(input: OrchestratorInput): Promise<
       // went wrong" failures this replaces). The old "Railway can't
       // handle concurrent Chromium" assumption was tested and found false
       // with current resources.
-      const [outbound, back] = (await Promise.all([
-        searchAllAirlines(airlines, slots.origin!, slots.destination!, slots.date!, true, cabins, { airlineHint: input.message }),
-        searchAllAirlines(airlines, slots.destination!, slots.origin!, slots.returnDate!, true, cabins, { airlineHint: input.message }),
+      const [outboundAll, backAll] = (await Promise.all([
+        searchAllAirlines(airlines, slots.origin!, slots.destination!, slots.date!, true, cabins, { airlineHint: input.message, deadlineAt: opts.deadlineAt }),
+        searchAllAirlines(airlines, slots.destination!, slots.origin!, slots.returnDate!, true, cabins, { airlineHint: input.message, deadlineAt: opts.deadlineAt }),
       ])).map((r) => keepChosenAirlines(r, chosen));
-      logSearchTiming("round-trip", airlines, searchStartedAt, [outbound, back]);
+      logSearchTiming("round-trip", airlines, searchStartedAt, [outboundAll, backAll]);
+      // Each direction filtered on its own (same time unless the customer gave two).
+      const out = withinTime(outboundAll, timePref.outbound);
+      const ret = withinTime(backAll, timePref.return);
+      const outbound = out.leg;
+      const back = ret.leg;
 
       if (outbound.failedAirlines.length + back.failedAirlines.length > 0) {
         console.warn(
@@ -513,8 +608,8 @@ export async function handleAssistantMessage(input: OrchestratorInput): Promise<
       // With airlines chosen, the quote itself says which have no flights.
       if (
         chosen.length === 0 &&
-        outbound.options.length === 0 &&
-        back.options.length === 0 &&
+        outboundAll.options.length === 0 &&
+        backAll.options.length === 0 &&
         !hasDirectLinks(slots.origin!, slots.destination!, slots.date!) &&
         !hasDirectLinks(slots.destination!, slots.origin!, slots.returnDate!)
       ) {
@@ -523,16 +618,15 @@ export async function handleAssistantMessage(input: OrchestratorInput): Promise<
         return { reply };
       }
 
-      const [outboundRecord, backRecord] = await Promise.all([
-        outbound.options.length > 0 ? FlightSearchHistoryRepository.saveSearch(session.id, outbound, airlines) : null,
-        back.options.length > 0 ? FlightSearchHistoryRepository.saveSearch(session.id, back, airlines) : null,
-      ]);
+      // One after the other, so the two legs get consecutive reference numbers.
+      const outboundRecord = outbound.options.length > 0 ? await FlightSearchHistoryRepository.saveSearch(session.id, outbound, airlines) : null;
+      const backRecord = back.options.length > 0 ? await FlightSearchHistoryRepository.saveSearch(session.id, back, airlines) : null;
 
       const reply =
-        `Outbound — ${formatRouteHeader(slots.origin!, slots.destination!, slots.date!)}\n${legText(outbound, slots.origin!, slots.destination!, slots.date!)}` +
+        `Outbound — ${formatRouteHeader(slots.origin!, slots.destination!, slots.date!)}\n${out.note}\n${legText(outbound, slots.origin!, slots.destination!, slots.date!, outboundAll)}` +
         (outboundRecord ? `\nRef: ${outboundRecord.referenceId}` : "") +
         `\n\n` +
-        `Return — ${formatRouteHeader(slots.destination!, slots.origin!, slots.returnDate!)}\n${legText(back, slots.destination!, slots.origin!, slots.returnDate!)}` +
+        `Return — ${formatRouteHeader(slots.destination!, slots.origin!, slots.returnDate!)}\n${ret.note}\n${legText(back, slots.destination!, slots.origin!, slots.returnDate!, backAll)}` +
         (backRecord ? `\nRef: ${backRecord.referenceId}` : "");
 
       await NotificationRepository.create(
@@ -549,22 +643,25 @@ export async function handleAssistantMessage(input: OrchestratorInput): Promise<
       return { reply, outbound, return: back };
     }
 
-    const data = keepChosenAirlines(await searchAllAirlines(airlines, slots.origin!, slots.destination!, slots.date!, true, cabins, { airlineHint: input.message }), chosen);
-    logSearchTiming("one-way", airlines, searchStartedAt, [data]);
+    const dataAll = keepChosenAirlines(await searchAllAirlines(airlines, slots.origin!, slots.destination!, slots.date!, true, cabins, { airlineHint: input.message, deadlineAt: opts.deadlineAt }), chosen);
+    logSearchTiming("one-way", airlines, searchStartedAt, [dataAll]);
+    const one = withinTime(dataAll, timePref.outbound);
+    const data = one.leg;
 
     if (data.failedAirlines.length > 0) {
       console.warn(`[travel-assistant] partial airline failures: [${data.failedAirlines.map((f) => f.airline).join(", ")}]`);
     }
 
-    if (chosen.length === 0 && data.options.length === 0 && !hasDirectLinks(slots.origin!, slots.destination!, slots.date!)) {
-      const reply = describeAllFailed(data.failedAirlines, airlines);
+    if (chosen.length === 0 && dataAll.options.length === 0 && !hasDirectLinks(slots.origin!, slots.destination!, slots.date!)) {
+      const failed = describeAllFailed(data.failedAirlines, airlines);
+      const reply = `${opts.legLabel ?? ""}${formatRouteHeader(slots.origin!, slots.destination!, slots.date!)}\n${failed}`;
       await ChatMemoryRepository.appendMessage(session.id, "ASSISTANT", reply);
       return { reply };
     }
 
     const record = data.options.length > 0 ? await FlightSearchHistoryRepository.saveSearch(session.id, data, airlines) : null;
     const reply =
-      `${formatRouteHeader(slots.origin!, slots.destination!, slots.date!)}\n${legText(data, slots.origin!, slots.destination!, slots.date!)}` +
+      `${opts.legLabel ?? ""}${formatRouteHeader(slots.origin!, slots.destination!, slots.date!)}\n${one.note}\n${legText(data, slots.origin!, slots.destination!, slots.date!, dataAll)}` +
       (record ? `\nRef: ${record.referenceId}` : "");
     await NotificationRepository.create(
       session.id,
@@ -612,6 +709,23 @@ function describeAllFailed(failedAirlines: FailedAirline[], queriedAirlines: rea
   // for a route that will never exist is actively misleading. Distinguish
   // it from real connector/network failures.
   const routeIssues = failedAirlines.filter((f) => /doesn'?t fly/i.test(f.error));
+  // Every airline answered: it doesn't fly the route, or has no flight that
+  // day (often with its next date). That's an answer, not an outage — say
+  // so plainly instead of "couldn't reach" (2026-12-10: ABV-EKK on a day
+  // United has no flight read as "unable to reach the airline sites").
+  const noFlightThatDay = failedAirlines.filter((f) => !/doesn'?t fly/i.test(f.error) && /no flight scheduled/i.test(f.error));
+  if (noFlightThatDay.length > 0 && routeIssues.length + noFlightThatDay.length === failedAirlines.length) {
+    const name = (a: string) => AIRLINE_KEY_TO_DISPLAY_NAME[a] ?? a;
+    const lines = noFlightThatDay.map((f) => {
+      const next = f.error.match(/next available date is ([^;.)]+)/i)?.[1]?.trim();
+      return `${name(f.airline)}: no flight that day${next ? ` — next flight ${next}` : ""}.`;
+    });
+    if (routeIssues.length > 0) {
+      const names = routeIssues.map((f) => name(f.airline));
+      lines.push(`${joinNames(names)} ${names.length === 1 ? "doesn't" : "don't"} fly this route.`);
+    }
+    return `No flights on this date.\n${lines.join("\n")}${travelportNote}`;
+  }
   if (routeIssues.length === failedAirlines.length) {
     const names = failedAirlines.map((f) => f.airline).join(", ");
     return `${names} ${failedAirlines.length === 1 ? "doesn't" : "don't"} fly that route — want me to try a different airline or route?${travelportNote}`;
@@ -1093,6 +1207,9 @@ function mergeEntitiesIntoSlots(slots: ConversationSlots, turn: AssistantTurn, r
   if (e.adults != null) slots.adults = e.adults;
   if (e.children != null) slots.children = e.children;
   if (e.infants != null) slots.infants = e.infants;
+  // "Afternoon" etc. may come in any message of the request; kept until the quote.
+  const tod = timePreferences(rawMessage);
+  if (tod.outbound || tod.return) slots.timeOfDay = tod;
   // Reproduced bug (two rounds): the LLM would re-extract an airline
   // entity on a totally unrelated later turn just because that airline
   // was mentioned earlier in conversation HISTORY, not because the
@@ -1323,6 +1440,7 @@ function resetRouteSlots(slots: ConversationSlots): void {
   slots.isRoundTrip = false;
   slots.airline = null;
   slots.cabinClass = null;
+  slots.timeOfDay = null;
 }
 
 // ─── Book-on-Hold ───────────────────────────────────────────────────────

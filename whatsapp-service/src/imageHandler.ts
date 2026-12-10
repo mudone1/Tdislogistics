@@ -32,6 +32,11 @@ export interface IncomingImage {
   // key the pending-screenshot cache, so a later "credited" reply-to can
   // be matched back to this exact image (see depositTracking.ts).
   messageId: string | null;
+  // Search-only bot number: ID/ticket extraction only, no deposit tracking.
+  skipDepositTracking?: boolean;
+  // Search-only bot number: also read handwritten / typed name lists (same
+  // gating as tickets: private chat, or a group with Extract/X).
+  checkNote?: boolean;
 }
 
 // Unlike text messages, an image gets no mention gate in groups — an ID
@@ -60,7 +65,7 @@ export async function handleIncomingImage(msg: IncomingImage, sender: MessageSen
   // prompts' own design (see PaymentReceiptParser.ts), so there's no
   // real race to coordinate, and keeping this as its own try/catch means
   // a failure here can never suppress the ID/ticket reply or vice versa.
-  if (msg.isGroup && msg.messageId && !isPaused("DEPOSIT")) {
+  if (msg.isGroup && msg.messageId && !msg.skipDepositTracking && !isPaused("DEPOSIT")) {
     handleDepositScreenshot(msg.chatId, msg.messageId, msg.buffer, msg.mimeType)
       .then((reply) => {
         if (reply) return sender.sendText(msg.chatId, reply, { workflow: "DEPOSIT" });
@@ -75,7 +80,7 @@ export async function handleIncomingImage(msg: IncomingImage, sender: MessageSen
   }
 
   try {
-    const result = await sendDocumentImage(sessionKey, msg.senderName, msg.buffer, msg.mimeType, checkTicket);
+    const result = await sendDocumentImage(sessionKey, msg.senderName, msg.buffer, msg.mimeType, checkTicket, !!msg.checkNote && checkTicket);
     if (result.kind !== "NONE" && result.reply) {
       await sender.sendText(msg.chatId, result.reply);
     } else if (!msg.isGroup || !msg.messageId) {

@@ -25,9 +25,20 @@ async function describeErrorBody(res: Response): Promise<string> {
   return ` — ${text.slice(0, 300)}`;
 }
 
+// Return half of a split round trip, as the assistant described it.
+export interface ReturnLegFollowUp {
+  origin: string;
+  destination: string;
+  date: string;
+  timeOfDay: string | null;
+  airline: string | null;
+  message: string;
+}
+
 export interface QuoteResponse {
   reply: string;
   isFlightSearch?: boolean; // the reply carries flight search results
+  followUp?: ReturnLegFollowUp;
   bookingJobId?: string;
   balanceUpdateTriggeredAt?: string;
 }
@@ -41,12 +52,19 @@ export async function askAssistant(
   sessionKey: string,
   displayName: string | null,
   message: string,
-  options: { searchOnly?: boolean } = {}
+  options: { searchOnly?: boolean; splitRoundTrip?: boolean } = {}
 ): Promise<QuoteResponse> {
   const res = await fetch(`${MAIN_APP_URL}/api/assistant/quote`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ message, sessionKey, displayName, isAuthenticated: false, searchOnly: options.searchOnly === true }),
+    body: JSON.stringify({
+      message,
+      sessionKey,
+      displayName,
+      isAuthenticated: false,
+      searchOnly: options.searchOnly === true,
+      splitRoundTrip: options.splitRoundTrip === true,
+    }),
   });
 
   if (!res.ok) {
@@ -57,9 +75,29 @@ export async function askAssistant(
   return {
     reply: data.reply ?? "Sorry, I couldn't process that just now.",
     isFlightSearch: !!(data.result || data.outbound),
+    followUp: data.followUp,
     bookingJobId: data.bookingJobId,
     balanceUpdateTriggeredAt: data.balanceUpdateTriggeredAt,
   };
+}
+
+// The return leg of a split round trip: its own request, so a slow or failed
+// return search never holds up or spoils the outbound reply.
+export async function askReturnLeg(
+  sessionKey: string,
+  displayName: string | null,
+  returnLeg: ReturnLegFollowUp,
+  options: { searchOnly?: boolean } = {}
+): Promise<string> {
+  const res = await fetch(`${MAIN_APP_URL}/api/assistant/quote`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ sessionKey, displayName, isAuthenticated: false, searchOnly: options.searchOnly === true, returnLeg }),
+  });
+  if (!res.ok) throw new Error(`Assistant API returned HTTP ${res.status} for the return leg`);
+  const data = (await res.json()) as { reply?: string };
+  if (!data.reply) throw new Error("Assistant API returned no reply for the return leg");
+  return data.reply;
 }
 
 export interface PassportResponse {
@@ -95,7 +133,7 @@ export async function sendPassportImage(
 }
 
 export interface DocumentResponse {
-  kind: "ID" | "TICKET" | "NONE";
+  kind: "ID" | "TICKET" | "NOTE" | "NONE";
   readable?: boolean;
   reply?: string;
 }
@@ -108,13 +146,16 @@ export async function sendDocumentImage(
   displayName: string | null,
   buffer: Buffer,
   mimeType: string,
-  checkTicket: boolean
+  checkTicket: boolean,
+  // Also read handwritten / typed name lists (bot number only).
+  checkNote = false
 ): Promise<DocumentResponse> {
   const form = new FormData();
   form.set("sessionKey", sessionKey);
   if (displayName) form.set("displayName", displayName);
   form.set("isAuthenticated", "false");
   form.set("checkTicket", checkTicket ? "true" : "false");
+  if (checkNote) form.set("checkNote", "true");
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- see sendPassportImage above
   form.append("file", new Blob([buffer as any], { type: mimeType }), "document.jpg");
 
