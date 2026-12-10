@@ -158,17 +158,16 @@ function formatCabinLines(option: FlightOption): string[] {
     // doesn't appear, rather than showing an "unavailable" line.
     return [];
   }
-  // "08:30 AM – 10:00 AM | ₦145,000", plus "| 3 seats left" only when the
-  // airline reports fewer than 5 (never guessed). Economy is the default and
-  // isn't named; other cabins lead the line ("Business | ...").
-  const times = option.arrivalTime ? `${padHour(time)} – ${padHour(formatTime12h(option.arrivalTime))}` : padHour(time);
+  // "01:05 PM @₦146,000" (departure time only), plus "| 3 seats left" only
+  // when the airline reports fewer than 5 (never guessed). Economy is the
+  // default and isn't named; other cabins lead the line ("Business | ...").
   return buckets.map(({ bucket, fareClass }) => {
-    const parts = [times, formatNaira(fareClass.fare as number)];
-    if (bucket !== "Economy") parts.unshift(bucket === "Premium Eco" ? "Premium Economy" : bucket);
+    let line = `${padHour(time)} @${formatNaira(fareClass.fare as number)}`;
+    if (bucket !== "Economy") line = `${bucket === "Premium Eco" ? "Premium Economy" : bucket} | ${line}`;
     if (fareClass.seatsLeft != null && fareClass.seatsLeft > 0 && fareClass.seatsLeft < 5) {
-      parts.push(`${fareClass.seatsLeft} seat${fareClass.seatsLeft === 1 ? "" : "s"} left`);
+      line += ` | ${fareClass.seatsLeft} seat${fareClass.seatsLeft === 1 ? "" : "s"} left`;
     }
-    return parts.join(" | ");
+    return line;
   });
 }
 
