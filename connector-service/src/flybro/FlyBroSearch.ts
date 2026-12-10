@@ -31,6 +31,7 @@ interface FlyBroCarrier {
 }
 
 // Markup (percent) added to every FlyBro fare to get the real price.
+// Aero +4.53%: FlyBro ₦100,988 vs flyaero total ₦105,563 (N2-121 LOS-ABV, 2026-12-11).
 // Arik +12.72%: FlyBro ₦114,381 vs arikair.com ₦128,930 total (W3-743 PHC-LOS, 2026-12-11).
 function markup(envName: string, fallback: number): number {
   const v = Number(process.env[envName]);
@@ -39,7 +40,7 @@ function markup(envName: string, fallback: number): number {
 
 export const FLYBRO_CARRIERS: Record<FlyBroAirline, FlyBroCarrier> = {
   AIRPEACE: { code: "airpeace", label: "Air Peace", markupPercent: markup("FLYBRO_MARKUP_AIRPEACE", 4.9) },
-  AERO: { code: "aero", label: "Aero Contractors", markupPercent: markup("FLYBRO_MARKUP_AERO", 4.775) },
+  AERO: { code: "aero", label: "Aero Contractors", markupPercent: markup("FLYBRO_MARKUP_AERO", 4.53) },
   ARIK: { code: "arik", label: "Arik Air", markupPercent: markup("FLYBRO_MARKUP_ARIK", 12.72) },
   IBOM: { code: "ibom", label: "Ibom Air", markupPercent: markup("FLYBRO_MARKUP_IBOM", 8.75) },
 };
