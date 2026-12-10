@@ -28,23 +28,31 @@ interface FlyBroCarrier {
   code: string; // FlyBro's carrier key
   label: string; // FlightOption.airline
   markupPercent: number;
-  // Naira added after the markup (negative takes off).
-  adjustNaira?: number;
+  // Exact price from the FlyBro fare, used instead of the markup.
+  finalFrom?: (flyBroPrice: number) => number;
 }
 
 // Markup (percent) added to every FlyBro fare to get the real price.
 // Aero +4.53%: FlyBro ₦100,988 vs flyaero total ₦105,563 (N2-121 LOS-ABV, 2026-12-11).
-// Arik +12.72%: FlyBro ₦114,381 vs arikair.com ₦128,930 total (W3-743 PHC-LOS, 2026-12-11),
-// then ₦500 off (TDIS instruction, 2026-12-10).
+// Arik: not a markup, see arikFinalFare.
 function markup(envName: string, fallback: number): number {
   const v = Number(process.env[envName]);
   return Number.isFinite(v) && process.env[envName]?.trim() ? v : fallback;
 }
 
+// Arik (arikair.com fare breakdowns, PHC-LOS 2026-12-11): FlyBro price =
+// base fare + ₦2,000 tax + surcharge. Arik then adds ticket-based taxes of
+// 5% and 7.5% of (base + surcharge), each rounded up to the naira.
+// FlyBro 114,381 -> 128,430 and 142,952 -> 160,572, both exact.
+export function arikFinalFare(flyBroPrice: number): number {
+  const taxable = flyBroPrice - 2_000;
+  return Math.round(flyBroPrice + Math.ceil(taxable * 0.05 - 1e-9) + Math.ceil(taxable * 0.075 - 1e-9));
+}
+
 export const FLYBRO_CARRIERS: Record<FlyBroAirline, FlyBroCarrier> = {
   AIRPEACE: { code: "airpeace", label: "Air Peace", markupPercent: markup("FLYBRO_MARKUP_AIRPEACE", 4.9) },
   AERO: { code: "aero", label: "Aero Contractors", markupPercent: markup("FLYBRO_MARKUP_AERO", 4.53) },
-  ARIK: { code: "arik", label: "Arik Air", markupPercent: markup("FLYBRO_MARKUP_ARIK", 12.72), adjustNaira: -500 },
+  ARIK: { code: "arik", label: "Arik Air", markupPercent: markup("FLYBRO_MARKUP_ARIK", 0), finalFrom: arikFinalFare },
   IBOM: { code: "ibom", label: "Ibom Air", markupPercent: markup("FLYBRO_MARKUP_IBOM", 8.75) },
 };
 
@@ -188,7 +196,8 @@ export function roundAirPeaceFare(fare: number): number {
 
 // Price shown to the customer: markup, then Air Peace's rounding.
 function finalFare(carrier: FlyBroCarrier, price: number): number {
-  const marked = applyMarkup(price, carrier.markupPercent) + (carrier.adjustNaira ?? 0);
+  if (carrier.finalFrom) return carrier.finalFrom(price);
+  const marked = applyMarkup(price, carrier.markupPercent);
   return carrier.code === "airpeace" ? roundAirPeaceFare(marked) : marked;
 }
 
