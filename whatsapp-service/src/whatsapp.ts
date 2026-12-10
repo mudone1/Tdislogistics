@@ -11,7 +11,7 @@ import P from "pino";
 import { handleIncomingMessage, type IncomingMessage } from "./messageHandler";
 import { handleIncomingImage, isExtractCommand } from "./imageHandler";
 import { handleIncomingPdf } from "./pdfHandler";
-import { startOpsAlerts } from "./opsAlerts";
+import { isAlertsOnCommand, registerAlertChat, startOpsAlerts } from "./opsAlerts";
 
 // The live connection's send, for alerts that outlive one socket (it is
 // replaced on every reconnect).
@@ -315,6 +315,19 @@ export async function connectWhatsApp(): Promise<void> {
             ).catch((err) => console.error(`[search-only] extract command failed for ${chatId}:`, err));
             continue;
           }
+        }
+        // "alerts on" from the admin in a private chat: alerts go to this chat.
+        if (!isGroup && isAlertsOnCommand(raw)) {
+          const key = m.key as typeof m.key & { senderPn?: string; participantPn?: string; remoteJidAlt?: string };
+          const result = registerAlertChat(chatId, [key.remoteJid, key.senderPn, key.participantPn, key.remoteJidAlt]);
+          const text =
+            result === "ok"
+              ? "✅ Alerts are on. You'll get a message here if the flight search service restarts, stops answering, runs low on memory or has searches queuing."
+              : result === "off"
+                ? "Alerts aren't set up on this bot."
+                : "Sorry, only the admin number can turn alerts on.";
+          await sender.sendText(chatId, text).catch((err) => console.error("[ops-alerts] alerts-on reply failed:", err));
+          continue;
         }
         if (!raw.trim()) continue;
         const searchText = isGroup

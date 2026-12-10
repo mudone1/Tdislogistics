@@ -1,3 +1,6 @@
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+
 // WhatsApp alerts to the admin about the search service (connector-service):
 // restarted (crash or deploy), not answering, memory nearly full, or
 // searches queuing. Sent to OPS_ALERT_NUMBER (digits, e.g. 2348012345678);
@@ -24,15 +27,56 @@ function statsUrl(): string | null {
   return domain ? `https://${domain}/internal/stats` : null;
 }
 
-export function alertChatId(): string | null {
+export function alertNumber(): string | null {
   const digits = (process.env.OPS_ALERT_NUMBER ?? "").replace(/\D/g, "");
-  return digits.length >= 10 ? `${digits}@s.whatsapp.net` : null;
+  return digits.length >= 10 ? digits : null;
 }
+
+export function alertChatId(): string | null {
+  const digits = alertNumber();
+  return digits ? `${digits}@s.whatsapp.net` : null;
+}
+
+// WhatsApp refuses a first message from this bot to a bare number
+// ("bad-request", 2026-12-10; the WhatsApp library predates WhatsApp's new
+// account ids). So the admin sends the bot "alerts on" in a private chat
+// once, and alerts go to that chat, which works like any reply. Saved next
+// to the WhatsApp login so it survives restarts.
+const REGISTERED_CHAT_FILE = join(process.env.AUTH_DIR || "auth_info", "ops-alert-chat.txt");
+
+function registeredChat(): string | null {
+  try {
+    return readFileSync(REGISTERED_CHAT_FILE, "utf8").trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+export const isAlertsOnCommand = (text: string) => /^alerts?\s+on[.!]?$/i.test(text.trim());
+
+// "alerts on" counts only from the alert number: checked against every id
+// WhatsApp gives for the sender. When none of them shows a phone number
+// (a privacy id only), it is accepted only while no chat is saved yet, or
+// from the chat already saved.
+export function registerAlertChat(chatId: string, senderIds: (string | null | undefined)[]): "ok" | "not-admin" | "off" {
+  const number = alertNumber();
+  if (!number) return "off";
+  const numbers = senderIds.filter((id): id is string => !!id && /@s\.whatsapp\.net$/.test(id)).map((id) => id.split(/[:@]/)[0]);
+  const saved = registeredChat();
+  const allowed = numbers.length > 0 ? numbers.includes(number) : !saved || saved === chatId;
+  if (!allowed) return "not-admin";
+  mkdirSync(dirname(REGISTERED_CHAT_FILE), { recursive: true });
+  writeFileSync(REGISTERED_CHAT_FILE, chatId);
+  console.log("[ops-alerts] alert chat saved");
+  return "ok";
+}
+
+const alertTarget = () => registeredChat() ?? alertChatId();
 
 let started = false;
 
 export function startOpsAlerts(send: (chatId: string, text: string) => Promise<void>): void {
-  const chatId = alertChatId();
+  const chatId = alertTarget();
   const url = statsUrl();
   if (started) return;
   started = true;
@@ -49,7 +93,7 @@ export function startOpsAlerts(send: (chatId: string, text: string) => Promise<v
   let lastQueueAlert = 0;
 
   const alert = (text: string) =>
-    send(chatId, `⚠️ TDIS bot alert\n${text}`).catch((err) => console.error("[ops-alerts] send failed:", err));
+    send(alertTarget() ?? chatId, `⚠️ TDIS bot alert\n${text}`).catch((err) => console.error("[ops-alerts] send failed:", err));
 
   const check = async () => {
     let stats: ConnectorStats;
