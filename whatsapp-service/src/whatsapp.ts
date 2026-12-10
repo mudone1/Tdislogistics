@@ -143,7 +143,20 @@ export async function connectWhatsApp(): Promise<void> {
       reconnectDelayMs = 2_000;
       connectionStatus = "open";
       console.log("[whatsapp] connected");
-      liveSendText = (chatId, text) => sock.sendMessage(chatId, { text }).then(() => undefined);
+      // A phone-number chat is looked up first: WhatsApp answered a raw
+      // number with "bad-request" (2026-12-10, first alert).
+      liveSendText = async (chatId, text) => {
+        let target = chatId;
+        if (chatId.endsWith("@s.whatsapp.net")) {
+          const number = chatId.split("@")[0];
+          const own = (sock.user?.id ?? "").split(/[:@]/)[0];
+          if (own && own === number) console.warn("[ops-alerts] the alert number is the bot's own number");
+          const [found] = (await sock.onWhatsApp(number)) ?? [];
+          if (!found?.exists) throw new Error(`${number} is not on WhatsApp`);
+          target = found.jid;
+        }
+        await sock.sendMessage(target, { text });
+      };
       startOpsAlerts((chatId, text) => (liveSendText ? liveSendText(chatId, text) : Promise.reject(new Error("WhatsApp not connected"))));
       if (!schedulerStarted && !SEARCH_ONLY_MODE) {
         schedulerStarted = true;

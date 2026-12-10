@@ -95,6 +95,15 @@ export function startOpsAlerts(send: (chatId: string, text: string) => Promise<v
     }
   };
 
+  // One-off test message after a deploy with OPS_ALERT_TEST=1.
+  if (process.env.OPS_ALERT_TEST === "1") {
+    send(
+      chatId,
+      "✅ TDIS bot alerts are on. This is a test: you will get messages like this when the flight search service restarts, stops answering, runs low on memory or has searches queuing."
+    )
+      .then(() => console.log("[ops-alerts] test alert sent"))
+      .catch((err) => console.error("[ops-alerts] test alert failed:", err));
+  }
   check().catch(() => {});
   setInterval(() => check().catch((err) => console.error("[ops-alerts] check failed:", err)), CHECK_EVERY_MS).unref();
 }
