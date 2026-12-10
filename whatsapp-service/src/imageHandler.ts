@@ -62,7 +62,7 @@ export async function handleIncomingImage(msg: IncomingImage, sender: MessageSen
   if (msg.isGroup && msg.messageId) {
     handleDepositScreenshot(msg.chatId, msg.messageId, msg.buffer, msg.mimeType)
       .then((reply) => {
-        if (reply) return sender.sendText(msg.chatId, reply);
+        if (reply) return sender.sendText(msg.chatId, reply, { workflow: "DEPOSIT" });
       })
       .catch((err) => console.error(`[whatsapp] deposit screenshot check failed for chat ${msg.chatId}:`, err));
   }
@@ -71,10 +71,15 @@ export async function handleIncomingImage(msg: IncomingImage, sender: MessageSen
     const result = await sendDocumentImage(sessionKey, msg.senderName, msg.buffer, msg.mimeType, checkTicket);
     if (result.kind !== "NONE" && result.reply) {
       await sender.sendText(msg.chatId, result.reply);
+    } else if (!msg.isGroup || !msg.messageId) {
+      // Not an ID or ticket (group images may still be answered by the
+      // deposit check above, so only private chats are marked here).
+      sender.markInbound?.("IGNORED", "not_a_travel_document");
     }
   } catch (err) {
     console.error(`[whatsapp] document extraction failed for chat ${msg.chatId}:`, err);
     const reason = err instanceof Error ? err.message : String(err);
+    sender.markInbound?.("FAILED", "extraction_error", reason);
     await sender.sendText(msg.chatId, `I couldn't read that photo just now — mind trying again in a moment? (${reason})`);
   }
 }

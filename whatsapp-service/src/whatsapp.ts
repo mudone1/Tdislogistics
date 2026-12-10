@@ -16,6 +16,8 @@ import { isBalanceUpdateMessage, handleBalanceUpdateMessage } from "./balanceUpd
 import { startDepositScheduler } from "./depositScheduler";
 import { BOT_MENTION_TRIGGER, SEARCH_ONLY_MODE } from "./config";
 import { handleSearchOnlyMessage } from "./searchOnly";
+import { bindSocketSend, gateway, recordInbound, markInbound, opsEvent, seenInboundBefore, type Workflow } from "./monitoring";
+import { contentTypeOf } from "./monitoring/identity";
 
 // "2348012345678:12@s.whatsapp.net" / "123456789@lid" -> "2348012345678" / "123456789"
 function jidUser(jid: string): string {
@@ -115,6 +117,29 @@ export async function connectWhatsApp(): Promise<void> {
 
   sock.ev.on("creds.update", saveCreds);
 
+  // Every automated send goes through the monitoring gateway (see
+  // monitoring/gateway.ts) — this is the only place the socket itself sends.
+  bindSocketSend(async (jid, payload) => {
+    const sent =
+      payload.kind === "text"
+        ? await sock.sendMessage(jid, { text: payload.text })
+        : await sock.sendMessage(jid, { image: payload.buffer, caption: payload.caption });
+    return sent?.key?.id ?? null;
+  });
+
+  // Delivery/read receipts for the bot's own messages (where WhatsApp
+  // provides them). Status numbers: 0 ERROR, 2 SERVER_ACK, 3 DELIVERY_ACK,
+  // 4 READ, 5 PLAYED.
+  sock.ev.on("messages.update", (updates) => {
+    for (const u of updates) {
+      const status = u.update?.status;
+      if (!u.key?.fromMe || !u.key.id || status == null) continue;
+      if (status === 0) gateway.onReceipt(u.key.id, "FAILED");
+      else if (status === 3) gateway.onReceipt(u.key.id, "DELIVERED");
+      else if (status >= 4) gateway.onReceipt(u.key.id, "READ");
+    }
+  });
+
   sock.ev.on("connection.update", (update) => {
     const { connection, lastDisconnect, qr } = update;
 
@@ -124,6 +149,7 @@ export async function connectWhatsApp(): Promise<void> {
       console.log("\nScan this QR code with WhatsApp (Settings -> Linked Devices -> Link a Device):\n");
       console.log("Or, more reliably, open this service's /qr HTTP endpoint in a browser.\n");
       qrcode.generate(qr, { small: true });
+      opsEvent("QR_ISSUED", "WARN");
     }
 
     if (connection === "close") {
@@ -131,15 +157,17 @@ export async function connectWhatsApp(): Promise<void> {
       const statusCode = (lastDisconnect?.error as { output?: { statusCode?: number } } | undefined)?.output?.statusCode;
       const loggedOut = statusCode === DisconnectReason.loggedOut;
       console.log(`[whatsapp] connection closed (statusCode=${statusCode}) — ${loggedOut ? "logged out, not reconnecting" : "reconnecting"}`);
+      opsEvent("CONNECTION_CLOSE", loggedOut ? "ERROR" : "WARN", { detail: { statusCode: statusCode ?? null, loggedOut } });
       if (!loggedOut) scheduleReconnect();
     } else if (connection === "open") {
       latestQR = null;
       reconnectDelayMs = 2_000;
       connectionStatus = "open";
       console.log("[whatsapp] connected");
+      opsEvent("CONNECTION_OPEN", "INFO");
       if (!schedulerStarted && !SEARCH_ONLY_MODE) {
         schedulerStarted = true;
-        startDepositScheduler((chatId, text) => sock.sendMessage(chatId, { text }).then(() => undefined));
+        startDepositScheduler((chatId, text) => gateway.send(chatId, { kind: "text", text }, { workflow: "REPORTS" }).then(() => undefined));
       }
     }
   });
@@ -161,21 +189,53 @@ export async function connectWhatsApp(): Promise<void> {
       // passed. No id at all (shouldn't normally happen) fails open —
       // processed rather than silently dropped.
       if (m.key.id) {
-        if (recentMessageIds.has(m.key.id)) continue;
+        if (recentMessageIds.has(m.key.id)) {
+          opsEvent("DUPLICATE_INBOUND_PREVENTED", "INFO", { chatJid: chatId, waMessageId: m.key.id, detail: { source: "memory" } });
+          continue;
+        }
         recentMessageIds.add(m.key.id);
         if (recentMessageIds.size > RECENT_MESSAGE_IDS_MAX) {
           const oldest = recentMessageIds.values().next().value;
           if (oldest !== undefined) recentMessageIds.delete(oldest);
         }
+        // The in-memory set above is empty after a restart; the monitoring
+        // database remembers what was already received before it.
+        if (await seenInboundBefore(m.key.id)) {
+          opsEvent("DUPLICATE_INBOUND_PREVENTED", "INFO", { chatJid: chatId, waMessageId: m.key.id, detail: { source: "database" } });
+          continue;
+        }
       }
 
+      const inboundId = m.key.id ?? null;
+      const contentType = contentTypeOf(normalizeMessageContent(m.message) as Record<string, unknown> | undefined);
+      if (inboundId && contentType) {
+        recordInbound({
+          chatJid: chatId,
+          participantJid: chatId.endsWith("@g.us") ? m.key.participant ?? null : chatId,
+          waMessageId: inboundId,
+          pushName: m.pushName ?? null,
+          contentType,
+          timestampSec: Number(m.messageTimestamp ?? 0) || null,
+        });
+      }
+
+      // Workflow this message was routed to — set per branch below, used to
+      // attribute the replies sent for it.
+      let workflow: Workflow = "GENERAL";
+      const sendCtx = (targetChatId: string, override?: Workflow) => ({
+        workflow: override ?? workflow,
+        inReplyToId: targetChatId === chatId ? inboundId : null,
+      });
+
       const sender = {
-        sendText: async (targetChatId: string, text: string) => {
-          await sock.sendMessage(targetChatId, { text });
+        sendText: async (targetChatId: string, text: string, opts?: { workflow?: Workflow }) => {
+          await gateway.send(targetChatId, { kind: "text", text }, sendCtx(targetChatId, opts?.workflow));
         },
-        sendImage: async (targetChatId: string, buffer: Buffer, caption?: string) => {
-          await sock.sendMessage(targetChatId, { image: buffer, caption });
+        sendImage: async (targetChatId: string, buffer: Buffer, caption?: string, opts?: { workflow?: Workflow }) => {
+          await gateway.send(targetChatId, { kind: "image", buffer, caption }, sendCtx(targetChatId, opts?.workflow));
         },
+        markInbound: (outcome: "IGNORED" | "FILTERED" | "FAILED", reason: string, errorDetail?: string) =>
+          markInbound(inboundId, outcome, reason, errorDetail ?? null),
         // WhatsApp's "typing…" indicator — makes a multi-second (or
         // multi-minute, for a Book-on-Hold/balance sync) wait feel like
         // the bot is actually working rather than just gone silent. The
@@ -192,6 +252,7 @@ export async function connectWhatsApp(): Promise<void> {
       // bot does — skip images, deposit tracking, balance updates and the
       // rest of the full assistant entirely.
       if (SEARCH_ONLY_MODE) {
+        workflow = "FLIGHT_SEARCH";
         // Unwrap disappearing-message / view-once / edited wrappers — in a
         // group with disappearing messages on, the text sits inside
         // ephemeralMessage.message and was being missed.
@@ -200,7 +261,10 @@ export async function connectWhatsApp(): Promise<void> {
         console.log(
           `[search-only] ${isGroup ? "group" : "private"} message (${content ? Object.keys(content).join(",") : "empty"}) len=${raw.length}`
         );
-        if (!raw.trim()) continue;
+        if (!raw.trim()) {
+          markInbound(inboundId, "IGNORED", "not_text");
+          continue;
+        }
         const searchText = isGroup
           ? normalizeNativeBotMention(raw, content?.extendedTextMessage?.contextInfo?.mentionedJid, sock.user)
           : raw;
@@ -217,6 +281,7 @@ export async function connectWhatsApp(): Promise<void> {
       // a group chat opts a ticket screenshot into extraction (see
       // imageHandler.ts's checkTicket gating).
       if (m.message.imageMessage) {
+        workflow = "OCR";
         const buffer = await downloadMediaMessage(m, "buffer", {});
         const caption = m.message.imageMessage.caption ?? "";
         await handleIncomingImage(
@@ -235,7 +300,11 @@ export async function connectWhatsApp(): Promise<void> {
       }
 
       const rawText = m.message.conversation || m.message.extendedTextMessage?.text || "";
-      if (!rawText.trim()) continue; // non-text, non-image message (audio, etc.) — not handled
+      if (!rawText.trim()) {
+        // non-text, non-image message (audio, PDFs, etc.) — not handled yet
+        markInbound(inboundId, "IGNORED", "unsupported_type");
+        continue;
+      }
       const text = isGroup ? normalizeNativeBotMention(rawText, m.message.extendedTextMessage?.contextInfo?.mentionedJid, sock.user) : rawText;
 
       // Deposit-tracking's "credited"/"not credited" tag — checked BEFORE
@@ -247,6 +316,7 @@ export async function connectWhatsApp(): Promise<void> {
       // otherwise falls through to ordinary message handling unchanged.
       const depositDecision = isPaymentTagReply(text);
       if (depositDecision) {
+        workflow = "DEPOSIT";
         const quotedMessageId = m.message.extendedTextMessage?.contextInfo?.stanzaId ?? null;
         await handlePaymentTagReply(chatId, quotedMessageId, depositDecision, text, (replyText) => sender.sendText(chatId, replyText)).catch(
           (err) => console.error(`[whatsapp] deposit tag reply failed for chat ${chatId}:`, err)
@@ -262,6 +332,8 @@ export async function connectWhatsApp(): Promise<void> {
       // never surfaced as a reply, since this is passive background
       // accounting nobody's waiting on a response to.
       if (isBalanceUpdateMessage(text)) {
+        workflow = "BALANCE";
+        markInbound(inboundId, "FILTERED", "handled_silently");
         await handleBalanceUpdateMessage(chatId, text).catch((err) => console.error(`[whatsapp] balance update forward failed for chat ${chatId}:`, err));
         continue;
       }
@@ -301,6 +373,7 @@ export async function connectWhatsApp(): Promise<void> {
         }
 
         if (buffer) {
+          workflow = "OCR";
           // Extract/X targets a previously-posted image, not this text
           // message — the quoted image's own stanzaId is its message ID
           // (deposit-tracking keys pending screenshots off exactly that),

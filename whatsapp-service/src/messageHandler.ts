@@ -5,6 +5,7 @@ import { pollBalanceUpdate } from "./balanceUpdatePoll";
 import { keepTypingAlive } from "./typingIndicator";
 import { handleHelpCenterMessage } from "./helpCenter";
 import { handleDepositCommand } from "./depositTracking";
+import type { Workflow } from "./monitoring/types";
 
 export interface IncomingMessage {
   chatId: string; // group JID (ends @g.us) or individual JID (ends @s.whatsapp.net)
@@ -17,10 +18,17 @@ export interface IncomingMessage {
 // Book-on-Hold confirmation screenshot (see bookingPoll.ts) can be sent as
 // a real WhatsApp image message with the PNR as its caption, matching
 // ChatBubble's BookingResultCard rather than just describing it in text.
+//
+// opts.workflow attributes a send to a workflow other than the one the
+// incoming message was routed to (e.g. a Book-on-Hold follow-up) — used by
+// monitoring now and by per-workflow pause in Phase 1. markInbound records
+// why an incoming message got no reply (monitoring only; optional so
+// tests/fakes needn't implement it).
 export interface MessageSender {
-  sendText: (chatId: string, text: string) => Promise<void>;
-  sendImage: (chatId: string, buffer: Buffer, caption?: string) => Promise<void>;
+  sendText: (chatId: string, text: string, opts?: { workflow?: Workflow }) => Promise<void>;
+  sendImage: (chatId: string, buffer: Buffer, caption?: string, opts?: { workflow?: Workflow }) => Promise<void>;
   setTyping: (chatId: string) => Promise<void>;
+  markInbound?: (outcome: "IGNORED" | "FILTERED" | "FAILED", reason: string, errorDetail?: string) => void;
 }
 
 // Strips a leading/embedded "@tdisbot" (case-insensitive, trailing word
@@ -87,13 +95,20 @@ function looksLikeBookingRequest(text: string): boolean {
 // of); a direct 1:1 message is already addressed to the bot, so no
 // trigger is required there.
 export async function handleIncomingMessage(msg: IncomingMessage, sender: MessageSender): Promise<void> {
-  if (msg.isGroup && !mentionsBot(msg.text)) return;
+  if (msg.isGroup && !mentionsBot(msg.text)) {
+    sender.markInbound?.("IGNORED", "group_no_mention");
+    return;
+  }
 
   const message = msg.isGroup ? stripTrigger(msg.text) : msg.text.trim();
-  if (!message) return;
+  if (!message) {
+    sender.markInbound?.("IGNORED", "empty_after_mention");
+    return;
+  }
 
   const sessionKey = `whatsapp:${msg.chatId}`;
-  const reply = async (text: string) => sender.sendText(msg.chatId, text);
+  const isBooking = looksLikeBookingRequest(message);
+  const reply = async (text: string, workflow?: Workflow) => sender.sendText(msg.chatId, text, { workflow: workflow ?? (isBooking ? "BOOKING" : undefined) });
 
   // Checked FIRST, before anything else touches this message — /inst and
   // Help Center navigation (0/#/a valid menu digit while a page is
@@ -104,7 +119,7 @@ export async function handleIncomingMessage(msg: IncomingMessage, sender: Messag
   // processing below never even knows Help Center was involved.
   const help = handleHelpCenterMessage(msg.chatId, message);
   if (help.handled) {
-    await reply(help.reply!).catch((err) => console.error(`[whatsapp] help-center reply failed for chat ${msg.chatId}:`, err));
+    await reply(help.reply!, "HELP").catch((err) => console.error(`[whatsapp] help-center reply failed for chat ${msg.chatId}:`, err));
     return;
   }
 
@@ -114,7 +129,7 @@ export async function handleIncomingMessage(msg: IncomingMessage, sender: Messag
   // "credited"/"not credited" tag itself is handled earlier, in
   // whatsapp.ts, before the mention gate — see depositTracking.ts's module
   // doc comment for why that one's different.
-  const deposit = await handleDepositCommand(msg.chatId, message, reply).catch((err) => {
+  const deposit = await handleDepositCommand(msg.chatId, message, (text) => reply(text, "DEPOSIT")).catch((err) => {
     console.error(`[whatsapp] deposit command failed for chat ${msg.chatId}:`, err);
     return { handled: false };
   });
@@ -123,7 +138,7 @@ export async function handleIncomingMessage(msg: IncomingMessage, sender: Messag
   // Immediate acknowledgement — sent right away, before any real processing,
   // so a booking request never sits in silence waiting on the assistant
   // call. The typing indicator below then covers the rest of the wait.
-  if (looksLikeBookingRequest(message)) {
+  if (isBooking) {
     await reply("Copy").catch((err) => console.error(`[whatsapp] ack send failed for chat ${msg.chatId}:`, err));
   }
 
@@ -139,18 +154,19 @@ export async function handleIncomingMessage(msg: IncomingMessage, sender: Messag
     await reply(result.reply);
     if (result.bookingJobId) {
       pollBookingJob(result.bookingJobId, {
-        sendText: reply,
-        sendImage: (buffer, caption) => sender.sendImage(msg.chatId, buffer, caption),
+        sendText: (text) => reply(text, "BOOKING"),
+        sendImage: (buffer, caption) => sender.sendImage(msg.chatId, buffer, caption, { workflow: "BOOKING" }),
         setTyping: () => sender.setTyping(msg.chatId),
       });
     }
     if (result.balanceUpdateTriggeredAt) {
-      pollBalanceUpdate(result.balanceUpdateTriggeredAt, reply, () => sender.setTyping(msg.chatId));
+      pollBalanceUpdate(result.balanceUpdateTriggeredAt, (text) => reply(text, "BALANCE"), () => sender.setTyping(msg.chatId));
     }
   } catch (err) {
     stopTyping();
     console.error(`[whatsapp] assistant call failed for chat ${msg.chatId}:`, err);
     const reason = err instanceof Error ? err.message : String(err);
+    sender.markInbound?.("FAILED", "assistant_error", reason);
     await reply(`I couldn't reach the assistant just now — mind trying again in a moment? (${reason})`);
   }
 }

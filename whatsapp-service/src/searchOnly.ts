@@ -138,13 +138,19 @@ function keepTyping(setTyping: () => Promise<void>): () => void {
 export async function handleSearchOnlyMessage(msg: IncomingMessage, sender: MessageSender): Promise<void> {
   const tagged = msg.isGroup && mentionsBot(msg.text);
   const message = tagged ? stripTrigger(msg.text) : msg.text.trim();
-  if (!message) return;
+  if (!message) {
+    sender.markInbound?.("IGNORED", "empty_after_mention");
+    return;
+  }
 
   const isSearch = looksLikeFlightSearch(message);
   console.log(`[search-only] tagged=${tagged} routeAndDate=${isSearch} places=${[...placesIn(message)].join("/") || "-"} date=${hasDate(message)}`);
   // Groups: answer search-shaped messages (tagged or not) and tagged
   // messages; stay silent on ordinary group chatter.
-  if (msg.isGroup && !isSearch && !tagged) return;
+  if (msg.isGroup && !isSearch && !tagged) {
+    sender.markInbound?.("IGNORED", "group_not_a_search");
+    return;
+  }
 
   const reply = (text: string) =>
     sender.sendText(msg.chatId, text).catch((err) => console.error(`[whatsapp] reply failed for chat ${msg.chatId}:`, err));
@@ -159,6 +165,7 @@ export async function handleSearchOnlyMessage(msg: IncomingMessage, sender: Mess
   } catch (err) {
     stopTyping();
     console.error(`[whatsapp] search-only assistant call failed for chat ${msg.chatId}:`, err);
+    sender.markInbound?.("FAILED", "assistant_error", err instanceof Error ? err.message : String(err));
     await reply("Sorry, unable to reach the airline sites. Can you try again later?");
   }
 }

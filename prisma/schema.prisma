@@ -1139,3 +1139,122 @@ model EmailDailyReport {
   @@index([reportDate])
   @@map("email_daily_reports")
 }
+
+// ─── WhatsApp Monitoring & Operational Safety (Phase 0) ───
+// See docs/whatsapp-monitoring/ARCHITECTURE.md. Written by whatsapp-service
+// (the always-on process that holds the Baileys socket) and read by the
+// /api/ops/whatsapp/* routes. Every table carries channelId so a second
+// WhatsApp number later is a new WaChannel row, not a schema change; today
+// there is exactly one channel ("primary"). Timestamps are UTC; dashboards
+// convert to Africa/Lagos at query time.
+
+model WaChannel {
+  id                  String   @id // "primary" for the current Baileys number
+  provider            String // "baileys" | "cloud_api"
+  displayNumberMasked String?
+  createdAt           DateTime @default(now())
+
+  @@map("wa_channels")
+}
+
+// One row per chat (personal JID or group JID) per channel.
+model WaConversation {
+  id          String    @id @default(cuid())
+  channelId   String
+  chatJid     String
+  kind        String // PERSONAL | GROUP
+  title       String? // push name (personal) or group subject
+  phoneEnc    String? // AES-256-GCM, personal chats only, only when OPS_DATA_KEY is set
+  phoneMasked String?
+  firstSeenAt DateTime  @default(now())
+  lastSeenAt  DateTime  @default(now())
+  optedOutAt  DateTime?
+
+  @@unique([channelId, chatJid])
+  @@index([channelId, kind, lastSeenAt])
+  @@map("wa_conversations")
+}
+
+// A person, wherever they were seen (personal chat or as a group participant).
+model WaParticipant {
+  id          String   @id @default(cuid())
+  channelId   String
+  jid         String
+  displayName String?
+  phoneEnc    String?
+  phoneMasked String?
+  firstSeenAt DateTime @default(now())
+  lastSeenAt  DateTime @default(now())
+
+  @@unique([channelId, jid])
+  @@map("wa_participants")
+}
+
+// Analytics fact table: one row per WhatsApp message per direction. The
+// unique key makes every write idempotent — a Baileys redelivery or a
+// retried flush can never be counted twice. Message text is NOT stored
+// here (the assistant's own chat_messages log is unchanged); OUT rows keep
+// only a hash of the normalised text for duplicate-response detection.
+model WaMessageEvent {
+  id               String   @id @default(cuid())
+  channelId        String
+  chatJid          String
+  conversationKind String // PERSONAL | GROUP
+  participantJid   String? // sender of an IN message (group participant or the personal chat itself)
+  waMessageId      String
+  direction        String // IN | OUT
+  contentType      String // TEXT | IMAGE | DOCUMENT | AUDIO | VIDEO | STICKER | OTHER
+  workflow         String? // FLIGHT_SEARCH | BOOKING | OCR | BALANCE | DEPOSIT | REPORTS | HELP | GENERAL
+  // IN:  RECEIVED | ANSWERED | IGNORED | FILTERED | DEFERRED | FAILED
+  // OUT: SENT | DELIVERED | READ | FAILED
+  outcome          String
+  outcomeReason    String?
+  inReplyToId      String? // OUT: the IN waMessageId this answers
+  isAutomated      Boolean  @default(true)
+  textHash         String?
+  errorDetail      String?
+  latencyMs        Int?
+  occurredAt       DateTime
+  updatedAt        DateTime @updatedAt
+
+  @@unique([channelId, waMessageId, direction])
+  @@index([channelId, occurredAt])
+  @@index([channelId, chatJid, occurredAt])
+  @@index([channelId, inReplyToId])
+  @@map("wa_message_events")
+}
+
+// Everything that isn't a message: connection changes, duplicates
+// prevented, send failures, extraction errors, control changes. Feeds the
+// Event Logs page and the risk engine.
+model WaOpsEvent {
+  id          String   @id @default(cuid())
+  channelId   String
+  type        String // CONNECTION_OPEN | CONNECTION_CLOSE | QR_ISSUED | DUPLICATE_INBOUND_PREVENTED | SEND_FAILED | ...
+  severity    String   @default("INFO") // INFO | WARN | ERROR
+  chatJid     String?
+  waMessageId String?
+  workflow    String?
+  detail      Json?
+  occurredAt  DateTime @default(now())
+
+  @@index([channelId, occurredAt])
+  @@index([channelId, type, occurredAt])
+  @@map("wa_ops_events")
+}
+
+// Every ops-dashboard admin action and every reveal of personal data.
+model OpsAuditLog {
+  id     String   @id @default(cuid())
+  actor  String // Firebase uid
+  email  String?
+  action String
+  target String?
+  detail Json?
+  ip     String?
+  at     DateTime @default(now())
+
+  @@index([at])
+  @@index([actor, at])
+  @@map("ops_audit_logs")
+}

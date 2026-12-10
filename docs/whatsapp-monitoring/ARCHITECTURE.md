@@ -1,0 +1,413 @@
+# TDIS WhatsApp Monitoring, Analytics, Extraction & Operational Safety — Architecture Proposal
+
+Status: **Phase 0 implemented** (2026-12-10); later phases as planned below. Admin login decided: **Supabase Auth + user-ID allowlist** (D1). Data lives in the existing Supabase Postgres database via Prisma.
+
+---
+
+## 1. What exists today (inspection findings)
+
+| Area | Where | What it does | Gap for this project |
+|---|---|---|---|
+| Baileys connection | `whatsapp-service/src/whatsapp.ts` | One socket, `useMultiFileAuthState(AUTH_DIR)`, exponential reconnect (2s→60s), logout = stop. Status kept in a module variable. | Connection state, disconnect reasons and uptime are only logged to console — nothing persisted. |
+| Inbound routing | `whatsapp.ts` `messages.upsert` | Skips `fromMe`; in-memory dedup of last 500 message IDs; routes image → `imageHandler`, deposit tag, balance update post, extract command, else `messageHandler`. Groups need `@tdisbot` for text. | Dedup is lost on restart. `documentMessage` (PDFs) is silently ignored. No record of what was received, ignored or answered. |
+| Outbound sends | `sender.sendText/sendImage` closure in `whatsapp.ts`, plus the scheduler lambda passed to `startDepositScheduler` | Every reply, booking-poll follow-up, balance poll and scheduled report goes through one of these two closures straight to `sock.sendMessage`. | **Good news: this is a natural single choke point.** No queue, no pause check, no record of sends or failures. |
+| Background senders | `bookingPoll.ts`, `balanceUpdatePoll.ts`, `depositScheduler.ts` (node-cron, daily report + hourly balances to `DEPOSIT_REPORT_CHAT_IDS`) | Unsolicited/delayed outbound messages. | Must obey pause; scheduled reports are the closest thing to "bulk" messaging. |
+| Image extraction | `imageHandler.ts` → `POST /api/assistant/document` → `DocumentParser` → `PassportParser` + `TicketParser` (Groq vision via `llmClient.visionJsonCompletion`) | ID/passport → name (surname first); ticket → PNR line then passenger names, no labels (already the format you asked for). Groups: ID auto; ticket **only** with `Extract`/`X` caption (deliberate earlier product decision to avoid noise). | No PDFs, no handwriting path, no confidence score (only a `readable` boolean), no extraction history, no manual-review queue. Runs inline in the message handler. |
+| Persistence | Postgres via Prisma (`prisma/schema.prisma`) — `ChatSession` keyed `whatsapp:<chatId>`, append-only `ChatMessage` | Conversation memory for the assistant. | Not designed for analytics: no direction/delivery status/message IDs, no group vs personal flag, no sender inside a group. |
+| Hosting | Next.js app (Vercel, serverless); `whatsapp-service` is a separate always-on Node process (Railway/PM2). `whatsapp-service` already depends on `@prisma/client` but currently holds no DB connection. | | Anything that must run continuously (risk engine, recovery checks, queue drain) has to live in `whatsapp-service`, not in serverless routes. |
+| Auth / roles | `src/lib/store.tsx` + Firebase client SDK | Roles (`admin`, `superadmin`, `manager`, …) live **client-side** (localStorage user list). **No API route verifies who is calling** — there is no middleware and no server-side token check. | **Blocking for this project.** Pause/resume, revealing phone numbers and viewing passport data cannot be protected by hiding buttons. Resolved in Phase 0: `/api/ops/*` routes verify a Supabase Auth token on the server (`src/modules/whatsapp-ops/auth/opsAuth.ts`). |
+
+Untracked files currently in the working tree (`patch_*.py`, `travelatal-integration*`, modified `.claude/launch.json`) are not touched by this work.
+
+---
+
+## 2. Design principles
+
+1. **One gateway for every outbound message.** A new `WaGateway` wraps `sock.sendMessage`. It is the only code allowed to send. It enforces pause state, opt-outs, dedup and rate limits, and records the outcome. Hiding dashboard buttons is never the enforcement mechanism.
+2. **Provider-neutral core.** Monitoring, control, risk and extraction talk to a `MessagingChannel` interface (`send`, `onInbound`, `onReceipt`, `onConnection`). Baileys is one adapter; a WhatsApp Cloud API adapter can be added later without touching the monitoring layer. Every table carries `channelId`, so a second number is a new row, not a rebuild. Only one channel (the current number) is created.
+3. **Durable, idempotent events.** Every inbound/outbound/receipt/control/extraction event is written with a natural unique key (`channelId + waMessageId + direction`, etc.) so a Baileys redelivery or a retried write can never be counted twice.
+4. **Hot path stays fast.** Event writes are fire-and-forget into a small in-process buffer flushed in batches; the pause check reads an in-memory copy of the control state (refreshed on change + every 5s). A customer reply never waits on analytics.
+5. **Fail safe, not fail open.** If the control state cannot be read, the gateway uses the last known state persisted on disk; a paused bot never resumes because a database was briefly unreachable.
+6. **Manual resume by default.** Automation can *suspend*; only a human can *resume*, except low-risk technical incidents an admin has explicitly opted into auto-recovery for.
+7. **No evasion.** No randomised delays to look human, no number rotation, no fingerprint spoofing. Rate limits exist to protect customers and reduce risk, and the dashboard says plainly that Baileys is unofficial and that nothing here guarantees the number will not be restricted.
+
+---
+
+## 3. Component architecture
+
+```
+                         ┌─────────────────────── whatsapp-service (always-on) ───────────────────────┐
+ WhatsApp ◄──Baileys──►  │ BaileysChannel (adapter)                                                    │
+                         │   │ inbound / receipts / connection events                                 │
+                         │   ▼                                                                         │
+                         │ InboundPipeline ──► EventRecorder (batched, idempotent) ──► Postgres        │
+                         │   │ classify: personal/group, text/image/pdf, ignored/filtered              │
+                         │   ├─► existing handlers (messageHandler, imageHandler, deposits, …)         │
+                         │   │       all replies ──► WaGateway                                         │
+                         │   └─► ExtractionQueue (async worker, concurrency 2) ──► WaGateway           │
+                         │                                                                             │
+                         │ WaGateway: control-state check → opt-out → dedup → rate limit →             │
+                         │            send now | hold in outbox (paused) → record result               │
+                         │ ControlState cache  ◄── LISTEN/poll ── wa_control_state                     │
+                         │ RiskEngine (every minute) · BaselineJob (hourly) · RecoveryMonitor (30s)    │
+                         │ OutboxDrainer (only after authorised resume)                                │
+                         │ Internal HTTP: /internal/health, /internal/status (signed by shared secret) │
+                         └─────────────────────────────────────────────────────────────────────────────┘
+                                         ▲ Postgres (shared)            ▲ signed internal HTTP
+ Next.js app (Vercel)                    │                               │
+   /ops/whatsapp/* dashboard pages ──► /api/ops/whatsapp/* (admin-verified, server-side RBAC)
+   existing /api/assistant/* unchanged, plus /api/assistant/document extended for PDFs
+```
+
+**Why the risk engine and recovery monitor live in `whatsapp-service`:** the main app is serverless, so it cannot run minute-by-minute loops. `whatsapp-service` is already always-on and is where messages actually flow.
+
+**Why `whatsapp-service` writes to Postgres directly** (it already has `@prisma/client`): if events went over HTTP to the main app, a main-app outage would lose monitoring data and, worse, the pause state. The service uses the same `DATABASE_URL`; the Prisma schema stays single-source in `/prisma`.
+
+---
+
+## 4. Database schema (new tables only — existing tables untouched)
+
+All timestamps stored as `timestamptz` UTC; converted to Africa/Lagos (UTC+1, no DST) only at query/presentation time. Aggregations bucket with `AT TIME ZONE 'Africa/Lagos'` so "today" means Lagos today.
+
+```prisma
+model WaChannel {            // one row today: the current Baileys number
+  id String @id             // e.g. "primary"
+  provider String           // "baileys" | "cloud_api"
+  displayNumberMasked String
+  createdAt DateTime @default(now())
+}
+
+model WaConversation {       // one per chat JID per channel
+  id String @id @default(cuid())
+  channelId String
+  chatJid String
+  kind String               // PERSONAL | GROUP  (from JID suffix @g.us, confirmed by message metadata)
+  title String?             // group subject / push name
+  phoneEnc String?          // AES-GCM encrypted full number (personal only)
+  phoneMasked String?       // +234 80* *** **78
+  firstSeenAt DateTime; lastSeenAt DateTime
+  optedOutAt DateTime?      // set by STOP/unsubscribe detection or admin
+  @@unique([channelId, chatJid])
+}
+
+model WaParticipant {        // a person, possibly seen in many groups
+  id String @id @default(cuid())
+  channelId String; jid String
+  displayName String?; phoneEnc String?; phoneMasked String?
+  firstSeenAt DateTime; lastSeenAt DateTime
+  @@unique([channelId, jid])
+}
+
+model WaMessageEvent {       // the analytics fact table — one row per message per direction
+  id String @id @default(cuid())
+  channelId String; conversationId String; participantId String?
+  waMessageId String
+  direction String          // IN | OUT
+  contentType String        // TEXT | IMAGE | DOCUMENT | AUDIO | OTHER
+  workflow String?          // FLIGHT_SEARCH | BOOKING | OCR | BALANCE | DEPOSIT | REPORT | HELP | GENERAL
+  outcome String            // IN: RECEIVED → ANSWERED | IGNORED | FILTERED | DEFERRED | FAILED
+                            // OUT: QUEUED → SENT → DELIVERED → READ | FAILED | HELD | DISCARDED
+  inReplyToId String?       // OUT → the IN event it answers (drives "answered" counts)
+  isAutomated Boolean       // OUT sent by the bot vs. by a human on the linked phone
+  textHash String?          // sha256 of normalised text, for duplicate-response detection; text itself NOT stored here
+  errorCode String?; latencyMs Int?
+  occurredAt DateTime; updatedAt DateTime @updatedAt
+  @@unique([channelId, waMessageId, direction])
+  @@index([channelId, occurredAt]); @@index([conversationId, occurredAt])
+}
+
+model WaHourlyRollup {       // pre-aggregated per Lagos hour, rebuilt idempotently from WaMessageEvent
+  channelId String; hourLagos DateTime; conversationKind String
+  received Int; sent Int; answered Int; ignored Int; failed Int; delivered Int
+  duplicatesPrevented Int; uniqueConversations Int; uniqueParticipants Int
+  imagesIn Int; pdfsIn Int; extractionsOk Int; extractionsFailed Int
+  @@id([channelId, hourLagos, conversationKind])
+}
+
+model WaOutbox {             // messages held while paused / rate-limited — NOT the normal path
+  id String @id @default(cuid())
+  channelId String; conversationId String; workflow String
+  payload Json              // text or media reference
+  dedupeKey String          // hash(conversation + workflow + normalised content)
+  priority Int              // 0 operational (booking PNR) … 9 informational
+  expiresAt DateTime?       // quotes/availability: short; booking results: longer
+  status String             // HELD | REVALIDATING | SENT | DISCARDED_EXPIRED | DISCARDED_DUPLICATE | DISCARDED_OPTOUT | DISCARDED_IRRELEVANT
+  createdAt DateTime; decidedAt DateTime?; decisionReason String?
+  @@unique([channelId, dedupeKey])
+}
+
+model WaControlState {       // persistent pause/resume state — survives restarts
+  channelId String; scope String        // GLOBAL | workflow name
+  state String              // RUNNING | PAUSED_MANUAL | SUSPENDED_AUTO
+  reason String?; incidentId String?
+  changedBy String; changedAt DateTime
+  version Int               // optimistic concurrency: UPDATE … WHERE version = $v
+  autoRecoveryAllowed Boolean @default(false)
+  @@id([channelId, scope])
+}
+
+model WaIncident {           // a suspension or serious alert cluster, with its recovery lifecycle
+  id String @id @default(cuid())
+  channelId String; scope String; trigger String   // MANUAL | AUTO:<detector>
+  severity String; status String  // OPEN | ACKNOWLEDGED | INVESTIGATING | RECOVERY_READY | RESOLVED
+  reason String; causeSummary String?; correctionSummary String?
+  openedAt DateTime; recoveryReadyAt DateTime?; resolvedAt DateTime?
+  resumedBy String?; resumedAt DateTime?
+}
+
+model WaAlert {
+  id String @id @default(cuid())
+  channelId String; incidentId String?; detector String
+  severity String           // LOW | MEDIUM | HIGH | CRITICAL
+  title String; workflow String?; description String
+  facts Json                // observed numbers, e.g. {sentLastHour: 150, baselineP95: 24}
+  inferences Json           // clearly labelled interpretations
+  recommendedAction String; status String
+  dedupeKey String          // one open alert per detector+scope, updated rather than duplicated
+  createdAt DateTime; updatedAt DateTime
+}
+
+model WaRecoveryCheck {      // each evaluation of an incident's recovery conditions
+  id String @id @default(cuid())
+  incidentId String; checkName String; passed Boolean; detail Json; checkedAt DateTime
+}
+
+model WaBaseline {           // learned normal behaviour, per metric per Lagos hour-of-week
+  channelId String; metric String; hourOfWeek Int
+  median Float; p95 Float; sampleCount Int; computedAt DateTime
+  @@id([channelId, metric, hourOfWeek])
+}
+
+model WaExtraction {
+  id String @id @default(cuid())
+  channelId String; conversationId String; waMessageId String
+  fileSha256 String         // duplicate-attachment detection
+  mimeType String; pages Int?; bytes Int
+  docType String            // PASSPORT | NATIONAL_ID | ITINERARY | TICKET | HANDWRITTEN_NAME | OTHER | UNKNOWN
+  status String             // PENDING | PROCESSING | SUCCEEDED | LOW_CONFIDENCE | NEEDS_REVIEW | FAILED | DUPLICATE
+  confidence Float?         // 0..1, see §6
+  resultEnc String?         // AES-GCM encrypted JSON of extracted fields
+  resultMasked Json?        // e.g. {pnr: "ABC123", names: ["MUHAMMED A."], passportNo: "A0****89"}
+  attempts Int; errorDetail String?; processingMs Int?
+  reviewedBy String?; reviewedAt DateTime?; reviewDecision String?
+  fileStoredUntil DateTime? // null = original never stored
+  createdAt DateTime
+  @@unique([channelId, waMessageId])
+  @@index([fileSha256])
+}
+
+model OpsAuditLog {          // every admin action, every reveal of PII, every pause/resume
+  id String @id @default(cuid())
+  actor String; action String; target String?; detail Json?; ip String?; at DateTime
+}
+
+model WaSetting {            // thresholds, recovery conditions, retention — editable in Settings
+  key String @id; value Json; updatedBy String; updatedAt DateTime
+}
+```
+
+Retention defaults (configurable in Settings): raw message events 180 days, hourly rollups forever, extraction results 90 days, original document files **not stored** by default (processed in memory; optional encrypted storage with a 7-day max for manual review), audit log 2 years.
+
+---
+
+## 5. Messaging accuracy rules
+
+- **Received** = inbound `WaMessageEvent` rows (excluding `fromMe` and protocol/reaction/status messages).
+- **Answered** = inbound events that at least one automated `OUT` event references via `inReplyToId` and whose send reached `SENT` or better. Counted once per inbound message, regardless of how many replies were sent.
+- **Ignored/filtered** = group messages without a mention, unsupported types, non-ID/non-ticket images, opted-out senders. Recorded with a reason, never counted as answered or unanswered.
+- **Unanswered** = inbound events eligible for a reply (not ignored) with no answering send.
+- **Delivered/read** = from Baileys `messages.update` receipts where WhatsApp provides them; shown as "where available", never inferred.
+- **Duplicate prevented** = a send the gateway refused because the same `textHash` went to the same conversation in reply to the same inbound message within a window, or an inbound redelivery caught by the unique key. The current in-memory 500-ID dedup is kept as a fast first check and backed by the DB unique constraint across restarts.
+- **Personal vs group**: `@g.us` JID = group; `@s.whatsapp.net` / `@lid` = personal. In groups the individual is `key.participant`, so customer rankings can attribute group activity to people too (shown separately).
+- **Engagement ≠ value**: customer engagement ranking uses message counts only; booking/quote counts come from existing `BookingJob` / `FlightSearchRecord` joined by session key and are shown in a separate "conversion" view.
+
+---
+
+## 6. Document & image extraction
+
+### Pipeline (asynchronous)
+
+```
+inbound image/document ─► InboundPipeline records event, returns immediately
+   └► ExtractionQueue (in-process, persisted as WaExtraction PENDING; resumes after restart)
+        1. type check (JPEG/PNG/WebP/PDF; HEIC→JPEG; DOCX later) & size limit (e.g. 20 MB, 15 pages)
+        2. download via Baileys, sha256 → duplicate check (same file in same chat within 24h ⇒ reuse result, no second reply)
+        3. image quality check (resolution, blur estimate via Laplacian variance with sharp) → reject early with a "clearer photo" reply
+        4. PDF: try text layer (pdfjs-dist). Text present ⇒ text classifier + parsers. No text ⇒ render pages to PNG ⇒ image path
+        5. classify + extract (vision model, per page; existing PassportParser/TicketParser prompts reused & extended)
+        6. validate (below) → confidence
+        7. reply through WaGateway (workflow = OCR, so it obeys an OCR-only pause)
+        8. record result (encrypted + masked)
+```
+
+A large PDF never blocks chat: replies to ordinary text messages keep flowing while the worker runs (concurrency 2, per-job timeout 90s).
+
+### Confidence — real signals, not a number the model makes up
+
+| Doc type | Validation that produces confidence |
+|---|---|
+| Passport | Parse the **MRZ** (two 44-char lines) deterministically and verify ICAO 9303 check digits (passport no., DOB, expiry, composite). All digits pass + visual-zone name agrees with MRZ name ⇒ high. MRZ unreadable ⇒ model-only result ⇒ capped at medium ⇒ "please confirm". |
+| Itinerary / ticket | PNR matches airline record-locator shape (6 alphanumeric, not a common word, not the ticket number); passenger names in `SURNAME/GIVEN` or plain form; for text PDFs the PNR must literally occur in the text. Two independent extraction passes must agree for "verified". |
+| Handwritten name | Two passes; names must agree after normalisation; reject lines with digits, dates, or more than 4 words; anything less than agreement ⇒ NEEDS_REVIEW. |
+
+Low-confidence results are **never written into booking slots** (the current code writes passport names into `ChatSession.slots`; that will only happen at high confidence). They are replied with an explicit "please confirm" and appear in the dashboard's manual-review queue.
+
+### Reply formats
+
+- Itinerary/ticket: PNR on line 1, one passenger name per line under it, no labels (already implemented; kept). No PNR found ⇒ no invented PNR — the existing route currently prints the literal text `PNR not found`; this will become a short "couldn't confirm a PNR" reply instead, so the "first line is the PNR" rule is never violated by placeholder text.
+- Passport/ID: name as today (surname first), with passport no./DOB/nationality/expiry only on request or in the dashboard — the number is masked in chat by default (decision D3).
+- Handwritten: the name, plus "please confirm" unless high confidence.
+
+### Groups — change from current behaviour
+
+Your spec asks for automatic extraction in groups without a command. Today tickets in groups need an `Extract`/`X` caption by an earlier deliberate decision to avoid noise. The plan follows your new spec: tickets, itineraries, passports, handwritten names and PDFs are processed automatically in groups too, but **the bot still stays silent for images it classifies as anything else** (photos, memes, receipts handled by deposit tracking), so groups are not flooded. The `Extract`/`X` command keeps working.
+
+### Model and data handling
+
+Extraction keeps using the existing vision client (`llmClient.visionJsonCompletion`, Groq) so nothing new is introduced unless you want it. Passport images are sent to that provider today already; the dashboard will state this in Settings. Passport images and itinerary files are not stored after processing unless manual-review storage is enabled.
+
+---
+
+## 7. Behaviour baselines and risk engine
+
+**Baselines** (hourly job): for each metric — outbound per hour, inbound per hour, group share, replies per conversation, failure rate, processing latency, extraction volume — compute median and p95 per *Lagos hour-of-week* over the trailing 28 days. **Hours that were inside an open incident or flagged as anomalous are excluded**, so a spike can never become the new normal. With <14 days of data the engine uses conservative fixed defaults and labels baselines "learning".
+
+**Detectors** (every minute, each yields facts + inferences + severity):
+
+| # | Indicator | Observable fact used | Example escalation |
+|---|---|---|---|
+| 1 | Unsolicited bulk | automated sends to conversations with no inbound in the last 24h | >10/h MEDIUM, >30/h HIGH |
+| 2 | Messaging spike | outbound/h vs baseline p95 | >2× MEDIUM, >4× HIGH, >6× and >60 msgs CRITICAL |
+| 3 | Repeated automated responses | same `textHash` to same conversation ≥3 in 10 min | HIGH; ≥5 CRITICAL |
+| 4 | Excessive follow-ups | >3 automated sends without an inbound in between | MEDIUM |
+| 5 | Delivery failure rate | failed / attempted over 30 min vs baseline | >10% MEDIUM, >25% HIGH |
+| 6 | Retry loops | same outbox item / same send retried >3 | HIGH |
+| 7 | Opt-out requests | inbound matching STOP/unsubscribe/"don't message" | each = LOW info + sets `optedOutAt` |
+| 8 | Negative feedback | inbound matching complaint lexicon ("spam", "stop sending", "who is this") | MEDIUM when ≥3/day |
+| 9 | Connection instability | disconnects/h, non-loggedOut close codes | ≥4/h MEDIUM; `loggedOut`/403/405 CRITICAL |
+| 10 | Unusual automation | sends outside a workflow's usual hours / from an unknown workflow | MEDIUM |
+| 11 | Opt-out not respected | any automated send to an opted-out conversation (the gateway should make this impossible — if it happens it is a bug) | CRITICAL |
+| 12 | Unsupported integration | Baileys version refused, decrypt failures, 405s | HIGH |
+
+Overall risk status = highest open alert severity, with an explanation panel listing every contributing indicator, each tagged **Observed** (counts from our own data) or **Inferred** (our interpretation). The dashboard carries a fixed note: *"These are TDIS's own internal indicators. WhatsApp's enforcement systems are not public; nothing here can confirm or guarantee the number's standing."*
+
+---
+
+## 8. Pause, suspension, recovery and resume
+
+### Control model
+
+`WaControlState` rows: one `GLOBAL` + one per workflow (`FLIGHT_SEARCH`, `BOOKING`, `OCR`, `BALANCE`, `DEPOSIT`, `REPORTS`, `HELP`). Effective state for a send = GLOBAL ∧ its workflow.
+
+Changes are atomic (`UPDATE … SET state, version = version + 1 WHERE version = $expected`), written with an audit row in the same transaction. `whatsapp-service` picks them up by polling every 2s (the Supabase pooler runs in transaction mode, where `LISTEN/NOTIFY` doesn't work; Supabase Realtime can replace polling later). The service also writes the last known state to a local file so a restart with the DB unavailable still comes up paused.
+
+### While paused (global)
+
+- `WaGateway` refuses every automated send; nothing reaches `sock.sendMessage`.
+- Inbound messages are still received, recorded (`outcome = DEFERRED`) and **not** passed to the assistant — so no new bookings, holds or searches are triggered by the bot while it is paused. (Generating replies and holding them would let stale flight prices pile up; re-running the request later is safer.)
+- Booking polls already running keep polling the main app (the hold itself completes on the airline side); their PNR result goes to the outbox as HELD, priority 0, so the customer can still get it after resume.
+- Scheduled reports are skipped and recorded as skipped.
+- Socket stays connected; auth session untouched; dashboard, records and health checks keep running.
+- In-flight send already handed to Baileys cannot be recalled — the dashboard shows "pause effective at HH:MM:SS, N sends were already in flight".
+
+### Automated suspension
+
+Only on CRITICAL alerts or HIGH alerts persisting ≥15 min, scoped as narrowly as possible: a duplicate-response burst in OCR suspends OCR only; an opt-out violation or messaging spike across workflows suspends GLOBAL. Each creates a `WaIncident` with the evidence. A single MEDIUM warning never suspends.
+
+### Recovery monitoring and RECOVERY READY
+
+Each incident type has configurable recovery conditions (stored in `WaSetting`), e.g. duplicate responses:
+
+1. Admin marks "underlying issue corrected" with a note (required for policy-type incidents).
+2. No duplicate `textHash` detections in the observation window (default 30 min).
+3. Gateway self-test passes (dry-run of the dedup + pause logic, no real send).
+4. Socket open and stable ≥10 min; DB and main-app health OK; outbox revalidation dry-run succeeds.
+
+All passing ⇒ incident status `RECOVERY_READY` and the banner: **RECOVERY READY** — "TDIS WhatsApp automation has passed its configured internal health checks. Review the incident and authorise resumption." The panel shows original reason, cause, what was corrected, each check, remaining warnings, and the explicit line that technical recovery says nothing about WhatsApp/Meta account standing.
+
+### Resume
+
+Always manual (admin, confirmation dialog, typed reason), recorded with who/when. Optional auto-resume only for incidents tagged *technical-low-risk* (e.g. connection instability) and only if an admin enabled it per incident type. Manual pauses and policy-type suspensions (opt-out, bulk, spike) can never auto-resume.
+
+### Safe outbox drain after resume
+
+Revalidate every HELD item: drop expired (quotes/availability default 30 min TTL), drop duplicates (`dedupeKey`), drop opted-out, re-check booking notifications against `BookingJob` status (still relevant?), then send by priority at a configurable rate (default 6/min, max 1 per conversation per 20s). Deferred inbound messages are listed for the admin with a choice: reprocess those younger than N hours, or leave them for staff to answer manually. Nothing is ever dumped at once.
+
+---
+
+## 9. Dashboard
+
+New protected route group `src/app/(ops)/ops/whatsapp/…` reusing the existing design tokens (Inter / Inter Tight, `#123B58`), with light/dark themes. Pages match your navigation: Overview · WhatsApp Monitoring · Messaging Analytics · Customer Rankings · Group Analytics · Document & Image Extraction · Behaviour Analysis · Risk & Alerts · Emergency Controls · Recovery Monitoring · Event Logs · Settings.
+
+- A persistent header strip on every page: connection status, bot state (RUNNING / PAUSED / SUSPENDED), risk level, and the red **PAUSE ALL AUTOMATED WHATSAPP OPERATIONS** button.
+- Date filter (Today, Yesterday, Last 7/30 days, This/Previous month, Custom) shared across pages; all times Africa/Lagos.
+- Charts: a small charting dependency (Recharts) is needed — the app has none today.
+- Phone numbers masked; "Reveal" is a server call that checks role, logs to `OpsAuditLog`, and returns the number for that one row.
+- Analytics read `WaHourlyRollup` (cheap) for ranges; only drill-downs touch `WaMessageEvent`, always with index-backed ranges and pagination. No analytics query runs in `whatsapp-service`.
+- Exports (CSV) for rankings/logs, admin only, masked unless the exporter has reveal permission, audited.
+- Notifications: in-dashboard alert bell (polling every 15s) + existing nodemailer for HIGH/CRITICAL emails to configured admin addresses. WhatsApp itself is not used to alert admins (it may be the thing that's broken or paused).
+
+---
+
+## 10. Decisions needed from you
+
+- **D1 — Decided: Supabase Auth.** Ops admins sign in with Supabase Auth (the project already hosts the database). The server verifies the access token (public JWKS, or the legacy HS256 secret) and checks the Supabase user ID against `OPS_ADMIN_USER_IDS` / `OPS_VIEWER_USER_IDS`. User IDs, not emails, so a self-registered account with an admin's email address can't get in. The existing TDIS login is untouched.
+- **D2 — Group auto-extraction.** Plan follows your spec (automatic in groups, silent on non-document images). Say if you'd rather keep the `Extract`/`X` gate for tickets in groups.
+- **D3 — Passport fields in chat.** Plan: name in chat; passport number masked, DOB/nationality/expiry only in the dashboard. Say if staff need full numbers in the WhatsApp reply.
+- **D4 — Admin alert email recipients** (can be set later in Settings).
+
+---
+
+## 11. Performance & security implications
+
+- Hot-path cost per message: one in-memory state check + one buffered insert (flushed every 1s / 100 rows). No added network hop before replying.
+- Postgres growth: ~2 event rows per handled message; with 180-day retention and a daily purge job this stays small for one number. Rollups keep long-range charts fast.
+- PDF/vision work is bounded (size/page caps, concurrency 2, timeouts) and off the message path.
+- PII: full phone numbers and extraction results AES-256-GCM encrypted with a key in env (`OPS_DATA_KEY`); masked copies for display; every reveal audited. Message *text* is not copied into the analytics tables (the assistant's existing `ChatMessage` log is unchanged).
+- Internal endpoints on `whatsapp-service` (status, test hooks) require a shared-secret HMAC header.
+- New dependencies: `jose` (token verification, added in Phase 0), `@supabase/supabase-js` (dashboard sign-in, Phase 1), `pdfjs-dist` (PDF text + page render), `sharp` (image quality/convert), `recharts` (charts). No new OCR vendor.
+
+---
+
+## 12. Phased implementation plan
+
+Each phase ships independently, preserves existing behaviour, and ends with its own tests.
+
+| Phase | Scope | Behaviour change for customers |
+|---|---|---|
+| **0. Foundations** ✅ | Server-side admin auth (D1); Prisma migration for the Phase 0 tables (each later phase adds its own); `MessagingChannel` interface + Baileys adapter; `WaGateway` wrapping both existing send closures (pass-through, recording only); `EventRecorder` for inbound/outbound/receipts/connection; DB-backed dedup. | None — record only. |
+| **1. Control plane** | `WaControlState`, global + per-workflow pause enforced in the gateway, deferred inbound, HELD outbox, restart-safe state, audit log; Emergency Controls page with confirmation dialogs. | Admins can pause. |
+| **2. Analytics** | Rollup job, Overview, WhatsApp Monitoring, Messaging Analytics (daily/weekly/monthly/custom, hourly view, comparisons), Customer Rankings, Group Analytics, masking + audited reveal, CSV export. | None. |
+| **3. Extraction** | PDF/document support, async extraction queue, quality checks, MRZ validation, handwritten-name path, two-pass agreement, duplicate-file detection, manual review queue, retention, extraction analytics; group auto-extraction (D2). | PDFs and handwritten names now answered; groups get automatic extraction. |
+| **4. Risk & alerts** | Baselines, 12 detectors, alert lifecycle, in-dashboard + email notifications, automated narrow suspension, Behaviour Analysis + Risk pages. | Bot may self-suspend on critical conditions. |
+| **5. Recovery** | Recovery conditions, RECOVERY READY, manual resume flow, optional low-risk auto-recovery, safe outbox drain. | Resumes are gradual and filtered. |
+| **6. Logs, settings, acceptance** | Event Logs explorer, Settings (thresholds, retention, recovery rules), retention purge job, full Part 20 acceptance run. | None. |
+
+### Testing approach
+
+- Unit (vitest, matching the flights setup): counting rules, idempotent insert, gateway decisions, MRZ check digits, PNR validation, detectors against synthetic event streams, recovery condition evaluation, outbox revalidation.
+- Integration: a `FakeChannel` adapter that replays scripted inbound messages/receipts through the real pipeline against a test database — this is how "restart while paused", duplicate redelivery, spikes and recovery are tested without touching the real number.
+- Live checks on the real number (passport, handwritten name, PDF, itinerary, group image, pause/resume) are done by you or staff from a phone; the plan lists them per phase. I won't send test traffic from the production number myself.
+
+---
+
+## 13. Phase 0 — what was built
+
+| Piece | File |
+|---|---|
+| Tables `wa_channels`, `wa_conversations`, `wa_participants`, `wa_message_events`, `wa_ops_events`, `ops_audit_logs` | `prisma/schema.prisma`, `prisma/migrations/20261210_whatsapp_monitoring_phase0/migration.sql` (new tables only; nothing existing altered) |
+| Supabase token verification + allowlist, `GET /api/ops/whatsapp/me` | `src/modules/whatsapp-ops/auth/opsAuth.ts`, `src/app/api/ops/whatsapp/me/route.ts` |
+| Provider-neutral types, buffered idempotent recorder, send gateway, Prisma store | `whatsapp-service/src/monitoring/*` |
+| Wiring: every send goes through `WaGateway`; inbound, receipts, connection changes and duplicates recorded; restart-safe duplicate check | `whatsapp-service/src/whatsapp.ts`, `messageHandler.ts`, `imageHandler.ts`, `searchOnly.ts` |
+| Tests (19) | `npx vitest run --config vitest.ops.config.ts` |
+
+Customer-visible behaviour is unchanged, with two deliberate exceptions:
+- **Restart-safe dedup:** a message redelivered right after a restart that the database shows was already received is skipped instead of answered twice (DB check capped at 300 ms, treated as new on timeout/error).
+- **Sends after a reconnect** go out on the current socket. Before this, a booking-poll follow-up captured the socket from when the message arrived and failed if the connection had been replaced meanwhile.
+
+### Deploying Phase 0
+
+1. Apply the migration to Supabase: `npx prisma migrate deploy` (uses `DIRECT_URL`). Review the SQL first; it only creates tables and indexes.
+2. whatsapp-service: set `DATABASE_URL` (and optionally `OPS_DATA_KEY`) and redeploy. Without `DATABASE_URL` it runs exactly as before with monitoring off.
+3. Main app: set `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `OPS_ADMIN_USER_IDS` (and `SUPABASE_JWT_SECRET` only if the project uses legacy JWT secrets).
+4. In Supabase → Authentication: create the admin user(s), copy their UIDs into `OPS_ADMIN_USER_IDS`, and **turn off public sign-ups** unless the project needs them for something else.
