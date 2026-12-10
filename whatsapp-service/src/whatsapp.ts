@@ -188,18 +188,79 @@ export async function connectWhatsApp(): Promise<void> {
 
       const isGroup = chatId.endsWith("@g.us");
 
-      // Search-only number: text flight searches are the ONLY thing this
-      // bot does — skip images, deposit tracking, balance updates and the
-      // rest of the full assistant entirely.
+      // Search-only number: flight searches plus ID / ticket extraction from
+      // images (same as the main bot). No deposit tracking, balance updates
+      // or the rest of the full assistant.
       if (SEARCH_ONLY_MODE) {
         // Unwrap disappearing-message / view-once / edited wrappers — in a
         // group with disappearing messages on, the text sits inside
         // ephemeralMessage.message and was being missed.
         const content = normalizeMessageContent(m.message);
-        const raw = content?.conversation || content?.extendedTextMessage?.text || "";
+        const raw = content?.conversation || content?.extendedTextMessage?.text || content?.imageMessage?.caption || "";
         console.log(
           `[search-only] ${isGroup ? "group" : "private"} message (${content ? Object.keys(content).join(",") : "empty"}) len=${raw.length}`
         );
+        if (content?.imageMessage) {
+          const image = content.imageMessage;
+          const buffer = await downloadMediaMessage({ ...m, message: content } as never, "buffer", {}).catch((err) => {
+            console.error(`[search-only] image download failed for ${chatId}:`, err);
+            return null;
+          });
+          if (buffer) {
+            await handleIncomingImage(
+              {
+                chatId,
+                isGroup,
+                senderName: m.pushName ?? null,
+                buffer,
+                mimeType: image.mimetype || "image/jpeg",
+                hasExplicitCommand: isExtractCommand(image.caption ?? ""),
+                messageId: m.key.id ?? null,
+                skipDepositTracking: true,
+              },
+              sender
+            ).catch((err) => console.error(`[search-only] image handling failed for ${chatId}:`, err));
+          }
+          continue;
+        }
+        // Extract/X/"use this name" as its own message: the replied-to image,
+        // or (private chat) the last image sent here.
+        if (isExtractCommand(raw)) {
+          const contextInfo = content?.extendedTextMessage?.contextInfo;
+          const quotedImage = contextInfo?.quotedMessage?.imageMessage;
+          let buffer: Buffer | null = null;
+          let mimeType = "image/jpeg";
+          if (quotedImage && contextInfo) {
+            const quotedMsg = {
+              key: { remoteJid: chatId, id: contextInfo.stanzaId ?? undefined, participant: contextInfo.participant ?? undefined },
+              message: contextInfo.quotedMessage ?? undefined,
+            };
+            buffer = await downloadMediaMessage(quotedMsg as never, "buffer", {}).catch(() => null);
+            mimeType = quotedImage.mimetype || "image/jpeg";
+          } else if (!isGroup) {
+            const cached = getLastImage(chatId);
+            if (cached) {
+              buffer = cached.buffer;
+              mimeType = cached.mimeType;
+            }
+          }
+          if (buffer) {
+            await handleIncomingImage(
+              {
+                chatId,
+                isGroup,
+                senderName: m.pushName ?? null,
+                buffer,
+                mimeType,
+                hasExplicitCommand: true,
+                messageId: (quotedImage ? contextInfo?.stanzaId : m.key.id) ?? null,
+                skipDepositTracking: true,
+              },
+              sender
+            ).catch((err) => console.error(`[search-only] extract command failed for ${chatId}:`, err));
+            continue;
+          }
+        }
         if (!raw.trim()) continue;
         const searchText = isGroup
           ? normalizeNativeBotMention(raw, content?.extendedTextMessage?.contextInfo?.mentionedJid, sock.user)
