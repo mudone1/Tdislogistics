@@ -158,19 +158,23 @@ function formatCabinLines(option: FlightOption): string[] {
     // doesn't appear, rather than showing an "unavailable" line.
     return [];
   }
+  // "08:30 AM – 10:00 AM | ₦145,000", plus "| 3 seats left" only when the
+  // airline reports fewer than 5 (never guessed). Economy is the default and
+  // isn't named; other cabins lead the line ("Business | ...").
+  const times = option.arrivalTime ? `${padHour(time)} – ${padHour(formatTime12h(option.arrivalTime))}` : padHour(time);
   return buckets.map(({ bucket, fareClass }) => {
-    let seatsSuffix =
-      fareClass.seatsLeft != null && fareClass.seatsLeft < 5
-        ? ` — ${fareClass.seatsLeft} seat${fareClass.seatsLeft === 1 ? "" : "s"} left`
-        : "";
-    // Only 1–2 seats at this price: it can sell out before the customer
-    // books, so also show the next fare up in the same cabin.
-    if (fareClass.seatsLeft != null && fareClass.seatsLeft <= 2) {
-      const next = nextFareInCabin(option, bucket, fareClass.fare as number);
-      if (next != null) seatsSuffix += ` at this price (then ${formatNaira(next)})`;
+    const parts = [times, formatNaira(fareClass.fare as number)];
+    if (bucket !== "Economy") parts.unshift(bucket === "Premium Eco" ? "Premium Economy" : bucket);
+    if (fareClass.seatsLeft != null && fareClass.seatsLeft > 0 && fareClass.seatsLeft < 5) {
+      parts.push(`${fareClass.seatsLeft} seat${fareClass.seatsLeft === 1 ? "" : "s"} left`);
     }
-    return `${time} @ ${formatNaira(fareClass.fare as number)} - ${bucket}${seatsSuffix}`;
+    return parts.join(" | ");
   });
+}
+
+// "8:30 AM" -> "08:30 AM", so quote lines line up.
+function padHour(time12: string): string {
+  return /^\d:/.test(time12) ? `0${time12}` : time12;
 }
 
 // The next available fare above `fare` in the same cabin bucket, or null.

@@ -96,9 +96,20 @@ export async function searchAllAirlines(
   date: string,
   retryFailures = false,
   cabins: CabinBucket[] = ["Economy"],
-  extra: { airlineHint?: string; onAirline?: (airline: string, result: AirlineSearchResult) => void } = {}
+  extra: {
+    airlineHint?: string;
+    onAirline?: (airline: string, result: AirlineSearchResult) => void;
+    // Epoch ms by which every airline must have answered (the caller's own
+    // time limit, less room to build the reply). With it, each airline waits
+    // its own AIRLINE_TIMEOUT_MS, capped by the time left; without it, the
+    // fixed waits below apply as before.
+    deadlineAt?: number;
+  } = {}
 ): Promise<FlightSearchResult & { failedAirlines: FailedAirline[] }> {
   const startedAt = Date.now();
+  const { deadlineAt } = extra;
+  const waitFor = (airline: string, fallbackMs: number) =>
+    deadlineAt ? Math.max(5000, Math.min(AIRLINE_TIMEOUT_MS[airline] ?? fallbackMs, deadlineAt - Date.now())) : fallbackMs;
   const { onAirline } = extra;
   const reported = new Set<number>();
   const report = (i: number, outcome: PromiseSettledResult<AirlineSearchResult | null>) => {
@@ -124,7 +135,7 @@ export async function searchAllAirlines(
   const flyBroSettled = Promise.allSettled(
     airlines.map((airline, i) =>
       isFlyBro(airline)
-        ? callSearch(airline, origin, destination, date, FLYBRO_TIMEOUT_MS, cabins, extra.airlineHint).then((r) => {
+        ? callSearch(airline, origin, destination, date, waitFor(airline, FLYBRO_TIMEOUT_MS), cabins, extra.airlineHint).then((r) => {
             report(i, { status: "fulfilled", value: r });
             return r;
           })
@@ -135,7 +146,7 @@ export async function searchAllAirlines(
     airlines.map((airline, i) =>
       isFlyBro(airline)
         ? Promise.resolve(null as unknown as FlightSearchResult & { error?: string })
-        : callSearch(airline, origin, destination, date, retryFailures ? SEARCH_ONLY_AIRLINE_TIMEOUT_MS : PER_AIRLINE_SEARCH_TIMEOUT_MS, cabins, extra.airlineHint).then((r) => {
+        : callSearch(airline, origin, destination, date, waitFor(airline, retryFailures ? SEARCH_ONLY_AIRLINE_TIMEOUT_MS : PER_AIRLINE_SEARCH_TIMEOUT_MS), cabins, extra.airlineHint).then((r) => {
             if (isFinalFirstTry(r)) report(i, { status: "fulfilled", value: r });
             return r;
           })
@@ -145,7 +156,9 @@ export async function searchAllAirlines(
   // Search-only bot: an airline that failed for any reason other than "it
   // doesn't fly this route" gets one more try, while there's still time
   // under Vercel's 60s limit (first round + one 25s attempt).
-  if (retryFailures && Date.now() - startedAt < RETRY_WINDOW_MS) {
+  // With a deadline: retry only while at least RETRY_MIN_LEFT_MS is left.
+  const canRetry = deadlineAt ? deadlineAt - Date.now() >= RETRY_MIN_LEFT_MS : Date.now() - startedAt < RETRY_WINDOW_MS;
+  if (retryFailures && canRetry) {
     const retryIdx = settled
       .map((outcome, i) => {
         if (isFlyBro(airlines[i])) return -1;
@@ -156,7 +169,8 @@ export async function searchAllAirlines(
       .filter((i) => i >= 0);
     if (retryIdx.length > 0) {
       console.warn(`[travel-assistant] retrying ${retryIdx.map((i) => airlines[i]).join(", ")} for ${origin}-${destination} ${date}`);
-      const retried = await Promise.allSettled(retryIdx.map((i) => callSearch(airlines[i], origin, destination, date, PER_AIRLINE_SEARCH_TIMEOUT_MS, cabins, extra.airlineHint)));
+      const retryMs = deadlineAt ? Math.min(PER_AIRLINE_SEARCH_TIMEOUT_MS, deadlineAt - Date.now()) : PER_AIRLINE_SEARCH_TIMEOUT_MS;
+      const retried = await Promise.allSettled(retryIdx.map((i) => callSearch(airlines[i], origin, destination, date, retryMs, cabins, extra.airlineHint)));
       retryIdx.forEach((i, n) => {
         settled[i] = retried[n];
       });
@@ -237,8 +251,30 @@ export const RETRY_WINDOW_MS = 20000;
 // the first search after the connector restarts took 36s) still makes the
 // quote. LLM step (~5s) + 38s stays under the 60s limit.
 export const SEARCH_ONLY_AIRLINE_TIMEOUT_MS = 38000;
-// FlyBro airlines: the connector waits up to ~36s for FlyBro, then answers.
-export const FLYBRO_TIMEOUT_MS = 40000;
+// How long each airline may take when the caller gives a deadline (the
+// WhatsApp bot: each direction of a round trip is its own request, so each
+// gets ~54s). Slow sites get the most: Air Peace / Ibom / Aero come from
+// FlyBro, which can need 30-40s on a route nobody searched recently, and
+// the VARS sites (Enugu, United, XeJet, Rano) drive a real browser. An
+// airline that still hasn't answered is reported as failed; the others'
+// fares are quoted regardless.
+export const AIRLINE_TIMEOUT_MS: Record<string, number> = {
+  AIRPEACE: 47000,
+  AERO: 47000,
+  IBOM: 47000,
+  ARIK: 20000, // route check only (booking link)
+  OVERLAND: 20000, // route check only (booking link)
+  VALUEJET: 25000, // ValueJet's own API: usually 1-2s
+  ENUGU: 45000,
+  UNITED: 45000,
+  XEJET: 45000,
+  RANO: 45000,
+  GOOGLEFLIGHTS: 40000,
+};
+// A failed airline is retried only if this much time is still left.
+export const RETRY_MIN_LEFT_MS = 15000;
+// FlyBro airlines: the connector waits up to ~42s for FlyBro, then answers.
+export const FLYBRO_TIMEOUT_MS = 44000;
 
 export async function callSearch(
   airline: string,

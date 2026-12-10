@@ -1,5 +1,5 @@
 import { SEARCH_ONLY_MODE } from "./config";
-import { askAssistant } from "./assistantClient";
+import { askAssistant, askReturnLeg } from "./assistantClient";
 import { mentionsBot, stripTrigger } from "./messageHandler";
 import type { IncomingMessage, MessageSender } from "./messageHandler";
 
@@ -151,14 +151,35 @@ export async function handleSearchOnlyMessage(msg: IncomingMessage, sender: Mess
 
   if (isSearch) await reply("Copy");
 
-  const stopTyping = keepTyping(() => sender.setTyping(msg.chatId));
+  const sessionKey = `whatsapp:${msg.chatId}`;
+  let stopTyping = keepTyping(() => sender.setTyping(msg.chatId));
+  let followUp: Awaited<ReturnType<typeof askAssistant>>["followUp"];
   try {
-    const result = await askAssistant(`whatsapp:${msg.chatId}`, msg.senderName, message, { searchOnly: true });
+    // Round trips come back as two messages: the outbound quote now, then
+    // the return quote from a second request (see askReturnLeg).
+    const result = await askAssistant(sessionKey, msg.senderName, message, { searchOnly: true, splitRoundTrip: true });
     stopTyping();
     await reply(result.reply);
+    followUp = result.followUp;
   } catch (err) {
     stopTyping();
     console.error(`[whatsapp] search-only assistant call failed for chat ${msg.chatId}:`, err);
     await reply("Sorry, unable to reach the airline sites. Can you try again later?");
+    return;
+  }
+  if (!followUp) return;
+
+  // The return leg: its own request and its own error message — the
+  // outbound quote above is already sent whatever happens here.
+  console.log(`[search-only] return leg ${followUp.origin}-${followUp.destination} ${followUp.date}`);
+  stopTyping = keepTyping(() => sender.setTyping(msg.chatId));
+  try {
+    const returnReply = await askReturnLeg(sessionKey, msg.senderName, followUp, { searchOnly: true });
+    stopTyping();
+    await reply(returnReply);
+  } catch (err) {
+    stopTyping();
+    console.error(`[whatsapp] return-leg call failed for chat ${msg.chatId}:`, err);
+    await reply(`Sorry, I couldn't get the return flights ${followUp.origin} → ${followUp.destination} on ${followUp.date}. Send that route and date to try again.`);
   }
 }

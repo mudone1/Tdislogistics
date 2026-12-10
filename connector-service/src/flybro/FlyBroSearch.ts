@@ -49,7 +49,9 @@ const ALL_CODES = Object.values(FLYBRO_CARRIERS).map((c) => c.code);
 // How long one search waits for a carrier to turn "ready". Kept under the
 // quote's 40s per-airline limit so a slow carrier fails cleanly (the quote
 // then shows that airline's booking link instead).
-const WAIT_MS = 35_000;
+// Air Peace / Ibom / Aero prices can take FlyBro 30s+ on a cold route;
+// the caller (quoteSearch FLYBRO_TIMEOUT_MS) waits a little longer than this.
+const WAIT_MS = 42_000;
 const POLL_EVERY_MS = 3_000;
 // After the search has been started, a carrier still "none" this long is
 // treated as not flying the route.
@@ -109,6 +111,11 @@ interface RouteWatch {
   statuses: Map<string, CarrierStatus>;
   done: Promise<void>;
   startedSearchAt: number | null;
+  // When FlyBro last answered a live-prices poll. "none" only means "no
+  // flights" if FlyBro said so AFTER its search had time to run — when its
+  // polls were timing out, "none" is just a stale answer (2026-12-10: Air
+  // Peace / Ibom LOS-ABV were wrongly reported as "doesn't fly").
+  lastOkAt: number | null;
 }
 const watches = new Map<string, RouteWatch>();
 
@@ -116,14 +123,17 @@ const isFinal = (s: CarrierStatus | undefined, watch: RouteWatch) =>
   !!s &&
   (s.status === "ready" ||
     s.status === "unavailable" ||
-    (s.status === "none" && watch.startedSearchAt !== null && Date.now() - watch.startedSearchAt > NONE_GRACE_MS));
+    (s.status === "none" &&
+      watch.startedSearchAt !== null &&
+      watch.lastOkAt !== null &&
+      watch.lastOkAt - watch.startedSearchAt > NONE_GRACE_MS));
 
 function watchRoute(query: FlightSearchQuery): RouteWatch {
   const key = `${query.origin}-${query.destination}-${query.date}`;
   const existing = watches.get(key);
   if (existing) return existing;
 
-  const watch: RouteWatch = { statuses: new Map(), done: Promise.resolve(), startedSearchAt: null };
+  const watch: RouteWatch = { statuses: new Map(), done: Promise.resolve(), startedSearchAt: null, lastOkAt: null };
   watch.done = (async () => {
     const deadline = Date.now() + WAIT_MS;
     while (Date.now() < deadline) {
@@ -132,6 +142,7 @@ function watchRoute(query: FlightSearchQuery): RouteWatch {
           carriers?: Record<string, CarrierStatus>;
         };
         for (const [code, status] of Object.entries(data.carriers ?? {})) watch.statuses.set(code, status);
+        watch.lastOkAt = Date.now();
       } catch (err) {
         console.warn(`[flybro] live-prices ${key} failed:`, err instanceof Error ? err.message : err);
       }
@@ -261,8 +272,10 @@ export function flyBroSearcher(airline: FlyBroAirline): (query: FlightSearchQuer
     }
 
     const status = watch.statuses.get(carrier.code);
-    if (!status || status.status === "pending" || (status.status === "none" && watch.startedSearchAt === null)) {
-      throw new Error(`${carrier.label} prices are still loading on FlyBro — try again in a minute`);
+    // Not settled in time (still loading, or FlyBro stopped answering): a
+    // failure, never "doesn't fly".
+    if (!status || !isFinal(status, watch)) {
+      throw new Error(`${carrier.label} prices didn't load on FlyBro in time (status: ${status?.status ?? "no answer"})`);
     }
     if (status.status !== "ready") {
       throw new Error(`${carrier.label} doesn't fly ${query.origin} to ${query.destination} on ${query.date} (no flight scheduled on FlyBro)`);

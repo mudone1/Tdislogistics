@@ -220,10 +220,15 @@ export async function searchVarsPlatformFlights(
     mark("fillForm");
 
     console.log(`[${logTag}] submitting search for ${formDate}`);
+    // Wait for the results page's HTML, not its full "load" event: under
+    // load (a round trip's 8 searches at once) the page's slow images and
+    // scripts kept "load" from firing within 20s though the flight list was
+    // already there (2026-12-10, every VARS airline at once).
     await Promise.all([
-      page.waitForURL(/FlightCal\.aspx/i, { timeout: 20000 }),
+      page.waitForURL(/FlightCal\.aspx/i, { timeout: 30000, waitUntil: "commit" }),
       page.locator("#submitButton").evaluate((el) => (el as HTMLButtonElement).click()),
     ]);
+    await page.waitForLoadState("domcontentloaded", { timeout: 20000 });
     console.log(`[${logTag}] landed on ${page.url()}`);
     mark("submitAndLoadResults");
 
