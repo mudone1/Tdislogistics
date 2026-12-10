@@ -654,7 +654,7 @@ async function runFlightQuote(
 
     if (chosen.length === 0 && dataAll.options.length === 0 && !hasDirectLinks(slots.origin!, slots.destination!, slots.date!)) {
       const failed = describeAllFailed(data.failedAirlines, airlines);
-      const reply = opts.legLabel ? `${opts.legLabel}${formatRouteHeader(slots.origin!, slots.destination!, slots.date!)}\n${failed}` : failed;
+      const reply = `${opts.legLabel ?? ""}${formatRouteHeader(slots.origin!, slots.destination!, slots.date!)}\n${failed}`;
       await ChatMemoryRepository.appendMessage(session.id, "ASSISTANT", reply);
       return { reply };
     }
@@ -709,6 +709,23 @@ function describeAllFailed(failedAirlines: FailedAirline[], queriedAirlines: rea
   // for a route that will never exist is actively misleading. Distinguish
   // it from real connector/network failures.
   const routeIssues = failedAirlines.filter((f) => /doesn'?t fly/i.test(f.error));
+  // Every airline answered: it doesn't fly the route, or has no flight that
+  // day (often with its next date). That's an answer, not an outage — say
+  // so plainly instead of "couldn't reach" (2026-12-10: ABV-EKK on a day
+  // United has no flight read as "unable to reach the airline sites").
+  const noFlightThatDay = failedAirlines.filter((f) => !/doesn'?t fly/i.test(f.error) && /no flight scheduled/i.test(f.error));
+  if (noFlightThatDay.length > 0 && routeIssues.length + noFlightThatDay.length === failedAirlines.length) {
+    const name = (a: string) => AIRLINE_KEY_TO_DISPLAY_NAME[a] ?? a;
+    const lines = noFlightThatDay.map((f) => {
+      const next = f.error.match(/next available date is ([^;.)]+)/i)?.[1]?.trim();
+      return `${name(f.airline)}: no flight that day${next ? ` — next flight ${next}` : ""}.`;
+    });
+    if (routeIssues.length > 0) {
+      const names = routeIssues.map((f) => name(f.airline));
+      lines.push(`${joinNames(names)} ${names.length === 1 ? "doesn't" : "don't"} fly this route.`);
+    }
+    return `No flights on this date.\n${lines.join("\n")}${travelportNote}`;
+  }
   if (routeIssues.length === failedAirlines.length) {
     const names = failedAirlines.map((f) => f.airline).join(", ");
     return `${names} ${failedAirlines.length === 1 ? "doesn't" : "don't"} fly that route — want me to try a different airline or route?${travelportNote}`;
