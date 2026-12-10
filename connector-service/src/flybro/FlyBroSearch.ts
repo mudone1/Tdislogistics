@@ -28,11 +28,14 @@ interface FlyBroCarrier {
   code: string; // FlyBro's carrier key
   label: string; // FlightOption.airline
   markupPercent: number;
+  // Naira added after the markup (negative takes off).
+  adjustNaira?: number;
 }
 
 // Markup (percent) added to every FlyBro fare to get the real price.
 // Aero +4.53%: FlyBro ₦100,988 vs flyaero total ₦105,563 (N2-121 LOS-ABV, 2026-12-11).
-// Arik +12.72%: FlyBro ₦114,381 vs arikair.com ₦128,930 total (W3-743 PHC-LOS, 2026-12-11).
+// Arik +12.72%: FlyBro ₦114,381 vs arikair.com ₦128,930 total (W3-743 PHC-LOS, 2026-12-11),
+// then ₦500 off (TDIS instruction, 2026-12-10).
 function markup(envName: string, fallback: number): number {
   const v = Number(process.env[envName]);
   return Number.isFinite(v) && process.env[envName]?.trim() ? v : fallback;
@@ -41,7 +44,7 @@ function markup(envName: string, fallback: number): number {
 export const FLYBRO_CARRIERS: Record<FlyBroAirline, FlyBroCarrier> = {
   AIRPEACE: { code: "airpeace", label: "Air Peace", markupPercent: markup("FLYBRO_MARKUP_AIRPEACE", 4.9) },
   AERO: { code: "aero", label: "Aero Contractors", markupPercent: markup("FLYBRO_MARKUP_AERO", 4.53) },
-  ARIK: { code: "arik", label: "Arik Air", markupPercent: markup("FLYBRO_MARKUP_ARIK", 12.72) },
+  ARIK: { code: "arik", label: "Arik Air", markupPercent: markup("FLYBRO_MARKUP_ARIK", 12.72), adjustNaira: -500 },
   IBOM: { code: "ibom", label: "Ibom Air", markupPercent: markup("FLYBRO_MARKUP_IBOM", 8.75) },
 };
 
@@ -185,7 +188,7 @@ export function roundAirPeaceFare(fare: number): number {
 
 // Price shown to the customer: markup, then Air Peace's rounding.
 function finalFare(carrier: FlyBroCarrier, price: number): number {
-  const marked = applyMarkup(price, carrier.markupPercent);
+  const marked = applyMarkup(price, carrier.markupPercent) + (carrier.adjustNaira ?? 0);
   return carrier.code === "airpeace" ? roundAirPeaceFare(marked) : marked;
 }
 
