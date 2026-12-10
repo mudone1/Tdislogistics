@@ -30,6 +30,8 @@ import type { FlightSearchQuery, FlightSearchResult } from "../../src/modules/tr
 import { AirlineWorkerPool, loadAccountsFromEnv } from "./AirlineWorkerPool";
 import { AirlineWorkerSlotRepository } from "../../src/modules/travel-assistant/storage/AirlineWorkerSlotRepository";
 import type { BookingJob, BookingStage } from "@prisma/client";
+import { randomUUID } from "node:crypto";
+import { browserQueueStats, containerMemory } from "../../src/modules/travel-assistant/search/browserSlots";
 
 const TRAVEL_ASSISTANT_SEARCHERS: Record<string, (query: FlightSearchQuery) => Promise<FlightSearchResult>> = {
   ENUGU: searchEnuguAirFlights,
@@ -57,6 +59,17 @@ const TRAVEL_ASSISTANT_SEARCHERS: Record<string, (query: FlightSearchQuery) => P
 // succession (round-trip legs, a user re-asking, retries).
 const SEARCH_CACHE_TTL_MS = 3 * 60 * 1000;
 const searchCache = new Map<string, { result: FlightSearchResult; expiresAt: number }>();
+const inFlightSearches = new Map<string, Promise<FlightSearchResult>>();
+// Expired results are dropped every minute; at peak the cache otherwise
+// keeps every route ever searched in memory.
+setInterval(() => {
+  const now = Date.now();
+  for (const [k, v] of searchCache) if (v.expiresAt <= now) searchCache.delete(k);
+}, 60_000).unref();
+
+// Changes on every start, so the bot can tell this service restarted.
+const BOOT_ID = randomUUID();
+const STARTED_AT = new Date().toISOString();
 
 function cacheKey(airline: string, origin: string, destination: string, date: string): string {
   return `${airline}:${origin}:${destination}:${date}`;
@@ -69,6 +82,19 @@ app.use(express.json());
 // deploy actually picked up the latest code, since this service deploys
 // separately from the Vercel app and has no other visible version signal.
 app.get("/internal/health", (_req, res) => res.json({ ok: true, build: "job-based-book-hold-v2" }));
+
+// Load figures for the bot's alerts (no secrets): restart id, container
+// memory, browser queue and cache size.
+app.get("/internal/stats", (_req, res) =>
+  res.json({
+    bootId: BOOT_ID,
+    startedAt: STARTED_AT,
+    memory: containerMemory(),
+    browserQueue: browserQueueStats(),
+    cachedSearches: searchCache.size,
+    runningSearches: inFlightSearches.size,
+  })
+);
 
 app.get("/internal/whatismyip", requireInternalApiKey, async (_req, res) => {
   try {
@@ -167,7 +193,12 @@ app.post("/internal/travel-assistant/search", async (req, res) => {
     return;
   }
 
-  const key = cacheKey(airlineKey, origin, destination, date) + (cabins?.length ? `:${[...cabins].sort().join("+")}` : "") + (airlineHint ? `:${airlineHint.toLowerCase().replace(/\s+/g, " ").trim()}` : "");
+  // Only Google Flights (international) reads the customer's message, so
+  // only its key includes it. Every other airline's results are shared by
+  // everyone asking for the same route and date (they were keyed on the
+  // whole message before, so two groups never shared a search).
+  const hintKey = airlineKey === "GOOGLEFLIGHTS" && airlineHint ? `:${airlineHint.toLowerCase().replace(/\s+/g, " ").trim()}` : "";
+  const key = cacheKey(airlineKey, origin, destination, date) + (cabins?.length ? `:${[...cabins].sort().join("+")}` : "") + hintKey;
   const cached = searchCache.get(key);
   if (cached && cached.expiresAt > Date.now()) {
     console.log(`[travel-assistant] cache HIT ${key}`);
@@ -176,14 +207,29 @@ app.post("/internal/travel-assistant/search", async (req, res) => {
   }
 
   const startedAt = Date.now();
-  console.log(`[travel-assistant] search START ${key}`);
+  // The same search already running (another group, the same moment): wait
+  // for it instead of opening a second browser tab.
+  let running = inFlightSearches.get(key);
+  if (running) {
+    console.log(`[travel-assistant] search JOIN ${key}`);
+  } else {
+    console.log(`[travel-assistant] search START ${key}`);
+    running = search({ origin, destination, date, cabins, airlineHint }).then((result) => {
+      searchCache.set(key, { result, expiresAt: Date.now() + SEARCH_CACHE_TTL_MS });
+      return result;
+    });
+    const mine = running;
+    inFlightSearches.set(key, mine);
+    mine.then(
+      () => inFlightSearches.delete(key),
+      () => inFlightSearches.delete(key)
+    );
+  }
 
   try {
-    const result = await search({ origin, destination, date, cabins, airlineHint });
+    const result = await running;
     const durationMs = Date.now() - startedAt;
     console.log(`[travel-assistant] search OK ${key} in ${durationMs}ms, ${result.options.length} option(s)`);
-
-    searchCache.set(key, { result, expiresAt: Date.now() + SEARCH_CACHE_TTL_MS });
     res.json({ ...result, durationMs });
   } catch (err) {
     const durationMs = Date.now() - startedAt;

@@ -11,6 +11,11 @@ import P from "pino";
 import { handleIncomingMessage, type IncomingMessage } from "./messageHandler";
 import { handleIncomingImage, isExtractCommand } from "./imageHandler";
 import { handleIncomingPdf } from "./pdfHandler";
+import { startOpsAlerts } from "./opsAlerts";
+
+// The live connection's send, for alerts that outlive one socket (it is
+// replaced on every reconnect).
+let liveSendText: ((chatId: string, text: string) => Promise<void>) | null = null;
 import { getLastImage } from "./lastImageCache";
 import { isPaymentTagReply, handlePaymentTagReply } from "./depositTracking";
 import { isBalanceUpdateMessage, handleBalanceUpdateMessage } from "./balanceUpdateTracking";
@@ -138,6 +143,8 @@ export async function connectWhatsApp(): Promise<void> {
       reconnectDelayMs = 2_000;
       connectionStatus = "open";
       console.log("[whatsapp] connected");
+      liveSendText = (chatId, text) => sock.sendMessage(chatId, { text }).then(() => undefined);
+      startOpsAlerts((chatId, text) => (liveSendText ? liveSendText(chatId, text) : Promise.reject(new Error("WhatsApp not connected"))));
       if (!schedulerStarted && !SEARCH_ONLY_MODE) {
         schedulerStarted = true;
         startDepositScheduler((chatId, text) => sock.sendMessage(chatId, { text }).then(() => undefined));

@@ -1,5 +1,6 @@
 import { chromium, type Browser, type Page } from "playwright";
 import type { FareClassOption, FlightOption, FlightSearchQuery, FlightSearchResult } from "../../core/types";
+import { withBrowserSlot } from "../browserSlots";
 
 // Shared automation for airlines running the VARS booking engine
 // (booking.<airline>.com/.../CustomerPanels/requirementsBS.aspx ->
@@ -96,7 +97,13 @@ async function getBrowser(): Promise<Browser> {
   return sharedBrowser;
 }
 
-export async function searchVarsPlatformFlights(
+// Each search opens a browser tab, so it waits its turn in the browser queue
+// (browserSlots.ts) instead of overloading the connector's memory.
+export function searchVarsPlatformFlights(query: FlightSearchQuery, config: VarsAirlineConfig): Promise<FlightSearchResult> {
+  return withBrowserSlot(`${config.logTag} ${query.origin}-${query.destination} ${query.date}`, () => runVarsSearch(query, config));
+}
+
+async function runVarsSearch(
   query: FlightSearchQuery,
   config: VarsAirlineConfig
 ): Promise<FlightSearchResult> {
