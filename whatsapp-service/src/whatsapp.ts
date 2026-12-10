@@ -16,7 +16,7 @@ import { isBalanceUpdateMessage, handleBalanceUpdateMessage } from "./balanceUpd
 import { startDepositScheduler } from "./depositScheduler";
 import { BOT_MENTION_TRIGGER, SEARCH_ONLY_MODE } from "./config";
 import { handleSearchOnlyMessage } from "./searchOnly";
-import { bindSocketSend, gateway, isPaused, recordInbound, markInbound, opsEvent, seenInboundBefore, type Workflow } from "./monitoring";
+import { bindSocketSend, gateway, isPaused, recordInbound, markInbound, noteGroupTitle, opsEvent, seenInboundBefore, setConnectionState, setGroupTitle, type Workflow } from "./monitoring";
 import { contentTypeOf } from "./monitoring/identity";
 
 // "2348012345678:12@s.whatsapp.net" / "123456789@lid" -> "2348012345678" / "123456789"
@@ -130,6 +130,11 @@ export async function connectWhatsApp(): Promise<void> {
   // Delivery/read receipts for the bot's own messages (where WhatsApp
   // provides them). Status numbers: 0 ERROR, 2 SERVER_ACK, 3 DELIVERY_ACK,
   // 4 READ, 5 PLAYED.
+  // Group renamed — keep the dashboard's group name current.
+  sock.ev.on("groups.update", (updates) => {
+    for (const g of updates) if (g.id && g.subject) setGroupTitle(g.id, g.subject);
+  });
+
   sock.ev.on("messages.update", (updates) => {
     for (const u of updates) {
       const status = u.update?.status;
@@ -150,6 +155,7 @@ export async function connectWhatsApp(): Promise<void> {
       console.log("Or, more reliably, open this service's /qr HTTP endpoint in a browser.\n");
       qrcode.generate(qr, { small: true });
       opsEvent("QR_ISSUED", "WARN");
+      setConnectionState("CONNECTING");
     }
 
     if (connection === "close") {
@@ -158,6 +164,7 @@ export async function connectWhatsApp(): Promise<void> {
       const loggedOut = statusCode === DisconnectReason.loggedOut;
       console.log(`[whatsapp] connection closed (statusCode=${statusCode}) — ${loggedOut ? "logged out, not reconnecting" : "reconnecting"}`);
       opsEvent("CONNECTION_CLOSE", loggedOut ? "ERROR" : "WARN", { detail: { statusCode: statusCode ?? null, loggedOut } });
+      setConnectionState("CLOSED");
       if (!loggedOut) scheduleReconnect();
     } else if (connection === "open") {
       latestQR = null;
@@ -165,6 +172,7 @@ export async function connectWhatsApp(): Promise<void> {
       connectionStatus = "open";
       console.log("[whatsapp] connected");
       opsEvent("CONNECTION_OPEN", "INFO");
+      setConnectionState("OPEN");
       if (!schedulerStarted && !SEARCH_ONLY_MODE) {
         schedulerStarted = true;
         startDepositScheduler((chatId, text, workflow) => gateway.send(chatId, { kind: "text", text }, { workflow }).then(() => undefined));
@@ -217,6 +225,7 @@ export async function connectWhatsApp(): Promise<void> {
           contentType,
           timestampSec: Number(m.messageTimestamp ?? 0) || null,
         });
+        if (chatId.endsWith("@g.us")) noteGroupTitle(chatId, () => sock.groupMetadata(chatId).then((g) => g.subject));
       }
 
       // Workflow this message was routed to — set per branch below, used to

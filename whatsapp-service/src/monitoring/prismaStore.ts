@@ -99,6 +99,10 @@ export class PrismaMonitoringStore implements MonitoringStore, OutboxStore {
     return row !== null;
   }
 
+  async heartbeat(channelId: string, connectionState: string, processStartedAt: Date): Promise<void> {
+    await this.db.waChannel.update({ where: { id: channelId }, data: { lastHeartbeatAt: new Date(), connectionState, processStartedAt } });
+  }
+
   async loadControlStates(channelId: string): Promise<ControlRow[]> {
     const rows = await this.db.waControlState.findMany({ where: { channelId } });
     return rows.map((r) => ({

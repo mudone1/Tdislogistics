@@ -7,7 +7,11 @@ import { OutboxReleaser, type OutboxStore } from "./outbox";
 import { conversationKindOf, encryptPii, maskPhone, phoneOf } from "./identity";
 import type { ContentType, MonitoringStore, OpsEventSeverity, Outcome, Workflow } from "./types";
 
-type FullStore = MonitoringStore & OutboxStore & { loadControlStates(channelId: string): Promise<ControlRow[]> };
+type FullStore = MonitoringStore &
+  OutboxStore & {
+    loadControlStates(channelId: string): Promise<ControlRow[]>;
+    heartbeat(channelId: string, connectionState: string, processStartedAt: Date): Promise<void>;
+  };
 
 // Wiring for the monitoring layer. whatsapp.ts calls into this; nothing
 // here imports Baileys. If DATABASE_URL isn't configured the bot runs
@@ -18,6 +22,7 @@ const DATA_KEY = process.env.OPS_DATA_KEY;
 const DB_DEDUP_TIMEOUT_MS = 300;
 
 class NoopStore implements FullStore {
+  async heartbeat() {}
   async loadControlStates() {
     return [];
   }
@@ -65,6 +70,18 @@ export const recorder = new EventRecorder(store);
 recorder.start();
 store.ensureChannel(CHANNEL_ID, "baileys").catch((err) => console.error("[monitoring] ensureChannel failed:", err));
 
+// Process start + a heartbeat every minute, so the dashboard can tell "the
+// bot process is down" apart from "WhatsApp disconnected".
+const PROCESS_STARTED_AT = new Date();
+let connectionState: "CONNECTING" | "OPEN" | "CLOSED" = "CONNECTING";
+export function setConnectionState(state: typeof connectionState): void {
+  connectionState = state;
+}
+const beat = () =>
+  store.heartbeat(CHANNEL_ID, connectionState, PROCESS_STARTED_AT).catch((err) => console.error("[monitoring] heartbeat failed:", err instanceof Error ? err.message : err));
+setTimeout(beat, 5_000).unref?.();
+setInterval(beat, 60_000).unref?.();
+
 // Pause/resume state. Mirrored to a file next to the WhatsApp session
 // (AUTH_DIR is already on a persistent volume in production) so a restart
 // with the database unreachable still comes up paused.
@@ -81,6 +98,7 @@ control.onChange((prev, next) => {
   }
 });
 control.start();
+opsEvent("SERVICE_STARTED", "INFO", { detail: { pid: process.pid } });
 
 export function isPaused(workflow?: Workflow | null): boolean {
   return control.isPaused(workflow);
@@ -168,6 +186,24 @@ export function recordInbound(info: InboundInfo): void {
     latencyMs: null,
     occurredAt,
   });
+}
+
+// Group subjects (names) for the dashboard, looked up once per group and
+// refreshed every 6 hours; never blocks message handling.
+const groupTitleFetchedAt = new Map<string, number>();
+export function noteGroupTitle(chatJid: string, fetchSubject: () => Promise<string | null | undefined>): void {
+  const last = groupTitleFetchedAt.get(chatJid);
+  if (last && Date.now() - last < 6 * 3600_000) return;
+  groupTitleFetchedAt.set(chatJid, Date.now());
+  fetchSubject()
+    .then((title) => {
+      if (title) setGroupTitle(chatJid, title);
+    })
+    .catch(() => groupTitleFetchedAt.delete(chatJid));
+}
+
+export function setGroupTitle(chatJid: string, title: string): void {
+  recorder.seenConversation({ channelId: CHANNEL_ID, chatJid, kind: "GROUP", title, phoneEnc: null, phoneMasked: null, seenAt: new Date() });
 }
 
 export function markInbound(waMessageId: string | null | undefined, outcome: Outcome, reason: string | null = null, errorDetail: string | null = null): void {

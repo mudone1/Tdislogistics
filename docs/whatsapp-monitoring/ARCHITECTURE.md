@@ -449,3 +449,34 @@ Dashboard: **`/ops/whatsapp`** (own root layout, Supabase sign-in, light/dark, r
 ### Deploying Phase 1
 
 Same as Phase 0 (§13) — both migrations are already applied; `@supabase/supabase-js` is a new main-app dependency. Open `/ops/whatsapp` and sign in with an allowlisted Supabase user.
+
+## 15. Phase 2 — what was built
+
+Messaging analytics, customer rankings, group analytics and WhatsApp monitoring, all from recorded events (no estimates, no sample data). All times and day boundaries are Africa/Lagos (UTC+1).
+
+| Area | Where |
+|---|---|
+| Migration (3 nullable columns on `wa_channels`: `lastHeartbeatAt`, `connectionState`, `processStartedAt`), applied 2026-12-10 the same way as §13 | `prisma/migrations/20261210_whatsapp_monitoring_phase2/` |
+| Bot: heartbeat every minute, `SERVICE_STARTED` event, connection state, group names (fetched once per group, refreshed every 6h, and on rename) | `whatsapp-service/src/monitoring/index.ts`, `whatsapp.ts` |
+| Date ranges (today, yesterday, last 7/30 days, this/previous month, custom up to 366 days) and the matching previous period for comparisons | `src/modules/whatsapp-ops/analytics/range.ts` |
+| Pure calculations (summary, uptime, busiest day/hour, customer insights, unusual group activity) | `analytics/compute.ts` |
+| Queries | `analytics/queries.ts` |
+| APIs (viewer+) | `GET /api/ops/whatsapp/analytics/{messaging,customers,customers/:id,groups}`, `GET /api/ops/whatsapp/monitoring`, `GET /api/ops/whatsapp/export?type=messaging\|customers\|groups` (CSV, audited `EXPORT_CSV`) |
+| Reveal a full number (admin only, reason required, audited `PII_REVEAL_PHONE`; needs `OPS_DATA_KEY` on both the bot and the main app) | `POST /api/ops/whatsapp/analytics/customers/:id/reveal` |
+| Pages | `/ops/whatsapp/{monitoring,messaging,customers,groups}`; shared filter bar, SVG charts (hover tooltips, table view, validated colour-blind-safe light/dark colours) |
+| Tests (18 new, 50 total) | `analytics/analytics.test.ts` |
+
+**How things are counted**
+
+- *Received* = every incoming message recorded once (duplicates from WhatsApp are dropped by the unique key). *Answered* = incoming messages with at least one successful reply. *Unanswered* = needed a reply and got none (`RECEIVED` or `FAILED`). *Ignored* = intentionally not answered (e.g. group messages without @tdisbot). *Deferred* = kept while paused.
+- *Reply time* = from the incoming message to the first successful reply to it (median and 90th percentile).
+- *Bookings* come from `booking_jobs` whose `sessionKey` is `whatsapp:<chat>`. A booking made in a group counts for the group, not the person.
+- *Uptime* uses connection open/close events plus the heartbeat: a bot process that stops without a close event counts as down from 3 minutes after its last heartbeat. Before the first event it shows "—", not 0%.
+- *Unusually active group* = 20+ messages today and over 3× its 14-day daily average.
+- Raw WhatsApp IDs never leave the server; customer rows carry an internal participant id and the masked number.
+
+**Known limits**
+
+- Everything is empty until the updated bot is deployed (it's what records events).
+- Group names appear once the bot sees a new message in that group after deploying.
+- "Delivered"/"read" depend on WhatsApp receipts; groups and people with read receipts off report fewer.

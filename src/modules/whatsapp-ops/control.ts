@@ -50,7 +50,11 @@ export class OpsRequestError extends Error {
 // The monitoring tables don't exist until the migration is applied. Code
 // on existing paths (the booking guard) must keep working in that window.
 export function isMissingTableError(err: unknown): boolean {
-  return err instanceof Prisma.PrismaClientKnownRequestError && (err.code === "P2021" || err.code === "P2022");
+  if (!(err instanceof Prisma.PrismaClientKnownRequestError)) return false;
+  if (err.code === "P2021" || err.code === "P2022") return true;
+  // Raw queries report Postgres codes: undefined_table / undefined_column.
+  const pg = (err.meta as { code?: string } | undefined)?.code;
+  return err.code === "P2010" && (pg === "42P01" || pg === "42703");
 }
 
 async function ensureControlRows(): Promise<void> {

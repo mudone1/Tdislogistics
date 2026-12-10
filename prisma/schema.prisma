@@ -1153,6 +1153,12 @@ model WaChannel {
   provider            String // "baileys" | "cloud_api"
   displayNumberMasked String?
   createdAt           DateTime @default(now())
+  // Written by whatsapp-service every minute (Phase 2). A stale heartbeat
+  // means the bot process itself is down, even if the last connection
+  // event said "connected".
+  lastHeartbeatAt     DateTime?
+  connectionState     String? // CONNECTING | OPEN | CLOSED
+  processStartedAt    DateTime?
 
   @@map("wa_channels")
 }

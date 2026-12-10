@@ -6,7 +6,7 @@ import { lagosDateTime } from "./format";
 import { NAV, hrefFor } from "./nav";
 
 // Phase 1 overview: live connection/bot state and today's counts from real
-// data. The full card set and charts arrive with Messaging Analytics (Phase 2).
+// data. Trends and rankings live on the Phase 2 analytics pages.
 export default function Overview() {
   const { status, statusError } = useOps();
   return (
@@ -29,7 +29,7 @@ export default function Overview() {
           <div className="card">
             <h2>Coming next</h2>
             <ul className="next-list">
-              {NAV.filter((n) => n.phase > 1).map((n) => (
+              {NAV.filter((n) => n.phase > 2).map((n) => (
                 <li key={n.slug}>
                   <Link href={hrefFor(n.slug)}>{n.label}</Link> <span className="nav-phase">Phase {n.phase}</span>
                   <div className="muted small">{n.summary}</div>

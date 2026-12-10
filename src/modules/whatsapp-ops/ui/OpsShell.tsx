@@ -16,6 +16,7 @@ interface OpsContextValue {
   statusError: string | null;
   refreshStatus: () => Promise<void>;
   api: <T>(path: string, init?: RequestInit) => Promise<T>;
+  download: (path: string) => Promise<void>;
 }
 
 const OpsContext = createContext<OpsContextValue | null>(null);
@@ -207,6 +208,22 @@ function Dashboard({ me, session, children, theme, toggleTheme }: { me: OpsMe; s
     return body as T;
   }, []);
 
+  // File downloads need the bearer token too, so fetch then save the blob.
+  const download = useCallback(async (path: string) => {
+    const res = await fetch(path, { headers: { authorization: `Bearer ${tokenRef.current}` } });
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({}));
+      throw new ApiError(res.status, body.error ?? `Download failed (${res.status})`, body.code);
+    }
+    const name = /filename="([^"]+)"/.exec(res.headers.get("content-disposition") ?? "")?.[1] ?? "export.csv";
+    const url = URL.createObjectURL(await res.blob());
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = name;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }, []);
+
   const refreshStatus = useCallback(async () => {
     try {
       setStatus(await api<OpsStatus>("/api/ops/whatsapp/status"));
@@ -222,7 +239,7 @@ function Dashboard({ me, session, children, theme, toggleTheme }: { me: OpsMe; s
     return () => clearInterval(t);
   }, [refreshStatus]);
 
-  const ctx = useMemo(() => ({ me, status, statusError, refreshStatus, api }), [me, status, statusError, refreshStatus, api]);
+  const ctx = useMemo(() => ({ me, status, statusError, refreshStatus, api, download }), [me, status, statusError, refreshStatus, api, download]);
   const active = (slug: string) => (slug ? pathname?.startsWith(hrefFor(slug)) : pathname === BASE_PATH);
 
   return (
@@ -237,7 +254,7 @@ function Dashboard({ me, session, children, theme, toggleTheme }: { me: OpsMe; s
             {NAV.map((item) => (
               <Link key={item.slug} href={hrefFor(item.slug)} className={`nav-item ${active(item.slug) ? "active" : ""} ${item.slug === "controls" ? "nav-danger" : ""}`} onClick={() => setNavOpen(false)}>
                 <span>{item.label}</span>
-                {item.phase > 1 && <span className="nav-phase">P{item.phase}</span>}
+                {item.phase > 2 && <span className="nav-phase">P{item.phase}</span>}
               </Link>
             ))}
           </nav>
