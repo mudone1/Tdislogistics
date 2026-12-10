@@ -69,11 +69,21 @@ export function airPeaceFinalFare(flyBroPrice: number): number {
   return roundAirPeaceFare(flyBroPrice + (flyBroPrice - 2_000) * 0.05);
 }
 
+// Ibom (breakdowns ABV-LOS 2026-12-12, QI-559 and QI-553): FlyBro price =
+// base + N2,000 tax + surcharge. Ibom adds 5% of (base + surcharge) + 7.5% of
+// base, rounded up to N100. FlyBro gives no base, but it was ~51% of
+// base + surcharge on both, so the tax is ~8.85% of (FlyBro - 2,000):
+// 143,000 -> 155,500 and 200,100 -> 217,700, both exact. A route where the
+// base share differs would be off: ~N150 per point of base share at N200k.
+export function ibomFinalFare(flyBroPrice: number): number {
+  return flyBroPrice + Math.ceil(((flyBroPrice - 2_000) * 0.0885) / 100 - 1e-9) * 100;
+}
+
 export const FLYBRO_CARRIERS: Record<FlyBroAirline, FlyBroCarrier> = {
   AIRPEACE: { code: "airpeace", label: "Air Peace", markupPercent: markup("FLYBRO_MARKUP_AIRPEACE", 0), finalFrom: airPeaceFinalFare },
   AERO: { code: "aero", label: "Aero Contractors", markupPercent: markup("FLYBRO_MARKUP_AERO", 0), finalFrom: aeroFinalFare },
   ARIK: { code: "arik", label: "Arik Air", markupPercent: markup("FLYBRO_MARKUP_ARIK", 0), finalFrom: arikFinalFare },
-  IBOM: { code: "ibom", label: "Ibom Air", markupPercent: markup("FLYBRO_MARKUP_IBOM", 8.75) },
+  IBOM: { code: "ibom", label: "Ibom Air", markupPercent: markup("FLYBRO_MARKUP_IBOM", 0), finalFrom: ibomFinalFare },
 };
 
 const ALL_CODES = Object.values(FLYBRO_CARRIERS).map((c) => c.code);
