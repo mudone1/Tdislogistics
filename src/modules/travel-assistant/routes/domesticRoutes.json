@@ -1,0 +1,2753 @@
+{
+  "//": "Domestic Nigerian route intelligence: which airlines are worth searching for a route. Never proof of seats - every quote is a live search. Refresh with scripts/verify-domestic-routes.mjs; admin overrides and discovered routes live in the database (/api/admin/domestic-routes).",
+  "updatedAt": "2026-12-10",
+  "staleAfterDays": 45,
+  "airlines": {
+    "AIRPEACE": {
+      "name": "Air Peace",
+      "iata": "P4",
+      "routeListComplete": false,
+      "lastVerified": null,
+      "how": "No readable route list (booking site is Cloudflare-protected). Searched on every route between its airports; FlyBro answers 'doesn't fly' at search time."
+    },
+    "IBOM": {
+      "name": "Ibom Air",
+      "iata": "QI",
+      "routeListComplete": false,
+      "lastVerified": null,
+      "how": "As Air Peace (FlyBro)."
+    },
+    "AERO": {
+      "name": "Aero Contractors",
+      "iata": "N2",
+      "routeListComplete": false,
+      "lastVerified": null,
+      "how": "As Air Peace (FlyBro)."
+    },
+    "ARIK": {
+      "name": "Arik Air",
+      "iata": "W3",
+      "routeListComplete": false,
+      "lastVerified": null,
+      "how": "Booking link only; FlyBro's route list decides per search."
+    },
+    "OVERLAND": {
+      "name": "Overland Airways",
+      "iata": "OF",
+      "routeListComplete": false,
+      "lastVerified": null,
+      "how": "Booking link only; FlyBro's route list decides per search."
+    },
+    "VALUEJET": {
+      "name": "ValueJet",
+      "iata": "VK",
+      "routeListComplete": true,
+      "lastVerified": "2026-12-10",
+      "how": "Route list from ValueJet's booking API (scripts/verify-domestic-routes.mjs)."
+    },
+    "ENUGU": {
+      "name": "Enugu Air",
+      "iata": null,
+      "routeListComplete": true,
+      "lastVerified": "2026-12-10",
+      "how": "Route list from its VARS booking form (scripts/verify-domestic-routes.mjs)."
+    },
+    "UNITED": {
+      "name": "United Nigeria Airlines",
+      "iata": null,
+      "routeListComplete": true,
+      "lastVerified": "2026-12-10",
+      "how": "Route list from its VARS booking form (scripts/verify-domestic-routes.mjs)."
+    },
+    "XEJET": {
+      "name": "XEJet",
+      "iata": null,
+      "routeListComplete": true,
+      "lastVerified": "2026-12-10",
+      "how": "Route list from its VARS booking form (scripts/verify-domestic-routes.mjs)."
+    },
+    "RANO": {
+      "name": "Rano Air",
+      "iata": null,
+      "routeListComplete": true,
+      "lastVerified": "2026-12-10",
+      "how": "Route list from its VARS booking form (scripts/verify-domestic-routes.mjs)."
+    }
+  },
+  "routes": [
+    {
+      "airline": "AERO",
+      "origin": "ABV",
+      "originAirport": "Abuja",
+      "destination": "LOS",
+      "destinationAirport": "Lagos",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "Live fares returned in a TDIS search (via FlyBro), 2026-12-10"
+    },
+    {
+      "airline": "AERO",
+      "origin": "LOS",
+      "originAirport": "Lagos",
+      "destination": "ABV",
+      "destinationAirport": "Abuja",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "Live fares returned in a TDIS search (via FlyBro), 2026-12-10"
+    },
+    {
+      "airline": "AIRPEACE",
+      "origin": "ABB",
+      "originAirport": "Asaba",
+      "destination": "ABV",
+      "destinationAirport": "Abuja",
+      "status": "unverified",
+      "lastVerified": "2026-12-10",
+      "source": "Air Peace frequency announcement, June 2026 (arise.tv)"
+    },
+    {
+      "airline": "AIRPEACE",
+      "origin": "ABB",
+      "originAirport": "Asaba",
+      "destination": "KAN",
+      "destinationAirport": "Kano",
+      "status": "unverified",
+      "lastVerified": "2026-12-10",
+      "source": "Air Peace new Kano routes from 20 Nov 2026 (newnationalstar.com)"
+    },
+    {
+      "airline": "AIRPEACE",
+      "origin": "ABB",
+      "originAirport": "Asaba",
+      "destination": "LOS",
+      "destinationAirport": "Lagos",
+      "status": "unverified",
+      "lastVerified": "2026-12-10",
+      "source": "Air Peace frequency announcement, June 2026 (arise.tv)"
+    },
+    {
+      "airline": "AIRPEACE",
+      "origin": "ABV",
+      "originAirport": "Abuja",
+      "destination": "ABB",
+      "destinationAirport": "Asaba",
+      "status": "unverified",
+      "lastVerified": "2026-12-10",
+      "source": "Air Peace frequency announcement, June 2026 (arise.tv)"
+    },
+    {
+      "airline": "AIRPEACE",
+      "origin": "ABV",
+      "originAirport": "Abuja",
+      "destination": "LOS",
+      "destinationAirport": "Lagos",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "Live fares returned in a TDIS search (via FlyBro), 2026-12-10"
+    },
+    {
+      "airline": "AIRPEACE",
+      "origin": "ABV",
+      "originAirport": "Abuja",
+      "destination": "QOW",
+      "destinationAirport": "Owerri",
+      "status": "unverified",
+      "lastVerified": "2026-12-10",
+      "source": "Air Peace frequency announcement, June 2026 (arise.tv)"
+    },
+    {
+      "airline": "AIRPEACE",
+      "origin": "ANA",
+      "originAirport": "Anambra",
+      "destination": "KAN",
+      "destinationAirport": "Kano",
+      "status": "unverified",
+      "lastVerified": "2026-12-10",
+      "source": "Air Peace new Kano routes from 20 Nov 2026 (newnationalstar.com)"
+    },
+    {
+      "airline": "AIRPEACE",
+      "origin": "BNI",
+      "originAirport": "Benin City",
+      "destination": "KAN",
+      "destinationAirport": "Kano",
+      "status": "unverified",
+      "lastVerified": "2026-12-10",
+      "source": "Air Peace new Kano routes from 20 Nov 2026 (newnationalstar.com)"
+    },
+    {
+      "airline": "AIRPEACE",
+      "origin": "ENU",
+      "originAirport": "Enugu",
+      "destination": "KAN",
+      "destinationAirport": "Kano",
+      "status": "unverified",
+      "lastVerified": "2026-12-10",
+      "source": "Air Peace new Kano routes from 20 Nov 2026 (newnationalstar.com)"
+    },
+    {
+      "airline": "AIRPEACE",
+      "origin": "IBA",
+      "originAirport": "Ibadan",
+      "destination": "KAN",
+      "destinationAirport": "Kano",
+      "status": "unverified",
+      "lastVerified": "2026-12-10",
+      "source": "Air Peace new Kano routes from 20 Nov 2026 (newnationalstar.com)"
+    },
+    {
+      "airline": "AIRPEACE",
+      "origin": "KAN",
+      "originAirport": "Kano",
+      "destination": "ABB",
+      "destinationAirport": "Asaba",
+      "status": "unverified",
+      "lastVerified": "2026-12-10",
+      "source": "Air Peace new Kano routes from 20 Nov 2026 (newnationalstar.com)"
+    },
+    {
+      "airline": "AIRPEACE",
+      "origin": "KAN",
+      "originAirport": "Kano",
+      "destination": "ANA",
+      "destinationAirport": "Anambra",
+      "status": "unverified",
+      "lastVerified": "2026-12-10",
+      "source": "Air Peace new Kano routes from 20 Nov 2026 (newnationalstar.com)"
+    },
+    {
+      "airline": "AIRPEACE",
+      "origin": "KAN",
+      "originAirport": "Kano",
+      "destination": "BNI",
+      "destinationAirport": "Benin City",
+      "status": "unverified",
+      "lastVerified": "2026-12-10",
+      "source": "Air Peace new Kano routes from 20 Nov 2026 (newnationalstar.com)"
+    },
+    {
+      "airline": "AIRPEACE",
+      "origin": "KAN",
+      "originAirport": "Kano",
+      "destination": "ENU",
+      "destinationAirport": "Enugu",
+      "status": "unverified",
+      "lastVerified": "2026-12-10",
+      "source": "Air Peace new Kano routes from 20 Nov 2026 (newnationalstar.com)"
+    },
+    {
+      "airline": "AIRPEACE",
+      "origin": "KAN",
+      "originAirport": "Kano",
+      "destination": "IBA",
+      "destinationAirport": "Ibadan",
+      "status": "unverified",
+      "lastVerified": "2026-12-10",
+      "source": "Air Peace new Kano routes from 20 Nov 2026 (newnationalstar.com)"
+    },
+    {
+      "airline": "AIRPEACE",
+      "origin": "KAN",
+      "originAirport": "Kano",
+      "destination": "PHC",
+      "destinationAirport": "Port Harcourt",
+      "status": "unverified",
+      "lastVerified": "2026-12-10",
+      "source": "Air Peace new Kano routes from 20 Nov 2026 (newnationalstar.com)"
+    },
+    {
+      "airline": "AIRPEACE",
+      "origin": "KAN",
+      "originAirport": "Kano",
+      "destination": "QOW",
+      "destinationAirport": "Owerri",
+      "status": "unverified",
+      "lastVerified": "2026-12-10",
+      "source": "Air Peace new Kano routes from 20 Nov 2026 (newnationalstar.com)"
+    },
+    {
+      "airline": "AIRPEACE",
+      "origin": "KAN",
+      "originAirport": "Kano",
+      "destination": "QRW",
+      "destinationAirport": "Warri",
+      "status": "unverified",
+      "lastVerified": "2026-12-10",
+      "source": "Air Peace new Kano routes from 20 Nov 2026 (newnationalstar.com)"
+    },
+    {
+      "airline": "AIRPEACE",
+      "origin": "LOS",
+      "originAirport": "Lagos",
+      "destination": "ABB",
+      "destinationAirport": "Asaba",
+      "status": "unverified",
+      "lastVerified": "2026-12-10",
+      "source": "Air Peace frequency announcement, June 2026 (arise.tv)"
+    },
+    {
+      "airline": "AIRPEACE",
+      "origin": "LOS",
+      "originAirport": "Lagos",
+      "destination": "ABV",
+      "destinationAirport": "Abuja",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "Live fares returned in a TDIS search (via FlyBro), 2026-12-10"
+    },
+    {
+      "airline": "AIRPEACE",
+      "origin": "LOS",
+      "originAirport": "Lagos",
+      "destination": "QOW",
+      "destinationAirport": "Owerri",
+      "status": "unverified",
+      "lastVerified": "2026-12-10",
+      "source": "Air Peace frequency announcement, June 2026 (arise.tv)"
+    },
+    {
+      "airline": "AIRPEACE",
+      "origin": "PHC",
+      "originAirport": "Port Harcourt",
+      "destination": "KAN",
+      "destinationAirport": "Kano",
+      "status": "unverified",
+      "lastVerified": "2026-12-10",
+      "source": "Air Peace new Kano routes from 20 Nov 2026 (newnationalstar.com)"
+    },
+    {
+      "airline": "AIRPEACE",
+      "origin": "QOW",
+      "originAirport": "Owerri",
+      "destination": "ABV",
+      "destinationAirport": "Abuja",
+      "status": "unverified",
+      "lastVerified": "2026-12-10",
+      "source": "Air Peace frequency announcement, June 2026 (arise.tv)"
+    },
+    {
+      "airline": "AIRPEACE",
+      "origin": "QOW",
+      "originAirport": "Owerri",
+      "destination": "KAN",
+      "destinationAirport": "Kano",
+      "status": "unverified",
+      "lastVerified": "2026-12-10",
+      "source": "Air Peace new Kano routes from 20 Nov 2026 (newnationalstar.com)"
+    },
+    {
+      "airline": "AIRPEACE",
+      "origin": "QOW",
+      "originAirport": "Owerri",
+      "destination": "LOS",
+      "destinationAirport": "Lagos",
+      "status": "unverified",
+      "lastVerified": "2026-12-10",
+      "source": "Air Peace frequency announcement, June 2026 (arise.tv)"
+    },
+    {
+      "airline": "AIRPEACE",
+      "origin": "QRW",
+      "originAirport": "Warri",
+      "destination": "KAN",
+      "destinationAirport": "Kano",
+      "status": "unverified",
+      "lastVerified": "2026-12-10",
+      "source": "Air Peace new Kano routes from 20 Nov 2026 (newnationalstar.com)"
+    },
+    {
+      "airline": "ARIK",
+      "origin": "ABV",
+      "originAirport": "Abuja",
+      "destination": "LOS",
+      "destinationAirport": "Lagos",
+      "status": "unverified",
+      "lastVerified": "2026-12-10",
+      "source": "Arik Air busiest routes (flightradar24.com)"
+    },
+    {
+      "airline": "ARIK",
+      "origin": "ABV",
+      "originAirport": "Abuja",
+      "destination": "PHC",
+      "destinationAirport": "Port Harcourt",
+      "status": "unverified",
+      "lastVerified": "2026-12-10",
+      "source": "Arik Air busiest routes (flightradar24.com)"
+    },
+    {
+      "airline": "ARIK",
+      "origin": "LOS",
+      "originAirport": "Lagos",
+      "destination": "ABV",
+      "destinationAirport": "Abuja",
+      "status": "unverified",
+      "lastVerified": "2026-12-10",
+      "source": "Arik Air busiest routes (flightradar24.com)"
+    },
+    {
+      "airline": "ARIK",
+      "origin": "LOS",
+      "originAirport": "Lagos",
+      "destination": "PHC",
+      "destinationAirport": "Port Harcourt",
+      "status": "unverified",
+      "lastVerified": "2026-12-10",
+      "source": "Arik Air busiest routes (flightradar24.com)"
+    },
+    {
+      "airline": "ARIK",
+      "origin": "PHC",
+      "originAirport": "Port Harcourt",
+      "destination": "ABV",
+      "destinationAirport": "Abuja",
+      "status": "unverified",
+      "lastVerified": "2026-12-10",
+      "source": "Arik Air busiest routes (flightradar24.com)"
+    },
+    {
+      "airline": "ARIK",
+      "origin": "PHC",
+      "originAirport": "Port Harcourt",
+      "destination": "LOS",
+      "destinationAirport": "Lagos",
+      "status": "unverified",
+      "lastVerified": "2026-12-10",
+      "source": "Arik Air busiest routes (flightradar24.com)"
+    },
+    {
+      "airline": "ENUGU",
+      "origin": "ABB",
+      "originAirport": "Asaba",
+      "destination": "LOS",
+      "destinationAirport": "Lagos",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "ENUGU booking site (booking.enuguairlines.ng)"
+    },
+    {
+      "airline": "ENUGU",
+      "origin": "ABV",
+      "originAirport": "Abuja",
+      "destination": "ENU",
+      "destinationAirport": "Enugu",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "ENUGU booking site (booking.enuguairlines.ng)"
+    },
+    {
+      "airline": "ENUGU",
+      "origin": "ABV",
+      "originAirport": "Abuja",
+      "destination": "KAN",
+      "destinationAirport": "Kano",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "ENUGU booking site (booking.enuguairlines.ng)"
+    },
+    {
+      "airline": "ENUGU",
+      "origin": "ABV",
+      "originAirport": "Abuja",
+      "destination": "LOS",
+      "destinationAirport": "Lagos",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "ENUGU booking site (booking.enuguairlines.ng)"
+    },
+    {
+      "airline": "ENUGU",
+      "origin": "ABV",
+      "originAirport": "Abuja",
+      "destination": "QOW",
+      "destinationAirport": "Owerri",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "ENUGU booking site (booking.enuguairlines.ng)"
+    },
+    {
+      "airline": "ENUGU",
+      "origin": "ABV",
+      "originAirport": "Abuja",
+      "destination": "QRW",
+      "destinationAirport": "Warri",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "ENUGU booking site (booking.enuguairlines.ng)"
+    },
+    {
+      "airline": "ENUGU",
+      "origin": "BNI",
+      "originAirport": "Benin City",
+      "destination": "LOS",
+      "destinationAirport": "Lagos",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "ENUGU booking site (booking.enuguairlines.ng)"
+    },
+    {
+      "airline": "ENUGU",
+      "origin": "ENU",
+      "originAirport": "Enugu",
+      "destination": "ABV",
+      "destinationAirport": "Abuja",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "ENUGU booking site (booking.enuguairlines.ng)"
+    },
+    {
+      "airline": "ENUGU",
+      "origin": "ENU",
+      "originAirport": "Enugu",
+      "destination": "KAN",
+      "destinationAirport": "Kano",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "ENUGU booking site (booking.enuguairlines.ng)"
+    },
+    {
+      "airline": "ENUGU",
+      "origin": "ENU",
+      "originAirport": "Enugu",
+      "destination": "LOS",
+      "destinationAirport": "Lagos",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "ENUGU booking site (booking.enuguairlines.ng)"
+    },
+    {
+      "airline": "ENUGU",
+      "origin": "KAN",
+      "originAirport": "Kano",
+      "destination": "ABV",
+      "destinationAirport": "Abuja",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "ENUGU booking site (booking.enuguairlines.ng)"
+    },
+    {
+      "airline": "ENUGU",
+      "origin": "KAN",
+      "originAirport": "Kano",
+      "destination": "ENU",
+      "destinationAirport": "Enugu",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "ENUGU booking site (booking.enuguairlines.ng)"
+    },
+    {
+      "airline": "ENUGU",
+      "origin": "KAN",
+      "originAirport": "Kano",
+      "destination": "LOS",
+      "destinationAirport": "Lagos",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "ENUGU booking site (booking.enuguairlines.ng)"
+    },
+    {
+      "airline": "ENUGU",
+      "origin": "LOS",
+      "originAirport": "Lagos",
+      "destination": "ABB",
+      "destinationAirport": "Asaba",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "ENUGU booking site (booking.enuguairlines.ng)"
+    },
+    {
+      "airline": "ENUGU",
+      "origin": "LOS",
+      "originAirport": "Lagos",
+      "destination": "ABV",
+      "destinationAirport": "Abuja",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "ENUGU booking site (booking.enuguairlines.ng)"
+    },
+    {
+      "airline": "ENUGU",
+      "origin": "LOS",
+      "originAirport": "Lagos",
+      "destination": "BNI",
+      "destinationAirport": "Benin City",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "ENUGU booking site (booking.enuguairlines.ng)"
+    },
+    {
+      "airline": "ENUGU",
+      "origin": "LOS",
+      "originAirport": "Lagos",
+      "destination": "ENU",
+      "destinationAirport": "Enugu",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "ENUGU booking site (booking.enuguairlines.ng)"
+    },
+    {
+      "airline": "ENUGU",
+      "origin": "LOS",
+      "originAirport": "Lagos",
+      "destination": "KAN",
+      "destinationAirport": "Kano",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "ENUGU booking site (booking.enuguairlines.ng)"
+    },
+    {
+      "airline": "ENUGU",
+      "origin": "LOS",
+      "originAirport": "Lagos",
+      "destination": "PHC",
+      "destinationAirport": "Port Harcourt",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "ENUGU booking site (booking.enuguairlines.ng)"
+    },
+    {
+      "airline": "ENUGU",
+      "origin": "LOS",
+      "originAirport": "Lagos",
+      "destination": "QOW",
+      "destinationAirport": "Owerri",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "ENUGU booking site (booking.enuguairlines.ng)"
+    },
+    {
+      "airline": "ENUGU",
+      "origin": "LOS",
+      "originAirport": "Lagos",
+      "destination": "QRW",
+      "destinationAirport": "Warri",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "ENUGU booking site (booking.enuguairlines.ng)"
+    },
+    {
+      "airline": "ENUGU",
+      "origin": "PHC",
+      "originAirport": "Port Harcourt",
+      "destination": "LOS",
+      "destinationAirport": "Lagos",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "ENUGU booking site (booking.enuguairlines.ng)"
+    },
+    {
+      "airline": "ENUGU",
+      "origin": "QOW",
+      "originAirport": "Owerri",
+      "destination": "ABV",
+      "destinationAirport": "Abuja",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "ENUGU booking site (booking.enuguairlines.ng)"
+    },
+    {
+      "airline": "ENUGU",
+      "origin": "QOW",
+      "originAirport": "Owerri",
+      "destination": "LOS",
+      "destinationAirport": "Lagos",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "ENUGU booking site (booking.enuguairlines.ng)"
+    },
+    {
+      "airline": "ENUGU",
+      "origin": "QRW",
+      "originAirport": "Warri",
+      "destination": "ABV",
+      "destinationAirport": "Abuja",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "ENUGU booking site (booking.enuguairlines.ng)"
+    },
+    {
+      "airline": "ENUGU",
+      "origin": "QRW",
+      "originAirport": "Warri",
+      "destination": "LOS",
+      "destinationAirport": "Lagos",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "ENUGU booking site (booking.enuguairlines.ng)"
+    },
+    {
+      "airline": "IBOM",
+      "origin": "ABV",
+      "originAirport": "Abuja",
+      "destination": "LOS",
+      "destinationAirport": "Lagos",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "Live fares returned in a TDIS search (via FlyBro), 2026-12-10"
+    },
+    {
+      "airline": "IBOM",
+      "origin": "ABV",
+      "originAirport": "Abuja",
+      "destination": "QUO",
+      "destinationAirport": "Uyo",
+      "status": "unverified",
+      "lastVerified": "2026-12-10",
+      "source": "Ibom Air network, Uyo hub (flightconnections.com, June 2026)"
+    },
+    {
+      "airline": "IBOM",
+      "origin": "LOS",
+      "originAirport": "Lagos",
+      "destination": "ABV",
+      "destinationAirport": "Abuja",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "Live fares returned in a TDIS search (via FlyBro), 2026-12-10"
+    },
+    {
+      "airline": "IBOM",
+      "origin": "LOS",
+      "originAirport": "Lagos",
+      "destination": "QUO",
+      "destinationAirport": "Uyo",
+      "status": "unverified",
+      "lastVerified": "2026-12-10",
+      "source": "Ibom Air network, Uyo hub (flightconnections.com, June 2026)"
+    },
+    {
+      "airline": "IBOM",
+      "origin": "QUO",
+      "originAirport": "Uyo",
+      "destination": "ABV",
+      "destinationAirport": "Abuja",
+      "status": "unverified",
+      "lastVerified": "2026-12-10",
+      "source": "Ibom Air network, Uyo hub (flightconnections.com, June 2026)"
+    },
+    {
+      "airline": "IBOM",
+      "origin": "QUO",
+      "originAirport": "Uyo",
+      "destination": "LOS",
+      "destinationAirport": "Lagos",
+      "status": "unverified",
+      "lastVerified": "2026-12-10",
+      "source": "Ibom Air network, Uyo hub (flightconnections.com, June 2026)"
+    },
+    {
+      "airline": "OVERLAND",
+      "origin": "ABV",
+      "originAirport": "Abuja",
+      "destination": "AKR",
+      "destinationAirport": "Akure",
+      "status": "unverified",
+      "lastVerified": "2026-12-10",
+      "source": "Overland busiest routes (flightradar24.com)"
+    },
+    {
+      "airline": "OVERLAND",
+      "origin": "ABV",
+      "originAirport": "Abuja",
+      "destination": "IBA",
+      "destinationAirport": "Ibadan",
+      "status": "unverified",
+      "lastVerified": "2026-12-10",
+      "source": "Overland restored Lagos/Abuja routes, Mar 2026 (thisdaylive.com)"
+    },
+    {
+      "airline": "OVERLAND",
+      "origin": "ABV",
+      "originAirport": "Abuja",
+      "destination": "ILR",
+      "destinationAirport": "Ilorin",
+      "status": "unverified",
+      "lastVerified": "2026-12-10",
+      "source": "Overland busiest routes (flightradar24.com)"
+    },
+    {
+      "airline": "OVERLAND",
+      "origin": "ABV",
+      "originAirport": "Abuja",
+      "destination": "JAL",
+      "destinationAirport": "Jalingo",
+      "status": "unverified",
+      "lastVerified": "2026-12-10",
+      "source": "Overland restored Lagos/Abuja routes, Mar 2026 (thisdaylive.com)"
+    },
+    {
+      "airline": "OVERLAND",
+      "origin": "ABV",
+      "originAirport": "Abuja",
+      "destination": "MXJ",
+      "destinationAirport": "Minna",
+      "status": "unverified",
+      "lastVerified": "2026-12-10",
+      "source": "Overland restored Lagos/Abuja routes, Mar 2026 (thisdaylive.com)"
+    },
+    {
+      "airline": "OVERLAND",
+      "origin": "ABV",
+      "originAirport": "Abuja",
+      "destination": "QRW",
+      "destinationAirport": "Warri",
+      "status": "unverified",
+      "lastVerified": "2026-12-10",
+      "source": "Overland restored Lagos/Abuja routes, Mar 2026 (thisdaylive.com)"
+    },
+    {
+      "airline": "OVERLAND",
+      "origin": "AKR",
+      "originAirport": "Akure",
+      "destination": "ABV",
+      "destinationAirport": "Abuja",
+      "status": "unverified",
+      "lastVerified": "2026-12-10",
+      "source": "Overland busiest routes (flightradar24.com)"
+    },
+    {
+      "airline": "OVERLAND",
+      "origin": "AKR",
+      "originAirport": "Akure",
+      "destination": "LOS",
+      "destinationAirport": "Lagos",
+      "status": "unverified",
+      "lastVerified": "2026-12-10",
+      "source": "Overland resumed Lagos-Akure 23 Mar 2026 (thisdaylive.com)"
+    },
+    {
+      "airline": "OVERLAND",
+      "origin": "IBA",
+      "originAirport": "Ibadan",
+      "destination": "ABV",
+      "destinationAirport": "Abuja",
+      "status": "unverified",
+      "lastVerified": "2026-12-10",
+      "source": "Overland restored Lagos/Abuja routes, Mar 2026 (thisdaylive.com)"
+    },
+    {
+      "airline": "OVERLAND",
+      "origin": "IBA",
+      "originAirport": "Ibadan",
+      "destination": "LOS",
+      "destinationAirport": "Lagos",
+      "status": "unverified",
+      "lastVerified": "2026-12-10",
+      "source": "Overland restored Lagos/Abuja routes, Mar 2026 (thisdaylive.com)"
+    },
+    {
+      "airline": "OVERLAND",
+      "origin": "ILR",
+      "originAirport": "Ilorin",
+      "destination": "ABV",
+      "destinationAirport": "Abuja",
+      "status": "unverified",
+      "lastVerified": "2026-12-10",
+      "source": "Overland busiest routes (flightradar24.com)"
+    },
+    {
+      "airline": "OVERLAND",
+      "origin": "ILR",
+      "originAirport": "Ilorin",
+      "destination": "LOS",
+      "destinationAirport": "Lagos",
+      "status": "unverified",
+      "lastVerified": "2026-12-10",
+      "source": "Overland busiest routes (flightradar24.com)"
+    },
+    {
+      "airline": "OVERLAND",
+      "origin": "JAL",
+      "originAirport": "Jalingo",
+      "destination": "ABV",
+      "destinationAirport": "Abuja",
+      "status": "unverified",
+      "lastVerified": "2026-12-10",
+      "source": "Overland restored Lagos/Abuja routes, Mar 2026 (thisdaylive.com)"
+    },
+    {
+      "airline": "OVERLAND",
+      "origin": "JAL",
+      "originAirport": "Jalingo",
+      "destination": "LOS",
+      "destinationAirport": "Lagos",
+      "status": "unverified",
+      "lastVerified": "2026-12-10",
+      "source": "Overland restored Lagos/Abuja routes, Mar 2026 (thisdaylive.com)"
+    },
+    {
+      "airline": "OVERLAND",
+      "origin": "LOS",
+      "originAirport": "Lagos",
+      "destination": "AKR",
+      "destinationAirport": "Akure",
+      "status": "unverified",
+      "lastVerified": "2026-12-10",
+      "source": "Overland resumed Lagos-Akure 23 Mar 2026 (thisdaylive.com)"
+    },
+    {
+      "airline": "OVERLAND",
+      "origin": "LOS",
+      "originAirport": "Lagos",
+      "destination": "IBA",
+      "destinationAirport": "Ibadan",
+      "status": "unverified",
+      "lastVerified": "2026-12-10",
+      "source": "Overland restored Lagos/Abuja routes, Mar 2026 (thisdaylive.com)"
+    },
+    {
+      "airline": "OVERLAND",
+      "origin": "LOS",
+      "originAirport": "Lagos",
+      "destination": "ILR",
+      "destinationAirport": "Ilorin",
+      "status": "unverified",
+      "lastVerified": "2026-12-10",
+      "source": "Overland busiest routes (flightradar24.com)"
+    },
+    {
+      "airline": "OVERLAND",
+      "origin": "LOS",
+      "originAirport": "Lagos",
+      "destination": "JAL",
+      "destinationAirport": "Jalingo",
+      "status": "unverified",
+      "lastVerified": "2026-12-10",
+      "source": "Overland restored Lagos/Abuja routes, Mar 2026 (thisdaylive.com)"
+    },
+    {
+      "airline": "OVERLAND",
+      "origin": "LOS",
+      "originAirport": "Lagos",
+      "destination": "MXJ",
+      "destinationAirport": "Minna",
+      "status": "unverified",
+      "lastVerified": "2026-12-10",
+      "source": "Overland restored Lagos/Abuja routes, Mar 2026 (thisdaylive.com)"
+    },
+    {
+      "airline": "OVERLAND",
+      "origin": "LOS",
+      "originAirport": "Lagos",
+      "destination": "QRW",
+      "destinationAirport": "Warri",
+      "status": "unverified",
+      "lastVerified": "2026-12-10",
+      "source": "Overland restored Lagos/Abuja routes, Mar 2026 (thisdaylive.com)"
+    },
+    {
+      "airline": "OVERLAND",
+      "origin": "MXJ",
+      "originAirport": "Minna",
+      "destination": "ABV",
+      "destinationAirport": "Abuja",
+      "status": "unverified",
+      "lastVerified": "2026-12-10",
+      "source": "Overland restored Lagos/Abuja routes, Mar 2026 (thisdaylive.com)"
+    },
+    {
+      "airline": "OVERLAND",
+      "origin": "MXJ",
+      "originAirport": "Minna",
+      "destination": "LOS",
+      "destinationAirport": "Lagos",
+      "status": "unverified",
+      "lastVerified": "2026-12-10",
+      "source": "Overland restored Lagos/Abuja routes, Mar 2026 (thisdaylive.com)"
+    },
+    {
+      "airline": "OVERLAND",
+      "origin": "QRW",
+      "originAirport": "Warri",
+      "destination": "ABV",
+      "destinationAirport": "Abuja",
+      "status": "unverified",
+      "lastVerified": "2026-12-10",
+      "source": "Overland restored Lagos/Abuja routes, Mar 2026 (thisdaylive.com)"
+    },
+    {
+      "airline": "OVERLAND",
+      "origin": "QRW",
+      "originAirport": "Warri",
+      "destination": "LOS",
+      "destinationAirport": "Lagos",
+      "status": "unverified",
+      "lastVerified": "2026-12-10",
+      "source": "Overland restored Lagos/Abuja routes, Mar 2026 (thisdaylive.com)"
+    },
+    {
+      "airline": "RANO",
+      "origin": "ABV",
+      "originAirport": "Abuja",
+      "destination": "BCU",
+      "destinationAirport": "Bauchi",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "RANO booking site (customer3.videcom.com)"
+    },
+    {
+      "airline": "RANO",
+      "origin": "ABV",
+      "originAirport": "Abuja",
+      "destination": "GMO",
+      "destinationAirport": "Gombe",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "RANO booking site (customer3.videcom.com)"
+    },
+    {
+      "airline": "RANO",
+      "origin": "ABV",
+      "originAirport": "Abuja",
+      "destination": "KAN",
+      "destinationAirport": "Kano",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "RANO booking site (customer3.videcom.com)"
+    },
+    {
+      "airline": "RANO",
+      "origin": "ABV",
+      "originAirport": "Abuja",
+      "destination": "LOS",
+      "destinationAirport": "Lagos",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "RANO booking site (customer3.videcom.com)"
+    },
+    {
+      "airline": "RANO",
+      "origin": "ABV",
+      "originAirport": "Abuja",
+      "destination": "MIU",
+      "destinationAirport": "Maiduguri",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "RANO booking site (customer3.videcom.com)"
+    },
+    {
+      "airline": "RANO",
+      "origin": "ABV",
+      "originAirport": "Abuja",
+      "destination": "SKO",
+      "destinationAirport": "Sokoto",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "RANO booking site (customer3.videcom.com)"
+    },
+    {
+      "airline": "RANO",
+      "origin": "BCU",
+      "originAirport": "Bauchi",
+      "destination": "ABV",
+      "destinationAirport": "Abuja",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "RANO booking site (customer3.videcom.com)"
+    },
+    {
+      "airline": "RANO",
+      "origin": "GMO",
+      "originAirport": "Gombe",
+      "destination": "ABV",
+      "destinationAirport": "Abuja",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "RANO booking site (customer3.videcom.com)"
+    },
+    {
+      "airline": "RANO",
+      "origin": "KAD",
+      "originAirport": "Kaduna",
+      "destination": "LOS",
+      "destinationAirport": "Lagos",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "RANO booking site (customer3.videcom.com)"
+    },
+    {
+      "airline": "RANO",
+      "origin": "KAN",
+      "originAirport": "Kano",
+      "destination": "ABV",
+      "destinationAirport": "Abuja",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "RANO booking site (customer3.videcom.com)"
+    },
+    {
+      "airline": "RANO",
+      "origin": "KAN",
+      "originAirport": "Kano",
+      "destination": "LOS",
+      "destinationAirport": "Lagos",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "RANO booking site (customer3.videcom.com)"
+    },
+    {
+      "airline": "RANO",
+      "origin": "KAN",
+      "originAirport": "Kano",
+      "destination": "SKO",
+      "destinationAirport": "Sokoto",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "RANO booking site (customer3.videcom.com)"
+    },
+    {
+      "airline": "RANO",
+      "origin": "LOS",
+      "originAirport": "Lagos",
+      "destination": "ABV",
+      "destinationAirport": "Abuja",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "RANO booking site (customer3.videcom.com)"
+    },
+    {
+      "airline": "RANO",
+      "origin": "LOS",
+      "originAirport": "Lagos",
+      "destination": "KAD",
+      "destinationAirport": "Kaduna",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "RANO booking site (customer3.videcom.com)"
+    },
+    {
+      "airline": "RANO",
+      "origin": "LOS",
+      "originAirport": "Lagos",
+      "destination": "KAN",
+      "destinationAirport": "Kano",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "RANO booking site (customer3.videcom.com)"
+    },
+    {
+      "airline": "RANO",
+      "origin": "MIU",
+      "originAirport": "Maiduguri",
+      "destination": "ABV",
+      "destinationAirport": "Abuja",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "RANO booking site (customer3.videcom.com)"
+    },
+    {
+      "airline": "RANO",
+      "origin": "SKO",
+      "originAirport": "Sokoto",
+      "destination": "ABV",
+      "destinationAirport": "Abuja",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "RANO booking site (customer3.videcom.com)"
+    },
+    {
+      "airline": "RANO",
+      "origin": "SKO",
+      "originAirport": "Sokoto",
+      "destination": "KAN",
+      "destinationAirport": "Kano",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "RANO booking site (customer3.videcom.com)"
+    },
+    {
+      "airline": "UNITED",
+      "origin": "ABB",
+      "originAirport": "Asaba",
+      "destination": "ABV",
+      "destinationAirport": "Abuja",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "UNITED booking site (booking.flyunitednigeria.com)"
+    },
+    {
+      "airline": "UNITED",
+      "origin": "ABB",
+      "originAirport": "Asaba",
+      "destination": "EKK",
+      "destinationAirport": "Ekiti",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "UNITED booking site (booking.flyunitednigeria.com)"
+    },
+    {
+      "airline": "UNITED",
+      "origin": "ABB",
+      "originAirport": "Asaba",
+      "destination": "KAN",
+      "destinationAirport": "Kano",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "UNITED booking site (booking.flyunitednigeria.com)"
+    },
+    {
+      "airline": "UNITED",
+      "origin": "ABB",
+      "originAirport": "Asaba",
+      "destination": "LOS",
+      "destinationAirport": "Lagos",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "UNITED booking site (booking.flyunitednigeria.com)"
+    },
+    {
+      "airline": "UNITED",
+      "origin": "ABB",
+      "originAirport": "Asaba",
+      "destination": "PHC",
+      "destinationAirport": "Port Harcourt",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "UNITED booking site (booking.flyunitednigeria.com)"
+    },
+    {
+      "airline": "UNITED",
+      "origin": "ABV",
+      "originAirport": "Abuja",
+      "destination": "ABB",
+      "destinationAirport": "Asaba",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "UNITED booking site (booking.flyunitednigeria.com)"
+    },
+    {
+      "airline": "UNITED",
+      "origin": "ABV",
+      "originAirport": "Abuja",
+      "destination": "ANA",
+      "destinationAirport": "Anambra",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "UNITED booking site (booking.flyunitednigeria.com)"
+    },
+    {
+      "airline": "UNITED",
+      "origin": "ABV",
+      "originAirport": "Abuja",
+      "destination": "BIA",
+      "destinationAirport": "Yenagoa",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "UNITED booking site (booking.flyunitednigeria.com)"
+    },
+    {
+      "airline": "UNITED",
+      "origin": "ABV",
+      "originAirport": "Abuja",
+      "destination": "BNI",
+      "destinationAirport": "Benin City",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "UNITED booking site (booking.flyunitednigeria.com)"
+    },
+    {
+      "airline": "UNITED",
+      "origin": "ABV",
+      "originAirport": "Abuja",
+      "destination": "EKK",
+      "destinationAirport": "Ekiti",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "UNITED booking site (booking.flyunitednigeria.com)"
+    },
+    {
+      "airline": "UNITED",
+      "origin": "ABV",
+      "originAirport": "Abuja",
+      "destination": "ENU",
+      "destinationAirport": "Enugu",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "UNITED booking site (booking.flyunitednigeria.com)"
+    },
+    {
+      "airline": "UNITED",
+      "origin": "ABV",
+      "originAirport": "Abuja",
+      "destination": "ILR",
+      "destinationAirport": "Ilorin",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "UNITED booking site (booking.flyunitednigeria.com)"
+    },
+    {
+      "airline": "UNITED",
+      "origin": "ABV",
+      "originAirport": "Abuja",
+      "destination": "KAN",
+      "destinationAirport": "Kano",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "UNITED booking site (booking.flyunitednigeria.com)"
+    },
+    {
+      "airline": "UNITED",
+      "origin": "ABV",
+      "originAirport": "Abuja",
+      "destination": "LOS",
+      "destinationAirport": "Lagos",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "UNITED booking site (booking.flyunitednigeria.com)"
+    },
+    {
+      "airline": "UNITED",
+      "origin": "ABV",
+      "originAirport": "Abuja",
+      "destination": "PHC",
+      "destinationAirport": "Port Harcourt",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "UNITED booking site (booking.flyunitednigeria.com)"
+    },
+    {
+      "airline": "UNITED",
+      "origin": "ABV",
+      "originAirport": "Abuja",
+      "destination": "QOW",
+      "destinationAirport": "Owerri",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "UNITED booking site (booking.flyunitednigeria.com)"
+    },
+    {
+      "airline": "UNITED",
+      "origin": "ABV",
+      "originAirport": "Abuja",
+      "destination": "QRW",
+      "destinationAirport": "Warri",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "UNITED booking site (booking.flyunitednigeria.com)"
+    },
+    {
+      "airline": "UNITED",
+      "origin": "ABV",
+      "originAirport": "Abuja",
+      "destination": "SKO",
+      "destinationAirport": "Sokoto",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "UNITED booking site (booking.flyunitednigeria.com)"
+    },
+    {
+      "airline": "UNITED",
+      "origin": "ANA",
+      "originAirport": "Anambra",
+      "destination": "ABV",
+      "destinationAirport": "Abuja",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "UNITED booking site (booking.flyunitednigeria.com)"
+    },
+    {
+      "airline": "UNITED",
+      "origin": "ANA",
+      "originAirport": "Anambra",
+      "destination": "ILR",
+      "destinationAirport": "Ilorin",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "UNITED booking site (booking.flyunitednigeria.com)"
+    },
+    {
+      "airline": "UNITED",
+      "origin": "ANA",
+      "originAirport": "Anambra",
+      "destination": "LOS",
+      "destinationAirport": "Lagos",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "UNITED booking site (booking.flyunitednigeria.com)"
+    },
+    {
+      "airline": "UNITED",
+      "origin": "BIA",
+      "originAirport": "Yenagoa",
+      "destination": "ABV",
+      "destinationAirport": "Abuja",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "UNITED booking site (booking.flyunitednigeria.com)"
+    },
+    {
+      "airline": "UNITED",
+      "origin": "BIA",
+      "originAirport": "Yenagoa",
+      "destination": "KAN",
+      "destinationAirport": "Kano",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "UNITED booking site (booking.flyunitednigeria.com)"
+    },
+    {
+      "airline": "UNITED",
+      "origin": "BIA",
+      "originAirport": "Yenagoa",
+      "destination": "LOS",
+      "destinationAirport": "Lagos",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "UNITED booking site (booking.flyunitednigeria.com)"
+    },
+    {
+      "airline": "UNITED",
+      "origin": "BNI",
+      "originAirport": "Benin City",
+      "destination": "ABV",
+      "destinationAirport": "Abuja",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "UNITED booking site (booking.flyunitednigeria.com)"
+    },
+    {
+      "airline": "UNITED",
+      "origin": "BNI",
+      "originAirport": "Benin City",
+      "destination": "ENU",
+      "destinationAirport": "Enugu",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "UNITED booking site (booking.flyunitednigeria.com)"
+    },
+    {
+      "airline": "UNITED",
+      "origin": "BNI",
+      "originAirport": "Benin City",
+      "destination": "KAN",
+      "destinationAirport": "Kano",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "UNITED booking site (booking.flyunitednigeria.com)"
+    },
+    {
+      "airline": "UNITED",
+      "origin": "BNI",
+      "originAirport": "Benin City",
+      "destination": "LOS",
+      "destinationAirport": "Lagos",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "UNITED booking site (booking.flyunitednigeria.com)"
+    },
+    {
+      "airline": "UNITED",
+      "origin": "BNI",
+      "originAirport": "Benin City",
+      "destination": "PHC",
+      "destinationAirport": "Port Harcourt",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "UNITED booking site (booking.flyunitednigeria.com)"
+    },
+    {
+      "airline": "UNITED",
+      "origin": "BNI",
+      "originAirport": "Benin City",
+      "destination": "SKO",
+      "destinationAirport": "Sokoto",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "UNITED booking site (booking.flyunitednigeria.com)"
+    },
+    {
+      "airline": "UNITED",
+      "origin": "EKK",
+      "originAirport": "Ekiti",
+      "destination": "ABB",
+      "destinationAirport": "Asaba",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "UNITED booking site (booking.flyunitednigeria.com)"
+    },
+    {
+      "airline": "UNITED",
+      "origin": "EKK",
+      "originAirport": "Ekiti",
+      "destination": "ABV",
+      "destinationAirport": "Abuja",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "UNITED booking site (booking.flyunitednigeria.com)"
+    },
+    {
+      "airline": "UNITED",
+      "origin": "EKK",
+      "originAirport": "Ekiti",
+      "destination": "ANA",
+      "destinationAirport": "Anambra",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "UNITED booking site (booking.flyunitednigeria.com)"
+    },
+    {
+      "airline": "UNITED",
+      "origin": "EKK",
+      "originAirport": "Ekiti",
+      "destination": "ENU",
+      "destinationAirport": "Enugu",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "UNITED booking site (booking.flyunitednigeria.com)"
+    },
+    {
+      "airline": "UNITED",
+      "origin": "EKK",
+      "originAirport": "Ekiti",
+      "destination": "KAN",
+      "destinationAirport": "Kano",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "UNITED booking site (booking.flyunitednigeria.com)"
+    },
+    {
+      "airline": "UNITED",
+      "origin": "EKK",
+      "originAirport": "Ekiti",
+      "destination": "LOS",
+      "destinationAirport": "Lagos",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "UNITED booking site (booking.flyunitednigeria.com)"
+    },
+    {
+      "airline": "UNITED",
+      "origin": "EKK",
+      "originAirport": "Ekiti",
+      "destination": "PHC",
+      "destinationAirport": "Port Harcourt",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "UNITED booking site (booking.flyunitednigeria.com)"
+    },
+    {
+      "airline": "UNITED",
+      "origin": "EKK",
+      "originAirport": "Ekiti",
+      "destination": "QOW",
+      "destinationAirport": "Owerri",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "UNITED booking site (booking.flyunitednigeria.com)"
+    },
+    {
+      "airline": "UNITED",
+      "origin": "EKK",
+      "originAirport": "Ekiti",
+      "destination": "SKO",
+      "destinationAirport": "Sokoto",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "UNITED booking site (booking.flyunitednigeria.com)"
+    },
+    {
+      "airline": "UNITED",
+      "origin": "ENU",
+      "originAirport": "Enugu",
+      "destination": "ABV",
+      "destinationAirport": "Abuja",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "UNITED booking site (booking.flyunitednigeria.com)"
+    },
+    {
+      "airline": "UNITED",
+      "origin": "ENU",
+      "originAirport": "Enugu",
+      "destination": "EKK",
+      "destinationAirport": "Ekiti",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "UNITED booking site (booking.flyunitednigeria.com)"
+    },
+    {
+      "airline": "UNITED",
+      "origin": "ENU",
+      "originAirport": "Enugu",
+      "destination": "KAN",
+      "destinationAirport": "Kano",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "UNITED booking site (booking.flyunitednigeria.com)"
+    },
+    {
+      "airline": "UNITED",
+      "origin": "ENU",
+      "originAirport": "Enugu",
+      "destination": "LOS",
+      "destinationAirport": "Lagos",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "UNITED booking site (booking.flyunitednigeria.com)"
+    },
+    {
+      "airline": "UNITED",
+      "origin": "ENU",
+      "originAirport": "Enugu",
+      "destination": "PHC",
+      "destinationAirport": "Port Harcourt",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "UNITED booking site (booking.flyunitednigeria.com)"
+    },
+    {
+      "airline": "UNITED",
+      "origin": "ENU",
+      "originAirport": "Enugu",
+      "destination": "SKO",
+      "destinationAirport": "Sokoto",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "UNITED booking site (booking.flyunitednigeria.com)"
+    },
+    {
+      "airline": "UNITED",
+      "origin": "ILR",
+      "originAirport": "Ilorin",
+      "destination": "ABB",
+      "destinationAirport": "Asaba",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "UNITED booking site (booking.flyunitednigeria.com)"
+    },
+    {
+      "airline": "UNITED",
+      "origin": "ILR",
+      "originAirport": "Ilorin",
+      "destination": "ABV",
+      "destinationAirport": "Abuja",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "UNITED booking site (booking.flyunitednigeria.com)"
+    },
+    {
+      "airline": "UNITED",
+      "origin": "ILR",
+      "originAirport": "Ilorin",
+      "destination": "ENU",
+      "destinationAirport": "Enugu",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "UNITED booking site (booking.flyunitednigeria.com)"
+    },
+    {
+      "airline": "UNITED",
+      "origin": "ILR",
+      "originAirport": "Ilorin",
+      "destination": "KAN",
+      "destinationAirport": "Kano",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "UNITED booking site (booking.flyunitednigeria.com)"
+    },
+    {
+      "airline": "UNITED",
+      "origin": "ILR",
+      "originAirport": "Ilorin",
+      "destination": "LOS",
+      "destinationAirport": "Lagos",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "UNITED booking site (booking.flyunitednigeria.com)"
+    },
+    {
+      "airline": "UNITED",
+      "origin": "ILR",
+      "originAirport": "Ilorin",
+      "destination": "PHC",
+      "destinationAirport": "Port Harcourt",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "UNITED booking site (booking.flyunitednigeria.com)"
+    },
+    {
+      "airline": "UNITED",
+      "origin": "JOS",
+      "originAirport": "Jos",
+      "destination": "ABV",
+      "destinationAirport": "Abuja",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "UNITED booking site (booking.flyunitednigeria.com)"
+    },
+    {
+      "airline": "UNITED",
+      "origin": "JOS",
+      "originAirport": "Jos",
+      "destination": "ILR",
+      "destinationAirport": "Ilorin",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "UNITED booking site (booking.flyunitednigeria.com)"
+    },
+    {
+      "airline": "UNITED",
+      "origin": "JOS",
+      "originAirport": "Jos",
+      "destination": "KAN",
+      "destinationAirport": "Kano",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "UNITED booking site (booking.flyunitednigeria.com)"
+    },
+    {
+      "airline": "UNITED",
+      "origin": "JOS",
+      "originAirport": "Jos",
+      "destination": "LOS",
+      "destinationAirport": "Lagos",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "UNITED booking site (booking.flyunitednigeria.com)"
+    },
+    {
+      "airline": "UNITED",
+      "origin": "JOS",
+      "originAirport": "Jos",
+      "destination": "QOW",
+      "destinationAirport": "Owerri",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "UNITED booking site (booking.flyunitednigeria.com)"
+    },
+    {
+      "airline": "UNITED",
+      "origin": "KAN",
+      "originAirport": "Kano",
+      "destination": "ABV",
+      "destinationAirport": "Abuja",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "UNITED booking site (booking.flyunitednigeria.com)"
+    },
+    {
+      "airline": "UNITED",
+      "origin": "KAN",
+      "originAirport": "Kano",
+      "destination": "JOS",
+      "destinationAirport": "Jos",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "UNITED booking site (booking.flyunitednigeria.com)"
+    },
+    {
+      "airline": "UNITED",
+      "origin": "KAN",
+      "originAirport": "Kano",
+      "destination": "LOS",
+      "destinationAirport": "Lagos",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "UNITED booking site (booking.flyunitednigeria.com)"
+    },
+    {
+      "airline": "UNITED",
+      "origin": "KAN",
+      "originAirport": "Kano",
+      "destination": "QOW",
+      "destinationAirport": "Owerri",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "UNITED booking site (booking.flyunitednigeria.com)"
+    },
+    {
+      "airline": "UNITED",
+      "origin": "LOS",
+      "originAirport": "Lagos",
+      "destination": "ABB",
+      "destinationAirport": "Asaba",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "UNITED booking site (booking.flyunitednigeria.com)"
+    },
+    {
+      "airline": "UNITED",
+      "origin": "LOS",
+      "originAirport": "Lagos",
+      "destination": "ABV",
+      "destinationAirport": "Abuja",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "UNITED booking site (booking.flyunitednigeria.com)"
+    },
+    {
+      "airline": "UNITED",
+      "origin": "LOS",
+      "originAirport": "Lagos",
+      "destination": "ANA",
+      "destinationAirport": "Anambra",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "UNITED booking site (booking.flyunitednigeria.com)"
+    },
+    {
+      "airline": "UNITED",
+      "origin": "LOS",
+      "originAirport": "Lagos",
+      "destination": "BIA",
+      "destinationAirport": "Yenagoa",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "UNITED booking site (booking.flyunitednigeria.com)"
+    },
+    {
+      "airline": "UNITED",
+      "origin": "LOS",
+      "originAirport": "Lagos",
+      "destination": "BNI",
+      "destinationAirport": "Benin City",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "UNITED booking site (booking.flyunitednigeria.com)"
+    },
+    {
+      "airline": "UNITED",
+      "origin": "LOS",
+      "originAirport": "Lagos",
+      "destination": "EKK",
+      "destinationAirport": "Ekiti",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "UNITED booking site (booking.flyunitednigeria.com)"
+    },
+    {
+      "airline": "UNITED",
+      "origin": "LOS",
+      "originAirport": "Lagos",
+      "destination": "ENU",
+      "destinationAirport": "Enugu",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "UNITED booking site (booking.flyunitednigeria.com)"
+    },
+    {
+      "airline": "UNITED",
+      "origin": "LOS",
+      "originAirport": "Lagos",
+      "destination": "ILR",
+      "destinationAirport": "Ilorin",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "UNITED booking site (booking.flyunitednigeria.com)"
+    },
+    {
+      "airline": "UNITED",
+      "origin": "LOS",
+      "originAirport": "Lagos",
+      "destination": "JOS",
+      "destinationAirport": "Jos",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "UNITED booking site (booking.flyunitednigeria.com)"
+    },
+    {
+      "airline": "UNITED",
+      "origin": "LOS",
+      "originAirport": "Lagos",
+      "destination": "KAN",
+      "destinationAirport": "Kano",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "UNITED booking site (booking.flyunitednigeria.com)"
+    },
+    {
+      "airline": "UNITED",
+      "origin": "LOS",
+      "originAirport": "Lagos",
+      "destination": "PHC",
+      "destinationAirport": "Port Harcourt",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "UNITED booking site (booking.flyunitednigeria.com)"
+    },
+    {
+      "airline": "UNITED",
+      "origin": "LOS",
+      "originAirport": "Lagos",
+      "destination": "QOW",
+      "destinationAirport": "Owerri",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "UNITED booking site (booking.flyunitednigeria.com)"
+    },
+    {
+      "airline": "UNITED",
+      "origin": "LOS",
+      "originAirport": "Lagos",
+      "destination": "QRW",
+      "destinationAirport": "Warri",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "UNITED booking site (booking.flyunitednigeria.com)"
+    },
+    {
+      "airline": "UNITED",
+      "origin": "LOS",
+      "originAirport": "Lagos",
+      "destination": "SKO",
+      "destinationAirport": "Sokoto",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "UNITED booking site (booking.flyunitednigeria.com)"
+    },
+    {
+      "airline": "UNITED",
+      "origin": "PHC",
+      "originAirport": "Port Harcourt",
+      "destination": "ABV",
+      "destinationAirport": "Abuja",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "UNITED booking site (booking.flyunitednigeria.com)"
+    },
+    {
+      "airline": "UNITED",
+      "origin": "PHC",
+      "originAirport": "Port Harcourt",
+      "destination": "EKK",
+      "destinationAirport": "Ekiti",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "UNITED booking site (booking.flyunitednigeria.com)"
+    },
+    {
+      "airline": "UNITED",
+      "origin": "PHC",
+      "originAirport": "Port Harcourt",
+      "destination": "ENU",
+      "destinationAirport": "Enugu",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "UNITED booking site (booking.flyunitednigeria.com)"
+    },
+    {
+      "airline": "UNITED",
+      "origin": "PHC",
+      "originAirport": "Port Harcourt",
+      "destination": "KAN",
+      "destinationAirport": "Kano",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "UNITED booking site (booking.flyunitednigeria.com)"
+    },
+    {
+      "airline": "UNITED",
+      "origin": "PHC",
+      "originAirport": "Port Harcourt",
+      "destination": "LOS",
+      "destinationAirport": "Lagos",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "UNITED booking site (booking.flyunitednigeria.com)"
+    },
+    {
+      "airline": "UNITED",
+      "origin": "QOW",
+      "originAirport": "Owerri",
+      "destination": "ABV",
+      "destinationAirport": "Abuja",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "UNITED booking site (booking.flyunitednigeria.com)"
+    },
+    {
+      "airline": "UNITED",
+      "origin": "QOW",
+      "originAirport": "Owerri",
+      "destination": "EKK",
+      "destinationAirport": "Ekiti",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "UNITED booking site (booking.flyunitednigeria.com)"
+    },
+    {
+      "airline": "UNITED",
+      "origin": "QOW",
+      "originAirport": "Owerri",
+      "destination": "JOS",
+      "destinationAirport": "Jos",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "UNITED booking site (booking.flyunitednigeria.com)"
+    },
+    {
+      "airline": "UNITED",
+      "origin": "QOW",
+      "originAirport": "Owerri",
+      "destination": "KAN",
+      "destinationAirport": "Kano",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "UNITED booking site (booking.flyunitednigeria.com)"
+    },
+    {
+      "airline": "UNITED",
+      "origin": "QOW",
+      "originAirport": "Owerri",
+      "destination": "LOS",
+      "destinationAirport": "Lagos",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "UNITED booking site (booking.flyunitednigeria.com)"
+    },
+    {
+      "airline": "UNITED",
+      "origin": "QRW",
+      "originAirport": "Warri",
+      "destination": "ABV",
+      "destinationAirport": "Abuja",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "UNITED booking site (booking.flyunitednigeria.com)"
+    },
+    {
+      "airline": "UNITED",
+      "origin": "QRW",
+      "originAirport": "Warri",
+      "destination": "EKK",
+      "destinationAirport": "Ekiti",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "UNITED booking site (booking.flyunitednigeria.com)"
+    },
+    {
+      "airline": "UNITED",
+      "origin": "QRW",
+      "originAirport": "Warri",
+      "destination": "ENU",
+      "destinationAirport": "Enugu",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "UNITED booking site (booking.flyunitednigeria.com)"
+    },
+    {
+      "airline": "UNITED",
+      "origin": "QRW",
+      "originAirport": "Warri",
+      "destination": "KAN",
+      "destinationAirport": "Kano",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "UNITED booking site (booking.flyunitednigeria.com)"
+    },
+    {
+      "airline": "UNITED",
+      "origin": "QRW",
+      "originAirport": "Warri",
+      "destination": "LOS",
+      "destinationAirport": "Lagos",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "UNITED booking site (booking.flyunitednigeria.com)"
+    },
+    {
+      "airline": "UNITED",
+      "origin": "SKO",
+      "originAirport": "Sokoto",
+      "destination": "ABV",
+      "destinationAirport": "Abuja",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "UNITED booking site (booking.flyunitednigeria.com)"
+    },
+    {
+      "airline": "UNITED",
+      "origin": "SKO",
+      "originAirport": "Sokoto",
+      "destination": "KAN",
+      "destinationAirport": "Kano",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "UNITED booking site (booking.flyunitednigeria.com)"
+    },
+    {
+      "airline": "UNITED",
+      "origin": "SKO",
+      "originAirport": "Sokoto",
+      "destination": "LOS",
+      "destinationAirport": "Lagos",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "UNITED booking site (booking.flyunitednigeria.com)"
+    },
+    {
+      "airline": "VALUEJET",
+      "origin": "ABB",
+      "originAirport": "Asaba",
+      "destination": "ABV",
+      "destinationAirport": "Abuja",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "ValueJet booking API (api.flyvaluejet.com/ibe/routes)",
+      "note": "52 scheduled dates in the booking window"
+    },
+    {
+      "airline": "VALUEJET",
+      "origin": "ABB",
+      "originAirport": "Asaba",
+      "destination": "LOS",
+      "destinationAirport": "Lagos",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "ValueJet booking API (api.flyvaluejet.com/ibe/routes)",
+      "note": "52 scheduled dates in the booking window"
+    },
+    {
+      "airline": "VALUEJET",
+      "origin": "ABB",
+      "originAirport": "Asaba",
+      "destination": "PHC",
+      "destinationAirport": "Port Harcourt",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "ValueJet booking API (api.flyvaluejet.com/ibe/routes)",
+      "note": "20 scheduled dates in the booking window"
+    },
+    {
+      "airline": "VALUEJET",
+      "origin": "ABB",
+      "originAirport": "Asaba",
+      "destination": "QOW",
+      "destinationAirport": "Owerri",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "ValueJet booking API (api.flyvaluejet.com/ibe/routes)",
+      "note": "12 scheduled dates in the booking window"
+    },
+    {
+      "airline": "VALUEJET",
+      "origin": "ABV",
+      "originAirport": "Abuja",
+      "destination": "ABB",
+      "destinationAirport": "Asaba",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "ValueJet booking API (api.flyvaluejet.com/ibe/routes)",
+      "note": "52 scheduled dates in the booking window"
+    },
+    {
+      "airline": "VALUEJET",
+      "origin": "ABV",
+      "originAirport": "Abuja",
+      "destination": "BNI",
+      "destinationAirport": "Benin City",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "ValueJet booking API (api.flyvaluejet.com/ibe/routes)",
+      "note": "36 scheduled dates in the booking window"
+    },
+    {
+      "airline": "VALUEJET",
+      "origin": "ABV",
+      "originAirport": "Abuja",
+      "destination": "CBQ",
+      "destinationAirport": "Calabar",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "ValueJet booking API (api.flyvaluejet.com/ibe/routes)",
+      "note": "52 scheduled dates in the booking window"
+    },
+    {
+      "airline": "VALUEJET",
+      "origin": "ABV",
+      "originAirport": "Abuja",
+      "destination": "GWI",
+      "destinationAirport": "Ogun (Gateway)",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "ValueJet booking API (api.flyvaluejet.com/ibe/routes)",
+      "note": "37 scheduled dates in the booking window"
+    },
+    {
+      "airline": "VALUEJET",
+      "origin": "ABV",
+      "originAirport": "Abuja",
+      "destination": "JOS",
+      "destinationAirport": "Jos",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "ValueJet booking API (api.flyvaluejet.com/ibe/routes)",
+      "note": "29 scheduled dates in the booking window"
+    },
+    {
+      "airline": "VALUEJET",
+      "origin": "ABV",
+      "originAirport": "Abuja",
+      "destination": "LOS",
+      "destinationAirport": "Lagos",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "ValueJet booking API (api.flyvaluejet.com/ibe/routes)",
+      "note": "53 scheduled dates in the booking window"
+    },
+    {
+      "airline": "VALUEJET",
+      "origin": "ABV",
+      "originAirport": "Abuja",
+      "destination": "PHC",
+      "destinationAirport": "Port Harcourt",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "ValueJet booking API (api.flyvaluejet.com/ibe/routes)",
+      "note": "52 scheduled dates in the booking window"
+    },
+    {
+      "airline": "VALUEJET",
+      "origin": "ABV",
+      "originAirport": "Abuja",
+      "destination": "QOW",
+      "destinationAirport": "Owerri",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "ValueJet booking API (api.flyvaluejet.com/ibe/routes)",
+      "note": "53 scheduled dates in the booking window"
+    },
+    {
+      "airline": "VALUEJET",
+      "origin": "BNI",
+      "originAirport": "Benin City",
+      "destination": "ABB",
+      "destinationAirport": "Asaba",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "ValueJet booking API (api.flyvaluejet.com/ibe/routes)",
+      "note": "47 scheduled dates in the booking window"
+    },
+    {
+      "airline": "VALUEJET",
+      "origin": "BNI",
+      "originAirport": "Benin City",
+      "destination": "ABV",
+      "destinationAirport": "Abuja",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "ValueJet booking API (api.flyvaluejet.com/ibe/routes)",
+      "note": "52 scheduled dates in the booking window"
+    },
+    {
+      "airline": "VALUEJET",
+      "origin": "BNI",
+      "originAirport": "Benin City",
+      "destination": "CBQ",
+      "destinationAirport": "Calabar",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "ValueJet booking API (api.flyvaluejet.com/ibe/routes)",
+      "note": "6 scheduled dates in the booking window"
+    },
+    {
+      "airline": "VALUEJET",
+      "origin": "BNI",
+      "originAirport": "Benin City",
+      "destination": "GWI",
+      "destinationAirport": "Ogun (Gateway)",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "ValueJet booking API (api.flyvaluejet.com/ibe/routes)",
+      "note": "36 scheduled dates in the booking window"
+    },
+    {
+      "airline": "VALUEJET",
+      "origin": "BNI",
+      "originAirport": "Benin City",
+      "destination": "LOS",
+      "destinationAirport": "Lagos",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "ValueJet booking API (api.flyvaluejet.com/ibe/routes)",
+      "note": "53 scheduled dates in the booking window"
+    },
+    {
+      "airline": "VALUEJET",
+      "origin": "BNI",
+      "originAirport": "Benin City",
+      "destination": "PHC",
+      "destinationAirport": "Port Harcourt",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "ValueJet booking API (api.flyvaluejet.com/ibe/routes)",
+      "note": "51 scheduled dates in the booking window"
+    },
+    {
+      "airline": "VALUEJET",
+      "origin": "BNI",
+      "originAirport": "Benin City",
+      "destination": "QOW",
+      "destinationAirport": "Owerri",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "ValueJet booking API (api.flyvaluejet.com/ibe/routes)",
+      "note": "34 scheduled dates in the booking window"
+    },
+    {
+      "airline": "VALUEJET",
+      "origin": "CBQ",
+      "originAirport": "Calabar",
+      "destination": "ABB",
+      "destinationAirport": "Asaba",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "ValueJet booking API (api.flyvaluejet.com/ibe/routes)",
+      "note": "15 scheduled dates in the booking window"
+    },
+    {
+      "airline": "VALUEJET",
+      "origin": "CBQ",
+      "originAirport": "Calabar",
+      "destination": "ABV",
+      "destinationAirport": "Abuja",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "ValueJet booking API (api.flyvaluejet.com/ibe/routes)",
+      "note": "52 scheduled dates in the booking window"
+    },
+    {
+      "airline": "VALUEJET",
+      "origin": "CBQ",
+      "originAirport": "Calabar",
+      "destination": "LOS",
+      "destinationAirport": "Lagos",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "ValueJet booking API (api.flyvaluejet.com/ibe/routes)",
+      "note": "52 scheduled dates in the booking window"
+    },
+    {
+      "airline": "VALUEJET",
+      "origin": "CBQ",
+      "originAirport": "Calabar",
+      "destination": "PHC",
+      "destinationAirport": "Port Harcourt",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "ValueJet booking API (api.flyvaluejet.com/ibe/routes)",
+      "note": "49 scheduled dates in the booking window"
+    },
+    {
+      "airline": "VALUEJET",
+      "origin": "CBQ",
+      "originAirport": "Calabar",
+      "destination": "QOW",
+      "destinationAirport": "Owerri",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "ValueJet booking API (api.flyvaluejet.com/ibe/routes)",
+      "note": "52 scheduled dates in the booking window"
+    },
+    {
+      "airline": "VALUEJET",
+      "origin": "GWI",
+      "originAirport": "Ogun (Gateway)",
+      "destination": "ABV",
+      "destinationAirport": "Abuja",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "ValueJet booking API (api.flyvaluejet.com/ibe/routes)",
+      "note": "37 scheduled dates in the booking window"
+    },
+    {
+      "airline": "VALUEJET",
+      "origin": "GWI",
+      "originAirport": "Ogun (Gateway)",
+      "destination": "JOS",
+      "destinationAirport": "Jos",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "ValueJet booking API (api.flyvaluejet.com/ibe/routes)",
+      "note": "21 scheduled dates in the booking window"
+    },
+    {
+      "airline": "VALUEJET",
+      "origin": "GWI",
+      "originAirport": "Ogun (Gateway)",
+      "destination": "LOS",
+      "destinationAirport": "Lagos",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "ValueJet booking API (api.flyvaluejet.com/ibe/routes)",
+      "note": "36 scheduled dates in the booking window"
+    },
+    {
+      "airline": "VALUEJET",
+      "origin": "GWI",
+      "originAirport": "Ogun (Gateway)",
+      "destination": "PHC",
+      "destinationAirport": "Port Harcourt",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "ValueJet booking API (api.flyvaluejet.com/ibe/routes)",
+      "note": "36 scheduled dates in the booking window"
+    },
+    {
+      "airline": "VALUEJET",
+      "origin": "GWI",
+      "originAirport": "Ogun (Gateway)",
+      "destination": "QOW",
+      "destinationAirport": "Owerri",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "ValueJet booking API (api.flyvaluejet.com/ibe/routes)",
+      "note": "36 scheduled dates in the booking window"
+    },
+    {
+      "airline": "VALUEJET",
+      "origin": "JOS",
+      "originAirport": "Jos",
+      "destination": "ABV",
+      "destinationAirport": "Abuja",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "ValueJet booking API (api.flyvaluejet.com/ibe/routes)",
+      "note": "29 scheduled dates in the booking window"
+    },
+    {
+      "airline": "VALUEJET",
+      "origin": "JOS",
+      "originAirport": "Jos",
+      "destination": "LOS",
+      "destinationAirport": "Lagos",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "ValueJet booking API (api.flyvaluejet.com/ibe/routes)",
+      "note": "29 scheduled dates in the booking window"
+    },
+    {
+      "airline": "VALUEJET",
+      "origin": "JOS",
+      "originAirport": "Jos",
+      "destination": "PHC",
+      "destinationAirport": "Port Harcourt",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "ValueJet booking API (api.flyvaluejet.com/ibe/routes)",
+      "note": "25 scheduled dates in the booking window"
+    },
+    {
+      "airline": "VALUEJET",
+      "origin": "JOS",
+      "originAirport": "Jos",
+      "destination": "QOW",
+      "destinationAirport": "Owerri",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "ValueJet booking API (api.flyvaluejet.com/ibe/routes)",
+      "note": "29 scheduled dates in the booking window"
+    },
+    {
+      "airline": "VALUEJET",
+      "origin": "LOS",
+      "originAirport": "Lagos",
+      "destination": "ABB",
+      "destinationAirport": "Asaba",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "ValueJet booking API (api.flyvaluejet.com/ibe/routes)",
+      "note": "52 scheduled dates in the booking window"
+    },
+    {
+      "airline": "VALUEJET",
+      "origin": "LOS",
+      "originAirport": "Lagos",
+      "destination": "ABV",
+      "destinationAirport": "Abuja",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "ValueJet booking API (api.flyvaluejet.com/ibe/routes)",
+      "note": "53 scheduled dates in the booking window"
+    },
+    {
+      "airline": "VALUEJET",
+      "origin": "LOS",
+      "originAirport": "Lagos",
+      "destination": "BNI",
+      "destinationAirport": "Benin City",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "ValueJet booking API (api.flyvaluejet.com/ibe/routes)",
+      "note": "53 scheduled dates in the booking window"
+    },
+    {
+      "airline": "VALUEJET",
+      "origin": "LOS",
+      "originAirport": "Lagos",
+      "destination": "CBQ",
+      "destinationAirport": "Calabar",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "ValueJet booking API (api.flyvaluejet.com/ibe/routes)",
+      "note": "52 scheduled dates in the booking window"
+    },
+    {
+      "airline": "VALUEJET",
+      "origin": "LOS",
+      "originAirport": "Lagos",
+      "destination": "GWI",
+      "destinationAirport": "Ogun (Gateway)",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "ValueJet booking API (api.flyvaluejet.com/ibe/routes)",
+      "note": "37 scheduled dates in the booking window"
+    },
+    {
+      "airline": "VALUEJET",
+      "origin": "LOS",
+      "originAirport": "Lagos",
+      "destination": "JOS",
+      "destinationAirport": "Jos",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "ValueJet booking API (api.flyvaluejet.com/ibe/routes)",
+      "note": "29 scheduled dates in the booking window"
+    },
+    {
+      "airline": "VALUEJET",
+      "origin": "LOS",
+      "originAirport": "Lagos",
+      "destination": "PHC",
+      "destinationAirport": "Port Harcourt",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "ValueJet booking API (api.flyvaluejet.com/ibe/routes)",
+      "note": "52 scheduled dates in the booking window"
+    },
+    {
+      "airline": "VALUEJET",
+      "origin": "LOS",
+      "originAirport": "Lagos",
+      "destination": "QOW",
+      "destinationAirport": "Owerri",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "ValueJet booking API (api.flyvaluejet.com/ibe/routes)",
+      "note": "53 scheduled dates in the booking window"
+    },
+    {
+      "airline": "VALUEJET",
+      "origin": "PHC",
+      "originAirport": "Port Harcourt",
+      "destination": "ABB",
+      "destinationAirport": "Asaba",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "ValueJet booking API (api.flyvaluejet.com/ibe/routes)",
+      "note": "35 scheduled dates in the booking window"
+    },
+    {
+      "airline": "VALUEJET",
+      "origin": "PHC",
+      "originAirport": "Port Harcourt",
+      "destination": "ABV",
+      "destinationAirport": "Abuja",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "ValueJet booking API (api.flyvaluejet.com/ibe/routes)",
+      "note": "52 scheduled dates in the booking window"
+    },
+    {
+      "airline": "VALUEJET",
+      "origin": "PHC",
+      "originAirport": "Port Harcourt",
+      "destination": "BNI",
+      "destinationAirport": "Benin City",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "ValueJet booking API (api.flyvaluejet.com/ibe/routes)",
+      "note": "36 scheduled dates in the booking window"
+    },
+    {
+      "airline": "VALUEJET",
+      "origin": "PHC",
+      "originAirport": "Port Harcourt",
+      "destination": "CBQ",
+      "destinationAirport": "Calabar",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "ValueJet booking API (api.flyvaluejet.com/ibe/routes)",
+      "note": "40 scheduled dates in the booking window"
+    },
+    {
+      "airline": "VALUEJET",
+      "origin": "PHC",
+      "originAirport": "Port Harcourt",
+      "destination": "GWI",
+      "destinationAirport": "Ogun (Gateway)",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "ValueJet booking API (api.flyvaluejet.com/ibe/routes)",
+      "note": "36 scheduled dates in the booking window"
+    },
+    {
+      "airline": "VALUEJET",
+      "origin": "PHC",
+      "originAirport": "Port Harcourt",
+      "destination": "LOS",
+      "destinationAirport": "Lagos",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "ValueJet booking API (api.flyvaluejet.com/ibe/routes)",
+      "note": "52 scheduled dates in the booking window"
+    },
+    {
+      "airline": "VALUEJET",
+      "origin": "PHC",
+      "originAirport": "Port Harcourt",
+      "destination": "QOW",
+      "destinationAirport": "Owerri",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "ValueJet booking API (api.flyvaluejet.com/ibe/routes)",
+      "note": "33 scheduled dates in the booking window"
+    },
+    {
+      "airline": "VALUEJET",
+      "origin": "QOW",
+      "originAirport": "Owerri",
+      "destination": "ABB",
+      "destinationAirport": "Asaba",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "ValueJet booking API (api.flyvaluejet.com/ibe/routes)",
+      "note": "14 scheduled dates in the booking window"
+    },
+    {
+      "airline": "VALUEJET",
+      "origin": "QOW",
+      "originAirport": "Owerri",
+      "destination": "ABV",
+      "destinationAirport": "Abuja",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "ValueJet booking API (api.flyvaluejet.com/ibe/routes)",
+      "note": "53 scheduled dates in the booking window"
+    },
+    {
+      "airline": "VALUEJET",
+      "origin": "QOW",
+      "originAirport": "Owerri",
+      "destination": "CBQ",
+      "destinationAirport": "Calabar",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "ValueJet booking API (api.flyvaluejet.com/ibe/routes)",
+      "note": "52 scheduled dates in the booking window"
+    },
+    {
+      "airline": "VALUEJET",
+      "origin": "QOW",
+      "originAirport": "Owerri",
+      "destination": "GWI",
+      "destinationAirport": "Ogun (Gateway)",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "ValueJet booking API (api.flyvaluejet.com/ibe/routes)",
+      "note": "36 scheduled dates in the booking window"
+    },
+    {
+      "airline": "VALUEJET",
+      "origin": "QOW",
+      "originAirport": "Owerri",
+      "destination": "LOS",
+      "destinationAirport": "Lagos",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "ValueJet booking API (api.flyvaluejet.com/ibe/routes)",
+      "note": "53 scheduled dates in the booking window"
+    },
+    {
+      "airline": "VALUEJET",
+      "origin": "QOW",
+      "originAirport": "Owerri",
+      "destination": "PHC",
+      "destinationAirport": "Port Harcourt",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "ValueJet booking API (api.flyvaluejet.com/ibe/routes)",
+      "note": "51 scheduled dates in the booking window"
+    },
+    {
+      "airline": "XEJET",
+      "origin": "ABV",
+      "originAirport": "Abuja",
+      "destination": "KAN",
+      "destinationAirport": "Kano",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "XEJET booking site (booking.xejet.com)"
+    },
+    {
+      "airline": "XEJET",
+      "origin": "ABV",
+      "originAirport": "Abuja",
+      "destination": "LOS",
+      "destinationAirport": "Lagos",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "XEJET booking site (booking.xejet.com)"
+    },
+    {
+      "airline": "XEJET",
+      "origin": "ABV",
+      "originAirport": "Abuja",
+      "destination": "QUS",
+      "destinationAirport": "Gusau",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "XEJET booking site (booking.xejet.com)"
+    },
+    {
+      "airline": "XEJET",
+      "origin": "KAN",
+      "originAirport": "Kano",
+      "destination": "ABV",
+      "destinationAirport": "Abuja",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "XEJET booking site (booking.xejet.com)"
+    },
+    {
+      "airline": "XEJET",
+      "origin": "KAN",
+      "originAirport": "Kano",
+      "destination": "QUS",
+      "destinationAirport": "Gusau",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "XEJET booking site (booking.xejet.com)"
+    },
+    {
+      "airline": "XEJET",
+      "origin": "LOS",
+      "originAirport": "Lagos",
+      "destination": "ABV",
+      "destinationAirport": "Abuja",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "XEJET booking site (booking.xejet.com)"
+    },
+    {
+      "airline": "XEJET",
+      "origin": "QUS",
+      "originAirport": "Gusau",
+      "destination": "ABV",
+      "destinationAirport": "Abuja",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "XEJET booking site (booking.xejet.com)"
+    },
+    {
+      "airline": "XEJET",
+      "origin": "QUS",
+      "originAirport": "Gusau",
+      "destination": "KAN",
+      "destinationAirport": "Kano",
+      "status": "active",
+      "lastVerified": "2026-12-10",
+      "source": "XEJET booking site (booking.xejet.com)"
+    }
+  ]
+}

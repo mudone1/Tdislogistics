@@ -1,3 +1,4 @@
+import { describe, it, expect } from "@jest/globals";
 import { formatLeg } from "../formatFlightResults";
 import type { FareClassOption, FlightOption, FlightSearchResult } from "../../core/types";
 

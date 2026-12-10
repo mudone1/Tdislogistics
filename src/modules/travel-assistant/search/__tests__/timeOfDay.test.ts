@@ -1,3 +1,4 @@
+import { describe, it, expect } from "@jest/globals";
 import { applyTimePreference, departsWithin, departureMinutes, timePreferences } from "../timeOfDay";
 import type { FlightOption, FlightSearchResult } from "../../core/types";
 

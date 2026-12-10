@@ -8,6 +8,7 @@ import { flyBroAirlinesForRoute, FLYBRO_AIRLINES, LINK_CHECK_AIRLINES } from "./
 import { filterResultByCabins, type CabinBucket } from "../formatting/formatFlightResults";
 import type { FlightOption, FlightSearchResult } from "../core/types";
 import { airlineChoice, offerMatchesAny } from "@/flights/lib/airlines";
+import { airlinesForDomesticRoute, noteRouteSeen } from "../routes/domesticRoutes";
 
 const BASE_URL = process.env.CONNECTOR_SERVICE_URL;
 const API_KEY = process.env.CONNECTOR_SERVICE_API_KEY;
@@ -27,6 +28,9 @@ export const NIGERIAN_DOMESTIC_AIRPORT_CODES = new Set([
   "LOS", "ABV", "PHC", "KAN", "ENU", "CBQ", "ILR", "JOS", "MIU", "QOW",
   "SKO", "MDI", "BNI", "AKR", "YOL", "ABB", "ZAR", "KAD", "GMO", "IBA",
   "QUO", "QRW", "BCU", // Uyo, Warri, Bauchi
+  // Served by United / XeJet / ValueJet / Overland (domesticRoutes.json):
+  // Anambra, Ekiti, Yenagoa, Gusau, Ogun (Gateway), Jalingo, Minna, Katsina.
+  "ANA", "EKK", "BIA", "QUS", "GWI", "JAL", "MXJ", "DKA",
 ]);
 
 export function looksInternational(origin: string | null, destination: string | null): boolean {
@@ -51,10 +55,13 @@ export function airlinesToQuery(
   // Search-only bot: every quote searches every airline, even when the
   // message names one.
   // Domestic: also Air Peace / Aero / Arik / Ibom (via FlyBro) where they fly the route.
-  const everyAirline = (): readonly string[] =>
-    looksInternational(origin, destination)
-      ? [...ALL_AIRLINES, "GOOGLEFLIGHTS"]
-      : [...ALL_AIRLINES, ...(origin && destination ? flyBroAirlinesForRoute(origin, destination) : []), ...LINK_CHECK_AIRLINES];
+  // Domestic: only the airlines the route intelligence says are worth
+  // searching (routes/domesticRoutes.ts) — never a guess about seats.
+  const everyAirline = (): readonly string[] => {
+    if (looksInternational(origin, destination)) return [...ALL_AIRLINES, "GOOGLEFLIGHTS"];
+    const candidates = [...ALL_AIRLINES, ...(origin && destination ? flyBroAirlinesForRoute(origin, destination) : []), ...LINK_CHECK_AIRLINES];
+    return origin && destination ? airlinesForDomesticRoute(candidates, origin, destination) : candidates;
+  };
   if (searchEverything) {
     return everyAirline();
   }
@@ -203,6 +210,9 @@ export async function searchAllAirlines(
       return;
     }
     options.push(...outcome.value.options);
+    // Live fares on a domestic route the route file doesn't list as active:
+    // recorded for review.
+    if (outcome.value.options.length > 0 && !looksInternational(origin, destination)) noteRouteSeen(airline, origin, destination);
   });
 
   // Quotes show only the requested cabins (Economy unless asked).
