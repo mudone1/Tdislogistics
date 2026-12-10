@@ -50,4 +50,9 @@ describe("quote lines", () => {
     const a = flight("16:00", "17:10", [fare("Economy", 146000)], "United Nigeria");
     expect(lines(leg([a, { ...a }]))).toEqual(["04:00 PM @146,000"]);
   });
+  it("two flights at the same time: the longer one is marked +1", () => {
+    const direct = { ...flight("16:00", "17:15", [fare("Economy", 200999, 2)], "ValueJet"), durationMinutes: 75 };
+    const longer = { ...flight("16:00", "18:15", [fare("Economy", 150999, 1)], "ValueJet"), durationMinutes: 135 };
+    expect(lines(leg([longer, direct]))).toEqual(["04:00 PM +1 @150,999 | 1 seat left", "04:00 PM @200,999 | 2 seats left"]);
+  });
 });
