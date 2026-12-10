@@ -60,8 +60,17 @@ export function aeroFinalFare(flyBroPrice: number, query: Pick<FlightSearchQuery
   return Math.round(flyBroPrice + Math.round((flyBroPrice - tax) * 0.05));
 }
 
+// Air Peace (fare breakdown ABV-LOS 2026-12-11): FlyBro price = base fare +
+// N2,000 tax + surcharge (157,600 + 2,000 + 52,000 = 211,600). Air Peace adds
+// 5% of (base + surcharge) and rounds the total to N100 (roundAirPeaceFare):
+// 211,600 + 10,480 = 222,080 -> 222,100. The old flat 4.9% only matched at
+// a FlyBro price near N100,000.
+export function airPeaceFinalFare(flyBroPrice: number): number {
+  return roundAirPeaceFare(flyBroPrice + (flyBroPrice - 2_000) * 0.05);
+}
+
 export const FLYBRO_CARRIERS: Record<FlyBroAirline, FlyBroCarrier> = {
-  AIRPEACE: { code: "airpeace", label: "Air Peace", markupPercent: markup("FLYBRO_MARKUP_AIRPEACE", 4.9) },
+  AIRPEACE: { code: "airpeace", label: "Air Peace", markupPercent: markup("FLYBRO_MARKUP_AIRPEACE", 0), finalFrom: airPeaceFinalFare },
   AERO: { code: "aero", label: "Aero Contractors", markupPercent: markup("FLYBRO_MARKUP_AERO", 0), finalFrom: aeroFinalFare },
   ARIK: { code: "arik", label: "Arik Air", markupPercent: markup("FLYBRO_MARKUP_ARIK", 0), finalFrom: arikFinalFare },
   IBOM: { code: "ibom", label: "Ibom Air", markupPercent: markup("FLYBRO_MARKUP_IBOM", 8.75) },
