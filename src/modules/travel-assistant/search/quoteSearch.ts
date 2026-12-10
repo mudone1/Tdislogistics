@@ -272,7 +272,7 @@ export const AIRLINE_TIMEOUT_MS: Record<string, number> = {
   AIRPEACE: 47000,
   AERO: 47000,
   IBOM: 47000,
-  ARIK: 20000, // route check only (booking link)
+  ARIK: 47000, // FlyBro fares, like Air Peace / Ibom / Aero
   OVERLAND: 20000, // route check only (booking link)
   VALUEJET: 25000, // ValueJet's own API: usually 1-2s
   ENUGU: 45000,

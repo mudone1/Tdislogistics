@@ -127,11 +127,11 @@ export function airlinesServingRoute(origin: string, destination: string): Direc
 // Empty string when none of the four fly it.
 // Airlines whose fares come from FlyBro (domestic routes only). Their keys
 // match the connector's searcher keys.
-export const FLYBRO_AIRLINES: DirectLinkAirline[] = ["AIRPEACE", "AERO", "IBOM"];
+export const FLYBRO_AIRLINES: DirectLinkAirline[] = ["AIRPEACE", "AERO", "IBOM", "ARIK"];
 
-// Arik and Overland: booking link only. The connector checks FlyBro for
+// Overland: booking link only (FlyBro has no Overland fares). The connector checks FlyBro for
 // whether they fly the route; their links are shown only then.
-export const LINK_CHECK_AIRLINES: DirectLinkAirline[] = ["ARIK", "OVERLAND"];
+export const LINK_CHECK_AIRLINES: DirectLinkAirline[] = ["OVERLAND"];
 
 export function flyBroAirlinesForRoute(origin: string, destination: string): DirectLinkAirline[] {
   return airlinesServingRoute(origin, destination).filter((a) => FLYBRO_AIRLINES.includes(a));

@@ -47,7 +47,7 @@ const TRAVEL_ASSISTANT_SEARCHERS: Record<string, (query: FlightSearchQuery) => P
   // Air Peace, Aero, Arik, Ibom: fares via FlyBro, with a markup per airline.
   AIRPEACE: flyBroSearcher("AIRPEACE"),
   AERO: flyBroSearcher("AERO"),
-  ARIK: flyBroRouteCheck("ARIK"),
+  ARIK: flyBroSearcher("ARIK"),
   IBOM: flyBroSearcher("IBOM"),
 };
 
