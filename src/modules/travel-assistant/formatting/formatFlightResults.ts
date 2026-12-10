@@ -158,11 +158,11 @@ function formatCabinLines(option: FlightOption): string[] {
     // doesn't appear, rather than showing an "unavailable" line.
     return [];
   }
-  // "01:05 PM @₦146,000" (departure time only), plus "| 3 seats left" only
+  // "01:05 PM @146,000" (departure time only, no ₦ sign), plus "| 3 seats left" only
   // when the airline reports fewer than 5 (never guessed). Economy is the
   // default and isn't named; other cabins lead the line ("Business | ...").
   return buckets.map(({ bucket, fareClass }) => {
-    let line = `${padHour(time)} @${formatNaira(fareClass.fare as number)}`;
+    let line = `${padHour(time)} @${(fareClass.fare as number).toLocaleString("en-US")}`;
     if (bucket !== "Economy") line = `${bucket === "Premium Eco" ? "Premium Economy" : bucket} | ${line}`;
     if (fareClass.seatsLeft != null && fareClass.seatsLeft > 0 && fareClass.seatsLeft < 5) {
       line += ` | ${fareClass.seatsLeft} seat${fareClass.seatsLeft === 1 ? "" : "s"} left`;
