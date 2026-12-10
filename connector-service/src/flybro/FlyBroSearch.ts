@@ -51,9 +51,10 @@ export function arikFinalFare(flyBroPrice: number): number {
 // Aero (fare breakdowns 2026-12-11): FlyBro price = base fare + tax +
 // surcharge. Aero adds a ticket-based tax of 5% of (base + surcharge).
 // The tax differs by route: LOS-KAN 9,857 (exact breakdown), LOS-ABV 9,488
-// (from FlyBro 100,988 -> 105,563). Other routes use 9,700, which is within
+// (from FlyBro 100,988 -> 105,563), ABV-LOS 7,678 (agent portal, Premium
+// Economy 148,388 -> 155,424, 2026-12-11). Other routes use 9,700, which is within
 // about N20 of the real price for taxes in that range.
-const AERO_ROUTE_TAX: Record<string, number> = { "LOS-KAN": 9_857, "LOS-ABV": 9_488 };
+const AERO_ROUTE_TAX: Record<string, number> = { "LOS-KAN": 9_857, "LOS-ABV": 9_488, "ABV-LOS": 7_678 };
 const AERO_DEFAULT_TAX = 9_700;
 export function aeroFinalFare(flyBroPrice: number, query: Pick<FlightSearchQuery, "origin" | "destination">): number {
   const tax = AERO_ROUTE_TAX[`${query.origin}-${query.destination}`] ?? AERO_DEFAULT_TAX;
