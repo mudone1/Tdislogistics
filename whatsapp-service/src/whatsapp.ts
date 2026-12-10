@@ -323,7 +323,7 @@ export async function connectWhatsApp(): Promise<void> {
           await sender
             .sendText(chatId, "✅ Alerts are on — this is your test alert. You'll get a message here if the flight search service restarts, stops answering, runs low on memory or has searches queuing.")
             .catch((err) => console.error("[ops-alerts] test alert reply failed:", err));
-          if (isAlertsOnCommand(raw)) continue;
+          continue;
         }
         // "alerts on" from the admin in a private chat: alerts go to this chat.
         if (!isGroup && isAlertsOnCommand(raw)) {
