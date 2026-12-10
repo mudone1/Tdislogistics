@@ -136,6 +136,13 @@ export interface DocumentResponse {
   kind: "ID" | "TICKET" | "NOTE" | "NONE";
   readable?: boolean;
   reply?: string;
+  // Extra detail, used only for the ops dashboard extraction log.
+  passengerNames?: string[];
+  passengers?: { name: string; dateOfBirth: string | null }[];
+  pnr?: string | null;
+  ticketNumber?: string | null;
+  namesSplit?: boolean;
+  hasDateOfBirth?: boolean;
 }
 
 // Combined ID-card + airline-ticket endpoint — see DocumentParser.ts.

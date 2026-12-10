@@ -39,7 +39,7 @@ export interface ControlStateView {
 
 export class OpsRequestError extends Error {
   constructor(
-    public readonly status: 400 | 409 | 503,
+    public readonly status: 400 | 404 | 409 | 503,
     message: string,
     public readonly code?: string
   ) {

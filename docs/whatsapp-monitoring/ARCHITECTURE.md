@@ -480,3 +480,32 @@ Messaging analytics, customer rankings, group analytics and WhatsApp monitoring,
 - Everything is empty until the updated bot is deployed (it's what records events).
 - Group names appear once the bot sees a new message in that group after deploying.
 - "Delivered"/"read" depend on WhatsApp receipts; groups and people with read receipts off report fewer.
+
+## 16. Phase 3: Document & image extraction (what was built)
+
+**Recording.** Every document the bot tries to read writes one row to `wa_extractions`. That covers a photo, a photo sent as a file, or each PDF page that gave a result or failed. The row is written from `imageHandler.ts` / `pdfHandler.ts` through `sender.recordExtraction` → `monitoring.recordExtraction`, and it is written before the reply is sent. Each row holds:
+
+- the kind (ID, TICKET, NOTE, NONE or ERROR) and whether the document was readable;
+- the source (PHOTO, PDF or FILE_IMAGE) and the trigger (AUTO, or COMMAND for Extract / X / "use this name");
+- the page number, the passenger count, whether a PNR, ticket number or date of birth was found, whether the bot replied, and how long the read took.
+
+**Privacy.** The image is never stored. The reply text (names, PNR) is kept only AES-256-GCM encrypted with `OPS_DATA_KEY`. Without that key it isn't kept at all.
+
+**Check level.** The vision parsers don't return a confidence score, so the level is rule-based (`whatsapp-service/src/monitoring/extraction.ts`, unit-tested):
+
+- **HIGH**: everything found and validated. For a ticket, the PNR is 5–6 alphanumerics and the reply's first line is the PNR.
+- **MEDIUM**: the reply is usable but worth a look. Examples: the ticket number was used because there is no PNR, the first and last names weren't split, or the document is a handwritten or typed list (always checked).
+- **LOW**: unreadable, or the read failed.
+- **NONE**: not a document.
+
+MEDIUM and LOW rows, and deliberate requests that found nothing, enter the review queue as `PENDING`.
+
+**API.**
+
+- `GET /api/ops/whatsapp/extraction?range=…&kind=…&level=…&review=open` returns stats, a time series, the queue count and the latest 200 rows.
+- `POST …/extraction/:id/review` takes `{decision: CONFIRMED|CORRECTED|DISMISSED, note}`. It is admin-only, a note is required for CORRECTED, and it is audited as `EXTRACTION_<decision>`.
+- `POST …/extraction/:id/reply` takes `{reason}`. It is admin-only, needs a reason of 5–500 characters, decrypts the reply and is audited as `PII_VIEW_EXTRACTION`.
+
+**Main app.** For an ID, `/api/assistant/document` now also returns `namesSplit` and `hasDateOfBirth`. Both are additive, and the reply format is unchanged.
+
+**Migration.** `20261210_whatsapp_monitoring_phase3` creates `wa_extractions`. It was applied with `prisma db execute`, as in earlier phases.

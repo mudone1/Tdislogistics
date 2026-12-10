@@ -22,7 +22,7 @@ import { isBalanceUpdateMessage, handleBalanceUpdateMessage } from "./balanceUpd
 import { startDepositScheduler } from "./depositScheduler";
 import { BOT_MENTION_TRIGGER, SEARCH_ONLY_MODE } from "./config";
 import { handleSearchOnlyMessage } from "./searchOnly";
-import { bindSocketSend, gateway, isPaused, recordInbound, markInbound, noteGroupTitle, opsEvent, seenInboundBefore, setConnectionState, setGroupTitle, type Workflow } from "./monitoring";
+import { bindSocketSend, gateway, isPaused, recordExtraction, recordInbound, markInbound, noteGroupTitle, opsEvent, seenInboundBefore, setConnectionState, setGroupTitle, type ExtractionReport, type Workflow } from "./monitoring";
 import { contentTypeOf } from "./monitoring/identity";
 
 // "2348012345678:12@s.whatsapp.net" / "123456789@lid" -> "2348012345678" / "123456789"
@@ -266,6 +266,7 @@ export async function connectWhatsApp(): Promise<void> {
         },
         markInbound: (outcome: "IGNORED" | "FILTERED" | "FAILED" | "DEFERRED", reason: string, errorDetail?: string) =>
           markInbound(inboundId, outcome, reason, errorDetail ?? null),
+        recordExtraction: (report: ExtractionReport, commanded: boolean) => recordExtraction(report, { chatJid: chatId, waMessageId: inboundId, commanded }),
         // WhatsApp's "typing…" indicator — makes a multi-second (or
         // multi-minute, for a Book-on-Hold/balance sync) wait feel like
         // the bot is actually working rather than just gone silent. The
@@ -330,6 +331,7 @@ export async function connectWhatsApp(): Promise<void> {
                       senderName: m.pushName ?? null,
                       buffer,
                       mimeType: docMime,
+                      source: "FILE_IMAGE",
                       hasExplicitCommand,
                       messageId: m.key.id ?? null,
                       skipDepositTracking: true,

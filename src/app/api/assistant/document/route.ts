@@ -73,7 +73,8 @@ export async function POST(req: Request) {
           : id.fullName ?? "";
       await ChatMemoryRepository.appendMessage(session.id, "USER", "[ID image uploaded]");
       await ChatMemoryRepository.appendMessage(session.id, "ASSISTANT", reply);
-      return NextResponse.json({ kind: "ID", readable: true, reply });
+      // namesSplit / hasDateOfBirth: for the ops dashboard check level only.
+      return NextResponse.json({ kind: "ID", readable: true, reply, namesSplit: !!(formattedFirstName && formattedLastName), hasDateOfBirth: !!id.dateOfBirth });
     }
 
     if (result.kind === "NOTE") {

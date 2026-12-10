@@ -1309,3 +1309,42 @@ model WaOutbox {
   @@index([channelId, status, priority, createdAt])
   @@map("wa_outbox")
 }
+
+// ─── WhatsApp monitoring Phase 3: document & image extraction ───
+// One row per document the bot tried to read (passport/ID, ticket,
+// handwritten or typed name list; photo or PDF). The image itself is never
+// stored. What the bot replied (names, PNR, dates of birth) is kept only
+// encrypted with OPS_DATA_KEY, for staff review.
+model WaExtraction {
+  id               String    @id @default(cuid())
+  channelId        String
+  chatJid          String
+  conversationKind String // PERSONAL | GROUP
+  waMessageId      String? // the incoming message that carried the document
+  source           String // PHOTO | PDF | FILE_IMAGE (a photo sent "as document")
+  trigger          String // AUTO | COMMAND (Extract / X / "use this name")
+  page             Int? // PDFs: which page (1-based) this result came from
+  kind             String // ID | TICKET | NOTE | NONE | ERROR
+  readable         Boolean?
+  checkLevel       String // HIGH | MEDIUM | LOW | NONE — rule-based, see extraction.ts
+  checkNotes       String[] // why the level isn't HIGH, e.g. "no PNR, ticket number used"
+  passengerCount   Int       @default(0)
+  hasPnr           Boolean   @default(false)
+  hasTicketNumber  Boolean   @default(false)
+  hasDateOfBirth   Boolean   @default(false)
+  replied          Boolean   @default(false)
+  replyEnc         String? // AES-256-GCM, only when OPS_DATA_KEY is set
+  error            String?
+  durationMs       Int?
+  occurredAt       DateTime
+  reviewStatus     String    @default("NOT_NEEDED") // NOT_NEEDED | PENDING | CONFIRMED | CORRECTED | DISMISSED
+  reviewReason     String?
+  reviewedBy       String?
+  reviewedByEmail  String?
+  reviewedAt       DateTime?
+  reviewNote       String?
+
+  @@index([channelId, occurredAt])
+  @@index([channelId, reviewStatus, occurredAt])
+  @@map("wa_extractions")
+}

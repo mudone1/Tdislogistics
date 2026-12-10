@@ -273,3 +273,17 @@ code { font-size: 0.9em; background: var(--surface-2); padding: 1px 5px; border-
   .grid-2, .grid-3 { grid-template-columns: 1fr; }
   .filter-spacer { display: none; }
 }
+
+/* Phase 3: extraction log */
+.input { font: inherit; font-size: 14px; color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 7px 10px; flex: 1 1 220px; min-width: 0; }
+.xrow { border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
+.xrow-open { border-color: var(--navy); }
+.xrow-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; width: 100%; padding: 10px 12px; font: inherit; color: var(--text); background: transparent; border: 0; text-align: left; cursor: pointer; border-radius: 12px; }
+.xrow-head:hover { background: var(--surface-2); }
+.xrow-head:focus-visible { outline: 2px solid var(--navy); outline-offset: -2px; }
+.xrow-chat { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 220px; }
+.xrow-spacer { flex: 1; }
+.xrow-body { padding: 0 12px 12px; border-top: 1px solid var(--border); padding-top: 10px; }
+.xrow-notes { margin: 0; padding-left: 18px; color: var(--warn); }
+.xrow-reply { margin: 0; padding: 10px 12px; background: var(--surface-2); border-radius: 8px; font-size: 14px; white-space: pre-wrap; word-break: break-word; }
+@media (max-width: 640px) { .xrow-chat { max-width: 140px; } .xrow-spacer { display: none; } }

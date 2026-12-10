@@ -1,4 +1,5 @@
 import { BOT_MENTION_TRIGGER } from "./config";
+import type { ExtractionReport } from "./monitoring";
 import { askAssistant } from "./assistantClient";
 import { pollBookingJob } from "./bookingPoll";
 import { pollBalanceUpdate } from "./balanceUpdatePoll";
@@ -31,6 +32,9 @@ export interface MessageSender {
   sendImage: (chatId: string, buffer: Buffer, caption?: string, opts?: { workflow?: Workflow }) => Promise<void>;
   setTyping: (chatId: string) => Promise<void>;
   markInbound?: (outcome: "IGNORED" | "FILTERED" | "FAILED" | "DEFERRED", reason: string, errorDetail?: string) => void;
+  // Ops dashboard: one document read (photo, PDF page). commanded = the
+  // customer used Extract / X / "use this name".
+  recordExtraction?: (report: ExtractionReport, commanded: boolean) => void;
 }
 
 // Strips a leading/embedded "@tdisbot" (case-insensitive, trailing word

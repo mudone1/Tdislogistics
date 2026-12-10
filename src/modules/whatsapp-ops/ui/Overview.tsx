@@ -29,7 +29,7 @@ export default function Overview() {
           <div className="card">
             <h2>Coming next</h2>
             <ul className="next-list">
-              {NAV.filter((n) => n.phase > 2).map((n) => (
+              {NAV.filter((n) => n.phase > 3).map((n) => (
                 <li key={n.slug}>
                   <Link href={hrefFor(n.slug)}>{n.label}</Link> <span className="nav-phase">Phase {n.phase}</span>
                   <div className="muted small">{n.summary}</div>

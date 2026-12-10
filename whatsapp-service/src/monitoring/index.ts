@@ -5,12 +5,14 @@ import { WaGateway, type RawSend } from "./gateway";
 import { ControlState, type ControlRow } from "./control";
 import { OutboxReleaser, type OutboxStore } from "./outbox";
 import { conversationKindOf, encryptPii, maskPhone, phoneOf } from "./identity";
+import { extractionRow, type ExtractionReport, type ExtractionRow } from "./extraction";
 import type { ContentType, MonitoringStore, OpsEventSeverity, Outcome, Workflow } from "./types";
 
 type FullStore = MonitoringStore &
   OutboxStore & {
     loadControlStates(channelId: string): Promise<ControlRow[]>;
     heartbeat(channelId: string, connectionState: string, processStartedAt: Date): Promise<void>;
+    insertExtraction(row: ExtractionRow): Promise<void>;
   };
 
 // Wiring for the monitoring layer. whatsapp.ts calls into this; nothing
@@ -23,6 +25,7 @@ const DB_DEDUP_TIMEOUT_MS = 300;
 
 class NoopStore implements FullStore {
   async heartbeat() {}
+  async insertExtraction() {}
   async loadControlStates() {
     return [];
   }
@@ -206,6 +209,26 @@ export function setGroupTitle(chatJid: string, title: string): void {
   recorder.seenConversation({ channelId: CHANNEL_ID, chatJid, kind: "GROUP", title, phoneEnc: null, phoneMasked: null, seenAt: new Date() });
 }
 
+// One document read (Phase 3). Written straight away (low volume), retried
+// once; a failure is logged and never affects the reply to the customer.
+export function recordExtraction(report: ExtractionReport, ctx: { chatJid: string; waMessageId: string | null; commanded: boolean }): void {
+  const row = extractionRow(report, {
+    channelId: CHANNEL_ID,
+    chatJid: ctx.chatJid,
+    conversationKind: conversationKindOf(ctx.chatJid),
+    waMessageId: ctx.waMessageId,
+    commanded: ctx.commanded,
+    encrypt: (s) => encryptPii(s, DATA_KEY),
+  });
+  const write = () => store.insertExtraction(row);
+  write().catch(() =>
+    setTimeout(
+      () => void write().catch((err) => console.error("[monitoring] recording an extraction failed:", err instanceof Error ? err.message : err)),
+      5_000
+    ).unref?.()
+  );
+}
+
 export function markInbound(waMessageId: string | null | undefined, outcome: Outcome, reason: string | null = null, errorDetail: string | null = null): void {
   if (!waMessageId) return;
   recorder.setOutcome(CHANNEL_ID, waMessageId, "IN", outcome, reason, errorDetail);
@@ -241,3 +264,4 @@ export async function seenInboundBefore(waMessageId: string): Promise<boolean> {
 }
 
 export type { Workflow } from "./types";
+export type { ExtractionReport } from "./extraction";

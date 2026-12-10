@@ -254,7 +254,7 @@ function Dashboard({ me, session, children, theme, toggleTheme }: { me: OpsMe; s
             {NAV.map((item) => (
               <Link key={item.slug} href={hrefFor(item.slug)} className={`nav-item ${active(item.slug) ? "active" : ""} ${item.slug === "controls" ? "nav-danger" : ""}`} onClick={() => setNavOpen(false)}>
                 <span>{item.label}</span>
-                {item.phase > 2 && <span className="nav-phase">P{item.phase}</span>}
+                {item.phase > 3 && <span className="nav-phase">P{item.phase}</span>}
               </Link>
             ))}
           </nav>

@@ -53,6 +53,7 @@ export async function handleIncomingPdf(msg: IncomingPdf, sender: MessageSender)
     pages = await pdfToPngPages(msg.buffer);
   } catch (err) {
     console.error(`[whatsapp] PDF render failed for chat ${msg.chatId}:`, err);
+    sender.recordExtraction?.({ source: "PDF", deliberate, result: null, error: `PDF could not be opened: ${err instanceof Error ? err.message : String(err)}`, replied: deliberate, durationMs: 0 }, msg.hasExplicitCommand);
     if (deliberate) await sender.sendText(msg.chatId, "I couldn't open that PDF — could you send a screenshot of the page instead?");
     return;
   }
@@ -64,15 +65,27 @@ export async function handleIncomingPdf(msg: IncomingPdf, sender: MessageSender)
   await sender.setTyping(msg.chatId);
   const replies: string[] = [];
   let failure: string | null = null;
-  for (const page of pages) {
+  // Ops dashboard: one row per page that gave a result or failed; a PDF
+  // with nothing on any page gets a single "nothing found" row.
+  let recordedAny = false;
+  for (const [i, page] of pages.entries()) {
+    const startedAt = Date.now();
     try {
       const result = await sendDocumentImage(sessionKey, msg.senderName, page, "image/png", deliberate, deliberate);
-      if (result.kind !== "NONE" && result.reply && !replies.includes(result.reply)) replies.push(result.reply);
+      const useful = result.kind !== "NONE" && !!result.reply;
+      if (useful && !replies.includes(result.reply!)) replies.push(result.reply!);
+      if (result.kind !== "NONE") {
+        sender.recordExtraction?.({ source: "PDF", deliberate, page: i + 1, result, replied: useful, durationMs: Date.now() - startedAt }, msg.hasExplicitCommand);
+        recordedAny = true;
+      }
     } catch (err) {
       console.error(`[whatsapp] PDF page extraction failed for chat ${msg.chatId}:`, err);
       failure = err instanceof Error ? err.message : String(err);
+      sender.recordExtraction?.({ source: "PDF", deliberate, page: i + 1, result: null, error: failure, replied: false, durationMs: Date.now() - startedAt }, msg.hasExplicitCommand);
+      recordedAny = true;
     }
   }
+  if (!recordedAny) sender.recordExtraction?.({ source: "PDF", deliberate, result: { kind: "NONE" }, replied: false, durationMs: 0 }, msg.hasExplicitCommand);
 
   if (replies.length > 0) {
     await sender.sendText(msg.chatId, replies.join("\n\n"));

@@ -3,6 +3,7 @@ import type { ControlRow, ControlScope, ControlStateValue } from "./control";
 import type { HoldItem } from "./gateway";
 import type { OutboxItem, OutboxStore } from "./outbox";
 import type { Workflow } from "./types";
+import type { ExtractionRow } from "./extraction";
 import { outcomesBelow, type ConversationSeen, type MessageEventRow, type MonitoringStore, type OpsEventRow, type OutcomeUpdate, type ParticipantSeen } from "./types";
 
 // Postgres (Supabase) persistence for monitoring, via the same Prisma
@@ -101,6 +102,10 @@ export class PrismaMonitoringStore implements MonitoringStore, OutboxStore {
 
   async heartbeat(channelId: string, connectionState: string, processStartedAt: Date): Promise<void> {
     await this.db.waChannel.update({ where: { id: channelId }, data: { lastHeartbeatAt: new Date(), connectionState, processStartedAt } });
+  }
+
+  async insertExtraction(row: ExtractionRow): Promise<void> {
+    await this.db.waExtraction.create({ data: row });
   }
 
   async loadControlStates(channelId: string): Promise<ControlRow[]> {

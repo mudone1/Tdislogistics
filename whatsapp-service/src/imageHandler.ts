@@ -37,6 +37,8 @@ export interface IncomingImage {
   // Search-only bot number: also read handwritten / typed name lists (same
   // gating as tickets: private chat, or a group with Extract/X).
   checkNote?: boolean;
+  // Ops dashboard: how the image arrived (default PHOTO).
+  source?: "PHOTO" | "FILE_IMAGE";
 }
 
 // Unlike text messages, an image gets no mention gate in groups — an ID
@@ -79,10 +81,16 @@ export async function handleIncomingImage(msg: IncomingImage, sender: MessageSen
     return;
   }
 
+  const startedAt = Date.now();
+  const source = msg.source ?? "PHOTO";
   try {
     const result = await sendDocumentImage(sessionKey, msg.senderName, msg.buffer, msg.mimeType, checkTicket, !!msg.checkNote && checkTicket);
-    if (result.kind !== "NONE" && result.reply) {
-      await sender.sendText(msg.chatId, result.reply);
+    const willReply = result.kind !== "NONE" && !!result.reply;
+    // Recorded before the reply goes out, so a failed send can't lose it;
+    // "replied" means the bot produced a reply for the customer.
+    sender.recordExtraction?.({ source, deliberate: checkTicket, result, replied: willReply, durationMs: Date.now() - startedAt }, msg.hasExplicitCommand);
+    if (willReply) {
+      await sender.sendText(msg.chatId, result.reply!);
     } else if (!msg.isGroup || !msg.messageId) {
       // Not an ID or ticket (group images may still be answered by the
       // deposit check above, so only private chats are marked here).
@@ -91,6 +99,7 @@ export async function handleIncomingImage(msg: IncomingImage, sender: MessageSen
   } catch (err) {
     console.error(`[whatsapp] document extraction failed for chat ${msg.chatId}:`, err);
     const reason = err instanceof Error ? err.message : String(err);
+    sender.recordExtraction?.({ source, deliberate: checkTicket, result: null, error: reason, replied: false, durationMs: Date.now() - startedAt }, msg.hasExplicitCommand);
     sender.markInbound?.("FAILED", "extraction_error", reason);
     await sender.sendText(msg.chatId, `I couldn't read that photo just now — mind trying again in a moment? (${reason})`);
   }
