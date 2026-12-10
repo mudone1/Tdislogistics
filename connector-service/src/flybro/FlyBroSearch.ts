@@ -29,11 +29,10 @@ interface FlyBroCarrier {
   label: string; // FlightOption.airline
   markupPercent: number;
   // Exact price from the FlyBro fare, used instead of the markup.
-  finalFrom?: (flyBroPrice: number) => number;
+  finalFrom?: (flyBroPrice: number, query: FlightSearchQuery) => number;
 }
 
 // Markup (percent) added to every FlyBro fare to get the real price.
-// Aero +4.53%: FlyBro ₦100,988 vs flyaero total ₦105,563 (N2-121 LOS-ABV, 2026-12-11).
 // Arik: not a markup, see arikFinalFare.
 function markup(envName: string, fallback: number): number {
   const v = Number(process.env[envName]);
@@ -49,9 +48,21 @@ export function arikFinalFare(flyBroPrice: number): number {
   return Math.round(flyBroPrice + Math.ceil(taxable * 0.05 - 1e-9) + Math.ceil(taxable * 0.075 - 1e-9));
 }
 
+// Aero (fare breakdowns 2026-12-11): FlyBro price = base fare + tax +
+// surcharge. Aero adds a ticket-based tax of 5% of (base + surcharge).
+// The tax differs by route: LOS-KAN 9,857 (exact breakdown), LOS-ABV 9,488
+// (from FlyBro 100,988 -> 105,563). Other routes use 9,700, which is within
+// about N20 of the real price for taxes in that range.
+const AERO_ROUTE_TAX: Record<string, number> = { "LOS-KAN": 9_857, "LOS-ABV": 9_488 };
+const AERO_DEFAULT_TAX = 9_700;
+export function aeroFinalFare(flyBroPrice: number, query: Pick<FlightSearchQuery, "origin" | "destination">): number {
+  const tax = AERO_ROUTE_TAX[`${query.origin}-${query.destination}`] ?? AERO_DEFAULT_TAX;
+  return Math.round(flyBroPrice + Math.round((flyBroPrice - tax) * 0.05));
+}
+
 export const FLYBRO_CARRIERS: Record<FlyBroAirline, FlyBroCarrier> = {
   AIRPEACE: { code: "airpeace", label: "Air Peace", markupPercent: markup("FLYBRO_MARKUP_AIRPEACE", 4.9) },
-  AERO: { code: "aero", label: "Aero Contractors", markupPercent: markup("FLYBRO_MARKUP_AERO", 4.53) },
+  AERO: { code: "aero", label: "Aero Contractors", markupPercent: markup("FLYBRO_MARKUP_AERO", 0), finalFrom: aeroFinalFare },
   ARIK: { code: "arik", label: "Arik Air", markupPercent: markup("FLYBRO_MARKUP_ARIK", 0), finalFrom: arikFinalFare },
   IBOM: { code: "ibom", label: "Ibom Air", markupPercent: markup("FLYBRO_MARKUP_IBOM", 8.75) },
 };
@@ -195,8 +206,8 @@ export function roundAirPeaceFare(fare: number): number {
 }
 
 // Price shown to the customer: markup, then Air Peace's rounding.
-function finalFare(carrier: FlyBroCarrier, price: number): number {
-  if (carrier.finalFrom) return carrier.finalFrom(price);
+function finalFare(carrier: FlyBroCarrier, price: number, query: FlightSearchQuery): number {
+  if (carrier.finalFrom) return carrier.finalFrom(price, query);
   const marked = applyMarkup(price, carrier.markupPercent);
   return carrier.code === "airpeace" ? roundAirPeaceFare(marked) : marked;
 }
@@ -210,7 +221,7 @@ function toFlightOption(flight: FlyBroFlight, carrier: FlyBroCarrier, query: Fli
       const seats = typeof f.available_seats === "number" ? f.available_seats : null;
       return {
         name: f.fare_type ?? "Economy",
-        fare: finalFare(carrier, f.price_value as number),
+        fare: finalFare(carrier, f.price_value as number, query),
         currency: "NGN",
         soldOut: f.available === false,
         seatsLeft: seats,
