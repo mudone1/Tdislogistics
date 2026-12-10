@@ -14,7 +14,7 @@ const leg = (options: FlightOption[]): FlightSearchResult => ({
   options,
   searchedAt: "2026-12-10T00:00:00Z",
 });
-const lines = (r: FlightSearchResult) => formatLeg(r, { boldAirlineNames: true }).split("\n").filter((l) => / @d/.test(l));
+const lines = (r: FlightSearchResult) => formatLeg(r, { boldAirlineNames: true }).split("\n").filter((l) => / @\d/.test(l));
 
 describe("quote lines", () => {
   it("economy: departure time and price only, no cabin name", () => {
