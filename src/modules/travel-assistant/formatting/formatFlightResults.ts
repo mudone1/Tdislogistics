@@ -36,7 +36,7 @@ export function formatLeg(result: FlightSearchResult, options: FormatLegOptions 
       // A departure with every fare class sold out contributes no line at
       // all (see formatCabinLines) — if that leaves the whole airline with
       // nothing to show, say so explicitly instead of an empty section.
-      const lines = sorted.flatMap((o) => formatCabinLines(o));
+      const lines = [...new Set(sorted.flatMap((o) => formatCabinLines(o)))]; // same time and price twice (airline lists the flight twice): once
       const body = lines.length > 0 ? lines.join("\n") : "No flights available for this route.";
 
       const heading = options.boldAirlineNames ? `*${airline.toUpperCase()}*` : airline;
@@ -162,7 +162,7 @@ function formatCabinLines(option: FlightOption): string[] {
   // when the airline reports fewer than 5 (never guessed). Economy is the
   // default and isn't named; other cabins lead the line ("Business | ...").
   return buckets.map(({ bucket, fareClass }) => {
-    let line = `${padHour(time)} @${(fareClass.fare as number).toLocaleString("en-US")}`;
+    let line = `${padHour(time)} @${Math.round(fareClass.fare as number).toLocaleString("en-US")}`;
     if (bucket !== "Economy") line = `${bucket === "Premium Eco" ? "Premium Economy" : bucket} | ${line}`;
     if (fareClass.seatsLeft != null && fareClass.seatsLeft > 0 && fareClass.seatsLeft < 5) {
       line += ` | ${fareClass.seatsLeft} seat${fareClass.seatsLeft === 1 ? "" : "s"} left`;

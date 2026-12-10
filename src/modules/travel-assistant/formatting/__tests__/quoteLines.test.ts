@@ -43,4 +43,11 @@ describe("quote lines", () => {
     const f = flight("16:00", "17:15", [fare("ValueLite", 121000, 0, true), fare("ValueSaver", 181000, 2), fare("ValueXtra", 200999, 9)], "ValueJet");
     expect(lines(leg([f]))).toEqual(["04:00 PM @181,000 | 2 seats left"]);
   });
+  it("whole naira only", () => {
+    expect(lines(leg([flight("13:00", null, [fare("Economy", 186000.01)])]))).toEqual(["01:00 PM @186,000"]);
+  });
+  it("the same line twice is shown once", () => {
+    const a = flight("16:00", "17:10", [fare("Economy", 146000)], "United Nigeria");
+    expect(lines(leg([a, { ...a }]))).toEqual(["04:00 PM @146,000"]);
+  });
 });
