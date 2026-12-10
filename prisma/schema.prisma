@@ -1258,3 +1258,48 @@ model OpsAuditLog {
   @@index([actor, at])
   @@map("ops_audit_logs")
 }
+
+// ─── WhatsApp Monitoring (Phase 1): pause/resume control plane ───
+
+// Persistent pause state — survives restarts of both services. One GLOBAL
+// row plus one row per workflow. Changed only through
+// /api/ops/whatsapp/control with an optimistic version check, so two
+// admins clicking at once can't silently overwrite each other.
+model WaControlState {
+  channelId           String
+  scope               String // GLOBAL | FLIGHT_SEARCH | BOOKING | OCR | BALANCE | DEPOSIT | REPORTS | HELP | GENERAL
+  state               String   @default("RUNNING") // RUNNING | PAUSED_MANUAL | SUSPENDED_AUTO
+  reason              String?
+  incidentId          String?
+  changedBy           String   @default("system")
+  changedByEmail      String?
+  changedAt           DateTime @default(now())
+  version             Int      @default(0)
+  autoRecoveryAllowed Boolean  @default(false)
+
+  @@id([channelId, scope])
+  @@map("wa_control_state")
+}
+
+// Automated messages held back while their workflow (or everything) is
+// paused — only ones worth delivering later (booking results). Everything
+// else is suppressed and logged. Released gradually after resume.
+model WaOutbox {
+  id             String    @id @default(cuid())
+  channelId      String
+  chatJid        String
+  workflow       String
+  inReplyToId    String?
+  payload        Json // { kind: "text", text } — images are not held
+  dedupeKey      String
+  priority       Int       @default(5) // 0 = operational (booking result) … 9 = informational
+  status         String    @default("HELD") // HELD | SENT | DISCARDED_EXPIRED | DISCARDED_DUPLICATE | FAILED
+  expiresAt      DateTime?
+  createdAt      DateTime  @default(now())
+  decidedAt      DateTime?
+  decisionReason String?
+
+  @@unique([channelId, dedupeKey])
+  @@index([channelId, status, priority, createdAt])
+  @@map("wa_outbox")
+}

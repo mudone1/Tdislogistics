@@ -1,4 +1,6 @@
 import cron from "node-cron";
+import { isPaused, opsEvent } from "./monitoring";
+import type { Workflow } from "./monitoring/types";
 import { getDepositReport, triggerBalanceUpdate, getBalanceUpdateStatus, type BalanceUpdateStatus } from "./assistantClient";
 
 const REPORT_CRON = "30 0 * * *";
@@ -74,7 +76,9 @@ function getTargetChatIds(): string[] {
     .filter(Boolean);
 }
 
-export function startDepositScheduler(sendText: (chatId: string, text: string) => Promise<void>): void {
+// workflow: REPORTS for the daily deposit report, BALANCE for the hourly
+// balance broadcast — each can be paused separately from the ops dashboard.
+export function startDepositScheduler(sendText: (chatId: string, text: string, workflow: Workflow) => Promise<void>): void {
   const chatIds = getTargetChatIds();
   if (chatIds.length === 0) {
     console.warn("[deposit-scheduler] DEPOSIT_REPORT_CHAT_IDS not set — scheduled reports/balance updates will not run.");
@@ -84,6 +88,10 @@ export function startDepositScheduler(sendText: (chatId: string, text: string) =
   cron.schedule(
     REPORT_CRON,
     async () => {
+      if (isPaused("REPORTS")) {
+        opsEvent("SCHEDULED_JOB_SKIPPED_PAUSED", "INFO", { workflow: "REPORTS", detail: { job: "daily_deposit_report" } });
+        return;
+      }
       const dateIso = yesterdayLagosDateISO();
       for (const chatId of chatIds) {
         try {
@@ -92,7 +100,7 @@ export function startDepositScheduler(sendText: (chatId: string, text: string) =
             console.log(`[deposit-scheduler] no deposits to report for ${chatId} on ${dateIso}, skipping silent`);
             continue;
           }
-          await sendText(chatId, report);
+          await sendText(chatId, report, "REPORTS");
           console.log(`[deposit-scheduler] posted daily report to ${chatId} for ${dateIso}`);
         } catch (err) {
           console.error(`[deposit-scheduler] daily report failed for ${chatId}:`, err);
@@ -108,13 +116,19 @@ export function startDepositScheduler(sendText: (chatId: string, text: string) =
   cron.schedule(
     HOURLY_BALANCE_CRON,
     async () => {
+      // Skipped entirely while paused — including the forced airline sync
+      // that precedes the broadcast.
+      if (isPaused("BALANCE")) {
+        opsEvent("SCHEDULED_JOB_SKIPPED_PAUSED", "INFO", { workflow: "BALANCE", detail: { job: "hourly_balance_broadcast" } });
+        return;
+      }
       try {
         console.log("[deposit-scheduler] hourly balance sync starting...");
         const balances = await getFreshBalances();
         const message = formatBalanceMessage(balances);
         for (const chatId of chatIds) {
           try {
-            await sendText(chatId, message);
+            await sendText(chatId, message, "BALANCE");
             console.log(`[deposit-scheduler] posted hourly balance update to ${chatId}`);
           } catch (err) {
             console.error(`[deposit-scheduler] failed sending hourly balance update to ${chatId}:`, err);

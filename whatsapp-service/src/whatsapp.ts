@@ -16,7 +16,7 @@ import { isBalanceUpdateMessage, handleBalanceUpdateMessage } from "./balanceUpd
 import { startDepositScheduler } from "./depositScheduler";
 import { BOT_MENTION_TRIGGER, SEARCH_ONLY_MODE } from "./config";
 import { handleSearchOnlyMessage } from "./searchOnly";
-import { bindSocketSend, gateway, recordInbound, markInbound, opsEvent, seenInboundBefore, type Workflow } from "./monitoring";
+import { bindSocketSend, gateway, isPaused, recordInbound, markInbound, opsEvent, seenInboundBefore, type Workflow } from "./monitoring";
 import { contentTypeOf } from "./monitoring/identity";
 
 // "2348012345678:12@s.whatsapp.net" / "123456789@lid" -> "2348012345678" / "123456789"
@@ -167,7 +167,7 @@ export async function connectWhatsApp(): Promise<void> {
       opsEvent("CONNECTION_OPEN", "INFO");
       if (!schedulerStarted && !SEARCH_ONLY_MODE) {
         schedulerStarted = true;
-        startDepositScheduler((chatId, text) => gateway.send(chatId, { kind: "text", text }, { workflow: "REPORTS" }).then(() => undefined));
+        startDepositScheduler((chatId, text, workflow) => gateway.send(chatId, { kind: "text", text }, { workflow }).then(() => undefined));
       }
     }
   });
@@ -234,7 +234,7 @@ export async function connectWhatsApp(): Promise<void> {
         sendImage: async (targetChatId: string, buffer: Buffer, caption?: string, opts?: { workflow?: Workflow }) => {
           await gateway.send(targetChatId, { kind: "image", buffer, caption }, sendCtx(targetChatId, opts?.workflow));
         },
-        markInbound: (outcome: "IGNORED" | "FILTERED" | "FAILED", reason: string, errorDetail?: string) =>
+        markInbound: (outcome: "IGNORED" | "FILTERED" | "FAILED" | "DEFERRED", reason: string, errorDetail?: string) =>
           markInbound(inboundId, outcome, reason, errorDetail ?? null),
         // WhatsApp's "typing…" indicator — makes a multi-second (or
         // multi-minute, for a Book-on-Hold/balance sync) wait feel like
@@ -242,8 +242,24 @@ export async function connectWhatsApp(): Promise<void> {
         // indicator times out client-side after a while, so callers doing
         // long operations re-send this periodically rather than once.
         setTyping: async (targetChatId: string) => {
+          if (isPaused()) return; // no "typing…" while automation is paused
           await sock.sendPresenceUpdate("composing", targetChatId).catch(() => {});
         },
+      };
+
+      // Paused (globally): keep the message on record as DEFERRED and do
+      // nothing else — no assistant call, no search, no booking, no reply.
+      // The WhatsApp connection itself stays up.
+      if (isPaused()) {
+        markInbound(inboundId, "DEFERRED", "paused_global");
+        continue;
+      }
+      // Same for a single paused workflow, checked once the message has
+      // been routed to it (below).
+      const deferredFor = (w: Workflow): boolean => {
+        if (!isPaused(w)) return false;
+        markInbound(inboundId, "DEFERRED", `paused_${w.toLowerCase()}`);
+        return true;
       };
 
       const isGroup = chatId.endsWith("@g.us");
@@ -253,6 +269,7 @@ export async function connectWhatsApp(): Promise<void> {
       // rest of the full assistant entirely.
       if (SEARCH_ONLY_MODE) {
         workflow = "FLIGHT_SEARCH";
+        if (deferredFor("FLIGHT_SEARCH")) continue;
         // Unwrap disappearing-message / view-once / edited wrappers — in a
         // group with disappearing messages on, the text sits inside
         // ephemeralMessage.message and was being missed.
@@ -317,6 +334,7 @@ export async function connectWhatsApp(): Promise<void> {
       const depositDecision = isPaymentTagReply(text);
       if (depositDecision) {
         workflow = "DEPOSIT";
+        if (deferredFor("DEPOSIT")) continue;
         const quotedMessageId = m.message.extendedTextMessage?.contextInfo?.stanzaId ?? null;
         await handlePaymentTagReply(chatId, quotedMessageId, depositDecision, text, (replyText) => sender.sendText(chatId, replyText)).catch(
           (err) => console.error(`[whatsapp] deposit tag reply failed for chat ${chatId}:`, err)
@@ -374,6 +392,7 @@ export async function connectWhatsApp(): Promise<void> {
 
         if (buffer) {
           workflow = "OCR";
+          if (deferredFor("OCR")) continue;
           // Extract/X targets a previously-posted image, not this text
           // message — the quoted image's own stanzaId is its message ID
           // (deposit-tracking keys pending screenshots off exactly that),

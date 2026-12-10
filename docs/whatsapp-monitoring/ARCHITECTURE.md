@@ -1,6 +1,6 @@
 # TDIS WhatsApp Monitoring, Analytics, Extraction & Operational Safety — Architecture Proposal
 
-Status: **Phase 0 implemented** (2026-12-10); later phases as planned below. Admin login decided: **Supabase Auth + user-ID allowlist** (D1). Data lives in the existing Supabase Postgres database via Prisma.
+Status: **Phases 0–1 implemented** (2026-12-10); later phases as planned below. Admin login decided: **Supabase Auth + user-ID allowlist** (D1). Data lives in the existing Supabase Postgres database via Prisma.
 
 ---
 
@@ -376,7 +376,7 @@ Each phase ships independently, preserves existing behaviour, and ends with its 
 | Phase | Scope | Behaviour change for customers |
 |---|---|---|
 | **0. Foundations** ✅ | Server-side admin auth (D1); Prisma migration for the Phase 0 tables (each later phase adds its own); `MessagingChannel` interface + Baileys adapter; `WaGateway` wrapping both existing send closures (pass-through, recording only); `EventRecorder` for inbound/outbound/receipts/connection; DB-backed dedup. | None — record only. |
-| **1. Control plane** | `WaControlState`, global + per-workflow pause enforced in the gateway, deferred inbound, HELD outbox, restart-safe state, audit log; Emergency Controls page with confirmation dialogs. | Admins can pause. |
+| **1. Control plane** ✅ | `WaControlState`, global + per-workflow pause enforced in the gateway, deferred inbound, HELD outbox, restart-safe state, audit log; Emergency Controls page with confirmation dialogs. | Admins can pause. |
 | **2. Analytics** | Rollup job, Overview, WhatsApp Monitoring, Messaging Analytics (daily/weekly/monthly/custom, hourly view, comparisons), Customer Rankings, Group Analytics, masking + audited reveal, CSV export. | None. |
 | **3. Extraction** | PDF/document support, async extraction queue, quality checks, MRZ validation, handwritten-name path, two-pass agreement, duplicate-file detection, manual review queue, retention, extraction analytics; group auto-extraction (D2). | PDFs and handwritten names now answered; groups get automatic extraction. |
 | **4. Risk & alerts** | Baselines, 12 detectors, alert lifecycle, in-dashboard + email notifications, automated narrow suspension, Behaviour Analysis + Risk pages. | Bot may self-suspend on critical conditions. |
@@ -407,7 +407,45 @@ Customer-visible behaviour is unchanged, with two deliberate exceptions:
 
 ### Deploying Phase 0
 
-1. Apply the migration to Supabase: `npx prisma migrate deploy` (uses `DIRECT_URL`). Review the SQL first; it only creates tables and indexes.
+1. ✅ **Applied to Supabase on 2026-12-10** with `prisma db execute` (both monitoring migrations, one transaction). **Do not run `npx prisma migrate deploy` against this database:** its migration history was never baselined (`0_init` isn't recorded as applied), so deploy would try to re-run `0_init` over existing tables. The database also has three tables not in `schema.prisma` (`domestic_route_observations`, `domestic_route_overrides`, `voice_takes`), so `prisma db push` would offer to drop them. Apply future monitoring migrations the same way: `npx prisma db execute --url "$DIRECT_URL" --file <migration.sql>`, after checking with `prisma migrate diff`.
 2. whatsapp-service: set `DATABASE_URL` (and optionally `OPS_DATA_KEY`) and redeploy. Without `DATABASE_URL` it runs exactly as before with monitoring off.
 3. Main app: set `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `OPS_ADMIN_USER_IDS` (and `SUPABASE_JWT_SECRET` only if the project uses legacy JWT secrets).
 4. In Supabase → Authentication: create the admin user(s), copy their UIDs into `OPS_ADMIN_USER_IDS`, and **turn off public sign-ups** unless the project needs them for something else.
+
+---
+
+## 14. Phase 1 — what was built
+
+Dashboard: **`/ops/whatsapp`** (own root layout, Supabase sign-in, light/dark, responsive). Overview, Emergency Controls, and placeholders for the later sections. No mock numbers anywhere.
+
+| Piece | File |
+|---|---|
+| Tables `wa_control_state`, `wa_outbox` | `prisma/migrations/20261210_whatsapp_monitoring_phase1/migration.sql` |
+| Control plane (atomic, version-checked, audited) | `src/modules/whatsapp-ops/control.ts`, `GET/POST /api/ops/whatsapp/control` |
+| Status for the header strip and controls page | `src/modules/whatsapp-ops/status.ts`, `GET /api/ops/whatsapp/status` |
+| Bot-side state cache (2s refresh, local file, fail-safe) | `whatsapp-service/src/monitoring/control.ts` |
+| Enforcement in the send gateway; booking results held | `whatsapp-service/src/monitoring/gateway.ts` |
+| Gradual release after resume (≤ 6/min, expired discarded) | `whatsapp-service/src/monitoring/outbox.ts` |
+| Inbound deferral; per-workflow checks before side effects | `whatsapp.ts`, `messageHandler.ts`, `imageHandler.ts`, `depositScheduler.ts` |
+| Booking backstop in the main app | `BookingJobRepository.create` refuses WhatsApp bookings while BOOKING/GLOBAL is paused (no-op until the migration exists) |
+| UI | `src/modules/whatsapp-ops/ui/*`, `src/app/(ops)/ops/whatsapp/*` |
+| Tests (13 new, 32 total) | `npx vitest run --config vitest.ops.config.ts` |
+
+**What a pause does**
+
+- *Global:* nothing automated is sent (replies, poll follow-ups, scheduled reports, typing indicator). Incoming messages are recorded as `DEFERRED` and not passed to the assistant, so no search or booking starts. The socket stays connected and logged in.
+- *Workflow:* new requests for that workflow are deferred before anything with side effects starts (booking, search, document reading, deposit check); its replies are blocked in the gateway; its scheduled job (daily report / hourly balances incl. forced sync) is skipped.
+- *Booking results* produced while paused are held (6h expiry) and released one every 10s after resume; others are suppressed and logged.
+- *Pause takes effect* within ~2s (the bot's refresh interval). The dashboard shows when the bot confirmed it. A message already handed to WhatsApp can't be recalled.
+- *Restart while paused:* the bot loads `<AUTH_DIR>/tdis-control-state.json` before connecting, so it comes back paused even if the database is down (override the path with `CONTROL_STATE_FILE`).
+
+**Known limits (addressed in later phases)**
+
+- A "General assistant replies" or "Flight search" pause in full-assistant mode can only block the *reply* for messages the cheap pre-checks don't recognise; the assistant call itself still runs.
+- Deposit "credit update"/airline-selection commands still update records while Deposit tracking is paused; only their replies are blocked.
+- Messages deferred during a pause are not re-processed automatically (staff review them; Phase 5 adds a reprocess option).
+- Resume is manual only; automated suspension, RECOVERY READY and revalidation beyond expiry come in Phases 4–5.
+
+### Deploying Phase 1
+
+Same as Phase 0 (§13) — both migrations are already applied; `@supabase/supabase-js` is a new main-app dependency. Open `/ops/whatsapp` and sign in with an allowlisted Supabase user.

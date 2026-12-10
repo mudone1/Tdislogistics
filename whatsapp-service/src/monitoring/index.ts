@@ -1,7 +1,13 @@
+import { join } from "node:path";
+import { createHash } from "node:crypto";
 import { EventRecorder } from "./recorder";
 import { WaGateway, type RawSend } from "./gateway";
+import { ControlState, type ControlRow } from "./control";
+import { OutboxReleaser, type OutboxStore } from "./outbox";
 import { conversationKindOf, encryptPii, maskPhone, phoneOf } from "./identity";
 import type { ContentType, MonitoringStore, OpsEventSeverity, Outcome, Workflow } from "./types";
+
+type FullStore = MonitoringStore & OutboxStore & { loadControlStates(channelId: string): Promise<ControlRow[]> };
 
 // Wiring for the monitoring layer. whatsapp.ts calls into this; nothing
 // here imports Baileys. If DATABASE_URL isn't configured the bot runs
@@ -11,7 +17,20 @@ export const CHANNEL_ID = process.env.WA_CHANNEL_ID || "primary";
 const DATA_KEY = process.env.OPS_DATA_KEY;
 const DB_DEDUP_TIMEOUT_MS = 300;
 
-class NoopStore implements MonitoringStore {
+class NoopStore implements FullStore {
+  async loadControlStates() {
+    return [];
+  }
+  async holdOutbox() {
+    throw new Error("monitoring database not configured");
+  }
+  async claimNextOutbox() {
+    return null;
+  }
+  async finishOutbox() {}
+  async failInterruptedOutbox() {
+    return 0;
+  }
   async ensureChannel() {}
   async insertMessageEvents() {}
   async applyOutcomeUpdates() {}
@@ -23,7 +42,7 @@ class NoopStore implements MonitoringStore {
   }
 }
 
-function createStore(): MonitoringStore {
+function createStore(): FullStore {
   if (!process.env.DATABASE_URL) {
     console.warn("[monitoring] DATABASE_URL not set — WhatsApp monitoring is disabled (the bot itself is unaffected).");
     return new NoopStore();
@@ -46,6 +65,27 @@ export const recorder = new EventRecorder(store);
 recorder.start();
 store.ensureChannel(CHANNEL_ID, "baileys").catch((err) => console.error("[monitoring] ensureChannel failed:", err));
 
+// Pause/resume state. Mirrored to a file next to the WhatsApp session
+// (AUTH_DIR is already on a persistent volume in production) so a restart
+// with the database unreachable still comes up paused.
+const CONTROL_FILE = process.env.CONTROL_STATE_FILE || join(process.env.AUTH_DIR || "auth_info", "tdis-control-state.json");
+export const control = new ControlState(() => store.loadControlStates(CHANNEL_ID), CONTROL_FILE);
+control.onChange((prev, next) => {
+  for (const [scope, row] of next) {
+    const before = prev.get(scope);
+    if (before?.state === row.state) continue;
+    console.log(`[control] ${scope}: ${before?.state ?? "RUNNING"} -> ${row.state}${row.reason ? ` (${row.reason})` : ""}`);
+    opsEvent("CONTROL_STATE_APPLIED", row.state === "RUNNING" ? "INFO" : "WARN", {
+      detail: { scope, from: before?.state ?? "RUNNING", to: row.state, version: row.version, reason: row.reason },
+    });
+  }
+});
+control.start();
+
+export function isPaused(workflow?: Workflow | null): boolean {
+  return control.isPaused(workflow);
+}
+
 // One gateway for the life of the process; each (re)connect swaps in the
 // new socket's send function, so the gateway's sent-ID memory (used to
 // match delivery receipts) survives reconnects.
@@ -53,8 +93,22 @@ let currentSend: RawSend | null = null;
 export const gateway = new WaGateway(
   CHANNEL_ID,
   (jid, payload) => (currentSend ? currentSend(jid, payload) : Promise.reject(new Error("WhatsApp socket not connected"))),
-  recorder
+  recorder,
+  () => new Date(),
+  {
+    pausedBy: (workflow) => control.pausedBy(workflow),
+    hold: (item) =>
+      store.holdOutbox(
+        CHANNEL_ID,
+        item,
+        createHash("sha256").update([item.chatJid, item.workflow, item.inReplyToId ?? "", item.text.trim()].join("|")).digest("hex")
+      ),
+  }
 );
+
+// Released only after resume, one message every 10 seconds at most.
+export const outboxReleaser = new OutboxReleaser(CHANNEL_ID, store, gateway, control);
+outboxReleaser.start();
 
 export function bindSocketSend(rawSend: RawSend): void {
   currentSend = rawSend;

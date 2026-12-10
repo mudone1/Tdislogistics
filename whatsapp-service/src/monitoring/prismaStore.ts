@@ -1,9 +1,13 @@
 import { PrismaClient, Prisma } from "@prisma/client";
+import type { ControlRow, ControlScope, ControlStateValue } from "./control";
+import type { HoldItem } from "./gateway";
+import type { OutboxItem, OutboxStore } from "./outbox";
+import type { Workflow } from "./types";
 import { outcomesBelow, type ConversationSeen, type MessageEventRow, type MonitoringStore, type OpsEventRow, type OutcomeUpdate, type ParticipantSeen } from "./types";
 
 // Postgres (Supabase) persistence for monitoring, via the same Prisma
 // schema as the main app (prisma/schema.prisma).
-export class PrismaMonitoringStore implements MonitoringStore {
+export class PrismaMonitoringStore implements MonitoringStore, OutboxStore {
   constructor(private readonly db: PrismaClient) {}
 
   async ensureChannel(channelId: string, provider: string): Promise<void> {
@@ -93,5 +97,69 @@ export class PrismaMonitoringStore implements MonitoringStore {
       select: { id: true },
     });
     return row !== null;
+  }
+
+  async loadControlStates(channelId: string): Promise<ControlRow[]> {
+    const rows = await this.db.waControlState.findMany({ where: { channelId } });
+    return rows.map((r) => ({
+      scope: r.scope as ControlScope,
+      state: r.state as ControlStateValue,
+      reason: r.reason,
+      changedAt: r.changedAt.toISOString(),
+      version: r.version,
+    }));
+  }
+
+  async holdOutbox(channelId: string, item: HoldItem, dedupeKey: string): Promise<void> {
+    await this.db.waOutbox.createMany({
+      data: [
+        {
+          channelId,
+          chatJid: item.chatJid,
+          workflow: item.workflow,
+          inReplyToId: item.inReplyToId,
+          payload: { kind: "text", text: item.text },
+          dedupeKey,
+          priority: item.priority,
+          expiresAt: item.expiresAt,
+        },
+      ],
+      skipDuplicates: true, // the same message held twice is kept once
+    });
+  }
+
+  async claimNextOutbox(channelId: string, pausedWorkflows: Workflow[], now: Date): Promise<OutboxItem | null> {
+    await this.db.waOutbox.updateMany({
+      where: { channelId, status: "HELD", expiresAt: { lte: now } },
+      data: { status: "DISCARDED_EXPIRED", decidedAt: now, decisionReason: "expired_while_held" },
+    });
+    const next = await this.db.waOutbox.findFirst({
+      where: { channelId, status: "HELD", workflow: { notIn: pausedWorkflows } },
+      orderBy: [{ priority: "asc" }, { createdAt: "asc" }],
+    });
+    if (!next) return null;
+    const claimed = await this.db.waOutbox.updateMany({ where: { id: next.id, status: "HELD" }, data: { status: "SENDING", decidedAt: now } });
+    if (claimed.count !== 1) return null; // someone else took it
+    const payload = next.payload as { text?: string };
+    return {
+      id: next.id,
+      chatJid: next.chatJid,
+      workflow: next.workflow as Workflow,
+      inReplyToId: next.inReplyToId,
+      text: payload.text ?? "",
+      expiresAt: next.expiresAt,
+    };
+  }
+
+  async finishOutbox(id: string, status: "SENT" | "FAILED" | "DISCARDED_EXPIRED", reason: string | null): Promise<void> {
+    await this.db.waOutbox.update({ where: { id }, data: { status, decidedAt: new Date(), decisionReason: reason } });
+  }
+
+  async failInterruptedOutbox(channelId: string, olderThan: Date): Promise<number> {
+    const r = await this.db.waOutbox.updateMany({
+      where: { channelId, status: "SENDING", decidedAt: { lt: olderThan } },
+      data: { status: "FAILED", decisionReason: "interrupted_by_restart" },
+    });
+    return r.count;
   }
 }

@@ -1,4 +1,5 @@
 import { prisma } from "../../airline-connectors/storage/prismaClient";
+import { isWhatsAppWorkflowPaused } from "../../whatsapp-ops/control";
 import type { AirlineKey, BookingErrorCategory, BookingJobStatus, BookingStage, CabinClass } from "@prisma/client";
 
 // Jobs a best-effort CANCEL/RESET/ABORT/STOP still has a chance to affect —
@@ -64,7 +65,13 @@ function toBytes(data: Uint8Array | null | undefined): Uint8Array<ArrayBuffer> |
 }
 
 export const BookingJobRepository = {
-  create(input: CreateBookingJobInput) {
+  async create(input: CreateBookingJobInput) {
+    // Backstop for the WhatsApp ops dashboard's "Booking automation" pause
+    // (the bot itself also stops booking requests before they get here):
+    // no new hold is started for a WhatsApp chat while it's paused.
+    if (input.sessionKey?.startsWith("whatsapp:") && (await isWhatsAppWorkflowPaused("BOOKING"))) {
+      throw new Error("Booking automation on WhatsApp is currently paused by an administrator.");
+    }
     return prisma.bookingJob.create({
       data: {
         airline: input.airline,

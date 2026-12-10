@@ -5,14 +5,38 @@ import type { Workflow } from "./types";
 // The ONE place automated WhatsApp messages leave TDIS. Every reply, poll
 // follow-up and scheduled report goes through here (see whatsapp.ts).
 //
-// Phase 0: pass-through — sends exactly as before and records the outcome.
-// Phase 1 adds the pause/opt-out/duplicate checks here, which is why every
-// send must route through this class rather than calling the socket.
+// Records every outcome, and enforces pause state (Phase 1): when the
+// message's workflow — or everything — is paused, nothing reaches the
+// socket. Booking results are held in the outbox to be delivered after
+// resume; everything else is suppressed and logged. This check lives here,
+// in the backend send path, not in the dashboard: hiding a button would
+// not stop a queued poll or a cron job from sending.
 
 export type OutboundPayload = { kind: "text"; text: string } | { kind: "image"; buffer: Buffer; caption?: string };
 
 // Provider adapter: send and return the provider's message ID (if any).
 export type RawSend = (chatJid: string, payload: OutboundPayload) => Promise<string | null>;
+
+export interface HoldItem {
+  chatJid: string;
+  workflow: Workflow;
+  inReplyToId: string | null;
+  text: string;
+  priority: number;
+  expiresAt: Date;
+}
+
+export interface GatewayPolicy {
+  pausedBy(workflow: Workflow): string | null; // scope responsible, or null when allowed
+  hold(item: HoldItem): Promise<void>;
+}
+
+// Workflows whose messages stay worth delivering after a pause, and for how
+// long. A booking result (PNR / failure notice) is still useful hours later;
+// a flight quote or a typing-time acknowledgement is not.
+const HOLDABLE: Partial<Record<Workflow, { priority: number; ttlMs: number }>> = {
+  BOOKING: { priority: 0, ttlMs: 6 * 60 * 60 * 1000 },
+};
 
 export interface SendContext {
   workflow: Workflow;
@@ -29,10 +53,24 @@ export class WaGateway {
     private readonly channelId: string,
     private readonly rawSend: RawSend,
     private readonly recorder: EventRecorder,
-    private readonly now: () => Date = () => new Date()
+    private readonly now: () => Date = () => new Date(),
+    private readonly policy: GatewayPolicy | null = null
   ) {}
 
+  // Returns the provider message ID, or null when the send was held or
+  // suppressed by a pause (callers treat that like a send — no error reply).
   async send(chatJid: string, payload: OutboundPayload, ctx: SendContext): Promise<string | null> {
+    const pausedBy = this.policy?.pausedBy(ctx.workflow) ?? null;
+    if (pausedBy) {
+      await this.withhold(chatJid, payload, ctx, pausedBy);
+      return null;
+    }
+    return this.deliver(chatJid, payload, ctx);
+  }
+
+  // Sends without the pause check — only for the outbox releaser, which
+  // has already checked the pause state for the held item's workflow.
+  async deliver(chatJid: string, payload: OutboundPayload, ctx: SendContext): Promise<string | null> {
     const startedAt = Date.now();
     const textHash =
       payload.kind === "text" ? normalisedTextHash(payload.text) : `img:${bufferHash(payload.buffer)}:${normalisedTextHash(payload.caption ?? "")}`;
@@ -88,6 +126,40 @@ export class WaGateway {
     });
     if (ctx.inReplyToId) this.recorder.setOutcome(this.channelId, ctx.inReplyToId, "IN", "ANSWERED");
     return messageId;
+  }
+
+  private async withhold(chatJid: string, payload: OutboundPayload, ctx: SendContext, pausedBy: string): Promise<void> {
+    const holdRule = HOLDABLE[ctx.workflow];
+    // A booking confirmation screenshot is sent as an image whose caption
+    // carries the PNR; images aren't stored, so the caption is held as text.
+    const text = payload.kind === "text" ? payload.text : payload.caption ?? "";
+    let held = false;
+    if (holdRule && text.trim() && this.policy) {
+      try {
+        await this.policy.hold({
+          chatJid,
+          workflow: ctx.workflow,
+          inReplyToId: ctx.inReplyToId ?? null,
+          text,
+          priority: holdRule.priority,
+          expiresAt: new Date(this.now().getTime() + holdRule.ttlMs),
+        });
+        held = true;
+      } catch (err) {
+        console.error("[gateway] could not hold message in outbox:", err);
+      }
+    }
+    this.recorder.recordOpsEvent({
+      channelId: this.channelId,
+      type: held ? "SEND_HELD_PAUSED" : "SEND_SUPPRESSED_PAUSED",
+      severity: "INFO",
+      chatJid,
+      waMessageId: ctx.inReplyToId ?? null,
+      workflow: ctx.workflow,
+      detail: { pausedBy, contentType: payload.kind },
+      occurredAt: this.now(),
+    });
+    if (ctx.inReplyToId) this.recorder.setOutcome(this.channelId, ctx.inReplyToId, "IN", "DEFERRED", `paused_${pausedBy.toLowerCase()}`);
   }
 
   // Delivery/read receipt from the provider. Ignored for messages the bot

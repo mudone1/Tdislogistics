@@ -6,6 +6,8 @@ import { keepTypingAlive } from "./typingIndicator";
 import { handleHelpCenterMessage } from "./helpCenter";
 import { handleDepositCommand } from "./depositTracking";
 import type { Workflow } from "./monitoring/types";
+import { isPaused } from "./monitoring";
+import { looksLikeFlightSearch } from "./searchOnly";
 
 export interface IncomingMessage {
   chatId: string; // group JID (ends @g.us) or individual JID (ends @s.whatsapp.net)
@@ -28,7 +30,7 @@ export interface MessageSender {
   sendText: (chatId: string, text: string, opts?: { workflow?: Workflow }) => Promise<void>;
   sendImage: (chatId: string, buffer: Buffer, caption?: string, opts?: { workflow?: Workflow }) => Promise<void>;
   setTyping: (chatId: string) => Promise<void>;
-  markInbound?: (outcome: "IGNORED" | "FILTERED" | "FAILED", reason: string, errorDetail?: string) => void;
+  markInbound?: (outcome: "IGNORED" | "FILTERED" | "FAILED" | "DEFERRED", reason: string, errorDetail?: string) => void;
 }
 
 // Strips a leading/embedded "@tdisbot" (case-insensitive, trailing word
@@ -135,6 +137,20 @@ export async function handleIncomingMessage(msg: IncomingMessage, sender: Messag
   });
   if (deposit.handled) return;
 
+  // A paused workflow must not be STARTED (a booking creates a real hold
+  // on an airline site; a search costs airline-site time). Detected with
+  // the same cheap heuristics used for the "Copy" ack; anything that slips
+  // past still has its reply blocked by the gateway, and the main app
+  // refuses to create a booking job for a paused WhatsApp booking workflow.
+  if (isBooking && isPaused("BOOKING")) {
+    sender.markInbound?.("DEFERRED", "paused_booking");
+    return;
+  }
+  if (!isBooking && isPaused("FLIGHT_SEARCH") && looksLikeFlightSearch(message)) {
+    sender.markInbound?.("DEFERRED", "paused_flight_search");
+    return;
+  }
+
   // Immediate acknowledgement — sent right away, before any real processing,
   // so a booking request never sits in silence waiting on the assistant
   // call. The typing indicator below then covers the rest of the wait.
@@ -151,7 +167,18 @@ export async function handleIncomingMessage(msg: IncomingMessage, sender: Messag
   try {
     const result = await askAssistant(sessionKey, msg.senderName, message);
     stopTyping();
-    await reply(result.reply);
+    // Attribute the reply to what the assistant actually did, so a
+    // per-workflow pause blocks the right replies.
+    const replyWorkflow: Workflow | undefined = result.bookingJobId
+      ? "BOOKING"
+      : result.balanceUpdateTriggeredAt
+        ? "BALANCE"
+        : result.isFlightSearch
+          ? "FLIGHT_SEARCH"
+          : isBooking
+            ? "BOOKING"
+            : "GENERAL";
+    await reply(result.reply, replyWorkflow);
     if (result.bookingJobId) {
       pollBookingJob(result.bookingJobId, {
         sendText: (text) => reply(text, "BOOKING"),

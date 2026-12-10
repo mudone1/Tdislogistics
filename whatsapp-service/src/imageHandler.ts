@@ -2,6 +2,7 @@ import { sendDocumentImage } from "./assistantClient";
 import { setLastImage } from "./lastImageCache";
 import { handleDepositScreenshot } from "./depositTracking";
 import type { MessageSender } from "./messageHandler";
+import { isPaused } from "./monitoring";
 
 // Matches a whole message/caption that IS the command — not just contains
 // it somewhere — so an unrelated sentence that happens to include the word
@@ -59,12 +60,18 @@ export async function handleIncomingImage(msg: IncomingImage, sender: MessageSen
   // prompts' own design (see PaymentReceiptParser.ts), so there's no
   // real race to coordinate, and keeping this as its own try/catch means
   // a failure here can never suppress the ID/ticket reply or vice versa.
-  if (msg.isGroup && msg.messageId) {
+  if (msg.isGroup && msg.messageId && !isPaused("DEPOSIT")) {
     handleDepositScreenshot(msg.chatId, msg.messageId, msg.buffer, msg.mimeType)
       .then((reply) => {
         if (reply) return sender.sendText(msg.chatId, reply, { workflow: "DEPOSIT" });
       })
       .catch((err) => console.error(`[whatsapp] deposit screenshot check failed for chat ${msg.chatId}:`, err));
+  }
+
+  // Document reading paused: the image stays on record as DEFERRED.
+  if (isPaused("OCR")) {
+    sender.markInbound?.("DEFERRED", "paused_ocr");
+    return;
   }
 
   try {

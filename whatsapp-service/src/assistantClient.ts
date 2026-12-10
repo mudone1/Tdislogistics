@@ -27,6 +27,7 @@ async function describeErrorBody(res: Response): Promise<string> {
 
 export interface QuoteResponse {
   reply: string;
+  isFlightSearch?: boolean; // the reply carries flight search results
   bookingJobId?: string;
   balanceUpdateTriggeredAt?: string;
 }
@@ -52,9 +53,10 @@ export async function askAssistant(
     throw new Error(`Assistant API returned HTTP ${res.status}`);
   }
 
-  const data = (await res.json()) as Partial<QuoteResponse>;
+  const data = (await res.json()) as Partial<QuoteResponse> & { result?: unknown; outbound?: unknown };
   return {
     reply: data.reply ?? "Sorry, I couldn't process that just now.",
+    isFlightSearch: !!(data.result || data.outbound),
     bookingJobId: data.bookingJobId,
     balanceUpdateTriggeredAt: data.balanceUpdateTriggeredAt,
   };
