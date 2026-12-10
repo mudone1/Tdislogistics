@@ -35,10 +35,13 @@ export async function POST(req: Request) {
   // when the ticket feature's own gating rules (see whatsapp-service's
   // imageHandler.ts) say it shouldn't run for this image at all.
   const checkTicket = form.get("checkTicket") === "true";
+  // Handwritten / typed name lists: only when the caller asks (the search-only
+  // bot number), so the main bot is unchanged.
+  const checkNote = form.get("checkNote") === "true";
 
   try {
     const buffer = Buffer.from(await file.arrayBuffer());
-    const result = await parseUnknownDocumentImage(buffer, mimeTypeOf(file), { checkTicket });
+    const result = await parseUnknownDocumentImage(buffer, mimeTypeOf(file), { checkTicket, checkNote });
 
     const session = await ChatMemoryRepository.getOrCreateSession(sessionKey, displayName, isAuthenticated);
 
@@ -71,6 +74,16 @@ export async function POST(req: Request) {
       await ChatMemoryRepository.appendMessage(session.id, "USER", "[ID image uploaded]");
       await ChatMemoryRepository.appendMessage(session.id, "ASSISTANT", reply);
       return NextResponse.json({ kind: "ID", readable: true, reply });
+    }
+
+    if (result.kind === "NOTE") {
+      const { note } = result;
+      const reply = note.readable
+        ? note.passengers.map((p) => (p.dateOfBirth ? `${p.name} — ${p.dateOfBirth}` : p.name)).join("\n")
+        : "I can see names written there, but I couldn't read them clearly — could you send a clearer picture?";
+      await ChatMemoryRepository.appendMessage(session.id, "USER", "[handwritten note uploaded]");
+      await ChatMemoryRepository.appendMessage(session.id, "ASSISTANT", reply);
+      return NextResponse.json({ kind: "NOTE", readable: note.readable, reply, passengers: note.passengers });
     }
 
     // result.kind === "TICKET"

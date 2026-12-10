@@ -10,6 +10,7 @@ import qrcode from "qrcode-terminal";
 import P from "pino";
 import { handleIncomingMessage, type IncomingMessage } from "./messageHandler";
 import { handleIncomingImage, isExtractCommand } from "./imageHandler";
+import { handleIncomingPdf } from "./pdfHandler";
 import { getLastImage } from "./lastImageCache";
 import { isPaymentTagReply, handlePaymentTagReply } from "./depositTracking";
 import { isBalanceUpdateMessage, handleBalanceUpdateMessage } from "./balanceUpdateTracking";
@@ -196,10 +197,42 @@ export async function connectWhatsApp(): Promise<void> {
         // group with disappearing messages on, the text sits inside
         // ephemeralMessage.message and was being missed.
         const content = normalizeMessageContent(m.message);
-        const raw = content?.conversation || content?.extendedTextMessage?.text || content?.imageMessage?.caption || "";
+        const raw = content?.conversation || content?.extendedTextMessage?.text || content?.imageMessage?.caption || content?.documentMessage?.caption || "";
         console.log(
           `[search-only] ${isGroup ? "group" : "private"} message (${content ? Object.keys(content).join(",") : "empty"}) len=${raw.length}`
         );
+        // A file sent as a document: PDFs are rendered page by page; a photo
+        // sent "as document" is read like any other photo.
+        const doc = content?.documentMessage;
+        const docMime = doc?.mimetype ?? "";
+        if (doc && (docMime === "application/pdf" || docMime.startsWith("image/"))) {
+          const buffer = await downloadMediaMessage({ ...m, message: content } as never, "buffer", {}).catch((err) => {
+            console.error(`[search-only] document download failed for ${chatId}:`, err);
+            return null;
+          });
+          if (buffer) {
+            const hasExplicitCommand = isExtractCommand(doc.caption ?? "");
+            const task =
+              docMime === "application/pdf"
+                ? handleIncomingPdf({ chatId, isGroup, senderName: m.pushName ?? null, buffer, hasExplicitCommand }, sender)
+                : handleIncomingImage(
+                    {
+                      chatId,
+                      isGroup,
+                      senderName: m.pushName ?? null,
+                      buffer,
+                      mimeType: docMime,
+                      hasExplicitCommand,
+                      messageId: m.key.id ?? null,
+                      skipDepositTracking: true,
+                      checkNote: true,
+                    },
+                    sender
+                  );
+            await task.catch((err) => console.error(`[search-only] document handling failed for ${chatId}:`, err));
+          }
+          continue;
+        }
         if (content?.imageMessage) {
           const image = content.imageMessage;
           const buffer = await downloadMediaMessage({ ...m, message: content } as never, "buffer", {}).catch((err) => {
@@ -217,6 +250,7 @@ export async function connectWhatsApp(): Promise<void> {
                 hasExplicitCommand: isExtractCommand(image.caption ?? ""),
                 messageId: m.key.id ?? null,
                 skipDepositTracking: true,
+                checkNote: true,
               },
               sender
             ).catch((err) => console.error(`[search-only] image handling failed for ${chatId}:`, err));
@@ -255,6 +289,7 @@ export async function connectWhatsApp(): Promise<void> {
                 hasExplicitCommand: true,
                 messageId: (quotedImage ? contextInfo?.stanzaId : m.key.id) ?? null,
                 skipDepositTracking: true,
+                checkNote: true,
               },
               sender
             ).catch((err) => console.error(`[search-only] extract command failed for ${chatId}:`, err));

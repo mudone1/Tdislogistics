@@ -33,6 +33,9 @@ export interface IncomingImage {
   messageId: string | null;
   // Search-only bot number: ID/ticket extraction only, no deposit tracking.
   skipDepositTracking?: boolean;
+  // Search-only bot number: also read handwritten / typed name lists (same
+  // gating as tickets: private chat, or a group with Extract/X).
+  checkNote?: boolean;
 }
 
 // Unlike text messages, an image gets no mention gate in groups — an ID
@@ -70,7 +73,7 @@ export async function handleIncomingImage(msg: IncomingImage, sender: MessageSen
   }
 
   try {
-    const result = await sendDocumentImage(sessionKey, msg.senderName, msg.buffer, msg.mimeType, checkTicket);
+    const result = await sendDocumentImage(sessionKey, msg.senderName, msg.buffer, msg.mimeType, checkTicket, !!msg.checkNote && checkTicket);
     if (result.kind !== "NONE" && result.reply) {
       await sender.sendText(msg.chatId, result.reply);
     }

@@ -1,9 +1,11 @@
 import { parseIdDocumentImage, type IdDocumentParseResult } from "./PassportParser";
 import { parseTicketImage, type TicketParseResult } from "./TicketParser";
+import { parseNoteImage, type NoteParseResult } from "./NoteParser";
 
 export type DocumentParseResult =
   | { kind: "ID"; id: IdDocumentParseResult }
   | { kind: "TICKET"; ticket: TicketParseResult }
+  | { kind: "NOTE"; note: NoteParseResult }
   | { kind: "NONE" };
 
 // Runs the ID check and the ticket check CONCURRENTLY rather than one after
@@ -26,7 +28,7 @@ export type DocumentParseResult =
 export async function parseUnknownDocumentImage(
   buffer: Buffer,
   mimeType: string,
-  opts: { checkTicket: boolean }
+  opts: { checkTicket: boolean; checkNote?: boolean }
 ): Promise<DocumentParseResult> {
   const [idResult, ticketResult] = await Promise.allSettled([
     parseIdDocumentImage(buffer, mimeType),
@@ -44,6 +46,12 @@ export async function parseUnknownDocumentImage(
   // Both checks came back with a real (non-throwing) answer, neither found
   // anything — genuinely not an ID or a ticket, stay silent as before.
   if (idResult.status === "fulfilled" && ticketResult.status === "fulfilled") {
+    // Handwritten / typed list of names (bot number only, see checkNote):
+    // checked only once the image is clearly neither an ID nor a ticket.
+    if (opts.checkNote) {
+      const note = await parseNoteImage(buffer, mimeType);
+      if (note.isNote) return { kind: "NOTE", note };
+    }
     return { kind: "NONE" };
   }
 

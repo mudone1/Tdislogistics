@@ -131,7 +131,7 @@ export async function sendPassportImage(
 }
 
 export interface DocumentResponse {
-  kind: "ID" | "TICKET" | "NONE";
+  kind: "ID" | "TICKET" | "NOTE" | "NONE";
   readable?: boolean;
   reply?: string;
 }
@@ -144,13 +144,16 @@ export async function sendDocumentImage(
   displayName: string | null,
   buffer: Buffer,
   mimeType: string,
-  checkTicket: boolean
+  checkTicket: boolean,
+  // Also read handwritten / typed name lists (bot number only).
+  checkNote = false
 ): Promise<DocumentResponse> {
   const form = new FormData();
   form.set("sessionKey", sessionKey);
   if (displayName) form.set("displayName", displayName);
   form.set("isAuthenticated", "false");
   form.set("checkTicket", checkTicket ? "true" : "false");
+  if (checkNote) form.set("checkNote", "true");
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- see sendPassportImage above
   form.append("file", new Blob([buffer as any], { type: mimeType }), "document.jpg");
 
