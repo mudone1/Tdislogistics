@@ -623,10 +623,10 @@ async function runFlightQuote(
       const backRecord = back.options.length > 0 ? await FlightSearchHistoryRepository.saveSearch(session.id, back, airlines) : null;
 
       const reply =
-        `Outbound — ${formatRouteHeader(slots.origin!, slots.destination!, slots.date!)}\n${out.note}${legText(outbound, slots.origin!, slots.destination!, slots.date!, outboundAll)}` +
+        `Outbound — ${formatRouteHeader(slots.origin!, slots.destination!, slots.date!)}\n${out.note}\n${legText(outbound, slots.origin!, slots.destination!, slots.date!, outboundAll)}` +
         (outboundRecord ? `\nRef: ${outboundRecord.referenceId}` : "") +
         `\n\n` +
-        `Return — ${formatRouteHeader(slots.destination!, slots.origin!, slots.returnDate!)}\n${ret.note}${legText(back, slots.destination!, slots.origin!, slots.returnDate!, backAll)}` +
+        `Return — ${formatRouteHeader(slots.destination!, slots.origin!, slots.returnDate!)}\n${ret.note}\n${legText(back, slots.destination!, slots.origin!, slots.returnDate!, backAll)}` +
         (backRecord ? `\nRef: ${backRecord.referenceId}` : "");
 
       await NotificationRepository.create(
@@ -661,7 +661,7 @@ async function runFlightQuote(
 
     const record = data.options.length > 0 ? await FlightSearchHistoryRepository.saveSearch(session.id, data, airlines) : null;
     const reply =
-      `${opts.legLabel ?? ""}${formatRouteHeader(slots.origin!, slots.destination!, slots.date!)}\n${one.note}${legText(data, slots.origin!, slots.destination!, slots.date!, dataAll)}` +
+      `${opts.legLabel ?? ""}${formatRouteHeader(slots.origin!, slots.destination!, slots.date!)}\n${one.note}\n${legText(data, slots.origin!, slots.destination!, slots.date!, dataAll)}` +
       (record ? `\nRef: ${record.referenceId}` : "");
     await NotificationRepository.create(
       session.id,
