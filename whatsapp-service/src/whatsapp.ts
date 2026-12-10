@@ -11,7 +11,7 @@ import P from "pino";
 import { handleIncomingMessage, type IncomingMessage } from "./messageHandler";
 import { handleIncomingImage, isExtractCommand } from "./imageHandler";
 import { handleIncomingPdf } from "./pdfHandler";
-import { isAlertsOnCommand, registerAlertChat, startOpsAlerts } from "./opsAlerts";
+import { isAlertsOnCommand, registerAlertChat, saveAdminChatIfNew, startOpsAlerts } from "./opsAlerts";
 
 // The live connection's send, for alerts that outlive one socket (it is
 // replaced on every reconnect).
@@ -316,10 +316,18 @@ export async function connectWhatsApp(): Promise<void> {
             continue;
           }
         }
+        const senderKey = m.key as typeof m.key & { senderPn?: string; participantPn?: string; remoteJidAlt?: string };
+        const senderIds = [senderKey.remoteJid, senderKey.senderPn, senderKey.participantPn, senderKey.remoteJidAlt];
+        // The admin's first private message: alerts go to this chat from now on.
+        if (!isGroup && saveAdminChatIfNew(chatId, senderIds)) {
+          await sender
+            .sendText(chatId, "✅ Alerts are on — this is your test alert. You'll get a message here if the flight search service restarts, stops answering, runs low on memory or has searches queuing.")
+            .catch((err) => console.error("[ops-alerts] test alert reply failed:", err));
+          if (isAlertsOnCommand(raw)) continue;
+        }
         // "alerts on" from the admin in a private chat: alerts go to this chat.
         if (!isGroup && isAlertsOnCommand(raw)) {
-          const key = m.key as typeof m.key & { senderPn?: string; participantPn?: string; remoteJidAlt?: string };
-          const result = registerAlertChat(chatId, [key.remoteJid, key.senderPn, key.participantPn, key.remoteJidAlt]);
+          const result = registerAlertChat(chatId, senderIds);
           const text =
             result === "ok"
               ? "✅ Alerts are on. You'll get a message here if the flight search service restarts, stops answering, runs low on memory or has searches queuing."

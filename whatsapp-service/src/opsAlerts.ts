@@ -73,6 +73,16 @@ export function registerAlertChat(chatId: string, senderIds: (string | null | un
 
 const alertTarget = () => registeredChat() ?? alertChatId();
 
+// A private message from the alert number in a chat not saved yet: save it
+// (WhatsApp often sends it under a privacy id, with the number alongside in
+// senderPn). Returns true when it was just saved.
+export function saveAdminChatIfNew(chatId: string, senderIds: (string | null | undefined)[]): boolean {
+  const number = alertNumber();
+  if (!number || registeredChat() === chatId) return false;
+  const isAdmin = senderIds.some((id) => !!id && /@s\.whatsapp\.net$/.test(id) && id.split(/[:@]/)[0] === number);
+  return isAdmin && registerAlertChat(chatId, senderIds) === "ok";
+}
+
 let started = false;
 
 export function startOpsAlerts(send: (chatId: string, text: string) => Promise<void>): void {
