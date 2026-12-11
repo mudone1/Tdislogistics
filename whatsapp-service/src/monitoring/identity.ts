@@ -12,6 +12,17 @@ export function conversationKindOf(chatJid: string): ConversationKind {
 
 // Only @s.whatsapp.net JIDs carry a phone number. @lid JIDs are opaque
 // WhatsApp-internal IDs and must not be presented as a phone number.
+// WhatsApp increasingly addresses people by a hidden "LID" (…@lid) instead of
+// their number; Baileys then passes the phone-number JID alongside it
+// (key.senderPn / key.participantPn). First JID that yields a number wins.
+export function phoneFrom(...jids: (string | null | undefined)[]): string | null {
+  for (const jid of jids) {
+    const phone = jid ? phoneOf(jid) : null;
+    if (phone) return phone;
+  }
+  return null;
+}
+
 export function phoneOf(jid: string): string | null {
   if (!jid.endsWith("@s.whatsapp.net")) return null;
   const digits = jidUser(jid);

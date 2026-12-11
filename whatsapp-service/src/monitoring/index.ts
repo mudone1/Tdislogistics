@@ -4,7 +4,7 @@ import { EventRecorder } from "./recorder";
 import { WaGateway, type RawSend } from "./gateway";
 import { ControlState, type ControlRow } from "./control";
 import { OutboxReleaser, type OutboxStore } from "./outbox";
-import { conversationKindOf, encryptPii, maskPhone, phoneOf } from "./identity";
+import { conversationKindOf, encryptPii, maskPhone, phoneFrom } from "./identity";
 import { extractionRow, type ExtractionReport, type ExtractionRow } from "./extraction";
 import type { ContentType, MonitoringStore, OpsEventSeverity, Outcome, Workflow } from "./types";
 
@@ -143,14 +143,18 @@ export interface InboundInfo {
   contentType: ContentType;
   workflow?: Workflow | null;
   timestampSec?: number | null;
+  // Phone-number JIDs Baileys sends alongside a hidden LID (key.senderPn /
+  // key.participantPn); used only when the main JID carries no number.
+  chatPhoneJid?: string | null;
+  participantPhoneJid?: string | null;
 }
 
 export function recordInbound(info: InboundInfo): void {
   const now = new Date();
   const kind = conversationKindOf(info.chatJid);
   const occurredAt = info.timestampSec ? new Date(info.timestampSec * 1000) : now;
-  const personPhone = info.participantJid ? phoneOf(info.participantJid) : null;
-  const chatPhone = kind === "PERSONAL" ? phoneOf(info.chatJid) : null;
+  const personPhone = info.participantJid ? phoneFrom(info.participantJid, info.participantPhoneJid) : null;
+  const chatPhone = kind === "PERSONAL" ? phoneFrom(info.chatJid, info.chatPhoneJid) : null;
 
   recorder.seenConversation({
     channelId: CHANNEL_ID,

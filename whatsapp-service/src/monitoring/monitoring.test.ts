@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach } from "vitest";
 import { randomBytes, createDecipheriv } from "node:crypto";
 import { EventRecorder } from "./recorder";
 import { WaGateway } from "./gateway";
-import { contentTypeOf, conversationKindOf, encryptPii, maskPhone, phoneOf, normalisedTextHash } from "./identity";
+import { contentTypeOf, conversationKindOf, encryptPii, maskPhone, phoneFrom, phoneOf, normalisedTextHash } from "./identity";
 import { outcomeRank, outcomesBelow, type MessageEventRow, type MonitoringStore, type OpsEventRow, type OutcomeUpdate } from "./types";
 
 // In-memory store with the same idempotency rules as the Prisma one.
@@ -162,6 +162,10 @@ describe("identity helpers", () => {
   it("only treats @s.whatsapp.net JIDs as phone numbers, and masks them", () => {
     expect(phoneOf("2348012345678:12@s.whatsapp.net")).toBe("+2348012345678");
     expect(phoneOf("123456789@lid")).toBeNull();
+    // Hidden-LID chats: the number comes from Baileys' senderPn / participantPn.
+    expect(phoneFrom("123456789@lid", "2348012345678@s.whatsapp.net")).toBe("+2348012345678");
+    expect(phoneFrom("2347000000001@s.whatsapp.net", "2348012345678@s.whatsapp.net")).toBe("+2347000000001");
+    expect(phoneFrom("123456789@lid", null)).toBeNull();
     expect(maskPhone("+2348012345678")).toBe("+23480••••••78");
   });
 

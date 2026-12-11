@@ -245,6 +245,8 @@ export async function connectWhatsApp(): Promise<void> {
           pushName: m.pushName ?? null,
           contentType,
           timestampSec: Number(m.messageTimestamp ?? 0) || null,
+          chatPhoneJid: chatId.endsWith("@g.us") ? null : m.key.senderPn ?? null,
+          participantPhoneJid: chatId.endsWith("@g.us") ? m.key.participantPn ?? null : m.key.senderPn ?? null,
         });
         if (chatId.endsWith("@g.us")) noteGroupTitle(chatId, () => sock.groupMetadata(chatId).then((g) => g.subject));
       }
