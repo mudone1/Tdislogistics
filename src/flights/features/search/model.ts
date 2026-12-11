@@ -31,6 +31,19 @@ export interface SearchRequest {
   passengers: Passengers;
   /** Airlines to search (ids from lib/airlines AIRLINE_CHOICES). Empty = every airline. */
   airlines: string[];
+  /** Cabin to show (Economy, Premium Economy or Business). Missing or null = every cabin. */
+  cabin?: CabinChoice | null;
+}
+
+/** The cabins a customer can pick before searching (same values as a flight offer's cabin). */
+export type CabinChoice = "Economy" | "Premium Eco" | "Business";
+export const CABIN_CHOICES: { value: CabinChoice; label: string; url: string }[] = [
+  { value: "Economy", label: "Economy", url: "economy" },
+  { value: "Premium Eco", label: "Premium Economy", url: "premium" },
+  { value: "Business", label: "Business", url: "business" },
+];
+export function cabinLabel(c: CabinChoice | null | undefined): string {
+  return CABIN_CHOICES.find((x) => x.value === c)?.label ?? "All cabins";
 }
 
 export type RequiredField = "origin" | "destination" | "departDate" | "returnDate" | `nextDest${number}` | `nextDate${number}`;
@@ -175,7 +188,8 @@ export function validateRequest(req: SearchRequest, today = startOfToday()): Val
 
 // The search lives in the URL so results can be bookmarked, shared and
 // reloaded: ?from=ABV&to=LOS&d=2026-12-12&r=2026-12-15&a=2&c=0&i=0
-// Multi-city adds n=JOS:2027-01-02,KAN:2027-01-05; chosen airlines al=AIRPEACE,UNITED.
+// Multi-city adds n=JOS:2027-01-02,KAN:2027-01-05; chosen airlines al=AIRPEACE,UNITED;
+// a chosen cabin cb=economy|premium|business.
 export function requestToQuery(req: SearchRequest): string {
   const q = new URLSearchParams();
   if (req.origin) q.set("from", req.origin);
@@ -187,6 +201,8 @@ export function requestToQuery(req: SearchRequest): string {
   if (req.passengers.children) q.set("c", String(req.passengers.children));
   if (req.passengers.infants) q.set("i", String(req.passengers.infants));
   if (req.airlines.length) q.set("al", req.airlines.join(","));
+  const cb = CABIN_CHOICES.find((x) => x.value === req.cabin);
+  if (cb) q.set("cb", cb.url);
   return q.toString();
 }
 
@@ -214,5 +230,7 @@ export function requestFromQuery(params: URLSearchParams, today = startOfToday()
     passengers: { adults: int(params.get("a"), 1), children: int(params.get("c"), 0), infants: int(params.get("i"), 0) },
     airlines: (params.get("al") ?? "").split(",").map((s) => s.trim().toUpperCase()).filter(Boolean),
   };
+  const cabin = CABIN_CHOICES.find((x) => x.url === params.get("cb")?.toLowerCase())?.value;
+  if (cabin) req.cabin = cabin;
   return validateRequest(req, today).ok ? req : null;
 }

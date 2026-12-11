@@ -94,3 +94,14 @@ describe("journeys", () => {
     expect(validateRequest({ ...ok, airlines: ["NOPE"] }, TODAY).ok).toBe(false);
   });
 });
+
+describe("cabin choice", () => {
+  it("survives the URL, and a link without one means every cabin", () => {
+    const req = { ...emptyRequest(), origin: "LOS", destination: "ABV", departDate: "2026-12-15", cabin: "Business" as const };
+    const q = requestToQuery(req);
+    expect(q).toContain("cb=business");
+    expect(requestFromQuery(new URLSearchParams(q), TODAY)?.cabin).toBe("Business");
+    expect(requestFromQuery(new URLSearchParams("from=LOS&to=ABV&d=2026-12-15&a=1"), TODAY)?.cabin).toBeUndefined();
+    expect(requestFromQuery(new URLSearchParams("from=LOS&to=ABV&d=2026-12-15&a=1&cb=premium"), TODAY)?.cabin).toBe("Premium Eco");
+  });
+});

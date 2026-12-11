@@ -4,13 +4,9 @@ import { airlineChoice, airlineLogo, AIRLINE_NAMES, airlineInitials, offerMatche
 import { cityOf, isInternationalRoute } from "@/flights/lib/airports";
 import { addDays, DOW, formatDuration, formatLongDate, formatShortDate, fromISODate, MON, startOfToday, toISODate } from "@/flights/lib/dates";
 import { formatNaira } from "@/flights/lib/money";
-import { sortOffers, type Cabin, type FlightOffer, type LegKey, type SortKey } from "@/flights/features/results/model";
-
-// Cabin filter: shown in this order, with a friendlier name for "Premium Eco".
-const CABIN_ORDER: Cabin[] = ["Economy", "Premium Eco", "Business"];
-const CABIN_LABEL: Record<Cabin, string> = { Economy: "Economy", "Premium Eco": "Premium Economy", Business: "Business" };
+import { sortOffers, type FlightOffer, type LegKey, type SortKey } from "@/flights/features/results/model";
 import { paxSummary } from "@/flights/features/search/format";
-import { journeyCities, totalPassengers } from "@/flights/features/search/model";
+import { cabinLabel, journeyCities, totalPassengers } from "@/flights/features/search/model";
 import { priceTrip } from "@/flights/features/quote/pricing";
 import type { LegState, SearchState } from "@/flights/features/search/useFlightSearch";
 import { FlightLine } from "./Icons";
@@ -41,8 +37,6 @@ export function Results(props: {
   onSort: (s: SortKey) => void;
   airlineFilter: string | null;
   onFilter: (a: string | null) => void;
-  cabinFilter: Cabin | null;
-  onCabin: (c: Cabin | null) => void;
   selected: (FlightOffer | undefined)[];
   onSelect: (o: FlightOffer) => void;
   onShiftDate: (days: number) => void;
@@ -63,10 +57,9 @@ export function Results(props: {
   }, [legDate, leg]);
   if (!L) return null;
   const all = L.offers;
-  const shown = sortOffers(all.filter((o) => (!props.airlineFilter || o.airline === props.airlineFilter) && (!props.cabinFilter || o.cabin === props.cabinFilter)), props.sort);
+  const shown = sortOffers(all.filter((o) => !props.airlineFilter || o.airline === props.airlineFilter), props.sort);
   const cheapest = all.length ? Math.min(...all.map((o) => o.fare)) : null;
   const airlines = [...new Set(all.map((o) => o.airline))];
-  const cabins = CABIN_ORDER.filter((c) => all.some((o) => o.cabin === c));
   const base = fromISODate(L.date);
   const today = startOfToday();
   const strip = [-3, -2, -1, 0, 1, 2, 3].map((i) => addDays(base, i)).filter((d) => d >= today);
@@ -109,11 +102,12 @@ export function Results(props: {
 
       {search.error && <div className="err-box" role="alert">{search.error} <button type="button" className="ghost-btn" onClick={props.onRetry}>Try again</button></div>}
 
-      {chosenNames.length > 0 && (
+      {(chosenNames.length > 0 || req.cabin) && (
         <div className="picked">
           <span className="muted">Showing only:</span>
+          {req.cabin && <span className="chip">{cabinLabel(req.cabin)}</span>}
           {chosenNames.map((n) => <span className="chip" key={n}>{n}</span>)}
-          <button type="button" className="ghost-btn" onClick={props.onSearchAllAirlines}>Search all airlines</button>
+          {chosenNames.length > 0 && <button type="button" className="ghost-btn" onClick={props.onSearchAllAirlines}>Search all airlines</button>}
         </div>
       )}
 
@@ -139,20 +133,12 @@ export function Results(props: {
         })}
       </div>
 
-      {(airlines.length > 1 || cabins.length > 1) && (
+      {airlines.length > 1 && (
         <div className="toolbar">
-          {cabins.length > 1 && (
-            <div className="filters cabin-filters" role="radiogroup" aria-label="Cabin">
-              <button type="button" role="radio" aria-checked={!props.cabinFilter} className={!props.cabinFilter ? "on" : ""} onClick={() => props.onCabin(null)}>All cabins</button>
-              {cabins.map((c) => <button type="button" role="radio" aria-checked={props.cabinFilter === c} key={c} className={props.cabinFilter === c ? "on" : ""} onClick={() => props.onCabin(c)}>{CABIN_LABEL[c]}</button>)}
-            </div>
-          )}
-          {airlines.length > 1 && (
-            <div className="filters">
-              <button type="button" className={!props.airlineFilter ? "on" : ""} onClick={() => props.onFilter(null)}>All airlines</button>
-              {airlines.map((a) => <button type="button" key={a} className={props.airlineFilter === a ? "on" : ""} onClick={() => props.onFilter(a)}>{a}</button>)}
-            </div>
-          )}
+          <div className="filters">
+            <button type="button" className={!props.airlineFilter ? "on" : ""} onClick={() => props.onFilter(null)}>All airlines</button>
+            {airlines.map((a) => <button type="button" key={a} className={props.airlineFilter === a ? "on" : ""} onClick={() => props.onFilter(a)}>{a}</button>)}
+          </div>
         </div>
       )}
 
@@ -178,7 +164,9 @@ export function Results(props: {
       </div>
       {L.done && shown.length === 0 && (
         <div className="noresults">
-          {chosenNames.length
+          {req.cabin
+            ? <>No {cabinLabel(req.cabin)} fares on this date. Try a nearby date above, or choose another cabin.</>
+            : chosenNames.length
             ? <>None of the airlines you chose has bookable fares for this date. Try a nearby date above, or <button type="button" className="linkish" onClick={props.onSearchAllAirlines}>search all airlines</button>.</>
             : "No bookable fares found for this date. Try a nearby date above."}
         </div>

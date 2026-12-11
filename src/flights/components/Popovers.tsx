@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { AIRPORT_ALIASES } from "@/modules/travel-assistant/parser/aliases";
 import { AIRPORTS } from "@/flights/lib/airports";
 import { AIRLINE_CHOICES, type AirlineChoice } from "@/flights/lib/airlines";
-import { MAX_PASSENGERS, totalPassengers, type Passengers } from "@/flights/features/search/model";
+import { CABIN_CHOICES, MAX_PASSENGERS, totalPassengers, type CabinChoice, type Passengers } from "@/flights/features/search/model";
 
 function useOutsideClose(ref: React.RefObject<HTMLElement | null>, onClose: () => void) {
   useEffect(() => {
@@ -85,6 +85,27 @@ export function PassengerPicker({ value, onChange, onClose, style }: {
         </div>
       ))}
       <button type="button" className="done" onClick={onClose}>Done</button>
+    </div>
+  );
+}
+
+// Choose the cabin: one choice, or every cabin. Picking closes the panel.
+export function CabinPicker({ value, onChange, onClose, style }: {
+  value: CabinChoice | null; onChange: (c: CabinChoice | null) => void; onClose: () => void; style: React.CSSProperties;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  useOutsideClose(ref, onClose);
+  const options: { value: CabinChoice | null; label: string }[] = [{ value: null, label: "All cabins" }, ...CABIN_CHOICES];
+  return (
+    <div className="pop cab-pop" role="dialog" aria-label="Cabin" ref={ref} style={style}>
+      <div role="radiogroup" aria-label="Cabin">
+        {options.map((o) => (
+          <button type="button" role="radio" aria-checked={value === o.value} key={o.label} className={`al-item${value === o.value ? " on" : ""}`}
+            onClick={() => { onChange(o.value); onClose(); }}>
+            <span className="box round" aria-hidden="true">{value === o.value ? "✓" : ""}</span>{o.label}
+          </button>
+        ))}
+      </div>
     </div>
   );
 }

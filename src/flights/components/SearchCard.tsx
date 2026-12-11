@@ -9,7 +9,8 @@ import {
   type RequiredField, type SearchRequest, type TripType,
 } from "@/flights/features/search/model";
 import { interpret } from "@/flights/features/search/nl/parseNaturalLanguage";
-import { AirlinePicker, AirportPicker, PassengerPicker } from "./Popovers";
+import { AirlinePicker, AirportPicker, CabinPicker, PassengerPicker } from "./Popovers";
+import { cabinLabel } from "@/flights/features/search/model";
 import { FlightLine, PersonIcon, SearchIcon, SparkIcon, SwapIcon } from "./Icons";
 
 /** Small line icons for the trip-type tabs. */
@@ -25,7 +26,7 @@ function fieldLabel(f: RequiredField): string {
   return { origin: "where you're flying from", destination: "your destination", departDate: "a departure date", returnDate: "a return date" }[f as "origin"];
 }
 
-type PopKind = "origin" | "destination" | "pax" | "airlines" | `nextDest${number}`;
+type PopKind = "origin" | "destination" | "pax" | "cabin" | "airlines" | `nextDest${number}`;
 type Pop = { kind: PopKind; style: React.CSSProperties } | null;
 
 export function SearchCard({ request, onChange, onSearch }: {
@@ -230,6 +231,10 @@ export function SearchCard({ request, onChange, onSearch }: {
           <small>Passengers</small>
           <span><PersonIcon /> <b>{paxSummary(r.passengers)}</b></span>
         </button>
+        <button type="button" className={cls("cab-btn", "cabin")} aria-haspopup="dialog" onClick={(e) => openPop("cabin", e.currentTarget)}>
+          <small>Cabin</small>
+          <span>{cabinLabel(r.cabin)}</span>
+        </button>
         <button type="button" className={cls("al-btn", "airlines")} aria-haspopup="dialog" onClick={(e) => openPop("airlines", e.currentTarget)}>
           <small>Airlines</small>
           <span>{pickedAirlines.length ? pickedAirlines.join(", ") : "All airlines"}</span>
@@ -257,10 +262,11 @@ export function SearchCard({ request, onChange, onSearch }: {
       </div>
 
       {pop?.kind === "pax" && <PassengerPicker value={r.passengers} style={pop.style} onClose={() => setPop(null)} onChange={(p) => update({ passengers: p }, [])} />}
+      {pop?.kind === "cabin" && <CabinPicker value={r.cabin ?? null} style={pop.style} onClose={() => setPop(null)} onChange={(c) => update({ cabin: c }, [])} />}
       {pop?.kind === "airlines" && (
         <AirlinePicker value={r.airlines} international={international} style={pop.style} onClose={() => setPop(null)} onChange={(ids) => update({ airlines: ids }, [])} />
       )}
-      {pop && pop.kind !== "pax" && pop.kind !== "airlines" && (
+      {pop && pop.kind !== "pax" && pop.kind !== "cabin" && pop.kind !== "airlines" && (
         <AirportPicker style={pop.style}
           exclude={pop.kind === "origin" ? r.destination : pop.kind === "destination" ? r.origin : nextLegOrigin(r, Number(pop.kind.slice(8)))}
           onClose={() => setPop(null)}
