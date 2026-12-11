@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { CONTACT } from "@/flights/lib/config";
 import { addDays, fromISODate, startOfToday, toISODate } from "@/flights/lib/dates";
 import { formatNaira } from "@/flights/lib/money";
-import type { FlightOffer, LegKey, SortKey } from "@/flights/features/results/model";
+import type { Cabin, FlightOffer, LegKey, SortKey } from "@/flights/features/results/model";
 import { paxSummary } from "@/flights/features/search/format";
 import { emptyRequest, requestFromQuery, requestToQuery, validateRequest, type SearchRequest } from "@/flights/features/search/model";
 import { useFlightSearch } from "@/flights/features/search/useFlightSearch";
@@ -39,6 +39,7 @@ export function FlightsApp() {
   const [leg, setLeg] = useState<LegKey>(0);
   const [sort, setSort] = useState<SortKey>("cheapest");
   const [airlineFilter, setAirlineFilter] = useState<string | null>(null);
+  const [cabinFilter, setCabinFilter] = useState<Cabin | null>(null);
   // The flight chosen for each leg of the journey (index = leg).
   const [selected, setSelected] = useState<(FlightOffer | undefined)[]>([]);
   const [sheet, setSheet] = useState<"quote" | "compare" | null>(null);
@@ -47,7 +48,7 @@ export function FlightsApp() {
   const start = (req: SearchRequest, scroll = true, keepLeg = false) => {
     setRequest(req);
     if (!keepLeg) setLeg(0);
-    setSelected([]); setAirlineFilter(null); setSheet(null);
+    setSelected([]); setAirlineFilter(null); setCabinFilter(null); setSheet(null);
     run(req);
     window.history.replaceState(null, "", `?${requestToQuery(req)}#results`);
     if (scroll) setTimeout(() => resultsRef.current?.scrollIntoView({ behavior: "smooth" }), 60);
@@ -95,7 +96,7 @@ export function FlightsApp() {
     const todo = Array.from({ length: legCount }, (_, i) => i).find((i) => i > leg && !next[i]) ??
       Array.from({ length: legCount }, (_, i) => i).find((i) => !next[i]);
     if (todo != null && todo !== leg) {
-      setLeg(todo); setAirlineFilter(null);
+      setLeg(todo); setAirlineFilter(null); setCabinFilter(null);
       resultsRef.current?.scrollIntoView({ behavior: "smooth" });
     }
   };
@@ -131,8 +132,9 @@ export function FlightsApp() {
               <section id="results" ref={resultsRef} className={search ? "" : "hidden"} aria-live="polite">
                 {search && (
                   <Results
-                    search={search} leg={leg} onLeg={(l) => { setLeg(l); setAirlineFilter(null); }}
+                    search={search} leg={leg} onLeg={(l) => { setLeg(l); setAirlineFilter(null); setCabinFilter(null); }}
                     sort={sort} onSort={setSort} airlineFilter={airlineFilter} onFilter={setAirlineFilter}
+                    cabinFilter={cabinFilter} onCabin={setCabinFilter}
                     selected={selected} onSelect={onSelect} onShiftDate={shiftDate}
                     onRetry={() => start(search.request, false)}
                     onSearchAllAirlines={() => start({ ...search.request, airlines: [] }, false, true)}

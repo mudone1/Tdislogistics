@@ -208,6 +208,8 @@
   .filters{display:flex;gap:6px;flex-wrap:wrap}
   .filters button{font-size:12px;padding:6px 11px;border-radius:999px;background:var(--panel);color:var(--muted);font-weight:600}
   .filters button.on{background:var(--gold-pale);color:var(--gold-dark)}
+  .toolbar .cabin-filters + .filters{margin-top:8px}
+  .cabin-filters button.on{background:var(--navy);color:#fff}
   .progress{font-size:13px;color:var(--muted);display:flex;gap:8px;align-items:center;margin-top:12px}
   .dot{width:8px;height:8px;border-radius:50%;background:var(--gold);animation:pulse 1s infinite;flex:none}
   @keyframes pulse{50%{opacity:.25}}
