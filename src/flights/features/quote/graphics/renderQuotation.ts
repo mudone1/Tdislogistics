@@ -149,7 +149,7 @@ function legBadge(pen: Pen, label: string, right: number, top: number) {
   const ret = label === "Return";
   const text = label.toUpperCase();
   const w = Math.max(112, pen.width(text, 13, 800) + 2 * text.length + 32);
-  pen.rect(right - w, top, w, 34, 17, ret ? "#F6EDE4" : "#E8EFFC");
+  pen.rect(right - w, top, w, 34, 17, ret ? "#F6EDE4" : "#E3EAF8");
   pen.text(text, right - w / 2, top + 23, 13, ret ? "#8B5E3C" : C.navy, 800, "center", 2);
 }
 

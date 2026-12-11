@@ -3,10 +3,10 @@
 export const GRAPHIC = { W: 1080, H: 1350, SCALE: 2 } as const;
 
 export const C = {
-  night: "#4A7FD9", navy: "#4A7FD9", navyLight: "#6495ED", gold: "#C07C4C", goldLight: "#D9A06B",
-  goldPale: "#F4E6D8", page: "#F3F6F8", ink: "#1C232B", grey: "#6B7C89", line: "#E3E9EE", white: "#FFFFFF", mist: "rgba(255,255,255,0.88)",
-  // Header band of the downloaded images: cornflower blue, with soft white for secondary text.
-  cornflower: "#6495ED", cornflowerDeep: "#4A7FD9", onBlue: "rgba(255,255,255,0.88)",
+  night: "#001576", navy: "#002A90", navyLight: "#1E6BD0", gold: "#C07C4C", goldLight: "#D9A06B",
+  goldPale: "#F4E6D8", page: "#F3F6F8", ink: "#0D143C", grey: "#6B7C89", line: "#E3E9EE", white: "#FFFFFF", mist: "rgba(255,255,255,0.88)",
+  // Header band of the downloaded images: TDIS deep-to-royal blue, with soft white for secondary text.
+  royal: "#315BB5", deep: "#002A90", onBlue: "rgba(255,255,255,0.88)",
 } as const;
 
 const PLANE = "M21 16v-2l-8-5V3.5a1.5 1.5 0 0 0-3 0V9l-8 5v2l8-2.5V19l-2 1.5V22l3.5-1 3.5 1v-1.5L13 19v-5.5z";
@@ -142,7 +142,7 @@ export async function ensureFonts(font: string) {
 export function headerBand(pen: Pen, logo: HTMLImageElement | null, height: number, kicker: string, right: string[]) {
   const c = pen.ctx;
   const g = c.createLinearGradient(0, 0, GRAPHIC.W, height);
-  g.addColorStop(0, C.cornflowerDeep); g.addColorStop(1, C.cornflower);
+  g.addColorStop(0, C.deep); g.addColorStop(1, C.royal);
   c.fillStyle = g; c.fillRect(0, 0, GRAPHIC.W, height);
   pen.rect(56, 44, 210, 92, 16, C.white);
   pen.image(logo, 66, 50, 190, 80);
