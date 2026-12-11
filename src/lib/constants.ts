@@ -19,7 +19,7 @@ export const AIRLINES: Airline[] = [
 export const AIRLINE_LOGO_MAP: Record<string, string> = {
   P4: "/airline-logos/p4_logo.svg",
   NGE: "/airline-logos/nge_logo.svg",
-  NG: "/airline-logos/ng_logo.svg",
+  NG: "/airline-logos/aero.png",
   Z9: "/airline-logos/z9_logo.svg",
   W3: "/airline-logos/w3_logo.svg",
   XE: "/airline-logos/xe_logo.svg",

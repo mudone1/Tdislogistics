@@ -15,7 +15,7 @@ import { ComparisonSheet, QuotationSheet } from "./GraphicSheet";
 
 const PARTNERS = [
   ["Air Peace", "p4_logo.svg"], ["Ibom Air", "z9_logo.svg"], ["United Nigeria", "unn_logo.svg"], ["ValueJet", "vj_logo.svg"], ["Arik Air", "w3_logo.svg"],
-  ["Enugu Air", "ea_logo.svg"], ["XeJet", "xe_logo.svg"], ["Rano Air", "rn_logo.svg"], ["Aero Contractors", "ng_logo.svg"],
+  ["Enugu Air", "ea_logo.svg"], ["XeJet", "xe_logo.svg"], ["Rano Air", "rn_logo.svg"], ["Aero Contractors", "aero.png"],
 ];
 
 /** The results panel before the first search: a route sketch and the airlines searched. */

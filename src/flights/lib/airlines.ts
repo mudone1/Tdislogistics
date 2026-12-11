@@ -123,7 +123,7 @@ const LOGOS: Record<string, string> = {
   "air peace": "p4_logo.svg",
   "ibom air": "z9_logo.svg",
   "arik air": "w3_logo.svg",
-  "aero contractors": "ng_logo.svg",
+  "aero contractors": "aero.png",
 };
 
 export function airlineLogo(name: string): string | null {
