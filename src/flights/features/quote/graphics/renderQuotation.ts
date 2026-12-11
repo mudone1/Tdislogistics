@@ -31,14 +31,14 @@ export async function renderQuotation(canvas: HTMLCanvasElement, q: Quote, font:
   const o = q.legs[0]!.offer.origin, d = multiCity ? q.legs.at(-1)!.offer.destination : q.legs[0]!.offer.destination;
   pen.text(o, 56, 258, 88, C.white, 800);
   pen.text(d, 1024, 258, 88, C.white, 800, "right");
-  pen.text(cityOf(o).toUpperCase(), 58, 290, 16, C.mist, 600, "left", 2);
-  pen.text(cityOf(d).toUpperCase(), 1022, 290, 16, C.mist, 600, "right", 2);
-  pen.dashed(300, 228, 780, 228, C.goldLight, 3);
+  pen.text(cityOf(o).toUpperCase(), 58, 290, 16, C.onBlue, 600, "left", 2);
+  pen.text(cityOf(d).toUpperCase(), 1022, 290, 16, C.onBlue, 600, "right", 2);
+  pen.dashed(300, 228, 780, 228, C.white, 3);
   ctx.beginPath(); ctx.arc(540, 228, 28, 0, Math.PI * 2); ctx.fillStyle = C.gold; ctx.fill();
   pen.plane(540, 228, 32, C.white);
   const tag = multiCity ? `MULTI-CITY · ${q.legs.length} FLIGHTS` : q.request.tripType === "ROUND_TRIP" ? "ROUND TRIP" : "ONE-WAY";
-  pen.text(tag, 540, 186, 15, C.goldLight, 800, "center", 3);
-  if (multiCity) pen.text(`via ${q.legs.slice(0, -1).map((l) => cityOf(l.offer.destination)).join(", ")}`, 540, 290, 15, C.mist, 600, "center");
+  pen.text(tag, 540, 186, 15, C.white, 800, "center", 3);
+  if (multiCity) pen.text(`via ${q.legs.slice(0, -1).map((l) => cityOf(l.offer.destination)).join(", ")}`, 540, 290, 15, C.onBlue, 600, "center");
 
   // ---- blocks below the header ----
   const p = q.pricing;
@@ -131,7 +131,7 @@ function drawBreakdown(pen: Pen, q: Quote, y: number, grouped: boolean, rowH: nu
   pen.text("Included in fare", 992, ly, 17, C.grey, 600, "right");
   const ty = top + h - 62;
   pen.rect(56, ty, 968, 62, [0, 0, 20, 20], C.night);
-  pen.text("TOTAL", 88, ty + 40, 18, C.goldLight, 800, "left", 3);
+  pen.text("TOTAL", 88, ty + 40, 18, C.white, 800, "left", 3);
   pen.text(`${formatNaira(p.perAdult)} per adult`, 600, ty + 39, 15, C.mist, 500, "right");
   pen.text(formatNaira(p.total), 992, ty + 43, 34, C.white, 800, "right");
 }
@@ -149,7 +149,7 @@ function legBadge(pen: Pen, label: string, right: number, top: number) {
   const ret = label === "Return";
   const text = label.toUpperCase();
   const w = Math.max(112, pen.width(text, 13, 800) + 2 * text.length + 32);
-  pen.rect(right - w, top, w, 34, 17, ret ? "#F6EDE4" : "#E8F1F7");
+  pen.rect(right - w, top, w, 34, 17, ret ? "#F6EDE4" : "#E8EFFC");
   pen.text(text, right - w / 2, top + 23, 13, ret ? "#8B5E3C" : C.navy, 800, "center", 2);
 }
 

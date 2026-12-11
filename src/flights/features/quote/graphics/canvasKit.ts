@@ -3,8 +3,10 @@
 export const GRAPHIC = { W: 1080, H: 1350, SCALE: 2 } as const;
 
 export const C = {
-  night: "#0B2232", navy: "#184F73", navyLight: "#3D86AC", gold: "#C07C4C", goldLight: "#D9A06B",
-  goldPale: "#F4E6D8", page: "#F3F6F8", ink: "#0E2230", grey: "#6B7C89", line: "#E3E9EE", white: "#FFFFFF", mist: "#B9CAD6",
+  night: "#4A7FD9", navy: "#4A7FD9", navyLight: "#6495ED", gold: "#C07C4C", goldLight: "#D9A06B",
+  goldPale: "#F4E6D8", page: "#F3F6F8", ink: "#1C232B", grey: "#6B7C89", line: "#E3E9EE", white: "#FFFFFF", mist: "rgba(255,255,255,0.88)",
+  // Header band of the downloaded images: cornflower blue, with soft white for secondary text.
+  cornflower: "#6495ED", cornflowerDeep: "#4A7FD9", onBlue: "rgba(255,255,255,0.88)",
 } as const;
 
 const PLANE = "M21 16v-2l-8-5V3.5a1.5 1.5 0 0 0-3 0V9l-8 5v2l8-2.5V19l-2 1.5V22l3.5-1 3.5 1v-1.5L13 19v-5.5z";
@@ -140,12 +142,12 @@ export async function ensureFonts(font: string) {
 export function headerBand(pen: Pen, logo: HTMLImageElement | null, height: number, kicker: string, right: string[]) {
   const c = pen.ctx;
   const g = c.createLinearGradient(0, 0, GRAPHIC.W, height);
-  g.addColorStop(0, C.night); g.addColorStop(1, C.navy);
+  g.addColorStop(0, C.cornflowerDeep); g.addColorStop(1, C.cornflower);
   c.fillStyle = g; c.fillRect(0, 0, GRAPHIC.W, height);
   pen.rect(56, 44, 210, 92, 16, C.white);
   pen.image(logo, 66, 50, 190, 80);
-  pen.text(kicker, 1024, 76, 18, C.goldLight, 800, "right", 3);
-  right.forEach((line, i) => pen.text(line, 1024, 108 + i * 28, i === 0 ? 24 : 16, i === 0 ? C.white : C.mist, i === 0 ? 700 : 500, "right"));
+  pen.text(kicker, 1024, 76, 18, C.white, 800, "right", 3);
+  right.forEach((line, i) => pen.text(line, 1024, 108 + i * 28, i === 0 ? 24 : 16, i === 0 ? C.white : C.onBlue, i === 0 ? 700 : 500, "right"));
 }
 
 export function footerBand(pen: Pen, y: number, contact: { company: string; rc: string; phone: string; whatsapp: string; email: string; instagram: string }) {

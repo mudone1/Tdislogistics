@@ -42,12 +42,12 @@ export async function renderComparison(canvas: HTMLCanvasElement, cmp: Compariso
   const first = cmp.legs[0]?.origin ?? r.origin!, last = multiCity ? cmp.legs.at(-1)?.destination ?? r.destination! : r.destination!;
   pen.text(first, 56, 212, 64, C.white, 800);
   const ow = pen.width(first, 64, 800);
-  pen.plane(56 + ow + 44, 190, 34, C.goldLight);
+  pen.plane(56 + ow + 44, 190, 34, C.white);
   pen.text(last, 56 + ow + 88, 212, 64, C.white, 800);
   const sub = multiCity
     ? `${journeyCities(r)} · Multi-city`
     : `${cityOf(r.origin!)} to ${cityOf(r.destination!)}${r.tripType === "ROUND_TRIP" ? " · Round trip" : ""}`;
-  pen.fit(sub, 1024, 212, 560, 18, C.mist, 600, "right");
+  pen.fit(sub, 1024, 212, 560, 18, C.onBlue, 600, "right");
 
   // How many rows fit?
   const onRequestLines = cmp.legs.map((l): number => (l.onRequest.length ? 30 : 0));
