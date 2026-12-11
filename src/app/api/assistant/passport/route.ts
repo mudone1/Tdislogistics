@@ -3,6 +3,7 @@ import { parseIdDocumentImage } from "@/modules/travel-assistant/passport/Passpo
 import { ChatMemoryRepository } from "@/modules/travel-assistant/storage/ChatMemoryRepository";
 import { loadSlots } from "@/modules/travel-assistant/ai/ConversationOrchestrator";
 import { toSurnameCase, toTitleCase } from "@/modules/travel-assistant/nameFormat";
+import { replyText } from "@/modules/whatsapp-ops/templates/server";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -43,7 +44,7 @@ export async function POST(req: Request) {
     const session = await ChatMemoryRepository.getOrCreateSession(sessionKey, displayName, isAuthenticated);
 
     if (!result.readable) {
-      const reply = "That ID photo isn't clear enough for me to read the name — could you upload a clearer picture?";
+      const reply = await replyText("doc.id_unreadable");
       await ChatMemoryRepository.appendMessage(session.id, "USER", "[ID image uploaded]");
       await ChatMemoryRepository.appendMessage(session.id, "ASSISTANT", reply);
       return NextResponse.json({ isIdDocument: true, readable: false, reply });

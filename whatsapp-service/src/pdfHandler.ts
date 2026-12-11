@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { sendDocumentImage } from "./assistantClient";
 import type { MessageSender } from "./messageHandler";
+import { replyText } from "./monitoring";
 
 const run = promisify(execFile);
 
@@ -54,11 +55,11 @@ export async function handleIncomingPdf(msg: IncomingPdf, sender: MessageSender)
   } catch (err) {
     console.error(`[whatsapp] PDF render failed for chat ${msg.chatId}:`, err);
     sender.recordExtraction?.({ source: "PDF", deliberate, result: null, error: `PDF could not be opened: ${err instanceof Error ? err.message : String(err)}`, replied: deliberate, durationMs: 0 }, msg.hasExplicitCommand);
-    if (deliberate) await sender.sendText(msg.chatId, "I couldn't open that PDF — could you send a screenshot of the page instead?");
+    if (deliberate) await sender.sendText(msg.chatId, replyText("doc.pdf_open_failed"));
     return;
   }
   if (pages.length === 0) {
-    if (deliberate) await sender.sendText(msg.chatId, "That PDF looks empty — could you send a screenshot of the page instead?");
+    if (deliberate) await sender.sendText(msg.chatId, replyText("doc.pdf_empty"));
     return;
   }
 
@@ -90,8 +91,8 @@ export async function handleIncomingPdf(msg: IncomingPdf, sender: MessageSender)
   if (replies.length > 0) {
     await sender.sendText(msg.chatId, replies.join("\n\n"));
   } else if (failure) {
-    await sender.sendText(msg.chatId, `I couldn't read that PDF just now — mind trying again in a moment? (${failure})`);
+    await sender.sendText(msg.chatId, replyText("doc.pdf_error", { reason: failure }));
   } else if (deliberate) {
-    await sender.sendText(msg.chatId, "I couldn't find an ID, a ticket or any passenger names in that PDF.");
+    await sender.sendText(msg.chatId, replyText("doc.pdf_nothing_found"));
   }
 }

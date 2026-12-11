@@ -1,4 +1,5 @@
 import { MAIN_APP_URL } from "./config";
+import { replyText } from "./monitoring";
 
 // CORRECTED (2026-08-15, live): sendPassportImage/sendDocumentImage used to
 // call res.json() directly on a non-ok response — but a genuinely bare
@@ -73,7 +74,7 @@ export async function askAssistant(
 
   const data = (await res.json()) as Partial<QuoteResponse> & { result?: unknown; outbound?: unknown };
   return {
-    reply: data.reply ?? "Sorry, I couldn't process that just now.",
+    reply: data.reply ?? replyText("assistant.no_reply"),
     isFlightSearch: !!(data.result || data.outbound),
     followUp: data.followUp,
     bookingJobId: data.bookingJobId,

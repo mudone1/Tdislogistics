@@ -1,5 +1,6 @@
 import { getBalanceUpdateStatus, type BalanceUpdateStatus } from "./assistantClient";
 import { keepTypingAlive } from "./typingIndicator";
+import { replyText } from "./monitoring";
 
 const POLL_MS = 5000;
 const MAX_ATTEMPTS = 18; // ~90s — several airlines' Playwright syncs can run concurrently, but a
@@ -49,7 +50,7 @@ export function pollBalanceUpdate(triggeredAt: string, sendText: (text: string) 
       console.error("[whatsapp] balance update poll failed:", err);
       if (attempts >= MAX_ATTEMPTS) {
         stopTyping();
-        await sendText("I couldn't pull the updated balances just now — mind trying \"balance update\" again in a moment?");
+        await sendText(replyText("balance.update_failed"));
         return;
       }
     }

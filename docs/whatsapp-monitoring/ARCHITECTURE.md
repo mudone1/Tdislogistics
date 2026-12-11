@@ -509,3 +509,28 @@ MEDIUM and LOW rows, and deliberate requests that found nothing, enter the revie
 **Main app.** For an ID, `/api/assistant/document` now also returns `namesSplit` and `hasDateOfBirth`. Both are additive, and the reply format is unchanged.
 
 **Migration.** `20261210_whatsapp_monitoring_phase3` creates `wa_extractions`. It was applied with `prisma db execute`, as in earlier phases.
+
+## 17. Settings: editable reply templates (what was built)
+
+**Scope.** The bot has 53 fixed messages: errors, prompts, progress and queue messages, payment prompts, Help Center pages and admin alerts. All 53 are editable in Settings. Two things are not, as agreed: replies written by the AI, and data layouts (PNR first line with names under it, flight result lists, booking amounts, balance reports).
+
+**Catalogue.** `src/modules/whatsapp-ops/templates/catalog.ts` is pure and shared by the bot and the main app. Each template has:
+- a key, group, audience, label and description;
+- its placeholders, each marked required or optional, with a sample value;
+- its default text, which is exactly the original wording.
+
+The catalogue also holds the rules: `validateTemplate` rejects an empty message, anything over 4000 characters, unknown `{names}` and missing required placeholders. `resolveTemplate` uses a saved edit only while it still passes those rules, and otherwise falls back to the default.
+
+**Storage.** `wa_reply_templates` holds only edited templates, with primary key (channelId, key); saving the default wording deletes the row. Every change is audited as `TEMPLATE_UPDATE` or `TEMPLATE_RESET`, with the before and after text, and the history view reads from that audit trail.
+
+**Bot.** `monitoring/templates.ts` refreshes the edits every 30 s and keeps a copy in `AUTH_DIR/tdis-reply-templates.json`, so a restart while the database is down still uses them. Use `replyText(key, vars)` from `./monitoring`.
+
+**Main app.** `templates/server.ts` provides `await replyText(key, vars)`, with a 30 s cache that falls back to the defaults on database errors. The document, passport and quote routes use it.
+
+**API.**
+- `GET /api/ops/whatsapp/templates` lists every template.
+- `PUT /api/ops/whatsapp/templates/:key` with `{text}` saves an edit. Admins only.
+- `DELETE /api/ops/whatsapp/templates/:key` resets to the default. Admins only.
+- `GET /api/ops/whatsapp/templates/:key/history` returns the change history.
+
+**Tests and the database.** The bot's monitoring module uses the no-op store and no local files when running under test (NODE_ENV=test, JEST_WORKER_ID or VITEST). The root jest setup loads `.env`, which once pointed a test run at production.

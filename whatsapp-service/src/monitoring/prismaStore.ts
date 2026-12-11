@@ -104,6 +104,10 @@ export class PrismaMonitoringStore implements MonitoringStore, OutboxStore {
     await this.db.waChannel.update({ where: { id: channelId }, data: { lastHeartbeatAt: new Date(), connectionState, processStartedAt } });
   }
 
+  async loadReplyTemplates(channelId: string): Promise<{ key: string; text: string }[]> {
+    return this.db.waReplyTemplate.findMany({ where: { channelId }, select: { key: true, text: true } });
+  }
+
   async insertExtraction(row: ExtractionRow): Promise<void> {
     await this.db.waExtraction.create({ data: row });
   }

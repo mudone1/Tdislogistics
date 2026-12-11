@@ -7,7 +7,7 @@ import { keepTypingAlive } from "./typingIndicator";
 import { handleHelpCenterMessage } from "./helpCenter";
 import { handleDepositCommand } from "./depositTracking";
 import type { Workflow } from "./monitoring/types";
-import { isPaused } from "./monitoring";
+import { isPaused, replyText } from "./monitoring";
 import { looksLikeFlightSearch } from "./searchOnly";
 
 export interface IncomingMessage {
@@ -159,7 +159,7 @@ export async function handleIncomingMessage(msg: IncomingMessage, sender: Messag
   // so a booking request never sits in silence waiting on the assistant
   // call. The typing indicator below then covers the rest of the wait.
   if (isBooking) {
-    await reply("Copy").catch((err) => console.error(`[whatsapp] ack send failed for chat ${msg.chatId}:`, err));
+    await reply(replyText("general.ack")).catch((err) => console.error(`[whatsapp] ack send failed for chat ${msg.chatId}:`, err));
   }
 
   // "Typing…" from the moment we start working on a reply until it's
@@ -198,6 +198,6 @@ export async function handleIncomingMessage(msg: IncomingMessage, sender: Messag
     console.error(`[whatsapp] assistant call failed for chat ${msg.chatId}:`, err);
     const reason = err instanceof Error ? err.message : String(err);
     sender.markInbound?.("FAILED", "assistant_error", reason);
-    await reply(`I couldn't reach the assistant just now — mind trying again in a moment? (${reason})`);
+    await reply(replyText("assistant.unreachable", { reason }));
   }
 }

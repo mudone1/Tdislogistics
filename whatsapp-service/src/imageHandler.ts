@@ -2,7 +2,7 @@ import { sendDocumentImage } from "./assistantClient";
 import { setLastImage } from "./lastImageCache";
 import { handleDepositScreenshot } from "./depositTracking";
 import type { MessageSender } from "./messageHandler";
-import { isPaused } from "./monitoring";
+import { isPaused, replyText } from "./monitoring";
 
 // Matches a whole message/caption that IS the command — not just contains
 // it somewhere — so an unrelated sentence that happens to include the word
@@ -101,6 +101,6 @@ export async function handleIncomingImage(msg: IncomingImage, sender: MessageSen
     const reason = err instanceof Error ? err.message : String(err);
     sender.recordExtraction?.({ source, deliberate: checkTicket, result: null, error: reason, replied: false, durationMs: Date.now() - startedAt }, msg.hasExplicitCommand);
     sender.markInbound?.("FAILED", "extraction_error", reason);
-    await sender.sendText(msg.chatId, `I couldn't read that photo just now — mind trying again in a moment? (${reason})`);
+    await sender.sendText(msg.chatId, replyText("doc.photo_error", { reason }));
   }
 }

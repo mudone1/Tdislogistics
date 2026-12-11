@@ -1348,3 +1348,20 @@ model WaExtraction {
   @@index([channelId, reviewStatus, occurredAt])
   @@map("wa_extractions")
 }
+
+// ─── WhatsApp monitoring: editable reply templates (Settings) ───
+// Only edited templates are stored; anything missing here uses the default
+// wording from src/modules/whatsapp-ops/templates/catalog.ts. Every change is
+// also in ops_audit_log (TEMPLATE_UPDATE / TEMPLATE_RESET, with before/after).
+model WaReplyTemplate {
+  channelId      String
+  key            String
+  text           String
+  updatedBy      String
+  updatedByEmail String?
+  updatedAt      DateTime @updatedAt
+  createdAt      DateTime @default(now())
+
+  @@id([channelId, key])
+  @@map("wa_reply_templates")
+}

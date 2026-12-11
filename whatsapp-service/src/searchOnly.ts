@@ -2,6 +2,7 @@ import { SEARCH_ONLY_MODE } from "./config";
 import { askAssistant, askReturnLeg } from "./assistantClient";
 import { mentionsBot, stripTrigger } from "./messageHandler";
 import type { IncomingMessage, MessageSender } from "./messageHandler";
+import { replyText } from "./monitoring";
 
 // Search-only mode (BOT_MODE=search-only on this WhatsApp number's
 // deployment). The bot does ONE thing: flight search.
@@ -168,14 +169,14 @@ export async function handleSearchOnlyMessage(msg: IncomingMessage, sender: Mess
     return;
   }
   if (queue.size >= MAX_QUEUED_PER_CHAT) {
-    await reply("I'm still working on the searches already sent here. Please send this one again in a minute.");
+    await reply(replyText("search.too_many_queued"));
     return;
   }
   const waitsBehind = queue.size;
   queue.size++;
   queue.texts.add(textKey);
   // Acknowledge now, even when it has to wait its turn.
-  if (isSearch) await reply(waitsBehind > 0 ? "Copy — I'll search this right after the one in progress." : "Copy");
+  if (isSearch) await reply(waitsBehind > 0 ? replyText("search.ack_queued") : replyText("general.ack"));
   const turn = queue.tail.then(() => runSearchOnly(msg, message, reply, sender));
   queue.tail = turn.catch(() => {});
   try {
@@ -210,7 +211,7 @@ async function runSearchOnly(
     stopTyping();
     console.error(`[whatsapp] search-only assistant call failed for chat ${msg.chatId}:`, err);
     sender.markInbound?.("FAILED", "assistant_error", err instanceof Error ? err.message : String(err));
-    await reply("Sorry, unable to reach the airline sites. Can you try again later?");
+    await reply(replyText("search.unreachable"));
     return;
   }
   if (!followUp) return;
@@ -226,6 +227,6 @@ async function runSearchOnly(
   } catch (err) {
     stopTyping();
     console.error(`[whatsapp] return-leg call failed for chat ${msg.chatId}:`, err);
-    await reply(`Sorry, I couldn't get the return flights ${followUp.origin} → ${followUp.destination} on ${followUp.date}. Send that route and date to try again.`);
+    await reply(replyText("search.return_leg_failed", { origin: followUp.origin, destination: followUp.destination, date: followUp.date }));
   }
 }

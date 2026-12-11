@@ -3,6 +3,7 @@ import { parseUnknownDocumentImage } from "@/modules/travel-assistant/passport/D
 import { ChatMemoryRepository } from "@/modules/travel-assistant/storage/ChatMemoryRepository";
 import { loadSlots } from "@/modules/travel-assistant/ai/ConversationOrchestrator";
 import { toSurnameCase, toTitleCase } from "@/modules/travel-assistant/nameFormat";
+import { replyText } from "@/modules/whatsapp-ops/templates/server";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -52,7 +53,7 @@ export async function POST(req: Request) {
     if (result.kind === "ID") {
       const { id } = result;
       if (!id.readable) {
-        const reply = "That ID photo isn't clear enough for me to read the name — could you upload a clearer picture?";
+        const reply = await replyText("doc.id_unreadable");
         await ChatMemoryRepository.appendMessage(session.id, "USER", "[ID image uploaded]");
         await ChatMemoryRepository.appendMessage(session.id, "ASSISTANT", reply);
         return NextResponse.json({ kind: "ID", readable: false, reply });
@@ -81,7 +82,7 @@ export async function POST(req: Request) {
       const { note } = result;
       const reply = note.readable
         ? note.passengers.map((p) => (p.dateOfBirth ? `${p.name} — ${p.dateOfBirth}` : p.name)).join("\n")
-        : "I can see names written there, but I couldn't read them clearly — could you send a clearer picture?";
+        : await replyText("doc.note_unreadable");
       await ChatMemoryRepository.appendMessage(session.id, "USER", "[handwritten note uploaded]");
       await ChatMemoryRepository.appendMessage(session.id, "ASSISTANT", reply);
       return NextResponse.json({ kind: "NOTE", readable: note.readable, reply, passengers: note.passengers });
@@ -90,7 +91,7 @@ export async function POST(req: Request) {
     // result.kind === "TICKET"
     const { ticket } = result;
     if (!ticket.readable) {
-      const reply = "I can see that's a ticket, but I couldn't confidently read the passenger name and a PNR/ticket number — could you send a clearer screenshot?";
+      const reply = await replyText("doc.ticket_unreadable");
       await ChatMemoryRepository.appendMessage(session.id, "USER", "[ticket image uploaded]");
       await ChatMemoryRepository.appendMessage(session.id, "ASSISTANT", reply);
       return NextResponse.json({ kind: "TICKET", readable: false, reply });

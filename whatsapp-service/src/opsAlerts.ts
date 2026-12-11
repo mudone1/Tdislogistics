@@ -1,5 +1,6 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { replyText } from "./monitoring";
 
 // WhatsApp alerts to the admin about the search service (connector-service):
 // restarted (crash or deploy), not answering, memory nearly full, or
@@ -103,7 +104,7 @@ export function startOpsAlerts(send: (chatId: string, text: string) => Promise<v
   let lastQueueAlert = 0;
 
   const alert = (text: string) =>
-    send(alertTarget() ?? chatId, `⚠️ TDIS bot alert\n${text}`).catch((err) => console.error("[ops-alerts] send failed:", err));
+    send(alertTarget() ?? chatId, replyText("alerts.wrapper", { message: text })).catch((err) => console.error("[ops-alerts] send failed:", err));
 
   const check = async () => {
     let stats: ConnectorStats;
@@ -116,19 +117,19 @@ export function startOpsAlerts(send: (chatId: string, text: string) => Promise<v
       console.warn(`[ops-alerts] stats check failed (${failures}):`, err instanceof Error ? err.message : err);
       if (failures >= DOWN_AFTER_FAILURES && !down) {
         down = true;
-        await alert("The flight search service is not responding (3+ minutes). Searches will fail until it is back.");
+        await alert(replyText("alerts.connector_down"));
       }
       return;
     }
     failures = 0;
     if (down) {
       down = false;
-      await alert("The flight search service is answering again.");
+      await alert(replyText("alerts.connector_back"));
     }
 
     if (bootId && stats.bootId !== bootId) {
       await alert(
-        `The flight search service restarted at ${new Date(stats.startedAt).toLocaleString("en-GB", { timeZone: "Africa/Lagos" })} (a crash, or a new deploy). Searches running at that moment failed.`
+        replyText("alerts.connector_restarted", { time: new Date(stats.startedAt).toLocaleString("en-GB", { timeZone: "Africa/Lagos" }) })
       );
     }
     bootId = stats.bootId;
@@ -138,13 +139,13 @@ export function startOpsAlerts(send: (chatId: string, text: string) => Promise<v
       lastMemoryAlert = now;
       const gb = (b: number) => (b / 1024 ** 3).toFixed(2);
       await alert(
-        `The flight search service is using ${gb(stats.memory.usedBytes)} of ${gb(stats.memory.limitBytes)} GB memory. New searches are being held back until memory frees up.`
+        replyText("alerts.memory_high", { used: gb(stats.memory.usedBytes), limit: gb(stats.memory.limitBytes) })
       );
     }
     if (stats.browserQueue.waiting >= QUEUE_ALERT_WAITING && now - lastQueueAlert > REPEAT_ALERT_MS) {
       lastQueueAlert = now;
       await alert(
-        `${stats.browserQueue.waiting} airline searches are queuing (${stats.browserQueue.running} running). Replies are slower than usual; more memory would let more run at once.`
+        replyText("alerts.queue_long", { waiting: stats.browserQueue.waiting, running: stats.browserQueue.running })
       );
     }
   };

@@ -22,7 +22,7 @@ import { isBalanceUpdateMessage, handleBalanceUpdateMessage } from "./balanceUpd
 import { startDepositScheduler } from "./depositScheduler";
 import { BOT_MENTION_TRIGGER, SEARCH_ONLY_MODE } from "./config";
 import { handleSearchOnlyMessage } from "./searchOnly";
-import { bindSocketSend, gateway, isPaused, recordExtraction, recordInbound, markInbound, noteGroupTitle, opsEvent, seenInboundBefore, setConnectionState, setGroupTitle, type ExtractionReport, type Workflow } from "./monitoring";
+import { bindSocketSend, gateway, isPaused, recordExtraction, recordInbound, markInbound, replyText, noteGroupTitle, opsEvent, seenInboundBefore, setConnectionState, setGroupTitle, type ExtractionReport, type Workflow } from "./monitoring";
 import { contentTypeOf } from "./monitoring/identity";
 
 // "2348012345678:12@s.whatsapp.net" / "123456789@lid" -> "2348012345678" / "123456789"
@@ -417,7 +417,7 @@ export async function connectWhatsApp(): Promise<void> {
         // The admin's first private message: alerts go to this chat from now on.
         if (!isGroup && saveAdminChatIfNew(chatId, senderIds)) {
           await sender
-            .sendText(chatId, "✅ Alerts are on — this is your test alert. You'll get a message here if the flight search service restarts, stops answering, runs low on memory or has searches queuing.")
+            .sendText(chatId, replyText("alerts.first_contact"))
             .catch((err) => console.error("[ops-alerts] test alert reply failed:", err));
           continue;
         }
@@ -426,10 +426,10 @@ export async function connectWhatsApp(): Promise<void> {
           const result = registerAlertChat(chatId, senderIds);
           const text =
             result === "ok"
-              ? "✅ Alerts are on. You'll get a message here if the flight search service restarts, stops answering, runs low on memory or has searches queuing."
+              ? replyText("alerts.on")
               : result === "off"
-                ? "Alerts aren't set up on this bot."
-                : "Sorry, only the admin number can turn alerts on.";
+                ? replyText("alerts.not_set_up")
+                : replyText("alerts.not_admin");
           await sender.sendText(chatId, text).catch((err) => console.error("[ops-alerts] alerts-on reply failed:", err));
           continue;
         }

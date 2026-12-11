@@ -1,5 +1,6 @@
 import { getBookingJobStatus, getBookingScreenshot, type BookingJobStatus } from "./assistantClient";
 import { keepTypingAlive } from "./typingIndicator";
+import { replyText } from "./monitoring";
 
 const POLL_MS = 4000;
 const MAX_ATTEMPTS = 90; // ~6 min, matching ChatBubble's own budget for a Book-on-Hold run
@@ -8,12 +9,6 @@ export interface BookingPollSender {
   sendText: (text: string) => Promise<void>;
   sendImage: (buffer: Buffer, caption?: string) => Promise<void>;
   setTyping: () => Promise<void>;
-}
-
-function errorContactNote(reason: string): string {
-  // Same "surface the real reason" policy as the rest of the assistant —
-  // these are TDIS staff, not public customers.
-  return ` Please tell Muhammed the reason for the error, and he'll fix it: "${reason}"`;
 }
 
 // Deliberately terse — per explicit product direction, the full
@@ -45,9 +40,9 @@ const STAGE_MESSAGES: Partial<Record<NonNullable<BookingJobStatus["stage"]>, str
 
 function formatQueuedMessage(job: BookingJobStatus): string {
   const waitMin = job.estimatedWaitSeconds != null ? Math.max(1, Math.round(job.estimatedWaitSeconds / 60)) : null;
-  const lines = [`You are #${job.queuePosition} in the queue.`];
-  if (waitMin != null) lines.push(`Estimated wait: ~${waitMin} min.`);
-  return lines.join(" ");
+  return waitMin != null
+    ? replyText("booking.queued_wait", { position: job.queuePosition, minutes: waitMin })
+    : replyText("booking.queued", { position: job.queuePosition });
 }
 
 // Polls a Book-on-Hold job until it's terminal, then sends exactly one
@@ -102,8 +97,7 @@ export function pollBookingJob(jobId: string, sender: BookingPollSender): void {
         // clears it), so staff relaying the error to Muhammed can say
         // exactly where it broke, not just "it failed somewhere."
         const stageLabel = job.stage ? STAGE_MESSAGES[job.stage] ?? job.stage : null;
-        const stageNote = stageLabel ? ` (failed during: ${stageLabel})` : "";
-        await sender.sendText(`⚠️ I couldn't complete that hold${stageNote}.${errorContactNote(reason)}`);
+        await sender.sendText(stageLabel ? replyText("booking.failed_at_step", { step: stageLabel, reason }) : replyText("booking.failed", { reason }));
         return;
       }
       if (job.status === "CANCELLED") {
@@ -113,8 +107,8 @@ export function pollBookingJob(jobId: string, sender: BookingPollSender): void {
         // noticed — best-effort cancel can't undo that, so say so plainly
         // instead of implying nothing happened.
         const text = job.cancelled?.needsManualReview
-          ? `Booking cancelled — but a hold with reference ${job.cancelled.pnr} may have already been placed before the cancel took effect. Please check with an admin.`
-          : "Booking cancelled — no hold was placed.";
+          ? replyText("booking.cancelled_check_hold", { reference: job.cancelled.pnr })
+          : replyText("booking.cancelled");
         await sender.sendText(text);
         return;
       }
@@ -124,7 +118,7 @@ export function pollBookingJob(jobId: string, sender: BookingPollSender): void {
 
     if (attempts >= MAX_ATTEMPTS) {
       stopTyping();
-      await sender.sendText("The hold is taking longer than expected — it may still complete. Check with an admin or try again.");
+      await sender.sendText(replyText("booking.timeout"));
       return;
     }
 

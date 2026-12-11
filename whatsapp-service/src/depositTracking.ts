@@ -10,6 +10,7 @@ import {
   clearPendingAirlineSelection,
   type PendingScreenshot,
 } from "./pendingDeposits";
+import { replyText } from "./monitoring";
 
 // Manual-testing-phase airline-deposit tracking (see the project spec this
 // was built from). No fixed "the one deposit group" — per product
@@ -96,7 +97,7 @@ async function resolveAndRecord(chatId: string, screenshot: PendingScreenshot, a
   if (result.status === "needs_airline") {
     setPendingAirlineSelection(chatId, screenshot, result.menu);
     const menuText = result.menu.map((o) => `${o.num}. ${o.label}`).join("\n");
-    const intro = result.isPaystack ? "Which airline is this credit for?" : "Which airline is this payment for?";
+    const intro = result.isPaystack ? replyText("deposit.ask_airline_credit") : replyText("deposit.ask_airline_payment");
     await sendReply(`${intro} Reply with @TDISbot followed by the number:\n\n${menuText}\n\nExample: If this payment is for ValueJet, reply with @TDISbot 1.`);
     return;
   }
@@ -115,7 +116,7 @@ async function resolveAndRecord(chatId: string, screenshot: PendingScreenshot, a
     // the type includes it (tagDeposit's response covers both decisions),
     // so guard it rather than assuming "recorded" below. A real failure,
     // not a normal silent-success path, so this one does speak up.
-    await sendReply("Something went wrong recording that payment — please try again.");
+    await sendReply(replyText("deposit.record_failed"));
     return;
   }
 
@@ -127,7 +128,7 @@ async function resolveAndRecord(chatId: string, screenshot: PendingScreenshot, a
     // direct airline payment, per the spec's own worked example).
     return;
   }
-  await sendReply("Copy");
+  await sendReply(replyText("general.ack"));
 }
 
 /** Called BEFORE the group mention gate — see module doc comment above. */
@@ -167,7 +168,7 @@ export async function handleDepositCommand(chatId: string, text: string, sendRep
     const num = parseInt(trimmed, 10);
     const chosen = pending.menu.find((o) => o.num === num);
     if (!chosen) {
-      await sendReply(`That's not one of the options — please reply @TDISbot with a number from 1 to ${pending.menu.length}.`);
+      await sendReply(replyText("deposit.invalid_option", { max: pending.menu.length }));
       return { handled: true };
     }
     clearPendingAirlineSelection(chatId);
@@ -178,7 +179,7 @@ export async function handleDepositCommand(chatId: string, text: string, sendRep
   if (CREDIT_UPDATE_COMMAND.test(trimmed)) {
     const { date, count, report } = await getDepositReport(chatId);
     if (count === 0) {
-      await sendReply(`No credited deposits recorded yet for ${date} in this chat.`);
+      await sendReply(replyText("deposit.none_for_date", { date }));
     } else {
       await sendReply(report);
     }

@@ -19,7 +19,7 @@ export const NAV: NavItem[] = [
   { slug: "controls", label: "Emergency Controls", phase: 1, summary: "Pause and resume the bot or individual workflows." },
   { slug: "recovery", label: "Recovery Monitoring", phase: 5, summary: "Health checks after a pause, RECOVERY READY and authorised resumption." },
   { slug: "logs", label: "Event Logs", phase: 6, summary: "Searchable history of messages, controls, extractions and admin actions." },
-  { slug: "settings", label: "Settings", phase: 6, summary: "Thresholds, recovery conditions and data retention." },
+  { slug: "settings", label: "Settings", phase: 3, summary: "Editable reply templates now; thresholds, recovery conditions and data retention later." },
 ];
 
 export const BASE_PATH = "/ops/whatsapp";

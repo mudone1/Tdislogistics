@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { EventRecorder } from "./recorder";
 import { WaGateway, type RawSend } from "./gateway";
 import { ControlState, type ControlRow } from "./control";
+import { ReplyTemplates } from "./templates";
 import { OutboxReleaser, type OutboxStore } from "./outbox";
 import { conversationKindOf, encryptPii, maskPhone, phoneFrom } from "./identity";
 import { extractionRow, type ExtractionReport, type ExtractionRow } from "./extraction";
@@ -13,6 +14,7 @@ type FullStore = MonitoringStore &
     loadControlStates(channelId: string): Promise<ControlRow[]>;
     heartbeat(channelId: string, connectionState: string, processStartedAt: Date): Promise<void>;
     insertExtraction(row: ExtractionRow): Promise<void>;
+    loadReplyTemplates(channelId: string): Promise<{ key: string; text: string }[]>;
   };
 
 // Wiring for the monitoring layer. whatsapp.ts calls into this; nothing
@@ -26,6 +28,9 @@ const DB_DEDUP_TIMEOUT_MS = 300;
 class NoopStore implements FullStore {
   async heartbeat() {}
   async insertExtraction() {}
+  async loadReplyTemplates() {
+    return [];
+  }
   async loadControlStates() {
     return [];
   }
@@ -50,7 +55,14 @@ class NoopStore implements FullStore {
   }
 }
 
+const IS_TEST = process.env.NODE_ENV === "test" || !!process.env.JEST_WORKER_ID || !!process.env.VITEST;
+
 function createStore(): FullStore {
+  // Tests never touch the monitoring database: the root jest setup (next/jest)
+  // loads .env, so DATABASE_URL would otherwise point a test run at production.
+  if (IS_TEST) {
+    return new NoopStore();
+  }
   if (!process.env.DATABASE_URL) {
     console.warn("[monitoring] DATABASE_URL not set — WhatsApp monitoring is disabled (the bot itself is unaffected).");
     return new NoopStore();
@@ -88,7 +100,7 @@ setInterval(beat, 60_000).unref?.();
 // Pause/resume state. Mirrored to a file next to the WhatsApp session
 // (AUTH_DIR is already on a persistent volume in production) so a restart
 // with the database unreachable still comes up paused.
-const CONTROL_FILE = process.env.CONTROL_STATE_FILE || join(process.env.AUTH_DIR || "auth_info", "tdis-control-state.json");
+const CONTROL_FILE = IS_TEST ? null : process.env.CONTROL_STATE_FILE || join(process.env.AUTH_DIR || "auth_info", "tdis-control-state.json");
 export const control = new ControlState(() => store.loadControlStates(CHANNEL_ID), CONTROL_FILE);
 control.onChange((prev, next) => {
   for (const [scope, row] of next) {
@@ -101,6 +113,15 @@ control.onChange((prev, next) => {
   }
 });
 control.start();
+
+// Reply templates edited in the dashboard's Settings page (defaults otherwise).
+const TEMPLATES_FILE = IS_TEST ? null : process.env.TEMPLATES_FILE || join(process.env.AUTH_DIR || "auth_info", "tdis-reply-templates.json");
+const replies = new ReplyTemplates(() => store.loadReplyTemplates(CHANNEL_ID), TEMPLATES_FILE);
+replies.start();
+/** The wording for one fixed bot message, with {placeholders} filled in. */
+export function replyText(key: string, vars?: Record<string, string | number | null | undefined>): string {
+  return replies.text(key, vars);
+}
 opsEvent("SERVICE_STARTED", "INFO", { detail: { pid: process.pid } });
 
 export function isPaused(workflow?: Workflow | null): boolean {

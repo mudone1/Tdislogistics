@@ -1,0 +1,787 @@
+// GENERATED from the bot's original wording — edit freely, but keep keys stable:
+// they are stored in wa_reply_templates. Shared by whatsapp-service and the
+// main app (pure, no imports). The default text is exactly what the bot said
+// before templates were editable, so nothing changes until someone edits one.
+//
+// Not here on purpose (agreed scope): AI-written conversation replies, and
+// data layouts — PNR first line with names under it, flight result lists,
+// booking amount lines, balance reports.
+
+export interface PlaceholderDef {
+  name: string;
+  required: boolean; // must stay in an edited template
+  sample: string; // used for the preview
+  description: string;
+}
+
+export interface TemplateDef {
+  key: string;
+  group: string;
+  audience: "Customers & staff" | "Staff" | "Admin";
+  label: string;
+  description: string;
+  placeholders: PlaceholderDef[];
+  defaultText: string;
+}
+
+export const TEMPLATE_MAX_LENGTH = 4000;
+
+export const TEMPLATES: TemplateDef[] = [
+  {
+    key: "doc.photo_error",
+    group: "Documents & photos",
+    audience: "Customers & staff",
+    label: "Photo couldn't be read (error)",
+    description: "Reading a photo failed for a technical reason.",
+    placeholders: [
+      {
+        name: "reason",
+        required: false,
+        sample: "connection timed out",
+        description: "the technical reason, so staff can report it",
+      },
+    ],
+    defaultText:
+      "I couldn't read that photo just now — mind trying again in a moment? ({reason})",
+  },
+  {
+    key: "doc.id_unreadable",
+    group: "Documents & photos",
+    audience: "Customers & staff",
+    label: "ID photo not clear",
+    description:
+      "A passport or ID was recognised but the name wasn't legible. Also used by the website chat.",
+    placeholders: [],
+    defaultText:
+      "That ID photo isn't clear enough for me to read the name — could you upload a clearer picture?",
+  },
+  {
+    key: "doc.ticket_unreadable",
+    group: "Documents & photos",
+    audience: "Customers & staff",
+    label: "Ticket not clear",
+    description:
+      "A ticket was recognised but the names and PNR/ticket number weren't legible.",
+    placeholders: [],
+    defaultText:
+      "I can see that's a ticket, but I couldn't confidently read the passenger name and a PNR/ticket number — could you send a clearer screenshot?",
+  },
+  {
+    key: "doc.note_unreadable",
+    group: "Documents & photos",
+    audience: "Customers & staff",
+    label: "Name list not clear",
+    description:
+      "A handwritten or typed name list was recognised but couldn't be read.",
+    placeholders: [],
+    defaultText:
+      "I can see names written there, but I couldn't read them clearly — could you send a clearer picture?",
+  },
+  {
+    key: "doc.pdf_open_failed",
+    group: "Documents & photos",
+    audience: "Customers & staff",
+    label: "PDF couldn't be opened",
+    description: "The PDF file itself couldn't be opened.",
+    placeholders: [],
+    defaultText:
+      "I couldn't open that PDF — could you send a screenshot of the page instead?",
+  },
+  {
+    key: "doc.pdf_empty",
+    group: "Documents & photos",
+    audience: "Customers & staff",
+    label: "PDF is empty",
+    description: "The PDF had no pages to read.",
+    placeholders: [],
+    defaultText:
+      "That PDF looks empty — could you send a screenshot of the page instead?",
+  },
+  {
+    key: "doc.pdf_error",
+    group: "Documents & photos",
+    audience: "Customers & staff",
+    label: "PDF couldn't be read (error)",
+    description: "Reading a PDF failed for a technical reason.",
+    placeholders: [
+      {
+        name: "reason",
+        required: false,
+        sample: "connection timed out",
+        description: "the technical reason, so staff can report it",
+      },
+    ],
+    defaultText:
+      "I couldn't read that PDF just now — mind trying again in a moment? ({reason})",
+  },
+  {
+    key: "doc.pdf_nothing_found",
+    group: "Documents & photos",
+    audience: "Customers & staff",
+    label: "Nothing found in PDF",
+    description:
+      "Someone asked the bot to read a PDF and it found no ID, ticket or names.",
+    placeholders: [],
+    defaultText:
+      "I couldn't find an ID, a ticket or any passenger names in that PDF.",
+  },
+  {
+    key: "general.ack",
+    group: "Flight searches",
+    audience: "Customers & staff",
+    label: '"Copy" acknowledgement',
+    description:
+      "Sent straight away when a search, booking or payment message is received.",
+    placeholders: [],
+    defaultText: "Copy",
+  },
+  {
+    key: "search.ack_queued",
+    group: "Flight searches",
+    audience: "Customers & staff",
+    label: "Search queued",
+    description:
+      "A search arrives while another one in the same chat is still running.",
+    placeholders: [],
+    defaultText: "Copy — I'll search this right after the one in progress.",
+  },
+  {
+    key: "search.too_many_queued",
+    group: "Flight searches",
+    audience: "Customers & staff",
+    label: "Too many searches waiting",
+    description: "More searches arrive in one chat than the bot will queue.",
+    placeholders: [],
+    defaultText:
+      "I'm still working on the searches already sent here. Please send this one again in a minute.",
+  },
+  {
+    key: "search.unreachable",
+    group: "Flight searches",
+    audience: "Customers & staff",
+    label: "Airline sites unreachable",
+    description:
+      "A search failed because the airline sites couldn't be reached.",
+    placeholders: [],
+    defaultText:
+      "Sorry, unable to reach the airline sites. Can you try again later?",
+  },
+  {
+    key: "search.return_leg_failed",
+    group: "Flight searches",
+    audience: "Customers & staff",
+    label: "Return flights failed",
+    description: "The return half of a round trip couldn't be searched.",
+    placeholders: [
+      {
+        name: "origin",
+        required: true,
+        sample: "LOS",
+        description: "airport code",
+      },
+      {
+        name: "destination",
+        required: true,
+        sample: "ABV",
+        description: "airport code",
+      },
+      {
+        name: "date",
+        required: true,
+        sample: "2026-12-24",
+        description: "travel date",
+      },
+    ],
+    defaultText:
+      "Sorry, I couldn't get the return flights {origin} → {destination} on {date}. Send that route and date to try again.",
+  },
+  {
+    key: "search.ask_return_date",
+    group: "Flight searches",
+    audience: "Customers & staff",
+    label: "Ask for the return date",
+    description: "A round trip was asked for without a return date.",
+    placeholders: [
+      {
+        name: "destination",
+        required: true,
+        sample: "ABV",
+        description: "airport code",
+      },
+      {
+        name: "date",
+        required: true,
+        sample: "2026-12-24",
+        description: "outbound date",
+      },
+    ],
+    defaultText:
+      "Got it — one-way to {destination} on {date} confirmed. What date would you like to return?",
+  },
+  {
+    key: "search.failed",
+    group: "Flight searches",
+    audience: "Customers & staff",
+    label: "Search failed",
+    description: "The search service returned an error.",
+    placeholders: [
+      {
+        name: "reason",
+        required: true,
+        sample: "timeout",
+        description: "the error from the search service",
+      },
+    ],
+    defaultText: "Search failed: {reason}",
+  },
+  {
+    key: "search.not_configured",
+    group: "Flight searches",
+    audience: "Staff",
+    label: "Search service not set up",
+    description:
+      "The search service address is missing from the configuration.",
+    placeholders: [],
+    defaultText:
+      "The search service isn't configured yet — ask an admin to check CONNECTOR_SERVICE_URL.",
+  },
+  {
+    key: "assistant.unreachable",
+    group: "Assistant",
+    audience: "Customers & staff",
+    label: "Assistant unreachable",
+    description: "The bot couldn't reach the main assistant.",
+    placeholders: [
+      {
+        name: "reason",
+        required: false,
+        sample: "connection timed out",
+        description: "the technical reason, so staff can report it",
+      },
+    ],
+    defaultText:
+      "I couldn't reach the assistant just now — mind trying again in a moment? ({reason})",
+  },
+  {
+    key: "assistant.no_reply",
+    group: "Assistant",
+    audience: "Customers & staff",
+    label: "Assistant gave no reply",
+    description: "The assistant answered but without any text.",
+    placeholders: [],
+    defaultText: "Sorry, I couldn't process that just now.",
+  },
+  {
+    key: "booking.queued",
+    group: "Book on hold",
+    audience: "Staff",
+    label: "Booking queued",
+    description:
+      "A hold request is waiting behind other bookings and no wait estimate is known.",
+    placeholders: [
+      {
+        name: "position",
+        required: true,
+        sample: "2",
+        description: "place in the queue",
+      },
+    ],
+    defaultText: "You are #{position} in the queue.",
+  },
+  {
+    key: "booking.queued_wait",
+    group: "Book on hold",
+    audience: "Staff",
+    label: "Booking queued, with wait time",
+    description: "A hold request is waiting behind other bookings.",
+    placeholders: [
+      {
+        name: "position",
+        required: true,
+        sample: "2",
+        description: "place in the queue",
+      },
+      {
+        name: "minutes",
+        required: true,
+        sample: "4",
+        description: "estimated minutes to wait",
+      },
+    ],
+    defaultText:
+      "You are #{position} in the queue. Estimated wait: ~{minutes} min.",
+  },
+  {
+    key: "booking.failed",
+    group: "Book on hold",
+    audience: "Staff",
+    label: "Hold failed",
+    description:
+      "The hold couldn't be completed and the step it failed at is unknown.",
+    placeholders: [
+      {
+        name: "reason",
+        required: false,
+        sample: "connection timed out",
+        description: "the technical reason, so staff can report it",
+      },
+    ],
+    defaultText:
+      "⚠️ I couldn't complete that hold. Please tell Muhammed the reason for the error, and he'll fix it: \"{reason}\"",
+  },
+  {
+    key: "booking.failed_at_step",
+    group: "Book on hold",
+    audience: "Staff",
+    label: "Hold failed at a step",
+    description: "The hold couldn't be completed at a known step.",
+    placeholders: [
+      {
+        name: "step",
+        required: true,
+        sample: "Creating hold...",
+        description: "the step it failed at",
+      },
+      {
+        name: "reason",
+        required: false,
+        sample: "connection timed out",
+        description: "the technical reason, so staff can report it",
+      },
+    ],
+    defaultText:
+      "⚠️ I couldn't complete that hold (failed during: {step}). Please tell Muhammed the reason for the error, and he'll fix it: \"{reason}\"",
+  },
+  {
+    key: "booking.cancelled",
+    group: "Book on hold",
+    audience: "Staff",
+    label: "Booking cancelled",
+    description: "A booking was cancelled before any hold was placed.",
+    placeholders: [],
+    defaultText: "Booking cancelled — no hold was placed.",
+  },
+  {
+    key: "booking.cancelled_check_hold",
+    group: "Book on hold",
+    audience: "Staff",
+    label: "Cancelled, hold may exist",
+    description:
+      "A booking was cancelled but the airline may already have placed the hold.",
+    placeholders: [
+      {
+        name: "reference",
+        required: true,
+        sample: "ABC123",
+        description: "the hold reference",
+      },
+    ],
+    defaultText:
+      "Booking cancelled — but a hold with reference {reference} may have already been placed before the cancel took effect. Please check with an admin.",
+  },
+  {
+    key: "booking.timeout",
+    group: "Book on hold",
+    audience: "Staff",
+    label: "Hold taking too long",
+    description: "A hold hasn't finished after the bot stops waiting for it.",
+    placeholders: [],
+    defaultText:
+      "The hold is taking longer than expected — it may still complete. Check with an admin or try again.",
+  },
+  {
+    key: "deposit.ask_airline_credit",
+    group: "Payments & balances",
+    audience: "Staff",
+    label: "Which airline (credit)?",
+    description:
+      "Shown above the airline list when a Paystack credit screenshot is posted.",
+    placeholders: [],
+    defaultText: "Which airline is this credit for?",
+  },
+  {
+    key: "deposit.ask_airline_payment",
+    group: "Payments & balances",
+    audience: "Staff",
+    label: "Which airline (payment)?",
+    description:
+      "Shown above the airline list when a payment screenshot is posted.",
+    placeholders: [],
+    defaultText: "Which airline is this payment for?",
+  },
+  {
+    key: "deposit.record_failed",
+    group: "Payments & balances",
+    audience: "Staff",
+    label: "Payment not recorded",
+    description: "Saving a payment failed.",
+    placeholders: [],
+    defaultText:
+      "Something went wrong recording that payment — please try again.",
+  },
+  {
+    key: "deposit.invalid_option",
+    group: "Payments & balances",
+    audience: "Staff",
+    label: "Invalid airline number",
+    description:
+      "Someone replied with a number that isn't in the airline list.",
+    placeholders: [
+      {
+        name: "max",
+        required: true,
+        sample: "5",
+        description: "the highest option number",
+      },
+    ],
+    defaultText:
+      "That's not one of the options — please reply @TDISbot with a number from 1 to {max}.",
+  },
+  {
+    key: "deposit.none_for_date",
+    group: "Payments & balances",
+    audience: "Staff",
+    label: "No deposits for that date",
+    description: "A deposit report was asked for a date with nothing recorded.",
+    placeholders: [
+      {
+        name: "date",
+        required: true,
+        sample: "10/12/2026",
+        description: "the report date",
+      },
+    ],
+    defaultText: "No credited deposits recorded yet for {date} in this chat.",
+  },
+  {
+    key: "balance.update_failed",
+    group: "Payments & balances",
+    audience: "Staff",
+    label: "Balance update failed",
+    description: "Refreshed airline balances couldn't be fetched.",
+    placeholders: [],
+    defaultText:
+      'I couldn\'t pull the updated balances just now — mind trying "balance update" again in a moment?',
+  },
+  {
+    key: "help.main",
+    group: "Help Center (/inst)",
+    audience: "Customers & staff",
+    label: "Main menu",
+    description:
+      "The first page of /inst. The menu numbers are fixed: keep 1–4 (main) or 1–5 (booking) pointing at the same topics.",
+    placeholders: [],
+    defaultText:
+      "*TDIS BOT — HELP CENTER*\n\nReply with the number for what you want to learn:\n\n1️⃣ Check Airline Balance\nHow to check airline balances in private chat and group chat.\n\n2️⃣ Book on Hold\nLearn how to make different types of book-on-hold requests.\n\n3️⃣ Quote Search\nHow to search flights across all airlines, or just one.\n\n4️⃣ Sales Reports\nHow to check sales reports across all airlines.\n\nReply # to exit Help.",
+  },
+  {
+    key: "help.balance",
+    group: "Help Center (/inst)",
+    audience: "Customers & staff",
+    label: "Check airline balance",
+    description: "Help page 1.",
+    placeholders: [],
+    defaultText:
+      '*CHECK AIRLINE BALANCE*\n\n*Private chat:* just ask directly, no @tdisbot needed —\n"balance update"\nor\n"What\'s Aero\'s balance?"\n\n*Group chat:* mention the bot —\n"@tdisbot balance update"\n\n"balance update" refreshes Enugu, United, XeJet, Rano and ValueJet and replies with all five. Naming one airline ("What\'s XeJet\'s balance?") answers just that one — works for any airline we sync, including AirPeace/Aero/Ibom/Arik.\n\nReply 0 to go back to the Help Center.\nReply # to exit Help.',
+  },
+  {
+    key: "help.booking",
+    group: "Help Center (/inst)",
+    audience: "Customers & staff",
+    label: "Book on hold: choose type",
+    description:
+      "Help page 2: the booking-type menu. The menu numbers are fixed: keep 1–4 (main) or 1–5 (booking) pointing at the same topics.",
+    placeholders: [],
+    defaultText:
+      "*BOOK ON HOLD — SELECT TYPE*\n\n1️⃣ Single Adult Passenger\n2️⃣ Multiple Adult Passengers\n3️⃣ Adult + Child\n4️⃣ Adult + Infant\n5️⃣ Adult + Child + Infant / Multiple Passengers\n\nReply 0 to go back to the Help Center.\nReply # to exit Help.",
+  },
+  {
+    key: "help.booking_single_adult",
+    group: "Help Center (/inst)",
+    audience: "Customers & staff",
+    label: "Book on hold: single adult",
+    description: "Booking type 1.",
+    placeholders: [],
+    defaultText:
+      "*BOOK ON HOLD — Single Adult*\n\nGive the airline, route, date, and the passenger's title, full name, phone and email. One message, e.g.:\n\nEnugu\nAbuja to Lagos 25th\nMr John Doe\n08012345678\njohn@example.com\n\nIn a group chat, start with @tdisbot. In private chat, no mention needed.\n\nReply 0 to go back.\nReply # to exit Help.",
+  },
+  {
+    key: "help.booking_multi_adult",
+    group: "Help Center (/inst)",
+    audience: "Customers & staff",
+    label: "Book on hold: multiple adults",
+    description: "Booking type 2.",
+    placeholders: [],
+    defaultText:
+      "*BOOK ON HOLD — Multiple Adults*\n\nSame as a single-adult request, then list the extra adults by name — one message covers the whole PNR:\n\nXeJet\nLagos to Abuja 31st\nMrs Ndubuisi Princess Sarah\n07035537740\nsesosori@yahoo.com\nplus Mr James Okafor\n\nExtra adults only need a name — they share the lead passenger's phone/email.\n\nReply 0 to go back.\nReply # to exit Help.",
+  },
+  {
+    key: "help.booking_adult_child",
+    group: "Help Center (/inst)",
+    audience: "Customers & staff",
+    label: "Book on hold: adult + child",
+    description: "Booking type 3.",
+    placeholders: [],
+    defaultText:
+      "*BOOK ON HOLD — Adult + Child*\n\nBook the lead adult as usual, then add the child by name and age (or date of birth) in the same message:\n\nUnited Nigeria\nAbuja to Lagos 25th\nMrs Amaka Obi\n08012345678\namaka@example.com\nplus my daughter Amara, age 7\n\nA child needs a name and age/DOB — no separate phone or email. If it's missing, the bot will ask for it before booking.\n\nReply 0 to go back.\nReply # to exit Help.",
+  },
+  {
+    key: "help.booking_adult_infant",
+    group: "Help Center (/inst)",
+    audience: "Customers & staff",
+    label: "Book on hold: adult + infant",
+    description: "Booking type 4.",
+    placeholders: [],
+    defaultText:
+      "*BOOK ON HOLD — Adult + Infant*\n\nSame idea as Adult + Child, but for an infant travelling with the adult:\n\nRano Air\nLagos to Kano 25th\nMr Tunde Bello\n08012345678\ntunde@example.com\nplus my son Emeka, age 1\n\nAn infant also needs a name and age/DOB — the bot will ask if it's missing.\n\nReply 0 to go back.\nReply # to exit Help.",
+  },
+  {
+    key: "help.booking_multi_passenger",
+    group: "Help Center (/inst)",
+    audience: "Customers & staff",
+    label: "Book on hold: multiple passengers",
+    description: "Booking type 5.",
+    placeholders: [],
+    defaultText:
+      "*BOOK ON HOLD — Multiple Passengers (Adult + Child + Infant)*\n\nCombine as many passengers as needed in one message — lead adult first, then everyone else with how they're travelling:\n\nValueJet\nAbuja to Lagos 25th\nMr John Doe\n08012345678\njohn@example.com\nplus Mrs Jane Doe\nplus my daughter Amara, age 7\nplus my son Emeka, age 1\n\nExtra adults need just a name; children/infants need a name and age/DOB. The bot asks for anything missing before booking.\n\nReply 0 to go back.\nReply # to exit Help.",
+  },
+  {
+    key: "help.quote_search",
+    group: "Help Center (/inst)",
+    audience: "Customers & staff",
+    label: "Quote search",
+    description: "Help page 3.",
+    placeholders: [],
+    defaultText:
+      '*QUOTE SEARCH*\n\n*Private chat:* just ask, no @tdisbot needed —\n"Abuja to Lagos tomorrow"\n\n*Group chat:* mention the bot —\n"@tdisbot Abuja to Lagos tomorrow"\n\nNo airline named → compares Enugu, United, XeJet, Rano and ValueJet together. Name one ("Show me XeJet ABV-LOS on the 25th") to quote just that airline. For a round trip, add a return date — "ABV to LOS 25th, returning 30th".\n\nReply 0 to go back to the Help Center.\nReply # to exit Help.',
+  },
+  {
+    key: "help.sales_reports",
+    group: "Help Center (/inst)",
+    audience: "Customers & staff",
+    label: "Sales reports",
+    description: "Help page 4.",
+    placeholders: [],
+    defaultText:
+      '*SALES REPORTS*\n\n*Private chat:* just ask, no @tdisbot needed —\n"How much did we make today?"\n\n*Group chat:* mention the bot —\n"@tdisbot how much did we make today?"\n\nWorks for totals ("Which airline sold the most this week?"), staff performance ("Top staff this month"), trends ("How does this week compare to last?"), and any single airline — AirPeace, Aero, Ibom, Arik, United Nigeria, XeJet, Rano Air or Enugu Air.\n\nReply 0 to go back to the Help Center.\nReply # to exit Help.',
+  },
+  {
+    key: "help.closed",
+    group: "Help Center (/inst)",
+    audience: "Customers & staff",
+    label: "Help closed",
+    description: "Sent after # closes the Help Center.",
+    placeholders: [],
+    defaultText: "Help Center closed. Send /inst anytime to reopen it.",
+  },
+  {
+    key: "help.invalid_option",
+    group: "Help Center (/inst)",
+    audience: "Customers & staff",
+    label: "Invalid menu number",
+    description:
+      "A number that isn't on the current menu; the current page is shown again under it.",
+    placeholders: [
+      {
+        name: "page",
+        required: true,
+        sample: "(the current Help page)",
+        description: "the page being shown",
+      },
+    ],
+    defaultText: "That's not one of the options above.\n\n{page}",
+  },
+  {
+    key: "alerts.wrapper",
+    group: "Admin alerts",
+    audience: "Admin",
+    label: "Alert heading",
+    description: "Wraps every alert sent to the admin chat.",
+    placeholders: [
+      {
+        name: "message",
+        required: true,
+        sample: "The flight search service is answering again.",
+        description: "the alert itself",
+      },
+    ],
+    defaultText: "⚠️ TDIS bot alert\n{message}",
+  },
+  {
+    key: "alerts.connector_down",
+    group: "Admin alerts",
+    audience: "Admin",
+    label: "Search service down",
+    description: "The flight search service hasn't answered for 3+ minutes.",
+    placeholders: [],
+    defaultText:
+      "The flight search service is not responding (3+ minutes). Searches will fail until it is back.",
+  },
+  {
+    key: "alerts.connector_back",
+    group: "Admin alerts",
+    audience: "Admin",
+    label: "Search service back",
+    description: "The flight search service answers again.",
+    placeholders: [],
+    defaultText: "The flight search service is answering again.",
+  },
+  {
+    key: "alerts.connector_restarted",
+    group: "Admin alerts",
+    audience: "Admin",
+    label: "Search service restarted",
+    description: "The flight search service restarted.",
+    placeholders: [
+      {
+        name: "time",
+        required: true,
+        sample: "11/12/2026, 08:15:00",
+        description: "Lagos time of the restart",
+      },
+    ],
+    defaultText:
+      "The flight search service restarted at {time} (a crash, or a new deploy). Searches running at that moment failed.",
+  },
+  {
+    key: "alerts.memory_high",
+    group: "Admin alerts",
+    audience: "Admin",
+    label: "Search service memory high",
+    description: "The flight search service is close to its memory limit.",
+    placeholders: [
+      {
+        name: "used",
+        required: true,
+        sample: "1.85",
+        description: "GB in use",
+      },
+      {
+        name: "limit",
+        required: true,
+        sample: "2.00",
+        description: "GB available",
+      },
+    ],
+    defaultText:
+      "The flight search service is using {used} of {limit} GB memory. New searches are being held back until memory frees up.",
+  },
+  {
+    key: "alerts.queue_long",
+    group: "Admin alerts",
+    audience: "Admin",
+    label: "Searches queuing",
+    description: "Many airline searches are waiting.",
+    placeholders: [
+      {
+        name: "waiting",
+        required: true,
+        sample: "12",
+        description: "searches waiting",
+      },
+      {
+        name: "running",
+        required: true,
+        sample: "3",
+        description: "searches running",
+      },
+    ],
+    defaultText:
+      "{waiting} airline searches are queuing ({running} running). Replies are slower than usual; more memory would let more run at once.",
+  },
+  {
+    key: "alerts.first_contact",
+    group: "Admin alerts",
+    audience: "Admin",
+    label: "Alerts on (first message)",
+    description: "The admin's first private message to the bot.",
+    placeholders: [],
+    defaultText:
+      "✅ Alerts are on — this is your test alert. You'll get a message here if the flight search service restarts, stops answering, runs low on memory or has searches queuing.",
+  },
+  {
+    key: "alerts.on",
+    group: "Admin alerts",
+    audience: "Admin",
+    label: "Alerts on",
+    description: 'The admin sent "alerts on".',
+    placeholders: [],
+    defaultText:
+      "✅ Alerts are on. You'll get a message here if the flight search service restarts, stops answering, runs low on memory or has searches queuing.",
+  },
+  {
+    key: "alerts.not_set_up",
+    group: "Admin alerts",
+    audience: "Admin",
+    label: "Alerts not set up",
+    description: '"alerts on" was sent but alerts aren\'t configured.',
+    placeholders: [],
+    defaultText: "Alerts aren't set up on this bot.",
+  },
+  {
+    key: "alerts.not_admin",
+    group: "Admin alerts",
+    audience: "Admin",
+    label: "Not the admin number",
+    description: 'Someone other than the admin sent "alerts on".',
+    placeholders: [],
+    defaultText: "Sorry, only the admin number can turn alerts on.",
+  },
+];
+
+export type TemplateKey = (typeof TEMPLATES)[number]["key"];
+export const TEMPLATE_BY_KEY: Record<string, TemplateDef> = Object.fromEntries(
+  TEMPLATES.map((t) => [t.key, t]),
+);
+
+const TOKEN = /\{([a-z_]+)\}/g;
+
+// Fills {name} placeholders. Unknown names are left as written.
+export function fillTemplate(
+  text: string,
+  vars: Record<string, string | number | null | undefined> = {},
+): string {
+  return text.replace(TOKEN, (whole, name: string) =>
+    vars[name] != null ? String(vars[name]) : whole,
+  );
+}
+
+// Problems with an edited text, in plain words; empty = fine to save.
+export function validateTemplate(def: TemplateDef, text: string): string[] {
+  const problems: string[] = [];
+  if (!text.trim()) problems.push("The message can't be empty.");
+  if (text.length > TEMPLATE_MAX_LENGTH)
+    problems.push(
+      `Keep it under ${TEMPLATE_MAX_LENGTH} characters (now ${text.length}).`,
+    );
+  const allowed = new Set(def.placeholders.map((p) => p.name));
+  const used = new Set([...text.matchAll(TOKEN)].map((m) => m[1]));
+  for (const name of used)
+    if (!allowed.has(name))
+      problems.push(
+        `{${name}} isn't available here.` +
+          (allowed.size
+            ? ` Use ${[...allowed].map((n) => `{${n}}`).join(", ")}.`
+            : " This message has no placeholders."),
+      );
+  for (const p of def.placeholders)
+    if (p.required && !used.has(p.name))
+      problems.push(`Keep {${p.name}} (${p.description}).`);
+  return problems;
+}
+
+// The text to send: the saved override when it is still valid, otherwise the default.
+export function resolveTemplate(
+  key: string,
+  overrides: ReadonlyMap<string, string>,
+  vars?: Record<string, string | number | null | undefined>,
+): string {
+  const def = TEMPLATE_BY_KEY[key];
+  if (!def) throw new Error(`Unknown reply template: ${key}`);
+  const custom = overrides.get(key);
+  const text =
+    custom != null && validateTemplate(def, custom).length === 0
+      ? custom
+      : def.defaultText;
+  return fillTemplate(text, vars);
+}

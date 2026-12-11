@@ -3,13 +3,13 @@ import { parseFlightQuery } from "@/modules/travel-assistant/parser/parseFlightQ
 import { handleAssistantMessage, handleReturnLeg, type ReturnLegFollowUp } from "@/modules/travel-assistant/ai/ConversationOrchestrator";
 import { formatLeg, formatRouteHeader } from "@/modules/travel-assistant/formatting/formatFlightResults";
 import type { FlightSearchResult } from "@/modules/travel-assistant/core/types";
+import { replyText } from "@/modules/whatsapp-ops/templates/server";
 
 export const maxDuration = 60;
 
 const BASE_URL = process.env.CONNECTOR_SERVICE_URL;
 const API_KEY = process.env.CONNECTOR_SERVICE_API_KEY;
 
-const SEARCH_ONLY_ERROR_REPLY = "Sorry, unable to reach the airline sites. Can you try again later?";
 
 interface PendingRoundTrip {
   origin: string;
@@ -42,7 +42,7 @@ export async function POST(req: Request) {
     const valid =
       /^[A-Z]{3}$/.test(leg.origin ?? "") && /^[A-Z]{3}$/.test(leg.destination ?? "") && /^\d{4}-\d{2}-\d{2}$/.test(leg.date ?? "") && typeof leg.message === "string";
     if (!valid) return NextResponse.json({ error: "invalid returnLeg" }, { status: 400 });
-    const legError = `Sorry, I couldn't get the return flights ${leg.origin} → ${leg.destination} on ${leg.date}. Send that route and date to try again.`;
+    const legError = await replyText("search.return_leg_failed", { origin: leg.origin, destination: leg.destination, date: leg.date });
     try {
       const result = await handleReturnLeg(
         {
@@ -99,7 +99,7 @@ export async function POST(req: Request) {
       // stays in the Vercel logs.
       if (body.searchOnly === true && result.reply.includes("Please tell Muhammed")) {
         console.warn("[assistant] search-only error reply replaced:", result.reply);
-        return NextResponse.json({ ...result, reply: SEARCH_ONLY_ERROR_REPLY });
+        return NextResponse.json({ ...result, reply: await replyText("search.unreachable") });
       }
       // Search-only bot: quotes end without the "Ref: TDIS-..." line.
       if (body.searchOnly === true) {
@@ -121,7 +121,7 @@ export async function POST(req: Request) {
       // for its original purpose — MUSE_API_KEY not configured, or no
       // sessionKey — genuine config gaps, not mid-request exceptions.
       console.error("[assistant] orchestrator failed:", err);
-      if (body.searchOnly === true) return NextResponse.json({ reply: SEARCH_ONLY_ERROR_REPLY });
+      if (body.searchOnly === true) return NextResponse.json({ reply: await replyText("search.unreachable") });
       const reason = err instanceof Error ? err.message : String(err);
       return NextResponse.json({
         reply: `I couldn't process that just now — mind trying again in a moment? Please tell Muhammed the reason for the error, and he'll fix it: "${reason}"`,
@@ -154,7 +154,7 @@ export async function POST(req: Request) {
 
   if (parsed.isRoundTrip && parsed.needsReturnDate) {
     return NextResponse.json({
-      reply: `Got it — one-way to ${parsed.destination} on ${date} confirmed. What date would you like to return?`,
+      reply: await replyText("search.ask_return_date", { destination: parsed.destination, date }),
       pending: { origin: parsed.origin, destination: parsed.destination, date } as PendingRoundTrip,
       parsed,
     });
@@ -168,20 +168,20 @@ export async function POST(req: Request) {
 }
 
 async function runOneWay(origin: string, destination: string, date: string) {
-  const check = ensureConfigured();
+  const check = await ensureConfigured();
   if (check) return check;
 
   try {
     const data = await callSearch(origin, destination, date);
-    if (data.error) return NextResponse.json({ reply: `Search failed: ${data.error}` });
+    if (data.error) return NextResponse.json({ reply: await replyText("search.failed", { reason: data.error }) });
     return NextResponse.json({ reply: `${formatRouteHeader(origin, destination, date)}\n${formatLeg(data)}`, result: data });
   } catch (err) {
-    return NextResponse.json({ reply: `Search failed: ${err instanceof Error ? err.message : String(err)}` });
+    return NextResponse.json({ reply: await replyText("search.failed", { reason: err instanceof Error ? err.message : String(err) }) });
   }
 }
 
 async function runRoundTrip(origin: string, destination: string, outboundDate: string, returnDate: string) {
-  const check = ensureConfigured();
+  const check = await ensureConfigured();
   if (check) return check;
 
   try {
@@ -193,7 +193,7 @@ async function runRoundTrip(origin: string, destination: string, outboundDate: s
     const back = await callSearch(destination, origin, returnDate);
 
     if (outbound.error || back.error) {
-      return NextResponse.json({ reply: `Search failed: ${outbound.error || back.error}` });
+      return NextResponse.json({ reply: await replyText("search.failed", { reason: outbound.error || back.error }) });
     }
 
     const reply =
@@ -202,13 +202,13 @@ async function runRoundTrip(origin: string, destination: string, outboundDate: s
 
     return NextResponse.json({ reply, outbound, return: back });
   } catch (err) {
-    return NextResponse.json({ reply: `Search failed: ${err instanceof Error ? err.message : String(err)}` });
+    return NextResponse.json({ reply: await replyText("search.failed", { reason: err instanceof Error ? err.message : String(err) }) });
   }
 }
 
-function ensureConfigured() {
+async function ensureConfigured() {
   if (!BASE_URL || !API_KEY) {
-    return NextResponse.json({ reply: "The search service isn't configured yet — ask an admin to check CONNECTOR_SERVICE_URL." });
+    return NextResponse.json({ reply: await replyText("search.not_configured") });
   }
   return null;
 }
