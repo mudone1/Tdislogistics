@@ -75,13 +75,24 @@ export function Results(props: {
     <>
       <div className="res-head">
         <div>
-          <div className="res-route">{L.origin} <span className="arr">✈</span> {L.destination}</div>
+          <h2 className="res-title">Search results</h2>
           <div className="res-sub">
-            {multiLeg && <>{L.label} of {search.legs.length} · </>}
-            {cityOf(L.origin)} to {cityOf(L.destination)} · {formatLongDate(L.date)} · {paxSummary(req.passengers)}
+            {L.done ? `We found ${all.length} flight${all.length === 1 ? "" : "s"}` : "Searching airlines…"}
+            {" · "}{formatLongDate(L.date)} · {paxSummary(req.passengers)}
           </div>
-          {multiLeg && <div className="res-sub">Journey: {journeyCities(req)}</div>}
         </div>
+        <div className="seg sort-pills" role="radiogroup" aria-label="Sort">
+          {(["cheapest", "earliest", "fastest"] as const).map((s) => (
+            <button key={s} type="button" role="radio" aria-checked={props.sort === s} className={props.sort === s ? "on" : ""} onClick={() => props.onSort(s)}>
+              {s[0]!.toUpperCase() + s.slice(1)}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="res-route">
+        <span>{cityOf(L.origin)}</span><span className="arr" aria-hidden="true">→</span><span>{cityOf(L.destination)}</span>
+        {multiLeg && <small>{L.label} of {search.legs.length} · {journeyCities(req)}</small>}
         <div className="res-actions">
           {search.source === "mock" && <span className="src-badge" title="Local development: these are not real fares">Sample fares</span>}
           <button type="button" className="ghost-btn" disabled={!anyDone} onClick={props.onComparison}>⬇ Download all options</button>
@@ -121,21 +132,14 @@ export function Results(props: {
         })}
       </div>
 
-      <div className="toolbar">
-        <div className="seg seg-sm" role="radiogroup" aria-label="Sort">
-          {(["cheapest", "earliest", "fastest"] as const).map((s) => (
-            <button key={s} type="button" role="radio" aria-checked={props.sort === s} className={props.sort === s ? "on" : ""} onClick={() => props.onSort(s)}>
-              {s[0]!.toUpperCase() + s.slice(1)}
-            </button>
-          ))}
-        </div>
-        {airlines.length > 1 && (
+      {airlines.length > 1 && (
+        <div className="toolbar">
           <div className="filters">
             <button type="button" className={!props.airlineFilter ? "on" : ""} onClick={() => props.onFilter(null)}>All airlines</button>
             {airlines.map((a) => <button type="button" key={a} className={props.airlineFilter === a ? "on" : ""} onClick={() => props.onFilter(a)}>{a}</button>)}
           </div>
-        )}
-      </div>
+        </div>
+      )}
 
       <div className="progress" aria-live="polite">
         {L.pending.length > 0
@@ -167,14 +171,13 @@ export function Results(props: {
 
       {L.onRequest.length > 0 && (
         <>
-          <h3 style={{ margin: "26px 0 10px", fontSize: 15, color: "var(--mist)" }}>Also flying this route · fare on request</h3>
+          <h3 className="onreq-title">Also on this route · fare on request</h3>
           <div className="list">
             {L.onRequest.map((a) => (
               <div className="fcard onreq" key={a.airlineKey}>
-                <div className="fc-top"><AirlineMark name={a.airline} /><div><div className="name">{a.airline}</div><div className="fno">Not available for instant quotes</div></div></div>
-                <div className="fc-bot" style={{ marginTop: 12 }}>
-                  <div className="conds">We can&apos;t price {a.airline} automatically yet.<br />Contact TDIS and we&apos;ll quote it for you.</div>
-                  <div className="price"><b>On request</b><small>contact TDIS</small></div>
+                <div className="fc-row">
+                  <div className="fc-al"><AirlineMark name={a.airline} /><div><div className="name">{a.airline}</div><div className="fno">Contact TDIS for a quote</div></div></div>
+                  <div className="price"><b>On request</b></div>
                 </div>
               </div>
             ))}
@@ -226,30 +229,31 @@ function FlightCard({ offer: f, cheapest, selected, pax, onSelect }: {
   return (
     <button type="button" className={`fcard${selected ? " sel" : ""}`} aria-pressed={selected} onClick={onSelect}
       aria-label={`${f.airline} ${f.departure} to ${f.arrival ?? ""}, ${formatNaira(f.fare)} per adult`}>
-      <div className="fc-top">
-        <AirlineMark name={f.airline} />
-        <div><div className="name">{f.airline}</div><div className="fno">{[f.flightNumber, f.fareClass ?? f.cabin].filter(Boolean).join(" · ")}</div></div>
-        <div className="tags">
-          {cheapest && <span className="tag best">Cheapest</span>}
-          {f.cabin !== "Economy" && <span className="tag">{f.cabin}</span>}
-          {f.seatsLeft != null && <span className={`tag${f.seatsLeft <= 4 ? " low" : ""}`}>{f.seatsLeft} seat{f.seatsLeft > 1 ? "s" : ""} left</span>}
+      <div className="fc-row">
+        <div className="fc-al">
+          <AirlineMark name={f.airline} />
+          <div><div className="name">{f.airline}</div><div className="fno">{[f.flightNumber, f.fareClass ?? f.cabin].filter(Boolean).join(" · ")}</div></div>
         </div>
-      </div>
-      <div className="fc-mid">
-        <div><div className="t">{f.departure}</div><div className="c">{f.origin}</div></div>
-        <div className="fc-line">{f.durationMinutes ? formatDuration(f.durationMinutes) : " "}<FlightLine />{stops || " "}</div>
-        <div className="r"><div className="t">{f.arrival ?? "--:--"}</div><div className="c">{f.destination}</div></div>
-      </div>
-      <div className="fc-bot">
-        <div className="conds">
-          {f.baggage && <>Baggage: {f.baggage}<br /></>}
-          {f.refundPolicy && <>Fare rules: {f.refundPolicy}</>}
-          {f.nextFare && <><br />Then {formatNaira(f.nextFare)} once these seats go</>}
+        <div className="fc-t"><small>Depart</small><b>{f.departure}</b><span>{f.origin}</span></div>
+        <div className="fc-line">
+          <span className={`stops${f.stops ? " via" : ""}`}>{stops || "Direct"}</span>
+          <FlightLine />
+          <small>{f.durationMinutes ? formatDuration(f.durationMinutes) : ""}</small>
         </div>
+        <div className="fc-t"><small>Arrive</small><b>{f.arrival ?? "--:--"}</b><span>{f.destination}</span></div>
         <div className="price">
+          <small>Per adult</small>
           <b>{formatNaira(f.fare)}</b>
-          <small>per adult{many ? ` · ${formatNaira(total)} total${priced?.onRequest.length ? " + children/infants on request" : ""}` : ""}</small>
+          {many && <small>{formatNaira(total)} total{priced?.onRequest.length ? " + on request" : ""}</small>}
         </div>
+      </div>
+      <div className="fc-meta">
+        {cheapest && <span className="tag best">Cheapest</span>}
+        {f.cabin !== "Economy" && <span className="tag">{f.cabin}</span>}
+        {f.seatsLeft != null && <span className={`tag${f.seatsLeft <= 4 ? " low" : ""}`}>{f.seatsLeft} seat{f.seatsLeft > 1 ? "s" : ""} left</span>}
+        {f.baggage && <span>{f.baggage}</span>}
+        {f.refundPolicy && <span>{f.refundPolicy}</span>}
+        {f.nextFare && <span>Then {formatNaira(f.nextFare)}</span>}
       </div>
     </button>
   );

@@ -12,13 +12,11 @@ import { interpret } from "@/flights/features/search/nl/parseNaturalLanguage";
 import { AirlinePicker, AirportPicker, PassengerPicker } from "./Popovers";
 import { FlightLine, PersonIcon, SearchIcon, SparkIcon, SwapIcon } from "./Icons";
 
-const EXAMPLES = [
-  "Abuja to Lagos tomorrow",
-  "Abuja Lagos Abuja, 15th December to 17th January",
-  "Abuja to Lagos on 15 December and continue to Jos on 2 January",
-  "Lagos to London on 10 January and return on 25 January",
-  "Air Peace and United Nigeria from Lagos to Abuja next Friday",
-];
+/** Small line icons for the trip-type tabs. */
+function TripIcon({ type }: { type: TripType }) {
+  const d = type === "ONE_WAY" ? "M4 12h14m-4-4 4 4-4 4" : type === "ROUND_TRIP" ? "M4 9h14m-4-4 4 4-4 4M20 15H6m4 4-4-4 4-4" : "M5 6h6l3 6h5M5 18h6l3-6m3-3 3 3-3 3";
+  return <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d={d} fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" /></svg>;
+}
 const TRIP_LABEL: Record<TripType, string> = { ONE_WAY: "One-way", ROUND_TRIP: "Round trip", MULTI_CITY: "Multi-city" };
 
 function fieldLabel(f: RequiredField): string {
@@ -159,17 +157,13 @@ export function SearchCard({ request, onChange, onSearch }: {
 
   return (
     <form ref={cardRef} className="search-card" style={{ position: "relative" }} autoComplete="off" noValidate onSubmit={(e) => { e.preventDefault(); submit(r); }}>
-      <div className="row-top">
-        <div className="seg" role="radiogroup" aria-label="Trip type">
-          {(["ONE_WAY", "ROUND_TRIP", "MULTI_CITY"] as const).map((t) => (
-            <button key={t} type="button" role="radio" aria-checked={r.tripType === t} className={r.tripType === t ? "on" : ""} onClick={() => setTripType(t)}>
-              {TRIP_LABEL[t]}
-            </button>
-          ))}
-        </div>
-        <button type="button" className={cls("pax-btn", "passengers")} aria-haspopup="dialog" onClick={(e) => openPop("pax", e.currentTarget)}>
-          <PersonIcon /> <b>{paxSummary(r.passengers)}</b>
-        </button>
+      <div className="trip-tabs" role="radiogroup" aria-label="Trip type">
+        {(["ONE_WAY", "ROUND_TRIP", "MULTI_CITY"] as const).map((t) => (
+          <button key={t} type="button" role="radio" aria-checked={r.tripType === t} className={r.tripType === t ? "on" : ""} onClick={() => setTripType(t)}>
+            <TripIcon type={t} />
+            {TRIP_LABEL[t]}
+          </button>
+        ))}
       </div>
 
       {multi && <div className="leg-title">Flight 1</div>}
@@ -231,24 +225,27 @@ export function SearchCard({ request, onChange, onSearch }: {
         }}>+ Add another flight</button>
       )}
 
-      <button type="button" className={cls("al-btn", "airlines")} aria-haspopup="dialog" onClick={(e) => openPop("airlines", e.currentTarget)}>
-        <small>Airlines</small>
-        <span>{pickedAirlines.length ? pickedAirlines.join(", ") : "All airlines"}</span>
-        {pickedAirlines.length > 0 && <span className="al-clear" role="button" aria-label="Clear chosen airlines" onClick={(e) => { e.stopPropagation(); update({ airlines: [] }, ["airlines"]); }}>✕</span>}
-      </button>
+      <div className="opts-row">
+        <button type="button" className={cls("pax-btn", "passengers")} aria-haspopup="dialog" onClick={(e) => openPop("pax", e.currentTarget)}>
+          <small>Passengers</small>
+          <span><PersonIcon /> <b>{paxSummary(r.passengers)}</b></span>
+        </button>
+        <button type="button" className={cls("al-btn", "airlines")} aria-haspopup="dialog" onClick={(e) => openPop("airlines", e.currentTarget)}>
+          <small>Airlines</small>
+          <span>{pickedAirlines.length ? pickedAirlines.join(", ") : "All airlines"}</span>
+          {pickedAirlines.length > 0 && <span className="al-clear" role="button" aria-label="Clear chosen airlines" onClick={(e) => { e.stopPropagation(); update({ airlines: [] }, ["airlines"]); }}>✕</span>}
+        </button>
+      </div>
 
       <button type="submit" className="search-go"><SearchIcon /> Search flights</button>
       <div className="form-err" role="alert">{error}</div>
 
       <div className="nl">
-        <label htmlFor="nlInput"><SparkIcon /> Or just tell us where you&apos;re going</label>
+        <label htmlFor="nlInput"><SparkIcon /> Or type your trip</label>
         <div className="nl-box">
-          <input id="nlInput" placeholder="e.g. Lagos to Abuja next Friday, or Abuja to Lagos then Jos, Air Peace only" value={nlText}
+          <input id="nlInput" placeholder="e.g. Lagos to Abuja next Friday" value={nlText}
             onChange={(e) => setNlText(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); runNL(nlText); } }} />
           <button type="button" onClick={() => runNL(nlText)}>Fill in</button>
-        </div>
-        <div className="nl-ex">
-          {EXAMPLES.map((ex) => <button type="button" key={ex} onClick={() => { setNlText(ex); runNL(ex); }}>{ex}</button>)}
         </div>
         <div className="nl-out" aria-live="polite">
           {understood && (understood.length

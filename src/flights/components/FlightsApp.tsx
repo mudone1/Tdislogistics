@@ -13,6 +13,26 @@ import { SearchCard } from "./SearchCard";
 import { Results } from "./Results";
 import { ComparisonSheet, QuotationSheet } from "./GraphicSheet";
 
+const PARTNERS = [
+  ["Air Peace", "p4_logo.svg"], ["Ibom Air", "z9_logo.svg"], ["United Nigeria", "unn_logo.svg"], ["ValueJet", "vj_logo.svg"], ["Arik Air", "w3_logo.svg"],
+  ["Enugu Air", "ea_logo.svg"], ["XeJet", "xe_logo.svg"], ["Rano Air", "rn_logo.svg"], ["Aero Contractors", "ng_logo.svg"],
+];
+
+/** The results panel before the first search: a route sketch and the airlines searched. */
+function EmptyState() {
+  return (
+    <div className="empty-state">
+      <div className="empty-route" aria-hidden="true">
+        <span>ABV</span><i /><svg viewBox="0 0 24 24" width="26" height="26"><path fill="currentColor" d="M21 16v-2l-8-5V3.5a1.5 1.5 0 0 0-3 0V9l-8 5v2l8-2.5V19l-2 1.5V22l3.5-1 3.5 1v-1.5L13 19v-5.5z" /></svg><i /><span>LOS</span>
+      </div>
+      <p>Live fares from every airline, in one place.</p>
+      <div className="partners">
+        {PARTNERS.map(([name, logo]) => <span key={name} title={name}><img src={`/airline-logos/${logo}`} alt={name} width={84} height={28} /></span>)}
+      </div>
+    </div>
+  );
+}
+
 export function FlightsApp() {
   const [request, setRequest] = useState<SearchRequest>(() => ({ ...emptyRequest(), origin: "ABV" }));
   const { state: search, run } = useFlightSearch();
@@ -98,38 +118,33 @@ export function FlightsApp() {
 
   return (
     <>
-      <header className="hero" id="search">
-        <div className="stars" />
-        <div className="wrap hero-grid">
-          <div>
-            <div className="eyebrow"><i /> Flights by TDIS Logistics</div>
-            <h1 className="headline">Find your flight.<br /><em>Get your quote</em> in seconds.</h1>
-            <p className="lede">Compare live fares on domestic and international routes, one-way, return or multi-city, pick the flights that suit you, and download one professional quotation for the whole journey, ready to share on WhatsApp or Instagram.</p>
-            <div className="trust">
-              <div><b>Live</b>airline fares</div>
-              <div><b>One</b>quote per journey</div>
-              <div><b>1-tap</b>PNG quotation</div>
-            </div>
-          </div>
-          <SearchCard request={request} onChange={setRequest} onSearch={(r) => start(r)} />
-        </div>
-      </header>
+      <div className="stage">
+        <div className="wrap">
+          <div className={`app${search ? " has-results" : ""}`}>
+            <aside className="panel-search" id="search">
+              <h1 className="headline">Best flight deals with <em>TDIS</em></h1>
+              <SearchCard request={request} onChange={setRequest} onSearch={(r) => start(r)} />
+            </aside>
 
-      <main>
-        <section id="results" ref={resultsRef} className={`wrap${search ? "" : " hidden"}`} aria-live="polite">
-          {search && (
-            <Results
-              search={search} leg={leg} onLeg={(l) => { setLeg(l); setAirlineFilter(null); }}
-              sort={sort} onSort={setSort} airlineFilter={airlineFilter} onFilter={setAirlineFilter}
-              selected={selected} onSelect={onSelect} onShiftDate={shiftDate}
-              onRetry={() => start(search.request, false)}
-              onSearchAllAirlines={() => start({ ...search.request, airlines: [] }, false, true)}
-              onEdit={() => document.getElementById("search")?.scrollIntoView({ behavior: "smooth" })}
-              onComparison={() => setSheet("compare")}
-            />
-          )}
-        </section>
-      </main>
+            <main className="panel-results">
+              {!search && <EmptyState />}
+              <section id="results" ref={resultsRef} className={search ? "" : "hidden"} aria-live="polite">
+                {search && (
+                  <Results
+                    search={search} leg={leg} onLeg={(l) => { setLeg(l); setAirlineFilter(null); }}
+                    sort={sort} onSort={setSort} airlineFilter={airlineFilter} onFilter={setAirlineFilter}
+                    selected={selected} onSelect={onSelect} onShiftDate={shiftDate}
+                    onRetry={() => start(search.request, false)}
+                    onSearchAllAirlines={() => start({ ...search.request, airlines: [] }, false, true)}
+                    onEdit={() => document.getElementById("search")?.scrollIntoView({ behavior: "smooth" })}
+                    onComparison={() => setSheet("compare")}
+                  />
+                )}
+              </section>
+            </main>
+          </div>
+        </div>
+      </div>
 
       <div className={`sumbar${search && picked ? " show" : ""}`} aria-hidden={!(search && picked)}>
         <div className="wrap">
