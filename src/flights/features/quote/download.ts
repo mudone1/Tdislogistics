@@ -37,3 +37,23 @@ export async function sharePng(canvas: HTMLCanvasElement, filename: string, titl
   }
   return true;
 }
+
+/** Several pages: one file each, a moment apart so browsers keep them all. */
+export async function downloadPngs(canvases: HTMLCanvasElement[], filenames: string[]): Promise<void> {
+  for (let i = 0; i < canvases.length; i++) {
+    await downloadPng(canvases[i]!, filenames[i]!);
+    if (i < canvases.length - 1) await new Promise((r) => setTimeout(r, 400));
+  }
+}
+
+/** Shares every page in one share sheet. Returns false if the device can't share files. */
+export async function sharePngs(canvases: HTMLCanvasElement[], filenames: string[], title: string): Promise<boolean> {
+  const files = await Promise.all(canvases.map(async (c, i) => new File([await canvasToPng(c)], filenames[i]!, { type: "image/png" })));
+  if (!navigator.canShare?.({ files })) return false;
+  try {
+    await navigator.share({ files, title });
+  } catch {
+    /* the visitor closed the share sheet */
+  }
+  return true;
+}

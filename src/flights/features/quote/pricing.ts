@@ -88,13 +88,13 @@ export function priceTrip(legs: PricedLeg[], pax: Passengers): PriceBreakdown {
 }
 
 /** Plain-language notes under a breakdown: which rule was used, and what is on request. */
-export function pricingNotes(p: PriceBreakdown): string[] {
+export function pricingNotes(p: PriceBreakdown, company = "TDIS"): string[] {
   const notes: string[] = [];
   for (const { airline, rule } of p.rulesApplied) {
     notes.push(`Child and infant fares follow ${airline}'s published rule: ${rule.childPercent}% and ${rule.infantPercent}% of the adult fare, confirmed with the airline before ticketing.`);
   }
   if (p.onRequest.length) {
-    notes.push(`${p.onRequest.join(" and ")} ${p.onRequest.length > 1 ? "don't" : "doesn't"} publish child and infant fares: TDIS confirms them before ticketing, and they are not in the total.`);
+    notes.push(`${p.onRequest.join(" and ")} ${p.onRequest.length > 1 ? "don't" : "doesn't"} publish child and infant fares: ${company} confirms them before ticketing, and they are not in the total.`);
   }
   return notes;
 }

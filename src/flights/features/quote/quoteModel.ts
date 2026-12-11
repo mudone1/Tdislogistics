@@ -72,12 +72,13 @@ export interface Comparison {
   contact: typeof CONTACT;
 }
 
-export function quoteTerms(q: Pick<Quote, "validUntil" | "pricing">): string[] {
+/** company: who confirms on-request child and infant fares (the brand on the image). */
+export function quoteTerms(q: Pick<Quote, "validUntil" | "pricing">, company = "TDIS"): string[] {
   const hours = PRICING_CONFIG.quoteValidityHours;
   return [
     `Valid for ${hours} hours from issue. Fares are subject to availability and are not guaranteed until the ticket is issued.`,
     "Fare rules, baggage allowances and change or refund conditions are set by the airline and may change.",
-    ...pricingNotes(q.pricing).map((n) => `* ${n}`),
+    ...pricingNotes(q.pricing, company).map((n) => `* ${n}`),
     "This is a quotation, not a ticket or booking confirmation.",
   ];
 }

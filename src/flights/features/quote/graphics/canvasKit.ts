@@ -1,18 +1,18 @@
 // Drawing helpers shared by the quotation and comparison graphics.
-// Graphics are 1080 × 1350 (Instagram portrait, 4:5), drawn at 2× density.
-export const GRAPHIC = { W: 1080, H: 1350, SCALE: 2 } as const;
+// Graphics are 1080 px wide, drawn at 2× density. The quotation is 1080 × 1350
+// (Instagram portrait); the options image is as tall as its flight list needs.
+// Every colour, the logo and the contact details come from a Brand
+// (branding/brand.ts), TDIS by default.
+import { contactLines, type Brand } from "../branding/brand";
+import type { Theme } from "../branding/theme";
 
-export const C = {
-  night: "#001576", navy: "#002A90", navyLight: "#1E6BD0", gold: "#C07C4C", goldLight: "#D9A06B",
-  goldPale: "#F4E6D8", page: "#F3F6F8", ink: "#0D143C", grey: "#6B7C89", line: "#E3E9EE", white: "#FFFFFF", mist: "rgba(255,255,255,0.88)",
-  // Header band of the downloaded images: TDIS deep-to-royal blue, with soft white for secondary text.
-  royal: "#315BB5", deep: "#002A90", onBlue: "rgba(255,255,255,0.88)",
-} as const;
+export const GRAPHIC = { W: 1080, H: 1350, SCALE: 2 } as const;
 
 const PLANE = "M21 16v-2l-8-5V3.5a1.5 1.5 0 0 0-3 0V9l-8 5v2l8-2.5V19l-2 1.5V22l3.5-1 3.5 1v-1.5L13 19v-5.5z";
 
 export class Pen {
-  constructor(readonly ctx: CanvasRenderingContext2D, readonly font: string) {}
+  /** t: the colours to draw with; h: the image height in px (1×). */
+  constructor(readonly ctx: CanvasRenderingContext2D, readonly font: string, readonly t: Theme, readonly h: number) {}
 
   text(s: string, x: number, y: number, size: number, color: string, weight = 400, align: CanvasTextAlign = "left", track = 0) {
     const c = this.ctx;
@@ -100,21 +100,21 @@ export class Pen {
   /** Airline mark: logo in a white circle, or initials when we have no logo. */
   airlineMark(img: HTMLImageElement | null | undefined, initials: string, cx: number, cy: number, r: number) {
     const c = this.ctx;
-    c.beginPath(); c.arc(cx, cy, r, 0, Math.PI * 2); c.fillStyle = C.white; c.fill();
-    c.strokeStyle = C.line; c.lineWidth = 2; c.stroke();
+    c.beginPath(); c.arc(cx, cy, r, 0, Math.PI * 2); c.fillStyle = this.t.white; c.fill();
+    c.strokeStyle = this.t.line; c.lineWidth = 2; c.stroke();
     if (img && img.naturalWidth) {
       c.save(); c.beginPath(); c.arc(cx, cy, r - 3, 0, Math.PI * 2); c.clip();
       this.image(img, cx - r * 0.8, cy - r * 0.8, r * 1.6, r * 1.6);
       c.restore();
     } else {
-      this.text(initials, cx, cy + r * 0.32, r * 0.8, C.navy, 800, "center");
+      this.text(initials, cx, cy + r * 0.32, r * 0.8, this.t.label, 800, "center");
     }
   }
 }
 
-export function makeCanvas(canvas: HTMLCanvasElement): CanvasRenderingContext2D {
+export function makeCanvas(canvas: HTMLCanvasElement, height: number = GRAPHIC.H): CanvasRenderingContext2D {
   canvas.width = GRAPHIC.W * GRAPHIC.SCALE;
-  canvas.height = GRAPHIC.H * GRAPHIC.SCALE;
+  canvas.height = Math.round(height * GRAPHIC.SCALE);
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("Canvas is not available");
   ctx.setTransform(GRAPHIC.SCALE, 0, 0, GRAPHIC.SCALE, 0, 0);
@@ -139,37 +139,79 @@ export async function ensureFonts(font: string) {
   await Promise.all([400, 600, 700, 800].map((w) => document.fonts.load(`${w} 24px ${font}`).catch(() => [])));
 }
 
-export function headerBand(pen: Pen, logo: HTMLImageElement | null, height: number, kicker: string, right: string[]) {
-  const c = pen.ctx;
-  const g = c.createLinearGradient(0, 0, GRAPHIC.W, height);
-  g.addColorStop(0, C.deep); g.addColorStop(1, C.royal);
-  c.fillStyle = g; c.fillRect(0, 0, GRAPHIC.W, height);
-  pen.rect(56, 44, 210, 92, 16, C.white);
-  pen.image(logo, 66, 50, 190, 80);
-  pen.text(kicker, 1024, 76, 18, C.white, 800, "right", 3);
-  right.forEach((line, i) => pen.text(line, 1024, 108 + i * 28, i === 0 ? 24 : 16, i === 0 ? C.white : C.onBlue, i === 0 ? 700 : 500, "right"));
+/** The brand's logo, or its name when there is no logo. */
+export function brandLogo(brand: Brand): Promise<HTMLImageElement | null> {
+  return brand.logo ? loadImage(brand.logo) : Promise.resolve(null);
 }
 
-export function footerBand(pen: Pen, y: number, contact: { company: string; rc: string; phone: string; whatsapp: string; email: string; instagram: string }) {
-  const c = pen.ctx;
-  c.fillStyle = C.night; c.fillRect(0, y, GRAPHIC.W, GRAPHIC.H - y);
-  const mid = y + (GRAPHIC.H - y) / 2;
-  pen.text(contact.company, 56, mid - 4, 22, C.white, 800);
-  pen.text(contact.rc, 56, mid + 22, 14, C.mist, 500);
-  pen.text(contact.phone === contact.whatsapp ? `Call or WhatsApp ${contact.phone}` : `Call ${contact.phone}  ·  WhatsApp ${contact.whatsapp}`, 1024, mid - 6, 16, C.white, 600, "right");
-  pen.text(`${contact.email}  ·  Instagram ${contact.instagram}`, 1024, mid + 20, 15, C.mist, 500, "right");
+export function headerBand(pen: Pen, brand: Brand, logo: HTMLImageElement | null, height: number, kicker: string, right: string[]) {
+  const c = pen.ctx, t = pen.t;
+  const g = c.createLinearGradient(0, 0, GRAPHIC.W, height);
+  g.addColorStop(0, t.headStart); g.addColorStop(1, t.headEnd);
+  c.fillStyle = g; c.fillRect(0, 0, GRAPHIC.W, height);
+  pen.rect(56, 44, 210, 92, 16, t.white);
+  if (logo && logo.naturalWidth) pen.image(logo, 66, 50, 190, 80);
+  else {
+    // No logo: the company name, as large as fits in the box, over up to three lines.
+    let size = 30, lines = wordLines(pen, brand.company, size, 800, 186);
+    while (size > 12 && (lines.length > 3 || lines.length * size * 1.15 > 80 || lines.some((l) => pen.width(l, size, 800) > 186))) {
+      size -= 1; lines = wordLines(pen, brand.company, size, 800, 186);
+    }
+    const top = 90 - ((Math.min(lines.length, 3) - 1) * size * 1.15) / 2 + size * 0.36;
+    lines.slice(0, 3).forEach((l, i) => pen.fit(l, 161, top + i * size * 1.15, 186, size, t.label, 800, "center"));
+  }
+  pen.text(kicker, 1024, 76, 18, t.onHead, 800, "right", 3);
+  right.forEach((line, i) => pen.fit(line, 1024, 108 + i * 28, 520, i === 0 ? 24 : 16, i === 0 ? t.onHead : t.onHeadSoft, i === 0 ? 700 : 500, "right"));
+}
+
+/** Words packed into lines no wider than maxWidth (a single over-long word keeps its own line). */
+function wordLines(pen: Pen, s: string, size: number, weight: number, maxWidth: number): string[] {
+  const out: string[] = [];
+  let cur = "";
+  for (const w of s.split(/\s+/).filter(Boolean)) {
+    const next = cur ? cur + " " + w : w;
+    if (cur && pen.width(next, size, weight) > maxWidth) { out.push(cur); cur = w; } else cur = next;
+  }
+  if (cur) out.push(cur);
+  return out;
+}
+
+/** Contact strip at the bottom: company and registration on the left, how to reach them on the right. */
+export function footerBand(pen: Pen, y: number, brand: Brand) {
+  const c = pen.ctx, t = pen.t, h = pen.h - y;
+  c.fillStyle = t.foot; c.fillRect(0, y, GRAPHIC.W, h);
+  const mid = y + h / 2;
+  const { left, right } = contactLines(brand);
+  // The company name gets whatever the contact lines leave, shrinking a little before it is shortened.
+  const rightW = Math.max(0, ...right.map((l, i) => Math.min(560, pen.width(l, i === 0 ? 16 : 15, i === 0 ? 600 : 500))));
+  const leftW = Math.max(300, 968 - rightW - 40);
+  let name = 22;
+  while (name > 16 && left[0] && pen.width(left[0], name, 800) > leftW) name -= 1;
+  // One line sits on the middle; two lines sit either side of it.
+  if (left.length === 2) {
+    pen.fit(left[0]!, 56, mid - 4, leftW, name, t.onFoot, 800);
+    pen.fit(left[1]!, 56, mid + 22, leftW, 14, t.onFootSoft, 500);
+  } else if (left[0]) pen.fit(left[0], 56, mid + 8, leftW, name, t.onFoot, 800);
+  if (right.length === 2) {
+    pen.fit(right[0]!, 1024, mid - 6, 560, 16, t.onFoot, 600, "right");
+    pen.fit(right[1]!, 1024, mid + 20, 560, 15, t.onFootSoft, 500, "right");
+  } else if (right[0]) pen.fit(right[0], 1024, mid + 6, 560, 16, t.onFoot, 600, "right");
 }
 
 /**
- * The official TDIS Logistics logo as a faint watermark, centred in the body
- * of the graphic (between the header and footer bands). Drawn last with
- * "multiply", so the logo's white background vanishes and only its marks
- * show, lightly, over every card, without hiding any text.
+ * The brand's logo as a faint watermark, centred in the body of the graphic
+ * (between the header and footer bands). Drawn last with "multiply", so a
+ * white logo background vanishes and only its marks show, lightly, over
+ * every card, without hiding any text. Off when the brand turns it off or
+ * has no logo.
  */
-export function logoWatermark(pen: Pen, logo: HTMLImageElement | null, top: number, bottom: number) {
-  if (!logo) return;
+export function logoWatermark(pen: Pen, brand: Brand, logo: HTMLImageElement | null, top: number, bottom: number) {
+  if (!logo || !logo.naturalWidth || !brand.watermark) return;
   const c = pen.ctx;
-  const w = 760, h = (w * logo.naturalHeight) / logo.naturalWidth;
+  let w = 760, h = (w * logo.naturalHeight) / logo.naturalWidth;
+  // Tall logos: limit the height to the body instead.
+  const room = (bottom - top) * 0.8;
+  if (h > room) { h = room; w = (h * logo.naturalWidth) / logo.naturalHeight; }
   const x = (GRAPHIC.W - w) / 2, y = top + (bottom - top - h) / 2;
   c.save();
   c.globalCompositeOperation = "multiply";

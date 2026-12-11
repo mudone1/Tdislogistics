@@ -46,7 +46,27 @@ test("form search → select → quotation PNG and all-options PNG", async ({ pa
   await cmp.getByRole("button", { name: /Download PNG/ }).click();
   const all = await dl2;
   expect(all.suggestedFilename()).toMatch(/^TDIS-Flight-Options-LOS-PHC-\d{4}-\d{2}-\d{2}\.png$/);
-  expect(await pngSize(all, info.outputPath("options.png"))).toEqual({ width: 2160, height: 2700 });
+  // The options image is as tall as its list: 1080 px wide (2× density), between the minimum and one 9:16 page.
+  const opt = await pngSize(all, info.outputPath("options.png"));
+  expect(opt.width).toBe(2160);
+  expect(opt.height).toBeGreaterThanOrEqual(1520);
+  expect(opt.height).toBeLessThanOrEqual(3840);
+
+  // My company branding: own name in the file, live preview, one-click reset back to TDIS.
+  await cmp.getByRole("radio", { name: /My company/ }).click();
+  await cmp.getByLabel("Company name").fill("Acme Travel");
+  await cmp.getByLabel("Header colour (hex)").fill("#0F766E");
+  await cmp.getByLabel("Email").fill("hi@acme.test");
+  await expect(cmp.getByRole("button", { name: /Download PNG/ })).toBeEnabled();
+  const dl3 = page.waitForEvent("download");
+  await cmp.getByRole("button", { name: /Download PNG/ }).click();
+  expect((await dl3).suggestedFilename()).toMatch(/^Acme-Travel-Flight-Options-LOS-PHC-/);
+  await cmp.getByRole("button", { name: "Reset to TDIS branding" }).click();
+  await expect(cmp.getByRole("radio", { name: /TDIS Logistics/ })).toHaveAttribute("aria-checked", "true");
+  await expect(cmp.getByLabel("Company name")).toHaveCount(0);
+  const dl4 = page.waitForEvent("download");
+  await cmp.getByRole("button", { name: /Download PNG/ }).click();
+  expect((await dl4).suggestedFilename()).toMatch(/^TDIS-Flight-Options-LOS-PHC-/);
 });
 
 test("typed search asks for what's missing, then searches", async ({ page }) => {

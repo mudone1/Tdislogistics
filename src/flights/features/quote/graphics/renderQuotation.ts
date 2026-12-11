@@ -4,45 +4,62 @@ import { formatDuration, formatLongDate, MON } from "@/flights/lib/dates";
 import { formatNaira } from "@/flights/lib/money";
 import { paxSummary } from "@/flights/features/search/format";
 import { FARE_CHANGE_NOTE, quoteTerms, type Quote } from "../quoteModel";
-import { C, ensureFonts, footerBand, GRAPHIC, headerBand, loadImage, makeCanvas, Pen, logoWatermark } from "./canvasKit";
+import { displayRef, TDIS_BRAND, type Brand } from "../branding/brand";
+import { themeFor } from "../branding/theme";
+import { brandLogo, ensureFonts, footerBand, GRAPHIC, headerBand, loadImage, makeCanvas, Pen, logoWatermark } from "./canvasKit";
 
 // The single-trip quotation, 1080 × 1350 (Instagram portrait). Laid out as
 // blocks whose spacing stretches or shrinks so one-way and round-trip
-// quotations both fill the frame without overflowing.
+// quotations both fill the frame without overflowing. Colours, logo and
+// contact details come from the brand (TDIS by default).
 const FOOTER_H = 84;
 const TOP = 310;
 
-export async function renderQuotation(canvas: HTMLCanvasElement, q: Quote, font: string): Promise<void> {
+export async function renderQuotation(canvas: HTMLCanvasElement, q: Quote, font: string, brand: Brand = TDIS_BRAND): Promise<void> {
   await ensureFonts(font);
-  const logo = await loadImage("/images/Tdis_logo.jpeg");
+  const logo = await brandLogo(brand);
   const marks = await Promise.all(q.legs.map((l) => { const s = airlineLogo(l.offer.airline); return s ? loadImage(s) : null; }));
 
-  const ctx = makeCanvas(canvas);
-  const pen = new Pen(ctx, font);
-  ctx.fillStyle = C.page; ctx.fillRect(0, 0, GRAPHIC.W, GRAPHIC.H);
+  const theme = themeFor(brand.colors);
+  const terms = quoteTerms(q, brand.kind === "tdis" ? "TDIS" : brand.company);
+  const H = GRAPHIC.H;
+  const ctx = makeCanvas(canvas, H);
+  const pen = new Pen(ctx, font, theme, H);
+  const C = pen.t;
+  ctx.fillStyle = C.page; ctx.fillRect(0, 0, GRAPHIC.W, H);
 
   const issued = q.issuedAt;
   const hhmm = (d: Date) => `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
-  headerBand(pen, logo, TOP, "FLIGHT QUOTATION", [q.ref, `Issued ${issued.getDate()} ${MON[issued.getMonth()]} ${issued.getFullYear()}, ${hhmm(issued)}`]);
+  headerBand(pen, brand, logo, TOP, "FLIGHT QUOTATION", [displayRef(brand, q.ref), `Issued ${issued.getDate()} ${MON[issued.getMonth()]} ${issued.getFullYear()}, ${hhmm(issued)}`]);
 
   // Route hero inside the header band: first departure to final destination
   // (multi-city lists the stops in between).
   const multiCity = q.request.tripType === "MULTI_CITY";
   const o = q.legs[0]!.offer.origin, d = multiCity ? q.legs.at(-1)!.offer.destination : q.legs[0]!.offer.destination;
-  pen.text(o, 56, 258, 88, C.white, 800);
-  pen.text(d, 1024, 258, 88, C.white, 800, "right");
-  pen.text(cityOf(o).toUpperCase(), 58, 290, 16, C.onBlue, 600, "left", 2);
-  pen.text(cityOf(d).toUpperCase(), 1022, 290, 16, C.onBlue, 600, "right", 2);
-  pen.dashed(300, 228, 780, 228, C.white, 3);
-  ctx.beginPath(); ctx.arc(540, 228, 28, 0, Math.PI * 2); ctx.fillStyle = C.gold; ctx.fill();
+  pen.text(o, 56, 258, 88, C.onHead, 800);
+  pen.text(d, 1024, 258, 88, C.onHead, 800, "right");
+  pen.text(cityOf(o).toUpperCase(), 58, 290, 16, C.onHeadSoft, 600, "left", 2);
+  pen.text(cityOf(d).toUpperCase(), 1022, 290, 16, C.onHeadSoft, 600, "right", 2);
+  pen.dashed(300, 228, 780, 228, C.onHead, 3);
+  ctx.beginPath(); ctx.arc(540, 228, 28, 0, Math.PI * 2); ctx.fillStyle = C.accent; ctx.fill();
   pen.plane(540, 228, 32, C.white);
   const tag = multiCity ? `MULTI-CITY · ${q.legs.length} FLIGHTS` : q.request.tripType === "ROUND_TRIP" ? "ROUND TRIP" : "ONE-WAY";
-  pen.text(tag, 540, 186, 15, C.white, 800, "center", 3);
-  if (multiCity) pen.text(`via ${q.legs.slice(0, -1).map((l) => cityOf(l.offer.destination)).join(", ")}`, 540, 290, 15, C.onBlue, 600, "center");
+  pen.text(tag, 540, 186, 15, C.onHead, 800, "center", 3);
+  if (multiCity) pen.text(`via ${q.legs.slice(0, -1).map((l) => cityOf(l.offer.destination)).join(", ")}`, 540, 290, 15, C.onHeadSoft, 600, "center");
 
   // ---- blocks below the header ----
+  const blocks = quotationBlocks(pen, q, terms, marks);
+  const free = H - FOOTER_H - TOP - blocks.reduce((s, b) => s + b.h, 0);
+  const gap = Math.max(4, Math.min(56, free / (blocks.length + 1)));
+  let y = TOP + gap;
+  for (const b of blocks) { b.draw(y); y += b.h + gap; }
+
+  footerBand(pen, H - FOOTER_H, brand);
+  logoWatermark(pen, brand, logo, TOP, H - FOOTER_H);
+}
+
+function quotationBlocks(pen: Pen, q: Quote, terms: string[], marks: (HTMLImageElement | null)[] = []) {
   const p = q.pricing;
-  const terms = quoteTerms(q);
   // Three or more flights: compact flight cards. Many fare lines: one line per flight.
   const compact = q.legs.length > 2;
   const grouped = p.lines.length > 4;
@@ -56,18 +73,13 @@ export async function renderQuotation(canvas: HTMLCanvasElement, q: Quote, font:
     { h: 30 + 16 + breakdownRows * rowH + 66, draw: (y) => drawBreakdown(pen, q, y, grouped, rowH) },
     // Heights measured from the wrapped text, so nothing runs under the footer.
     { h: 30 + terms.reduce((s, t) => s + pen.lines(`•  ${t}`, 968, 13.5) * 20 + 2, 0), draw: (y) => drawTerms(pen, terms, y) },
-    { h: pen.lines(FARE_CHANGE_NOTE, 968, 15, 800) * 21 + 4, draw: (y) => pen.para(FARE_CHANGE_NOTE, 56, y + 18, 968, 15, 21, C.ink, 800) },
+    { h: pen.lines(FARE_CHANGE_NOTE, 968, 15, 800) * 21 + 4, draw: (y) => pen.para(FARE_CHANGE_NOTE, 56, y + 18, 968, 15, 21, pen.t.ink, 800) },
   ];
-  const free = GRAPHIC.H - FOOTER_H - TOP - blocks.reduce((s, b) => s + b.h, 0);
-  const gap = Math.max(4, Math.min(56, free / (blocks.length + 1)));
-  let y = TOP + gap;
-  for (const b of blocks) { b.draw(y); y += b.h + gap; }
-
-  footerBand(pen, GRAPHIC.H - FOOTER_H, q.contact);
-  logoWatermark(pen, logo, TOP, GRAPHIC.H - FOOTER_H);
+  return blocks;
 }
 
 function drawPassengers(pen: Pen, q: Quote, y: number) {
+  const C = pen.t;
   pen.rect(56, y, 968, 88, 20, C.white);
   pen.text("PASSENGER", 88, y + 32, 13, C.grey, 700, "left", 2);
   const who = [q.passenger.title, q.passenger.name].filter((s) => s.trim()).join(" ");
@@ -79,6 +91,7 @@ function drawPassengers(pen: Pen, q: Quote, y: number) {
 }
 
 function drawLeg(pen: Pen, leg: Quote["legs"][number], mark: HTMLImageElement | null, y: number) {
+  const C = pen.t;
   const f = leg.offer, ctx = pen.ctx, h = 186;
   pen.rect(56, y, 968, h, 22, C.white);
   // ticket perforation
@@ -97,8 +110,8 @@ function drawLeg(pen: Pen, leg: Quote["legs"][number], mark: HTMLImageElement | 
   pen.text(`${f.origin} · ${cityOf(f.origin)}`, 88, y + 176, 15, C.grey, 600);
   pen.text(f.arrival ?? "--:--", 992, y + 152, 46, C.ink, 800, "right");
   pen.text(`${cityOf(f.destination)} · ${f.destination}`, 992, y + 176, 15, C.grey, 600, "right");
-  pen.dashed(330, y + 136, 750, y + 136, C.goldLight, 2.5);
-  pen.plane(540, y + 136, 28, C.gold);
+  pen.dashed(330, y + 136, 750, y + 136, C.accentLight, 2.5);
+  pen.plane(540, y + 136, 28, C.accent);
   if (f.durationMinutes) pen.text(formatDuration(f.durationMinutes), 540, y + 116, 15, C.ink, 700, "center");
   const stops = f.stops == null ? "" : f.stops === 0 ? "Direct" : `${f.stops} stop${f.stops > 1 ? "s" : ""}${f.via ? ` · ${f.via}` : ""}`;
   if (stops) pen.text(stops, 540, y + 166, 14, C.grey, 600, "center");
@@ -106,6 +119,7 @@ function drawLeg(pen: Pen, leg: Quote["legs"][number], mark: HTMLImageElement | 
 }
 
 function drawBreakdown(pen: Pen, q: Quote, y: number, grouped: boolean, rowH: number) {
+  const C = pen.t;
   const p = q.pricing, multi = q.legs.length > 1;
   pen.text("FARE BREAKDOWN", 56, y + 18, 14, C.grey, 800, "left", 3);
   const top = y + 30, rows = (grouped ? q.legs.length : p.lines.length) + 1, h = 16 + rows * rowH + 66;
@@ -130,13 +144,14 @@ function drawBreakdown(pen: Pen, q: Quote, y: number, grouped: boolean, rowH: nu
   pen.text("Taxes & charges", 88, ly, 18, C.ink, 600);
   pen.text("Included in fare", 992, ly, 17, C.grey, 600, "right");
   const ty = top + h - 62;
-  pen.rect(56, ty, 968, 62, [0, 0, 20, 20], C.night);
-  pen.text("TOTAL", 88, ty + 40, 18, C.white, 800, "left", 3);
-  pen.text(`${formatNaira(p.perAdult)} per adult`, 600, ty + 39, 15, C.mist, 500, "right");
-  pen.text(formatNaira(p.total), 992, ty + 43, 34, C.white, 800, "right");
+  pen.rect(56, ty, 968, 62, [0, 0, 20, 20], C.foot);
+  pen.text("TOTAL", 88, ty + 40, 18, C.onFoot, 800, "left", 3);
+  pen.text(`${formatNaira(p.perAdult)} per adult`, 600, ty + 39, 15, C.onFootSoft, 500, "right");
+  pen.text(formatNaira(p.total), 992, ty + 43, 34, C.onFoot, 800, "right");
 }
 
 function drawTerms(pen: Pen, terms: string[], y: number) {
+  const C = pen.t;
   pen.text("TERMS", 56, y + 14, 13, C.grey, 800, "left", 3);
   let ty = y + 38;
   for (const t of terms) ty = pen.para(`•  ${t}`, 56, ty, 968, 13.5, 20, C.grey) + 2;
@@ -146,16 +161,18 @@ const LEG_COMPACT_H = 92;
 
 /** "OUTBOUND" / "RETURN" / "FLIGHT 2" pill, right-aligned at x. */
 function legBadge(pen: Pen, label: string, right: number, top: number) {
+  const C = pen.t;
   const ret = label === "Return";
   const text = label.toUpperCase();
   const w = Math.max(112, pen.width(text, 13, 800) + 2 * text.length + 32);
-  pen.rect(right - w, top, w, 34, 17, ret ? "#F6EDE4" : "#E3EAF8");
-  pen.text(text, right - w / 2, top + 23, 13, ret ? "#8B5E3C" : C.navy, 800, "center", 2);
+  pen.rect(right - w, top, w, 34, 17, ret ? C.badgeRet : C.badgeOut);
+  pen.text(text, right - w / 2, top + 23, 13, ret ? C.badgeRetText : C.label, 800, "center", 2);
 }
 
 // Three or more flights: one compact card per flight, so the whole journey
 // fits the same 1080 × 1350 quotation.
 function drawLegCompact(pen: Pen, leg: Quote["legs"][number], mark: HTMLImageElement | null, y: number) {
+  const C = pen.t;
   const f = leg.offer, h = LEG_COMPACT_H;
   pen.rect(56, y, 968, h, 20, C.white);
   pen.airlineMark(mark, airlineInitials(f.airline), 104, y + 32, 22);
@@ -166,7 +183,7 @@ function drawLegCompact(pen: Pen, leg: Quote["legs"][number], mark: HTMLImageEle
   legBadge(pen, leg.label, 994, y + 12);
   pen.text(f.departure, 560, y + 54, 34, C.ink, 800, "right");
   pen.text(f.origin, 560, y + 78, 14, C.grey, 700, "right");
-  pen.plane(640, y + 43, 22, C.gold);
+  pen.plane(640, y + 43, 22, C.accent);
   if (f.durationMinutes) pen.text(formatDuration(f.durationMinutes), 640, y + 78, 13, C.grey, 600, "center");
   pen.text(f.arrival ?? "--:--", 720, y + 54, 34, C.ink, 800);
   pen.text(f.destination, 720, y + 78, 14, C.grey, 700);
