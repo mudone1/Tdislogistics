@@ -373,6 +373,17 @@ describe("R: reschedule (United, Enugu Air, XeJet, Rano)", () => {
     expect(sent.filter((s) => s.chatId === GROUP).map((s) => s.text)).toEqual(["Copy"]);
   });
 
+  it("a ticket picture with a caption: the PNR comes from the picture", async () => {
+    const { sent, say, api } = setup([]);
+    api.readPnr = vi.fn(async () => ({ pnr: "ENU7QK", airline: "ENUGU", surnames: ["MARSHALL"], flights: [{ from: "ENU", to: "ABV", date: "2026-12-14", time: "09:05" }] }));
+    await say("R Enu Abv on Wednesday", {
+      quoted: { messageId: "pic", text: "140,000\nKindly confirm the itinerary before advising issuance" },
+      quotedMedia: async () => ({ buffer: Buffer.from("jpg"), mimeType: "image/jpeg" }),
+    });
+    expect(sent[0]).toEqual({ chatId: GROUP, text: "Copy" });
+    expect(sent.find((s) => s.chatId === ROOM)!.text).toContain("🔁 Enugu Air rescheduling — Don's group\nChange to: 20 Dec 2026, 09:05\n");
+  });
+
   it("ValueJet: left to the staff; R without a reply: not a reschedule", async () => {
     const { sent, say } = setup([]);
     await say("R 20 Dec", { quoted: { messageId: "v", text: "ValueJet VK321 PNR SJZYUR" } });

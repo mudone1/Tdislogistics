@@ -639,8 +639,9 @@ export class BookingDesk {
       const media = await msg.quotedMedia().catch(() => null);
       const read = media ? await this.api.readPnr(media).catch(() => null) : null;
       if (read) {
-        pnr = pnr ?? read.pnr;
-        airline = airline ?? read.airline;
+        // The ticket picture itself wins over its caption.
+        pnr = read.pnr;
+        airline = read.airline ?? airline;
         surname = read.surnames?.[0] ?? null;
         if (read.flights?.length) flights = read.flights;
       }
