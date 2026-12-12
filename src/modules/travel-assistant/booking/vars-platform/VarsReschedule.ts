@@ -62,14 +62,28 @@ export const VARS_PORTALS: Record<"UNITED" | "ENUGU" | "XEJET" | "RANO", VarsPor
   },
 };
 
+// "mail": the Change Flight page has no tick box for the flight — a no-show
+// or a flown ticket, which can't be changed online. Staff email the airline.
 export type RescheduleResult =
   | { status: "quote"; amount: number; screenshot: Buffer; flight: string }
-  | { status: "done"; screenshot: Buffer; flight: string };
+  | { status: "done"; screenshot: Buffer; flight: string }
+  | { status: "mail"; lastName: string | null; flights: string[] };
 
 interface TicketLeg {
   flight: string;
   route: string;
   departs: string;
+  hasBox: boolean;
+}
+
+/** Surnames on the booking page: "MR MUHAMMED ABDULWAHAB" → ABDULWAHAB. */
+export function passengerSurnames(text: string): string[] {
+  const names = new Set<string>();
+  for (const line of text.split(/[\n\t]/)) {
+    const m = /^\s*(?:MR|MRS|MS|MISS|MSTR|MASTER|DR|PROF)\.?\s+([A-Z][A-Z'\-]+(?:\s+[A-Z][A-Z'\-]+)+)\s*$/.exec(line);
+    if (m) names.add(m[1].trim().split(/\s+/).pop()!);
+  }
+  return [...names];
 }
 
 /** "Total Payable: 984,000.00 NGN" → 984000; null when the page shows no total. */
@@ -105,21 +119,35 @@ export async function rescheduleVarsTicket(
 
     // --- Find the booking ---
     await openBooking(page, pnr, logTag);
+    const surnames = passengerSurnames(await bodyText(page));
 
     // --- Change Flight: which flight ---
     await clickByText(page, /^\s*Change Flight\s*$/i, "the Change Flight link");
-    await page.getByText(/select the flight you want to change/i).first().waitFor({ state: "visible", timeout: 30000 });
+    await page.getByText(/select the flight you want to change|change booking/i).first().waitFor({ state: "visible", timeout: 30000 });
+    await page.waitForTimeout(800);
     const basket = await bodyText(page);
     const legs = await readTicketLegs(page);
     if (!legs.length) throw new Error(`${pnr}: no flights listed to change. Page: ${tidy(basket)}`);
+    const describe = (l: TicketLeg) => [l.flight, l.route, l.departs].filter(Boolean).join(" ");
+    // No tick boxes (or stars instead): a no-show or flown ticket — staff email the airline.
+    if (!legs.some((l) => l.hasBox)) {
+      console.log(`[${logTag}] ${pnr}: no tick boxes on Change Flight — needs a mail`);
+      return { status: "mail", lastName: surnames[0] ?? null, flights: legs.map(describe) };
+    }
     const legIndex = pickLegToChange(legs, request);
     const leg = legs[legIndex];
+    if (!leg.hasBox) {
+      console.log(`[${logTag}] ${pnr}: no tick box for ${describe(leg)} — needs a mail`);
+      return { status: "mail", lastName: surnames[0] ?? null, flights: [describe(leg)] };
+    }
     console.log(`[${logTag}] ${pnr}: changing ${leg.flight} ${leg.route} ${leg.departs} (${legs.length} flight(s) on the ticket)`);
     const cabin = ticketCabin(basket, legIndex);
     const seats = passengerSeats(basket);
     await page.evaluate((i) => {
-      const boxes = Array.from(document.querySelectorAll<HTMLInputElement>('table input[type="checkbox"]'));
-      const box = boxes[i];
+      const rows = Array.from(document.querySelectorAll<HTMLTableRowElement>("table tr")).filter((tr) =>
+        Array.from(tr.querySelectorAll("td")).some((td) => /^[A-Z]{3}\s*-\s*[A-Z]{3}$/.test((td.textContent ?? "").trim()))
+      );
+      const box = rows[i]?.querySelector<HTMLInputElement>('input[type="checkbox"]');
       if (box && !box.checked) box.click();
     }, legIndex);
     await clickByText(page, /^\s*Change\s*$/i, "the Change button");
@@ -241,18 +269,24 @@ async function clickByText(page: Page, text: RegExp, what: string): Promise<void
   await page.waitForLoadState("domcontentloaded").catch(() => {});
 }
 
-/** The flights on the ticket: the rows with a tick box under "Please select the flight you want to change". */
+/**
+ * The flights on the ticket under "Please select the flight you want to
+ * change": every row with a route ("ABV - LOS"), and whether it has a usable
+ * tick box (a no-show or flown flight shows none, or a star).
+ */
 async function readTicketLegs(page: Page): Promise<TicketLeg[]> {
   return page.evaluate(() =>
     Array.from(document.querySelectorAll<HTMLTableRowElement>("table tr"))
-      .filter((tr) => tr.querySelector('input[type="checkbox"]'))
       .map((tr) => {
         const cells = Array.from(tr.querySelectorAll("td")).map((td) => (td.textContent ?? "").replace(/\s+/g, " ").trim());
         const route = cells.find((c) => /^[A-Z]{3}\s*-\s*[A-Z]{3}$/.test(c)) ?? "";
-        const flight = cells.find((c) => /^[A-Z0-9]{2}\d{2,4}$/.test(c)) ?? cells[1] ?? "";
+        const flight = cells.find((c) => /^[A-Z0-9]{2}\d{2,4}$/.test(c)) ?? "";
         const departs = cells.find((c) => /\d{1,2}:\d{2}/.test(c)) ?? "";
-        return { flight, route, departs };
+        const box = tr.querySelector<HTMLInputElement>('input[type="checkbox"]');
+        const hasBox = !!box && !box.disabled && box.offsetParent !== null;
+        return { flight, route, departs, hasBox };
       })
+      .filter((l) => l.route)
   );
 }
 

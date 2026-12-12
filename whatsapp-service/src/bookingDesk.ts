@@ -70,7 +70,10 @@ export interface DeskApi {
   /** Opens an issued ValueJet ticket with this staff member's login (throws with the reason when it can't). */
   openTicket(input: { userId: string; pnr: string }): Promise<{ pnr: string; flights: string[]; screenshot: Buffer | null }>;
   /** Reschedules a United/Enugu/XeJet/Rano ticket: "quote" stops at the amount to pay; "done" went through (nothing to pay). */
-  reschedule(input: { userId: string; airline: string; pnr: string; text: string }): Promise<{ status: "quote" | "done"; amount: number; screenshot: Buffer | null }>;
+  reschedule(input: { userId: string; airline: string; pnr: string; text: string }): Promise<
+    | { status: "quote" | "done"; amount: number; screenshot: Buffer | null }
+    | { status: "mail"; lastName: string | null; flights: string[] }
+  >;
 }
 
 export interface DeskIO {
@@ -607,6 +610,22 @@ export class BookingDesk {
   private async runReschedule(req: DeskRequest, login: DeskLogin): Promise<void> {
     try {
       const done = await this.api.reschedule({ userId: login.userId, airline: req.details!.airline ?? "", pnr: req.pnr!, text: req.text });
+      if (done.status === "mail") {
+        // No tick box on Change Flight: a no-show or flown ticket. Staff email the airline.
+        const airline = AIRLINE_NAMES[req.details!.airline ?? ""] ?? req.details!.airline;
+        await this.toControlRoom(
+          [
+            `📧 *Kindly send mail to reschedule* — ${airline}, ${req.group}`,
+            `PNR: ${req.pnr}`,
+            `Last name: ${done.lastName ?? "(see the ticket)"}`,
+            ...(done.flights.length ? [`Booked: ${done.flights.join(" / ")}`] : []),
+            `Change to: ${stripRescheduleTrigger(req.text)}`,
+            "(No tick box on Change Flight — the ticket is a no-show or already flown.)",
+          ].join("\n")
+        );
+        await this.io.sendText(req.chatId, "Sending mail");
+        return;
+      }
       const caption = done.status === "quote" ? "Kindly advise issuance" : "Ticket rescheduled as requested";
       if (done.screenshot) await this.io.sendImage(req.chatId, done.screenshot, caption);
       else await this.io.sendText(req.chatId, caption);

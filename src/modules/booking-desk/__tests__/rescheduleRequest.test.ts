@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@jest/globals";
 import { isRescheduleTrigger, parseRescheduleText, pickLegToChange, writtenTime } from "../rescheduleRequest";
-import { passengerSeats, pickDepartureTime, readTotalPayable, ticketCabin } from "../../travel-assistant/booking/vars-platform/VarsReschedule";
+import { passengerSurnames, passengerSeats, pickDepartureTime, readTotalPayable, ticketCabin } from "../../travel-assistant/booking/vars-platform/VarsReschedule";
 
 describe("R: reading the change", () => {
   it("trigger", () => {
@@ -47,5 +47,12 @@ describe("reschedule pages (from the United recording)", () => {
     expect(pickDepartureTime(["07:10", "12:20"], "12:00")).toBe("12:20");
     expect(() => pickDepartureTime(["07:10", "12:20"], null)).toThrow(/Add the time/);
     expect(() => pickDepartureTime(["07:10", "12:20"], "16:00")).toThrow(/No flight at 16:00/);
+  });
+});
+
+describe("no-show / flown tickets", () => {
+  it("reads the surnames on the booking page", () => {
+    expect(passengerSurnames("Passengers\nMR MUHAMMED ABDULWAHAB\nMRS SALISU IBRAHIM\n")).toEqual(["ABDULWAHAB", "IBRAHIM"]);
+    expect(passengerSurnames("no names here")).toEqual([]);
   });
 });

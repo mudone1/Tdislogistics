@@ -346,6 +346,19 @@ describe("R: reschedule (United, Enugu Air, XeJet, Rano)", () => {
     expect(sent).toEqual([]);
   });
 
+  it("no tick box (no-show / flown): control room gets the mail details, the group 'Sending mail'", async () => {
+    const { sent, say, roomSay, api } = setup([]);
+    api.reschedule = vi.fn(async () => ({ status: "mail" as const, lastName: "ABDULWAHAB", flights: ["UN0595 ABV - LOS Tue, 15 Dec 2026 19:30"] })) as never;
+    await say("R ABV-LOS 20 Dec 7pm", { quoted: ticket });
+    await roomSay("1");
+    await vi.advanceTimersByTimeAsync(10);
+    const mail = sent.find((s) => s.chatId === ROOM && s.text.startsWith("📧"))!.text;
+    expect(mail).toBe(
+      "📧 *Kindly send mail to reschedule* — United, Don's group\nPNR: AGXPDV\nLast name: ABDULWAHAB\nBooked: UN0595 ABV - LOS Tue, 15 Dec 2026 19:30\nChange to: ABV-LOS 20 Dec 7pm\n(No tick box on Change Flight — the ticket is a no-show or already flown.)"
+    );
+    expect(sent.filter((s) => s.chatId === GROUP).map((s) => s.text)).toEqual(["Copy", "Sending mail"]);
+  });
+
   it("a failure goes to the control room only", async () => {
     const { sent, say, roomSay, api } = setup([]);
     api.reschedule = vi.fn(async () => {
