@@ -79,3 +79,13 @@ describe("missingDetails", () => {
     expect(m[0]).toContain("not Air Peace");
   });
 });
+
+describe("title from the name", () => {
+  it("clearly male is Mr, clearly female is Ms, unsure asks", async () => {
+    const { titleFromGender } = await import("../bookingRequest");
+    expect(titleFromGender("male")).toBe("Mr");
+    expect(titleFromGender("female")).toBe("Ms");
+    expect(titleFromGender(null)).toBeNull();
+    expect(titleFromGender("unknown")).toBeNull();
+  });
+});

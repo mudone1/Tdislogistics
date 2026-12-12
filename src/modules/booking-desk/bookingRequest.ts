@@ -88,6 +88,15 @@ function normalizeTitle(raw: unknown): string | null {
   return BOOKING_TITLES.find((t) => t.toLowerCase() === s) ?? null;
 }
 
+// No title written: a clearly male name is Mr and a clearly female name is
+// Ms (every portal that asks for a title offers Ms; ValueJet asks for none).
+// Unclear names stay without a title, and the customer is asked.
+export function titleFromGender(gender: unknown): string | null {
+  if (gender === "male") return "Mr";
+  if (gender === "female") return "Ms";
+  return null;
+}
+
 function cleanName(raw: unknown): string {
   return typeof raw === "string" ? raw.trim().replace(/\s+/g, " ") : "";
 }
@@ -95,7 +104,7 @@ function cleanName(raw: unknown): string {
 const EXTRACT_PROMPT = `You read flight booking requests sent to a Nigerian travel agency on WhatsApp.
 Return ONLY JSON:
 {"airline": string|null, "origin": string|null, "destination": string|null, "date": "YYYY-MM-DD"|null,
- "time": string|null, "passengers": [{"title": string|null, "firstName": string, "lastName": string}],
+ "time": string|null, "passengers": [{"title": string|null, "gender": "male"|"female"|null, "firstName": string, "lastName": string}],
  "phone": string|null, "email": string|null}
 Rules:
 - airline: the airline named, as written (e.g. "United", "Enugu Air", "Rano", "XeJet", "ValueJet").
@@ -103,6 +112,10 @@ Rules:
 - date: resolve words like "tomorrow" or "Friday" against today's date, given below.
 - time: the departure time asked for, exactly as written ("7am", "13:00", "1 pm"), or null.
 - passengers: every traveller. title is Mr, Mrs, Ms, Miss, Master or Dr ONLY if written; otherwise null. Never guess a title.
+  gender: from the given (first and middle) names only, not the surname. "male" when every given name is widely known as a
+  male name (Nigerian — Yoruba, Igbo, Hausa — Muslim, Christian or English names, e.g. Muhammed, Chinedu, Tunde, John);
+  "female" when a given name is widely known as a female name (e.g. Aisha, Ngozi, Funke, Mary); null when a name is
+  unisex or you aren't sure (e.g. Tobi, Ayo, Chidi, Kelechi, Sam). Fill it whether or not a title is written.
   firstName and lastName as written (surname is usually the last word unless written "SURNAME, First").
 - phone/email: the contact details, as written, or null.
 Never invent anything that isn't in the message.`;
@@ -125,7 +138,7 @@ export async function readBookingRequest(text: string): Promise<BookingRequest> 
   const airline = toStaffLoginAirline(airlineText) ?? airlineFromText(text);
   const passengers = (Array.isArray(ai.passengers) ? ai.passengers : [])
     .map((p) => p as Record<string, unknown>)
-    .map((p) => ({ title: normalizeTitle(p.title), firstName: cleanName(p.firstName), lastName: cleanName(p.lastName) }))
+    .map((p) => ({ title: normalizeTitle(p.title) ?? titleFromGender(p.gender), firstName: cleanName(p.firstName), lastName: cleanName(p.lastName) }))
     .filter((p) => p.firstName || p.lastName);
   const code = (v: unknown) => (typeof v === "string" && /^[A-Za-z]{3}$/.test(v.trim()) ? v.trim().toUpperCase() : null);
   const date = typeof ai.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(ai.date) ? ai.date : plain.date;

@@ -734,6 +734,17 @@ export async function bookVarsPlatformOnHold(
     // "Validation Failed<br/>Surname ... invalid" caught a bad passenger
     // name during live testing. Surface that message on failure instead of
     // only finding out 30s later that the confirmation page never showed.
+    // The total under the itinerary, read now — passengers, phone and
+    // email are filled and nothing is submitted yet. This is the price staff
+    // quote with the hold; the confirmation page doesn't reliably show it.
+    const preSubmitText = await page.evaluate(() => document.body?.innerText ?? "").catch(() => "");
+    const preSubmitTotal = readPageTotal(preSubmitText);
+    console.log(`[${logTag}] total before submitting: ${preSubmitTotal ?? "not found"}`);
+    if (preSubmitTotal == null) {
+      const hint = preSubmitText.match(/[^\n]*(?:total|amount|NGN)[^\n]*/gi)?.slice(0, 8);
+      console.log(`DIAGNOSTIC [${logTag}] price lines before submit: ${JSON.stringify(hint ?? [])}`);
+    }
+
     await reportStage("CREATING_HOLD");
     console.log(`[${logTag}] submitting hold`);
     let validationError: string | null = null;
@@ -861,6 +872,10 @@ export async function bookVarsPlatformOnHold(
       pnr ? verifyBookingReference(context, mmbUrl, pnr, request.passenger.lastName, logTag) : Promise.resolve(false),
     ]);
     const result = parseConfirmation(raw, screenshot, fareAmountFallback);
+    if (preSubmitTotal != null) {
+      result.totalPayable = preSubmitTotal;
+      result.currency = "NGN";
+    }
     if (!verified) {
       throw new Error(
         result.pnr
@@ -1208,6 +1223,28 @@ async function clickNext(
   }
 
   await page.waitForLoadState("domcontentloaded").catch(() => {});
+}
+
+/**
+ * The grand total on the payment page, before the hold is submitted. Lines
+ * such as "Total Payable: 231,000 NGN", "Flights Total 231000 NGN" or
+ * "Total NGN 231,000.00"; the largest total wins, since the grand total is
+ * never smaller than a fare or tax subtotal.
+ */
+export function readPageTotal(text: string): number | null {
+  const amounts: number[] = [];
+  const patterns = [
+    /total[^\n\d]{0,40}?([\d,]+(?:\.\d{1,2})?)\s*NGN/gi,
+    /total[^\n\d]{0,40}?NGN\s*([\d,]+(?:\.\d{1,2})?)/gi,
+    /amount outstanding[^\n\d]{0,20}?([\d,]+(?:\.\d{1,2})?)/gi,
+  ];
+  for (const re of patterns) {
+    for (const m of text.matchAll(re)) {
+      const n = parseFloat(m[1].replace(/,/g, ""));
+      if (Number.isFinite(n) && n >= 1000) amounts.push(n);
+    }
+  }
+  return amounts.length ? Math.max(...amounts) : null;
 }
 
 function parseConfirmation(raw: string, screenshot: Buffer | null, fareAmountFallback?: number): BookOnHoldResult {

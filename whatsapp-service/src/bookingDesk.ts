@@ -388,11 +388,11 @@ export class BookingDesk {
           continue;
         }
         if (job.status === "SUCCESS" && job.result) {
-          // Screenshot caption: the amount and a reminder to check the
-          // itinerary (the PNR is on the screenshot itself).
+          // Screenshot caption: the price alone ("153,000"), then the
+          // reminder in bold (the PNR is on the screenshot itself).
           const lines: string[] = [];
-          if (job.result.totalPayable != null) lines.push(`Amount: ${job.result.currency ? `${job.result.currency} ` : ""}${job.result.totalPayable.toLocaleString("en-US")}`);
-          lines.push("Kindly confirm the itinerary before advising issuance");
+          if (job.result.totalPayable != null) lines.push(job.result.totalPayable.toLocaleString("en-US", { maximumFractionDigits: 2 }));
+          lines.push("*Kindly confirm the itinerary before advising issuance*");
           const caption = lines.join("\n");
           // Text only when the screenshot can't be sent: the PNR goes in then.
           const textOnly = job.result.pnr ? `PNR: ${job.result.pnr}\n${caption}` : caption;
