@@ -9,8 +9,8 @@
 //   leg[3] / leg[6]  from / to    leg[8] / leg[10]  [hour, minute]
 //   leg[22]  [airline code, flight number]
 //
-// Quote price = Google's fare, no markup (GOOGLE_FLIGHTS_MARKUP_PERCENT to add
-// one). Air Peace fares then get Air Peace's ₦100 rounding.
+// Quote price = Google's fare + 3% (GOOGLE_FLIGHTS_MARKUP_PERCENT to
+// change). Air Peace fares then get Air Peace's ₦100 rounding.
 
 import type { FlightOption, FlightSearchQuery, FlightSearchResult } from "../../../src/modules/travel-assistant/core/types";
 import { roundAirPeaceFare } from "../flybro/FlyBroSearch";
@@ -22,8 +22,8 @@ const MAX_AIRLINES = 8;
 
 function markupPercent(): number {
   const raw = process.env.GOOGLE_FLIGHTS_MARKUP_PERCENT;
-  const n = raw != null && raw.trim() !== "" ? Number(raw) : 0;
-  return Number.isFinite(n) && n >= 0 ? n : 0;
+  const n = raw != null && raw.trim() !== "" ? Number(raw) : 3;
+  return Number.isFinite(n) && n >= 0 ? n : 3;
 }
 
 // Quote cabin -> words added to the Google query, and the fare-class name
