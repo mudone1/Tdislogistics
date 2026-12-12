@@ -203,7 +203,7 @@ export function flightsInText(text: string): TicketRead["flights"] {
 /** The reschedule mail, the way TDIS staff write it. */
 export function rescheduleMail(m: { pnr: string; surname: string | null; route: string | null; date: string | null; time: string | null }): string {
   return [
-    "Kindly reschedule ticket",
+    "Kindly reschedule tickets,",
     "",
     m.pnr,
     m.surname ?? "(surname: see the ticket)",
