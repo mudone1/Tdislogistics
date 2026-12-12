@@ -35,7 +35,7 @@ export default defineConfig({
   },
   projects: [
     { name: "desktop", testMatch: /qa\..*\.spec\.ts/, use: { viewport: { width: 1280, height: 800 } } },
-    { name: "mobile", testMatch: /qa\.flow\.spec\.ts/, use: { ...devices["Pixel 7"], channel } },
+    { name: "mobile", testMatch: /qa\.(flow|branding)\.spec\.ts/, use: { ...devices["Pixel 7"], channel } },
     { name: "demo", testMatch: /demo\.spec\.ts/, timeout: 180_000 },
   ],
 });

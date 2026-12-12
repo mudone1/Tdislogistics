@@ -1,6 +1,6 @@
-// Uploaded company logos: checked, then redrawn as a PNG no larger than
-// MAX_W × MAX_H (keeping its proportions and any transparency), so the
-// image is crisp in the logo box at 2× density without storing huge files.
+// Uploaded company logos: checked, then redrawn no larger than MAX_W × MAX_H
+// (keeping its proportions and any transparency) as a compact PNG or WebP,
+// crisp in the logo box at 2× density and small enough to keep in the browser.
 export const LOGO_TYPES = ["image/png", "image/jpeg", "image/svg+xml"] as const;
 export const LOGO_ACCEPT = ".png,.jpg,.jpeg,.svg,image/png,image/jpeg,image/svg+xml";
 export const MAX_LOGO_BYTES = 5 * 1024 * 1024;
@@ -15,6 +15,15 @@ export function checkLogoFile(file: { type: string; size: number; name: string }
   if (file.size > MAX_LOGO_BYTES) return "That image is over 5 MB. Please choose a smaller file.";
   if (file.size === 0) return "That file is empty.";
   return null;
+}
+
+/** A logo kept in the browser should stay well under this (data: URL characters). */
+export const TARGET_LOGO_CHARS = 600_000;
+
+/** The shortest usable image data URL (a browser without WebP returns PNG for it). */
+export function smallestDataUrl(urls: string[]): string {
+  const ok = urls.filter((u) => /^data:image\/(png|webp|jpeg);base64,/.test(u));
+  return ok.reduce((a, b) => (b.length < a.length ? b : a), ok[0] ?? urls[0] ?? "");
 }
 
 /** Fits w × h inside maxW × maxH without enlarging. */
@@ -41,13 +50,21 @@ export async function processLogo(file: File): Promise<LogoResult> {
     // Vector logos can be drawn larger without blurring.
     const size = svg ? fitSize(w * 4, h * 4) : fitSize(w, h);
     if (size.width < 40 || size.height < 16) return { ok: false, error: "That logo is very small and would look blurry. Please use a larger image." };
-    const canvas = document.createElement("canvas");
-    canvas.width = size.width; canvas.height = size.height;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return { ok: false, error: "Couldn't read that image." };
-    ctx.imageSmoothingQuality = "high";
-    ctx.drawImage(img, 0, 0, size.width, size.height);
-    return { ok: true, dataUrl: canvas.toDataURL("image/png"), ...size };
+    // Smallest of PNG / WebP (both keep transparency); shrink a little at a
+    // time only if it is still too big to keep in the browser.
+    let { width, height } = size;
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const canvas = document.createElement("canvas");
+      canvas.width = width; canvas.height = height;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return { ok: false, error: "Couldn't read that image." };
+      ctx.imageSmoothingQuality = "high";
+      ctx.drawImage(img, 0, 0, width, height);
+      const dataUrl = smallestDataUrl([canvas.toDataURL("image/png"), canvas.toDataURL("image/webp", 0.92)]);
+      if (dataUrl.length <= TARGET_LOGO_CHARS || width * 0.8 < 160) return { ok: true, dataUrl, width, height };
+      width = Math.round(width * 0.8); height = Math.round(height * 0.8);
+    }
+    return { ok: false, error: "That image is too detailed to save. Please try a simpler logo file." };
   } catch {
     return { ok: false, error: "Couldn't read that image. Please try a PNG or JPG." };
   } finally {
