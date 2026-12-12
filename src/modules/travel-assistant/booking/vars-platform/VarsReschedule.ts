@@ -165,7 +165,7 @@ export async function rescheduleVarsTicket(
     const total = readTotalPayable(await bodyText(page));
     console.log(`[${logTag}] ${pnr}: total payable ${total ?? "not shown"}`);
     if (total != null && total > 0) {
-      const screenshot = await page.screenshot({ fullPage: true });
+      const screenshot = await paymentPicture(page);
       return { status: "quote", amount: total, screenshot, flight: flightLine };
     }
 
@@ -310,6 +310,28 @@ async function setLeavingDate(page: Page, isoDate: string): Promise<void> {
     { y, m, d }
   );
   if (!done) throw new Error("Couldn't find the Leaving date box");
+}
+
+/**
+ * The "Payment" box (Total Payable, the invoice) and the "Password" box under
+ * it, as in the TDIS staff screenshot; the whole page if they can't be found.
+ */
+async function paymentPicture(page: Page): Promise<Buffer> {
+  const box = await page.evaluate(() => {
+    const panels = Array.from(document.querySelectorAll<HTMLElement>(".panel, .card")).filter((el) => el.offsetParent !== null);
+    const heading = (el: HTMLElement) => (el.querySelector(".panel-heading, .card-header")?.textContent ?? "").trim();
+    const payment = panels.find((el) => /^payment$/i.test(heading(el)) || /total payable/i.test(el.innerText.slice(0, 200)));
+    if (!payment) return null;
+    const password = panels.find((el) => /^password$/i.test(heading(el)));
+    const rects = [payment, password].filter(Boolean).map((el) => el!.getBoundingClientRect());
+    const top = Math.min(...rects.map((r) => r.top));
+    const bottom = Math.max(...rects.map((r) => r.bottom));
+    const left = Math.min(...rects.map((r) => r.left));
+    const right = Math.max(...rects.map((r) => r.right));
+    return { x: Math.max(0, left - 8), y: Math.max(0, top + window.scrollY - 8), width: right - left + 16, height: bottom - top + 16 };
+  });
+  if (!box || box.width < 100 || box.height < 60) return page.screenshot({ fullPage: true });
+  return page.screenshot({ fullPage: true, clip: box });
 }
 
 /** Hides the payment parts of the result page before the picture. */
