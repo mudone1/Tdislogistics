@@ -44,7 +44,7 @@ const TRAVEL_ASSISTANT_SEARCHERS: Record<string, (query: FlightSearchQuery) => P
   OVERLAND: flyBroRouteCheck("OVERLAND"),
   TRAVELPORT: searchTravelportForAssistant, // kept registered but no longer selected for international routes — see looksInternational() in ConversationOrchestrator.ts
   TRAVELATAL: searchTravelAtalForAssistant,
-  // International quotes: Google Flights, +4.5%, Air Peace included.
+  // International quotes: Google Flights, no markup, Air Peace included.
   GOOGLEFLIGHTS: searchGoogleFlights,
   // Air Peace, Aero, Arik, Ibom: fares via FlyBro, with a markup per airline.
   AIRPEACE: flyBroSearcher("AIRPEACE"),
