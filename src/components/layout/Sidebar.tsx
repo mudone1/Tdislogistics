@@ -24,6 +24,7 @@ export default function Sidebar({
     return SIDEBAR_SECTIONS.map((section) => ({
       ...section,
       items: section.items.filter((item) => {
+        if (item.hidden) return false;
         if (item.requiresAdmin && !isAdmin) return false;
         if (item.permission && !isAdmin && !hasPermission(item.permission)) return false;
         if (q && !item.label.toLowerCase().includes(q)) return false;

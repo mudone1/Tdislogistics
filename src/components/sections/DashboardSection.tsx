@@ -16,6 +16,9 @@ const item = {
   show: { opacity: 1, y: 0, transition: { duration: 0.25, ease: [0.22, 1, 0.36, 1] as const } },
 };
 
+// Off for now (2026-12-12); set true to show the tile again.
+const SHOW_AVAILABLE_TKT = false;
+
 export default function DashboardSection({ onNavigate }: { onNavigate: (id: SectionId) => void }) {
   const { balances, clients, bookingUpdates, settings, isSyncing, lastSyncedAt, syncNow } = useApp();
 
@@ -98,14 +101,17 @@ export default function DashboardSection({ onNavigate }: { onNavigate: (id: Sect
           </div>
         </motion.button>
 
-        <motion.button variants={item} className="priority-tile" onClick={() => onNavigate("availableTkt")}>
-          <div className="priority-tile-icon">
-            <Icon name="ticket" size={18} />
-          </div>
-          <div className="priority-tile-title">Available TKT to Issue</div>
-          <div className="priority-tile-value">{stats.availableToIssue}</div>
-          <div className="priority-tile-sub">Tickets pending issuance</div>
-        </motion.button>
+        {/* Available TKT to Issue: hidden for now (2026-12-12), like its sidebar entry. */}
+        {SHOW_AVAILABLE_TKT && (
+          <motion.button variants={item} className="priority-tile" onClick={() => onNavigate("availableTkt")}>
+            <div className="priority-tile-icon">
+              <Icon name="ticket" size={18} />
+            </div>
+            <div className="priority-tile-title">Available TKT to Issue</div>
+            <div className="priority-tile-value">{stats.availableToIssue}</div>
+            <div className="priority-tile-sub">Tickets pending issuance</div>
+          </motion.button>
+        )}
 
         <motion.div variants={item} className="priority-tile disabled">
           <span className="priority-tile-badge">Coming soon</span>

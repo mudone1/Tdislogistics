@@ -152,13 +152,14 @@ export const DEFAULT_SETTINGS: SystemSettings = {
 // here keeps this file framework-agnostic and easy to scan.
 export const SIDEBAR_SECTIONS: {
   label: string;
-  items: { id: string; icon: string; label: string; requiresAdmin?: boolean; permission?: string }[];
+  items: { id: string; icon: string; label: string; requiresAdmin?: boolean; permission?: string; hidden?: boolean }[];
 }[] = [
   {
     label: "Overview",
     items: [
       { id: "dashboard", icon: "layout-dashboard", label: "Dashboard" },
-      { id: "goals", icon: "target", label: "Goals & Targets" },
+      // hidden: not in use for now (2026-12-12); remove the flag to bring back.
+      { id: "goals", icon: "target", label: "Goals & Targets", hidden: true },
     ],
   },
   {
@@ -166,7 +167,7 @@ export const SIDEBAR_SECTIONS: {
     items: [
       { id: "airlines", icon: "building-2", label: "Airlines" },
       { id: "balances", icon: "wallet", label: "Airline Deposits" },
-      { id: "availableTkt", icon: "ticket", label: "Available TKT to Issue", permission: "update_bookings" },
+      { id: "availableTkt", icon: "ticket", label: "Available TKT to Issue", permission: "update_bookings", hidden: true },
       { id: "clients", icon: "users", label: "Clients", permission: "view_clients" },
       { id: "airlineConnector", icon: "key-round", label: "Airline Connector" },
     ],
