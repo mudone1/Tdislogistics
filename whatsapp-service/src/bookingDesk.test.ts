@@ -144,6 +144,45 @@ describe("booking desk", () => {
     expect(api.book).toHaveBeenCalledWith(expect.objectContaining({ departureTime: "07:10", returnTime: "16:00" }));
   });
 
+  it("not enough seats on the cheapest fare: books those first, then the rest", async () => {
+    const four = { ...details, passengers: ["A", "B", "C", "D"].map((n) => ({ title: "Mr", firstName: n, lastName: "Okafor" })) };
+    const { sent, say, roomSay, api } = setup([{ status: "ready", request: four, flight: { departureTime: "07:10", label: "07:10 AM" } }]);
+    const jobs: Record<string, { status: string; result?: unknown; error?: unknown }> = {
+      j1: { status: "FAILED", error: { message: "Booking failed", detail: "SEATS_SHORT:split:2:ECONOMY — only 2 on the cheapest economy fare" } },
+      j2: { status: "SUCCESS", result: { pnr: "AAA111", totalPayable: 100000, currency: "NGN", hasScreenshot: true, screenshotUrl: "/a" } },
+      j3: { status: "SUCCESS", result: { pnr: "BBB222", totalPayable: 120000, currency: "NGN", hasScreenshot: true, screenshotUrl: "/b" } },
+    };
+    let n = 0;
+    api.book = vi.fn(async () => ({ jobId: `j${++n}`, status: "PENDING" }));
+    api.job = vi.fn(async (id: string) => jobs[id] as never);
+    await say("B United ABV LOS 2 Jan 7am, Mr A Okafor, Mr B Okafor, Mr C Okafor, Mr D Okafor, 0803, j@x.com");
+    await roomSay("1");
+    await vi.advanceTimersByTimeAsync(20000);
+    const booked = (api.book as ReturnType<typeof vi.fn>).mock.calls.map((c) => c[0].request.passengers.map((p: { firstName: string }) => p.firstName).join(""));
+    expect(booked).toEqual(["ABCD", "AB", "CD"]);
+    const group = sent.filter((s) => s.chatId === GROUP).map((s) => s.text);
+    expect(group).toEqual([
+      "Copy",
+      "Only 2 passengers available on the cheapest fare, booking the 2 first.",
+      "100,000\n*Kindly confirm the itinerary before advising issuance*",
+      "120,000\n*Kindly confirm the itinerary before advising issuance*",
+    ]);
+    expect(sent.filter((s) => s.chatId === ROOM && s.text.includes("❌"))).toEqual([]);
+  });
+
+  it("not enough seats in the cabin: books nothing and asks to readjust", async () => {
+    const three = { ...details, passengers: ["A", "B", "C"].map((n) => ({ title: "Mr", firstName: n, lastName: "Okafor" })) };
+    const { sent, say, roomSay, api } = setup([{ status: "ready", request: three, flight: { departureTime: "07:10", label: "07:10 AM" } }]);
+    api.job = vi.fn(async () => ({ status: "FAILED", error: { message: "x", detail: "SEATS_SHORT:cabin:2:ECONOMY — only 2 seat(s) in economy" } }) as never);
+    await say("B United ABV LOS 2 Jan 7am, Mr A Okafor, Mr B Okafor, Mr C Okafor, 0803, j@x.com");
+    await roomSay("1");
+    await vi.advanceTimersByTimeAsync(10000);
+    expect(api.book).toHaveBeenCalledTimes(1);
+    expect(sent.filter((s) => s.chatId === GROUP).pop()!.text).toBe(
+      "Only 2 passengers available on economy on this flight.\nKindly readjust the booking: resend it with how many passengers to book on economy and how many on premium or business."
+    );
+  });
+
   it("reminds twice, then cancels; replying B starts it again", async () => {
     const ready = { status: "ready" as const, request: details, flight: { departureTime: "07:00", label: "07:00 AM" } };
     const { sent, say } = setup([ready, ready]);

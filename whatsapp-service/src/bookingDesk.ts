@@ -27,6 +27,7 @@ export interface DeskRequestDetails {
   time: string | null;
   returnDate?: string | null;
   returnTime?: string | null;
+  cabin?: "ECONOMY" | "PREMIUM" | "BUSINESS";
   passengers: { title: string | null; firstName: string; lastName: string }[];
   phone: string | null;
   email: string | null;
@@ -310,6 +311,7 @@ export class BookingDesk {
       `📋 ${airline} booking request — ${req.group}`,
       `${d.origin} → ${d.destination} · ${formatDate(d.date)} · ${req.flight?.label ?? ""}`,
       ...(d.returnDate ? [`${d.destination} → ${d.origin} · ${formatDate(d.returnDate)} · ${req.returnFlight?.label ?? ""} (return)`] : []),
+      ...(d.cabin && d.cabin !== "ECONOMY" ? [d.cabin === "BUSINESS" ? "Business class" : "Premium"] : []),
       passengerLine(d),
     ].join("\n");
   }
@@ -380,10 +382,64 @@ export class BookingDesk {
         : "On it"
     );
 
+    this.busyLogins.set(busyKey, busy + 1);
+    void this.bookAll(req, login).finally(() => {
+      const left = (this.busyLogins.get(busyKey) ?? 1) - 1;
+      if (left > 0) this.busyLogins.set(busyKey, left);
+      else this.busyLogins.delete(busyKey);
+      this.finish(req);
+    });
+    return true;
+  }
+
+  /**
+   * Books everyone, splitting when the cheapest fare is short of seats (TDIS
+   * rules): the passengers that fit on the cheapest fare first, then the rest
+   * on the next fare, each with its own screenshot and price. When the cabin
+   * itself is short, nothing more is booked and the customer is asked to
+   * readjust the request.
+   */
+  private async bookAll(req: DeskRequest, login: DeskLogin): Promise<void> {
+    let rest = req.details!.passengers;
+    while (rest.length > 0) {
+      const outcome = await this.bookGroup(req, login, rest);
+      if (outcome === "done" || outcome === "failed") return;
+      if (outcome.kind === "cabin") {
+        const cabin = outcome.cabin.toLowerCase();
+        const head =
+          outcome.count > 0
+            ? `Only ${outcome.count} passenger${outcome.count === 1 ? "" : "s"} available on ${cabin} on this flight.`
+            : `No ${cabin} seats left on this flight.`;
+        const notBooked = rest.length < req.details!.passengers.length ? `\nNot booked yet: ${rest.map((p) => `${p.firstName} ${p.lastName}`).join(", ")}.` : "";
+        await this.io.sendText(
+          req.chatId,
+          `${head}${notBooked}\nKindly readjust the booking: resend it with how many passengers to book on economy and how many on premium or business.`
+        );
+        return;
+      }
+      // split: book the ones that fit on the cheapest fare, then go on with the rest.
+      const k = Math.min(outcome.count, rest.length);
+      await this.io.sendText(req.chatId, `Only ${k} passenger${k === 1 ? "" : "s"} available on the cheapest fare, booking the ${k} first.`);
+      const first = await this.bookGroup(req, login, rest.slice(0, k));
+      if (first !== "done") {
+        if (first !== "failed") await this.toControlRoom(`❌ Seats changed while booking for ${req.group} — please check and book the rest by hand.`);
+        return;
+      }
+      rest = rest.slice(k);
+    }
+  }
+
+  /** One booking (one PNR) for these passengers. */
+  private async bookGroup(
+    req: DeskRequest,
+    login: DeskLogin,
+    passengers: DeskRequestDetails["passengers"]
+  ): Promise<"done" | "failed" | SeatsShort> {
+    const airline = AIRLINE_NAMES[req.details!.airline!] ?? req.details!.airline;
     let started: { jobId: string; status: string; error?: string };
     try {
       started = await this.api.book({
-        request: req.details!,
+        request: { ...req.details!, passengers },
         departureTime: req.flight!.departureTime,
         returnTime: req.returnFlight?.departureTime,
         userId: login.userId,
@@ -395,62 +451,51 @@ export class BookingDesk {
       started = { jobId: "", status: "FAILED", error: errorText(err) };
     }
     if (started.status === "FAILED" || !started.jobId) {
-      await this.toControlRoom(`❌ ${AIRLINE_NAMES[airline] ?? airline} booking for ${req.group} didn't start: ${started.error ?? "unknown error"}`);
-      this.finish(req);
-      return true;
+      await this.toControlRoom(`❌ ${airline} booking for ${req.group} didn't start: ${started.error ?? "unknown error"}`);
+      return "failed";
     }
-    this.busyLogins.set(busyKey, busy + 1);
-    void this.follow(req, started.jobId, login, busyKey);
-    return true;
-  }
-
-  private async follow(req: DeskRequest, jobId: string, login: DeskLogin, busyKey: string): Promise<void> {
-    const airline = AIRLINE_NAMES[req.details!.airline!] ?? req.details!.airline;
+    const jobId = started.jobId;
     const startedAt = Date.now();
-    try {
-      while (Date.now() - startedAt < POLL_LIMIT_MS) {
-        await new Promise((r) => setTimeout(r, POLL_MS));
-        let job: DeskJob;
-        try {
-          job = await this.api.job(jobId);
-        } catch {
-          continue;
-        }
-        if (job.status === "SUCCESS" && job.result) {
-          // Screenshot caption: the price alone ("153,000"), then the
-          // reminder in bold (the PNR is on the screenshot itself).
-          const lines: string[] = [];
-          if (job.result.totalPayable != null) lines.push(job.result.totalPayable.toLocaleString("en-US", { maximumFractionDigits: 2 }));
-          lines.push("*Kindly confirm the itinerary before advising issuance*");
-          const caption = lines.join("\n");
-          // Text only when the screenshot can't be sent: the PNR goes in then.
-          const textOnly = job.result.pnr ? `PNR: ${job.result.pnr}\n${caption}` : caption;
-          let sent = false;
-          if (job.result.hasScreenshot && job.result.screenshotUrl) {
-            try {
-              await this.io.sendImage(req.chatId, await this.api.screenshot(job.result.screenshotUrl), caption);
-              sent = true;
-            } catch (err) {
-              console.error(`[booking-desk] screenshot send failed for job ${jobId}:`, err);
-            }
-          }
-          if (!sent) await this.io.sendText(req.chatId, textOnly);
-          // No success note in the control room: the customer group gets the screenshot.
-          return;
-        }
-        if (job.status === "FAILED" || job.status === "CANCELLED") {
-          const reason = job.error?.detail || job.error?.message || job.status.toLowerCase();
-          await this.toControlRoom(`❌ ${airline} booking for ${req.group} failed (${login.name}'s login): ${reason}`);
-          return;
-        }
+    while (Date.now() - startedAt < POLL_LIMIT_MS) {
+      await new Promise((r) => setTimeout(r, POLL_MS));
+      let job: DeskJob;
+      try {
+        job = await this.api.job(jobId);
+      } catch {
+        continue;
       }
-      await this.toControlRoom(`⚠️ ${airline} booking for ${req.group} is taking too long — check job ${jobId}.`);
-    } finally {
-      const left = (this.busyLogins.get(busyKey) ?? 1) - 1;
-      if (left > 0) this.busyLogins.set(busyKey, left);
-      else this.busyLogins.delete(busyKey);
-      this.finish(req);
+      if (job.status === "SUCCESS" && job.result) {
+        // Screenshot caption: the price alone ("153,000"), then the
+        // reminder in bold (the PNR is on the screenshot itself).
+        const lines: string[] = [];
+        if (job.result.totalPayable != null) lines.push(job.result.totalPayable.toLocaleString("en-US", { maximumFractionDigits: 2 }));
+        lines.push("*Kindly confirm the itinerary before advising issuance*");
+        const caption = lines.join("\n");
+        // Text only when the screenshot can't be sent: the PNR goes in then.
+        const textOnly = job.result.pnr ? `PNR: ${job.result.pnr}\n${caption}` : caption;
+        let sent = false;
+        if (job.result.hasScreenshot && job.result.screenshotUrl) {
+          try {
+            await this.io.sendImage(req.chatId, await this.api.screenshot(job.result.screenshotUrl), caption);
+            sent = true;
+          } catch (err) {
+            console.error(`[booking-desk] screenshot send failed for job ${jobId}:`, err);
+          }
+        }
+        if (!sent) await this.io.sendText(req.chatId, textOnly);
+        // No success note in the control room: the customer group gets the screenshot.
+        return "done";
+      }
+      if (job.status === "FAILED" || job.status === "CANCELLED") {
+        const reason = job.error?.detail || job.error?.message || job.status.toLowerCase();
+        const short = readSeatsShort(`${job.error?.message ?? ""} ${job.error?.detail ?? ""}`);
+        if (short && job.status === "FAILED") return short;
+        await this.toControlRoom(`❌ ${airline} booking for ${req.group} failed (${login.name}'s login): ${reason}`);
+        return "failed";
+      }
     }
+    await this.toControlRoom(`⚠️ ${airline} booking for ${req.group} is taking too long — check job ${jobId}.`);
+    return "failed";
   }
 
   private finish(req: DeskRequest): void {
@@ -473,6 +518,14 @@ export class BookingDesk {
     }
     await this.io.sendText(room, text).catch((err) => console.error("[booking-desk] control room send failed:", err));
   }
+}
+
+type SeatsShort = { kind: "split" | "cabin"; count: number; cabin: "ECONOMY" | "PREMIUM" | "BUSINESS" };
+
+/** The "not enough seats" marker an airline booking fails with (see SeatsShortError.ts in the site). */
+export function readSeatsShort(message: string): SeatsShort | null {
+  const m = /SEATS_SHORT:(split|cabin):(\d+):(ECONOMY|PREMIUM|BUSINESS)/.exec(message);
+  return m ? { kind: m[1] as SeatsShort["kind"], count: Number(m[2]), cabin: m[3] as SeatsShort["cabin"] } : null;
 }
 
 function errorText(err: unknown): string {

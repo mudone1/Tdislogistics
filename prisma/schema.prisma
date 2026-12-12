@@ -42,10 +42,9 @@ enum AirlineKey {
 
 enum CabinClass {
   ECONOMY
-  // Compares every Premium Economy/Premium Economy Flex/Business/Business
-  // Flex fare found on the page and books the cheapest available one — see
-  // selectCheapestFare's category mode in VarsBookOnHold.ts.
+  // Only fares of the asked cabin are booked (see SeatsShortError.ts).
   PREMIUM
+  BUSINESS
 }
 
 enum SyncStatus {

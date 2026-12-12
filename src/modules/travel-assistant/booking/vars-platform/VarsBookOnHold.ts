@@ -1,4 +1,5 @@
 import { chromium } from "playwright";
+import { combinePlans, seatPlan, SeatsShortError, type CabinName } from "../SeatsShortError";
 import { BookingCancelledError } from "../BookingCancelledError";
 
 // Shared Book-on-Hold automation for airlines running the VARS/Videcom
@@ -111,7 +112,7 @@ export interface BookOnHoldRequest {
   // keyword, not exact name — see selectCheapestFare) and books the
   // cheapest available one, ignoring fareClassPreference entirely. Omit or
   // "ECONOMY" keeps today's default behavior unchanged.
-  cabinClass?: "ECONOMY" | "PREMIUM";
+  cabinClass?: "ECONOMY" | "PREMIUM" | "BUSINESS";
   // When a leg's route/date has more than one flight, the caller must
   // resolve that ambiguity (see searchVarsPlatformFlights in
   // VarsFlightSearch.ts to discover the options, and prompt the user)
@@ -470,49 +471,23 @@ export async function bookVarsPlatformOnHold(
     // falls back to this real, DOM-read fare sum rather than leaving the
     // amount blank whenever its own regex doesn't find a match.
     let fareAmountFallback = 0;
-    const PREMIUM_BUSINESS_FALLBACK: FareSelection = {
-      mode: "category",
-      // Live-verified bug (2026-08-08, XeJet): a request for Premium/
-      // Business failed outright on a flight whose only non-Economy
-      // classband was named "FIRST CLASS" — neither "premium" nor
-      // "business" appears in that string. Same root cause, and same
-      // widened keyword set, as shortCabinClass's fix in
-      // formatFlightResults.ts (first-class folds into "Business" here
-      // too, and there's no separate "executive"/"first" booking tier to
-      // choose between).
-      keywords: ["premium", "business", "first", "executive"],
-      categoryLabel: "Premium/Business",
-    };
-    const fareSelection: FareSelection =
-      request.cabinClass === "PREMIUM"
-        ? PREMIUM_BUSINESS_FALLBACK
-        : { mode: "explicit", classbands: request.fareClassPreference };
+    // Cabin: economy unless premium or business was asked, and never
+    // another cabin instead (a sold-out economy is the customer's call — see
+    // SeatsShortError). Every leg is checked for seats before any fare is
+    // picked, so a short return stops the booking before the outbound is held.
+    const cabin: CabinName = request.cabinClass === "PREMIUM" || request.cabinClass === "BUSINESS" ? request.cabinClass : "ECONOMY";
+    const seatsNeeded = 1 + (request.additionalPassengers ?? []).filter((p) => p.type !== "INFANT").length;
+    const timeFor = (leg: number) => (leg === 0 ? request.preferredDepartureTime : request.preferredReturnTime);
+    const plans = [];
+    for (let leg = 0; leg < legCount; leg++) {
+      plans.push((await selectCheapestFare(page, leg, cabin, timeFor(leg), logTag, seatsNeeded, true)).plan);
+    }
+    combinePlans(plans, cabin);
     for (let leg = 0; leg < legCount; leg++) {
       // leg 0 is outbound, leg 1 (round trip only) is the return — each is
       // an independent search with its own possible ambiguity, so each
       // gets its own preferred time rather than reusing one value for both.
-      const preferredTime = leg === 0 ? request.preferredDepartureTime : request.preferredReturnTime;
-      let selectedFare;
-      try {
-        selectedFare = await selectCheapestFare(page, leg, fareSelection, preferredTime, logTag);
-      } catch (err) {
-        // Economy is the default and Premium/Business is request-only — EXCEPT
-        // when Economy is sold out entirely, in which case Premium/Business is
-        // the only seat actually available on this route, so fall back to it
-        // rather than failing the hold outright. Narrowly matched to the
-        // specific "nothing available" error (selectCheapestFare's own
-        // message) so an unrelated failure (e.g. unresolved time ambiguity)
-        // still propagates instead of being silently retried.
-        const economySoldOut =
-          fareSelection.mode === "explicit" && err instanceof Error && /are available on leg/.test(err.message);
-        if (!economySoldOut) throw err;
-        console.log(
-          `[${logTag}] leg ${leg}: Economy sold out, falling back to Premium/Business as the only remaining cabin — ${
-            err instanceof Error ? err.message : err
-          }`
-        );
-        selectedFare = await selectCheapestFare(page, leg, PREMIUM_BUSINESS_FALLBACK, preferredTime, logTag);
-      }
+      const selectedFare = await selectCheapestFare(page, leg, cabin, timeFor(leg), logTag, seatsNeeded);
       fareAmountFallback += selectedFare.amount;
     }
 
@@ -1031,17 +1006,23 @@ async function fillPassengerDateOfBirth(page: import("playwright").Page, idx: nu
 // instead of guessing exact strings, every classband card on the panel is
 // enumerated and matched by keyword against its readable name — safer
 // than risking a wrong-tier silent selection.
-type FareSelection =
-  | { mode: "explicit"; classbands: string[] }
-  | { mode: "category"; keywords: string[]; categoryLabel: string };
+/** Which cabin a fare (classband) name belongs to. First class counts as business (XeJet's only non-economy band). */
+export function fareCabin(name: string): CabinName {
+  const n = name.toLowerCase();
+  if (/business|first|executive/.test(n)) return "BUSINESS";
+  if (/premium/.test(n)) return "PREMIUM";
+  return "ECONOMY";
+}
 
 async function selectCheapestFare(
   page: import("playwright").Page,
   legIndex: number,
-  fareSelection: FareSelection,
+  cabin: CabinName,
   preferredDepartureTime: string | undefined,
-  logTag: string
-): Promise<{ band: string; amount: number }> {
+  logTag: string,
+  seatsNeeded: number,
+  checkOnly = false
+): Promise<{ band: string; amount: number; plan: ReturnType<typeof seatPlan> }> {
   const panels = page.locator(".tab-pane.active .flt-panel");
   const panelCount = await panels.count();
 
@@ -1078,51 +1059,46 @@ async function selectCheapestFare(
   // attribute value, since that attribute isn't guaranteed present on
   // every deployment/tier (VarsFlightSearch.ts already falls back to a
   // ".class-band-name" text element for the same reason).
-  const winner = await panel.evaluate((panelEl, selection) => {
-    const cards = Array.from(panelEl.querySelectorAll<HTMLElement>('[class*="classband-panel"]'));
-    const candidates = cards.map((card, index) => {
+  const cards = await panel.evaluate((panelEl) =>
+    Array.from(panelEl.querySelectorAll<HTMLElement>('[class*="classband-panel"]')).map((card, index) => {
       const name =
         card.getAttribute("data-classband") ?? card.querySelector(".class-band-name")?.textContent?.trim() ?? "Unknown";
-      const priceEl = card.querySelector<HTMLElement>("[data-original-amount]");
-      const rawAmount = priceEl?.getAttribute("data-original-amount");
+      const rawAmount = card.querySelector<HTMLElement>("[data-original-amount]")?.getAttribute("data-original-amount");
       // A sold-out fare can still show a price (data-original-amount) but
       // has no clickable "Select this fare" element — same soldOut signal
       // VarsFlightSearch.ts's extractFlightOptions already uses. Confirmed
       // via a real run: picking a sold-out band by price alone hung
       // waiting for .flight-class-select-fare-text that doesn't exist.
       const soldOut = !!card.querySelector(".seats-none") || /sold out/i.test(card.textContent ?? "");
-      const amount = rawAmount && !soldOut ? parseFloat(rawAmount) : null;
-      return { index, name, amount };
-    });
-    const matching =
-      selection.mode === "explicit"
-        ? candidates.filter((c) => selection.classbands.includes(c.name))
-        : candidates.filter((c) => selection.keywords.some((kw) => c.name.toLowerCase().includes(kw)));
-    const available = matching.filter((c) => c.amount != null);
-    if (available.length === 0) return null;
-    available.sort((a, b) => (a.amount as number) - (b.amount as number));
-    return available[0] as { index: number; name: string; amount: number };
-  }, fareSelection);
-
-  if (!winner) {
-    const diagnostic = await panel.evaluate((panelEl) =>
-      Array.from(panelEl.querySelectorAll('[class*="classband-panel"]')).map((card) => ({
-        name: card.getAttribute("data-classband") ?? card.querySelector(".class-band-name")?.textContent?.trim() ?? "Unknown",
-        hasSelectText: !!card.querySelector(".flight-class-select-fare-text"),
-        text: (card.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 200),
-      }))
-    );
-    const wanted =
-      fareSelection.mode === "explicit"
-        ? fareSelection.classbands.join(", ")
-        : `${fareSelection.categoryLabel} (matching: ${fareSelection.keywords.join("/")})`;
-    console.log(`DIAGNOSTIC [${logTag}] leg ${legIndex} classbands: ${JSON.stringify(diagnostic)}`);
-    throw new Error(
-      `None of the requested fares (${wanted}) are available on leg ${legIndex}. On-page classbands: ${diagnostic
-        .map((d) => d.name)
-        .join(", ")}`
-    );
+      const seatsText = card.querySelector(".seats-count")?.textContent?.match(/(\d+)/);
+      return {
+        index,
+        name,
+        amount: rawAmount && !soldOut ? parseFloat(rawAmount) : null,
+        seats: soldOut ? 0 : seatsText ? parseInt(seatsText[1], 10) : null, // null: not shown
+      };
+    })
+  );
+  // The asked cabin only (economy unless premium/business was asked) — never
+  // a fare from another cabin.
+  const matching = cards.filter((c) => fareCabin(c.name) === cabin);
+  if (matching.length === 0) {
+    console.log(`DIAGNOSTIC [${logTag}] leg ${legIndex} classbands: ${JSON.stringify(cards)}`);
+    if (cabin === "ECONOMY") throw new Error(`No economy fares on leg ${legIndex}. On-page classbands: ${cards.map((c) => c.name).join(", ")}`);
+    // The flight simply has no such cabin.
+    if (checkOnly) return { band: "", amount: 0, plan: { kind: "cabin", count: 0 } };
+    throw new SeatsShortError("cabin", 0, cabin);
   }
+  const available = matching.filter((c) => c.amount != null).sort((x, y) => (x.amount as number) - (y.amount as number));
+  const plan = seatPlan(available, seatsNeeded);
+  console.log(
+    `[${logTag}] leg ${legIndex} ${cabin.toLowerCase()} fares: ${matching
+      .map((c) => `${c.name} ${c.amount ?? "sold out"} seats=${c.seats ?? "?"}`)
+      .join(" | ")} -> ${plan.kind}${plan.kind === "ok" ? "" : ` ${plan.count}`} (need ${seatsNeeded})`
+  );
+  if (checkOnly) return { band: "", amount: 0, plan };
+  if (plan.kind !== "ok") throw new SeatsShortError(plan.kind, plan.count, cabin);
+  const winner = available[plan.index] as { index: number; name: string; amount: number };
 
   // Two confirmed-different selection mechanisms across VARS deployments:
   // Enugu Air uses a "Select this fare" custom toggle span (sibling
@@ -1168,7 +1144,7 @@ async function selectCheapestFare(
     /* best-effort confirmation — some deployments may not signal selection this way */
   });
 
-  return { band: winner.name, amount: winner.amount };
+  return { band: winner.name, amount: winner.amount, plan };
 }
 
 async function clickNext(

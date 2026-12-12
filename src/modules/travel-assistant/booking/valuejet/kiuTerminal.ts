@@ -92,18 +92,27 @@ export function pickOption(options: KiuOption[], from: string, to: string, depar
   return sameHour[0] ?? null;
 }
 
-// Cheapest first. Economy: T is the cheapest, S the dearest; premium: D
-// before W, C, J. A class shows seats left ("L5", 9 = nine or more) or C
-// when closed.
-const ECONOMY_CHEAPEST_FIRST = ["T", "Q", "O", "N", "M", "L", "K", "H", "B", "S"];
-const PREMIUM_CHEAPEST_FIRST = ["D", "W", "C", "J"];
+// ValueJet's classes, cheapest first within each cabin (from the TDIS team):
+// business C then J; premium D then W; economy is S and everything below
+// it, T the cheapest and S the dearest. A class shows seats left ("L5",
+// 9 = nine or more) or C when closed.
+export type KiuCabin = "ECONOMY" | "PREMIUM" | "BUSINESS";
+export const CABIN_CLASSES: Record<KiuCabin, string[]> = {
+  ECONOMY: ["T", "Q", "O", "N", "M", "L", "K", "H", "B", "S"],
+  PREMIUM: ["D", "W"],
+  BUSINESS: ["C", "J"],
+};
 
-/** The cheapest open class with enough seats for everyone. */
-export function cheapestClass(classes: string, seatsNeeded: number, cabin: "ECONOMY" | "PREMIUM" = "ECONOMY"): string | null {
+/** The cabin's classes on a flight, cheapest first, with seats left (0 = closed). */
+export function cabinFares(classes: string, cabin: KiuCabin = "ECONOMY"): { code: string; seats: number }[] {
   const seats = new Map<string, number>();
   for (const m of classes.matchAll(/\b([A-Z])(C|\d{1,2})\b/g)) seats.set(m[1], m[2] === "C" ? 0 : Number(m[2]));
-  const order = cabin === "PREMIUM" ? PREMIUM_CHEAPEST_FIRST : ECONOMY_CHEAPEST_FIRST;
-  return order.find((c) => (seats.get(c) ?? 0) >= seatsNeeded) ?? null;
+  return CABIN_CLASSES[cabin].map((code) => ({ code, seats: seats.get(code) ?? 0 }));
+}
+
+/** The cheapest open class with enough seats for everyone. */
+export function cheapestClass(classes: string, seatsNeeded: number, cabin: KiuCabin = "ECONOMY"): string | null {
+  return cabinFares(classes, cabin).find((f) => f.seats >= seatsNeeded)?.code ?? null;
 }
 
 export function sellCommand(seats: number, classCode: string, line: number): string {

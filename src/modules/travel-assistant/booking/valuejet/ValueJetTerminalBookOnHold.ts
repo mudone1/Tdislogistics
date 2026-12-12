@@ -9,7 +9,9 @@ import type {
 } from "../vars-platform/VarsBookOnHold";
 import {
   availabilityCommand,
+  cabinFares,
   cheapestClass,
+  type KiuCabin,
   emailCommand,
   nameCommand,
   parseAvailability,
@@ -23,6 +25,7 @@ import {
   timeLimitCommand,
 } from "./kiuTerminal";
 import { bookValueJetOnHold } from "./ValueJetBookOnHold";
+import { combinePlans, seatPlan } from "../SeatsShortError";
 
 // ValueJet on hold through the KIU terminal (kiu.click/bypass/), the way
 // staff do it by hand — see kiuTerminal.ts for the commands. Children and
@@ -57,7 +60,7 @@ export async function bookValueJetViaTerminal(
 
   const passengers = [request.passenger, ...others];
   const seats = passengers.length;
-  const cabin = request.cabinClass === "PREMIUM" ? "PREMIUM" : "ECONOMY";
+  const cabin: KiuCabin = request.cabinClass === "PREMIUM" || request.cabinClass === "BUSINESS" ? request.cabinClass : "ECONOMY";
 
   const browser = await chromium.launch({ headless: true, args: ["--no-sandbox", "--disable-setuid-sandbox"] });
   let terminal: KiuTerminal | null = null;
@@ -76,8 +79,8 @@ export async function bookValueJetViaTerminal(
         ? [{ date: request.returnDate, from: request.destination, to: request.origin, time: request.preferredReturnTime }]
         : []),
     ];
-    for (const leg of legs) {
-      const shown = await terminal.run(availabilityCommand(leg.date, leg.from, leg.to));
+    const findFlight = async (leg: (typeof legs)[number]) => {
+      const shown = await terminal!.run(availabilityCommand(leg.date, leg.from, leg.to));
       const options = parseAvailability(shown);
       const option = pickOption(options, leg.from, leg.to, leg.time);
       if (!option) {
@@ -86,6 +89,22 @@ export async function bookValueJetViaTerminal(
           `No direct ValueJet ${leg.from}-${leg.to} flight on ${leg.date}${leg.time ? ` at ${leg.time}` : ""}. Flights shown: ${times || "none"}`
         );
       }
+      return option;
+    };
+    // Seats first, on every leg, before anything is sold: the cheapest class
+    // in the cabin must take everyone, or the desk splits / asks to readjust.
+    const plans = [];
+    for (const leg of legs) {
+      const option = await findFlight(leg);
+      const fares = cabinFares(option.classes, cabin);
+      console.log(`[${LOG}] ${option.flight} ${option.departure} ${cabin.toLowerCase()} seats: ${fares.map((f) => `${f.code}${f.seats}`).join(" ")}`);
+      plans.push(seatPlan(fares, seats));
+    }
+    combinePlans(plans, cabin);
+
+    for (const leg of legs) {
+      // Sell from a fresh display: a sell line number refers to the last one shown.
+      const option = await findFlight(leg);
       const classCode = cheapestClass(option.classes, seats, cabin);
       if (!classCode) throw new Error(`${option.flight} ${option.departure} has no open class with ${seats} seat(s): ${option.classes}`);
       const sold = await terminal.run(sellCommand(seats, classCode, option.line));

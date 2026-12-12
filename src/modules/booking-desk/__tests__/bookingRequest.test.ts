@@ -62,6 +62,7 @@ describe("missingDetails", () => {
     time: "07:00",
     returnDate: null,
     returnTime: null,
+    cabin: "ECONOMY",
     passengers: [{ title: "Mr", firstName: "John", lastName: "Okafor" }],
     phone: "08031234567",
     email: "john@example.com",
