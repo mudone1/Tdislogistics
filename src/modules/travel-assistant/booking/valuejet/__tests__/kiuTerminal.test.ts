@@ -13,6 +13,9 @@ import {
   sellCommand,
   sellConfirmed,
   timeLimitCommand,
+  bookingSegments,
+  issuedTicketNumbers,
+  retrieveCommand,
 } from "../kiuTerminal";
 
 // Text as the terminal printed it in the staff recording (2026-12-12).
@@ -108,5 +111,31 @@ describe("reading the terminal", () => {
     expect(readPnr("NEED RECEIVED FROM")).toBeNull();
     expect(readPerPassengerPrice(WS)).toBe(382000);
     expect(readPerPassengerPrice("NO FARE")).toBeNull();
+  });
+});
+
+describe("opening a ticket", () => {
+  const before = `RP/ABVCB730 - TDIS LOGISTICS LIMITED
+  1.1JACKRICH/TEIN
+  1  VK321 D 13DEC SU PHCABV HK1   1005 1115
+TKT/TIME LIMIT
+  1 TKT/OK * 10DEC26/ABV1000-01
+  2 TKT/ET 6880300225988 * 10DEC26/ABV1000-01 - JACKRICH/T.
+FARE - PRICE RETAINED
+RECEIVED FROM - AGENT01 SALES
+ABV.ABV1000-01 1635/10DEC26   *SJZYUR -H`;
+  const after = `RP/ABVCB730 - TDIS LOGISTICS LIMITED
+  1.1JACKRICH/TEIN
+NO ITIN
+TKT/TIME LIMIT
+  2 TKT/ET 6880300225988 * 10DEC26/ABV1000-01 - JACKRICH/T.
+ABV.ABV1000-01 1635/10DEC26   *SJZYUR -H`;
+  it("reads flights and e-tickets from the booking display (screenshot of 10 Dec)", () => {
+    expect(retrieveCommand("sjzyur")).toBe("*SJZYUR");
+    expect(bookingSegments(before)).toEqual(["1  VK321 D 13DEC SU PHCABV HK1   1005 1115"]);
+    expect(issuedTicketNumbers(before)).toEqual(["6880300225988"]);
+    expect(bookingSegments(after)).toEqual([]);
+    expect(issuedTicketNumbers(after)).toEqual(["6880300225988"]);
+    expect(issuedTicketNumbers("  1 TX ABV 2300/12DEC-SAT")).toEqual([]); // a hold: never opened
   });
 });

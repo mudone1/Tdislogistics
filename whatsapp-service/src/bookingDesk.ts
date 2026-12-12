@@ -63,6 +63,10 @@ export interface DeskApi {
   book(input: { request: DeskRequestDetails; departureTime: string; returnTime?: string; userId: string; sessionKey: string; createdBy: string; groupName?: string }): Promise<{ jobId: string; status: string; error?: string }>;
   job(jobId: string): Promise<DeskJob>;
   screenshot(url: string): Promise<Buffer>;
+  /** The PNR on a ticket picture/PDF, or null. */
+  readPnr(media: { buffer: Buffer; mimeType: string }): Promise<string | null>;
+  /** Opens an issued ValueJet ticket with this staff member's login (throws with the reason when it can't). */
+  openTicket(input: { userId: string; pnr: string }): Promise<{ pnr: string; flights: string[]; screenshot: Buffer | null }>;
 }
 
 export interface DeskIO {
@@ -79,12 +83,16 @@ export interface DeskMessage {
   messageId: string | null;
   text: string;
   quoted: { messageId: string | null; text: string } | null; // the message this one replies to
+  /** Downloads the picture/PDF this message replies to, when it replies to one. */
+  quotedMedia?: (() => Promise<{ buffer: Buffer; mimeType: string } | null>) | null;
 }
 
 type Stage = "reading" | "details" | "choose" | "login" | "booking" | "done";
 
 interface DeskRequest {
   id: number;
+  kind: "book" | "open"; // open: "open tkt" on a ValueJet ticket
+  pnr: string | null; // open only
   chatId: string;
   group: string;
   senderId: string;
@@ -127,6 +135,26 @@ export function stripTrigger(text: string): string {
   return text.replace(/^\s*b(?:\s*[:,.\-]\s*|\s+)/i, "").trim();
 }
 
+/** "open tkt", "open ticket", "Open TKT ABC123". */
+export function isOpenTicketTrigger(text: string): boolean {
+  return /^\s*open\s*(?:tkt|ticket)\b/i.test(text);
+}
+
+export function stripOpenTicketTrigger(text: string): string {
+  return text.replace(/^\s*open\s*(?:tkt|ticket)\b[\s:,.-]*/i, "");
+}
+
+const NOT_PNR = new Set(["TICKET", "ITINER", "ABUJA", "LAGOS", "RETURN", "ADULTS", "FLIGHT", "ECONOM", "VALUEJ", "BOOKED", "ISSUED", "AMOUNT", "PLEASE", "THANKS"]);
+
+/** A 6-character booking reference in the text: after "PNR" if written, else a code in capitals. */
+export function pnrIn(text: string | null | undefined): string | null {
+  if (!text) return null;
+  const labelled = /\b(?:PNR|BOOKING\s*REF(?:ERENCE)?|RESERVATION\s*CODE|REF)\b[\s:#-]*([A-Z0-9]{6})\b/i.exec(text);
+  if (labelled && /[A-Z]/i.test(labelled[1])) return labelled[1].toUpperCase();
+  const codes = Array.from(text.matchAll(/\b[A-Z0-9]{6}\b/g), (m) => m[0]).filter((c) => /[A-Z]/.test(c) && !/^\d+$/.test(c) && !NOT_PNR.has(c));
+  return codes.find((c) => /\d/.test(c)) ?? codes[0] ?? null;
+}
+
 function chosenNumber(text: string, max: number): number | null {
   const m = /^\s*(\d{1,2})\s*[.)]?\s*$/.exec(text);
   if (!m) return null;
@@ -167,6 +195,12 @@ export class BookingDesk {
     if (msg.isGroup && /^\s*set\s+control\s+room\s*$/i.test(msg.text)) {
       const ok = this.controlRoom.set(msg.chatId, msg.senderIds);
       await this.io.sendText(msg.chatId, ok ? "✅ This group is now the booking control room." : "Only the admin number can set the control room.");
+      return true;
+    }
+
+    // "open tkt" (with the PNR, or replying to the ticket): open a ValueJet ticket.
+    if (isOpenTicketTrigger(msg.text)) {
+      await this.startOpen(msg);
       return true;
     }
 
@@ -228,6 +262,8 @@ export class BookingDesk {
 
     const req: DeskRequest = {
       id: this.nextId++,
+      kind: "book",
+      pnr: null,
       chatId: msg.chatId,
       group: msg.isGroup ? await this.io.groupName(msg.chatId).catch(() => "a group") : "a private chat",
       senderId: msg.senderId,
@@ -305,6 +341,7 @@ export class BookingDesk {
   }
 
   private requestSummary(req: DeskRequest): string {
+    if (req.kind === "open") return `🎫 ValueJet open ticket — ${req.group}\nPNR: ${req.pnr}`;
     const d = req.details!;
     const airline = AIRLINE_NAMES[d.airline ?? ""] ?? d.airline;
     return [
@@ -383,7 +420,7 @@ export class BookingDesk {
     );
 
     this.busyLogins.set(busyKey, busy + 1);
-    void this.bookAll(req, login).finally(() => {
+    void (req.kind === "open" ? this.runOpen(req, login) : this.bookAll(req, login)).finally(() => {
       const left = (this.busyLogins.get(busyKey) ?? 1) - 1;
       if (left > 0) this.busyLogins.set(busyKey, left);
       else this.busyLogins.delete(busyKey);
@@ -426,6 +463,57 @@ export class BookingDesk {
         return;
       }
       rest = rest.slice(k);
+    }
+  }
+
+  private async startOpen(msg: DeskMessage): Promise<void> {
+    if (!this.controlRoom.get()) {
+      await this.io.sendText(msg.chatId, "Booking isn't set up yet — no control room group. (Admin: send \"set control room\" in that group.)");
+      return;
+    }
+    let pnr = pnrIn(stripOpenTicketTrigger(msg.text)) ?? (msg.quoted ? pnrIn(msg.quoted.text) : null);
+    if (!pnr && msg.quotedMedia) {
+      const media = await msg.quotedMedia().catch(() => null);
+      if (media) pnr = await this.api.readPnr(media).catch(() => null);
+    }
+    if (!pnr) {
+      await this.io.sendText(msg.chatId, "Please send the PNR, e.g. \"open tkt ABC123\", or reply \"open tkt\" to the ticket.");
+      return;
+    }
+    const previous = this.byChat.get(msg.chatId);
+    if (previous && previous.stage !== "booking" && previous.stage !== "done") this.drop(previous);
+    const req: DeskRequest = {
+      id: this.nextId++,
+      kind: "open",
+      pnr,
+      chatId: msg.chatId,
+      group: msg.isGroup ? await this.io.groupName(msg.chatId).catch(() => "a group") : "a private chat",
+      senderId: msg.senderId,
+      sourceMessageId: msg.messageId,
+      text: msg.text,
+      stage: "reading",
+      details: { airline: "VALUEJET", origin: null, destination: null, date: null, time: null, passengers: [], phone: null, email: null },
+      flights: [],
+      flight: null,
+      returnFlight: null,
+      chooseLeg: "outbound",
+      logins: [],
+      reminders: 0,
+      timer: null,
+    };
+    this.byChat.set(msg.chatId, req);
+    await this.io.sendText(msg.chatId, "Copy");
+    await this.askControlRoom(req);
+  }
+
+  private async runOpen(req: DeskRequest, login: DeskLogin): Promise<void> {
+    try {
+      const done = await this.api.openTicket({ userId: login.userId, pnr: req.pnr! });
+      const caption = `Ticket opened — PNR ${done.pnr}`;
+      if (done.screenshot) await this.io.sendImage(req.chatId, done.screenshot, caption);
+      else await this.io.sendText(req.chatId, caption);
+    } catch (err) {
+      await this.toControlRoom(`❌ ValueJet open ticket ${req.pnr} for ${req.group} failed (${login.name}'s login): ${errorText(err)}`);
     }
   }
 

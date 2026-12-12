@@ -18,7 +18,7 @@ import { isAlertsOnCommand, registerAlertChat, saveAdminChatIfNew, startOpsAlert
 let liveSendText: ((chatId: string, text: string) => Promise<void>) | null = null;
 // Group subject lookup on the live connection (booking desk).
 let liveGroupName: ((chatId: string) => Promise<string>) | null = null;
-import { BookingDesk, bookingDeskEnabled, fileControlRoomStore, isBareTrigger, isBookingTrigger } from "./bookingDesk";
+import { BookingDesk, bookingDeskEnabled, fileControlRoomStore, isBareTrigger, isBookingTrigger, isOpenTicketTrigger } from "./bookingDesk";
 import { bookingDeskApi } from "./bookingDeskApi";
 import { alertNumber } from "./opsAlerts";
 import { getLastImage } from "./lastImageCache";
@@ -349,6 +349,20 @@ export async function connectWhatsApp(): Promise<void> {
               messageId: m.key.id ?? null,
               text: deskText,
               quoted: contextInfo?.quotedMessage ? { messageId: contextInfo.stanzaId ?? null, text: quotedText } : null,
+              // The ticket picture/PDF an "open tkt" replies to.
+              quotedMedia:
+                contextInfo?.quotedMessage?.imageMessage || contextInfo?.quotedMessage?.documentMessage
+                  ? async () => {
+                      const q = contextInfo.quotedMessage!;
+                      const buffer = await downloadMediaMessage(
+                        { key: { remoteJid: chatId, id: contextInfo.stanzaId ?? undefined, participant: contextInfo.participant ?? undefined }, message: q } as never,
+                        "buffer",
+                        {}
+                      ).catch(() => null);
+                      const mimeType = q.imageMessage?.mimetype || q.documentMessage?.mimetype || "image/jpeg";
+                      return buffer ? { buffer: buffer as Buffer, mimeType } : null;
+                    }
+                  : null,
             })
             .catch((err) => {
               console.error(`[booking-desk] failed for ${chatId}:`, err);
@@ -356,7 +370,7 @@ export async function connectWhatsApp(): Promise<void> {
             });
           if (handled) continue;
           workflow = "GENERAL";
-        } else if (isBookingTrigger(deskText) || (isBareTrigger(deskText) && quotedText.trim())) {
+        } else if (isBookingTrigger(deskText) || isOpenTicketTrigger(deskText) || (isBareTrigger(deskText) && quotedText.trim())) {
           markInbound(inboundId, "IGNORED", "booking_desk_elsewhere");
           continue;
         }

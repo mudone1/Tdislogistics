@@ -179,7 +179,7 @@ function tidy(text: string): string {
   return text.replace(/\s+/g, " ").trim().slice(0, 400);
 }
 
-async function login(page: Page, credentials: BookOnHoldCredentials): Promise<void> {
+export async function login(page: Page, credentials: BookOnHoldCredentials): Promise<void> {
   console.log(`[${LOG}] logging in`);
   await page.goto(LOGIN_URL, { waitUntil: "domcontentloaded" });
   // The site's cookie notice (its only button is "Accept"; the cookies are
@@ -295,9 +295,9 @@ function afterCommand(screen: string, command: string): string | null {
  * printed. The terminal panel scrolls inside a fixed height, so it's opened
  * up to its full height first, then that stretch is cut out.
  */
-export async function terminalPicture(page: Page): Promise<Buffer> {
+export async function terminalPicture(page: Page, fromCommand = "ER"): Promise<Buffer> {
   await page.setViewportSize({ width: 1400, height: 4000 });
-  const box = await page.evaluate(() => {
+  const box = await page.evaluate((command) => {
     // Let every scrolling box that holds the terminal text show all of it.
     for (const el of Array.from(document.querySelectorAll<HTMLElement>("body *"))) {
       const style = getComputedStyle(el);
@@ -315,10 +315,10 @@ export async function terminalPicture(page: Page): Promise<Buffer> {
       r.selectNodeContents(t);
       return r.getBoundingClientRect();
     };
-    // The echo of the ER command: a line that is just "ER" (maybe after the ">" prompt).
+    // The echo of the command: a line that is just the command (maybe after the ">" prompt).
     let start = -1;
     for (let i = texts.length - 1; i >= 0; i--) {
-      if (/^(>\s*)?ER$/.test(texts[i].textContent!.trim())) {
+      if (texts[i].textContent!.trim().replace(/^>\s*/, "") === command) {
         start = i;
         break;
       }
@@ -339,8 +339,8 @@ export async function terminalPicture(page: Page): Promise<Buffer> {
       right = Math.max(right, r.right);
     }
     return { top: top + window.scrollY, bottom: bottom + window.scrollY, left, right };
-  });
-  if (!box || box.bottom - box.top < 40) throw new Error("couldn't find the ER and WS lines on the terminal");
+  }, fromCommand);
+  if (!box || box.bottom - box.top < 40) throw new Error(`couldn't find "${fromCommand}" and what followed it on the terminal`);
   const pad = 16;
   return page.screenshot({
     fullPage: true,

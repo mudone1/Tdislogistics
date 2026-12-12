@@ -19,6 +19,7 @@ import { bookEnuguAirOnHold } from "../../src/modules/travel-assistant/booking/e
 import { bookUnitedNigeriaOnHold } from "../../src/modules/travel-assistant/booking/united/UnitedBookOnHold";
 import { bookRanoAirOnHold } from "../../src/modules/travel-assistant/booking/rano/RanoBookOnHold";
 import { bookXeJetOnHold } from "../../src/modules/travel-assistant/booking/xejet/XeJetBookOnHold";
+import { openValueJetTicket } from "../../src/modules/travel-assistant/booking/valuejet/ValueJetOpenTicket";
 import { bookValueJetViaTerminal } from "../../src/modules/travel-assistant/booking/valuejet/ValueJetTerminalBookOnHold";
 import { BookingJobRepository } from "../../src/modules/travel-assistant/storage/BookingJobRepository";
 import { categorizeBookingError } from "../../src/modules/travel-assistant/booking/categorizeBookingError";
@@ -618,6 +619,56 @@ app.post("/internal/travel-assistant/book-hold", async (req, res) => {
 });
 
 const personalLoginQueues = new Map<string, Promise<void>>();
+
+// Open (un-use) an issued ValueJet ticket with the picked staff member's own
+// ValueJet login — see ValueJetOpenTicket.ts. Called by the WhatsApp booking
+// desk ("open tkt"). Waits for the result (about a minute); one job per
+// login at a time, shared with that login's bookings.
+app.post("/internal/valuejet/open-ticket", async (req, res) => {
+  const { userId, pnr } = (req.body ?? {}) as { userId?: string; pnr?: string };
+  if (!userId || !pnr) {
+    res.status(400).json({ error: "userId and pnr are required" });
+    return;
+  }
+  let credentials: { username: string; password: string };
+  try {
+    const cred = await UserCredentialRepository.findByUserAndAirline(userId, "VALUEJET");
+    if (!cred?.encryptedUsername || !cred.encryptedPassword) {
+      res.status(400).json({ error: "That staff member has no ValueJet login saved" });
+      return;
+    }
+    credentials = { username: decryptSecret(cred.encryptedUsername), password: decryptSecret(cred.encryptedPassword) };
+  } catch (err) {
+    res.status(500).json({ error: `Couldn't load the ValueJet login: ${err instanceof Error ? err.message : String(err)}` });
+    return;
+  }
+  const loginKey = `${userId}:VALUEJET`;
+  const before = personalLoginQueues.get(loginKey) ?? Promise.resolve();
+  type Outcome = { ok: true; result: Awaited<ReturnType<typeof openValueJetTicket>> } | { ok: false; error: string };
+  let outcome = { ok: false, error: "not run" } as Outcome;
+  const run = before.then(async () => {
+    try {
+      outcome = { ok: true, result: await openValueJetTicket(credentials, pnr) };
+    } catch (err) {
+      outcome = { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  });
+  personalLoginQueues.set(loginKey, run);
+  await run;
+  if (personalLoginQueues.get(loginKey) === run) personalLoginQueues.delete(loginKey);
+  const done = outcome as Outcome;
+  if (!done.ok) {
+    console.warn(`[open-ticket] ${pnr} failed: ${done.error}`);
+    res.status(422).json({ error: done.error });
+    return;
+  }
+  res.json({
+    pnr: done.result.pnr,
+    tickets: done.result.tickets,
+    flightsCancelled: done.result.flightsCancelled,
+    screenshot: done.result.screenshot ? done.result.screenshot.toString("base64") : null,
+  });
+});
 
 const PORT = Number(process.env.PORT) || 4100;
 // SEARCH_ONLY=true runs just the public flight search (no airline logins):

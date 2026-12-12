@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { BookingDesk, isBareTrigger, isBookingTrigger, stripTrigger, REMINDER_MS, type DeskApi, type DeskMessage, type ReadResult } from "./bookingDesk";
+import { BookingDesk, isOpenTicketTrigger, pnrIn, isBareTrigger, isBookingTrigger, stripTrigger, REMINDER_MS, type DeskApi, type DeskMessage, type ReadResult } from "./bookingDesk";
 
 const GROUP = "dons@g.us";
 const ROOM = "room@g.us";
@@ -28,6 +28,8 @@ function setup(readResults: ReadResult[]) {
     book: vi.fn(async () => ({ jobId: "job1", status: "PENDING" })),
     job: vi.fn(async () => ({ status: "SUCCESS", result: { pnr: "ABC123", totalPayable: 150000, currency: "NGN", hasScreenshot: true, screenshotUrl: "/s" } })),
     screenshot: vi.fn(async () => Buffer.from("png")),
+    readPnr: vi.fn(async () => "SJZYUR"),
+    openTicket: vi.fn(async (input: { pnr: string }) => ({ pnr: input.pnr, flights: ["1 VK321 D 13DEC SU PHCABV HK1"], screenshot: Buffer.from("png") })),
   };
   const desk = new BookingDesk(
     api,
@@ -240,5 +242,58 @@ describe("booking desk: where requests come from", () => {
   it("a bare B with nothing tagged is left alone", async () => {
     const { say } = setup([]);
     expect(await say("B")).toBe(false);
+  });
+});
+
+describe("open tkt (ValueJet)", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it("trigger and PNR", () => {
+    expect(isOpenTicketTrigger("open tkt")).toBe(true);
+    expect(isOpenTicketTrigger("Open TKT SJZYUR")).toBe(true);
+    expect(isOpenTicketTrigger("open ticket please")).toBe(true);
+    expect(isOpenTicketTrigger("can you open the ticket")).toBe(false);
+    expect(pnrIn("PNR: sjzyur")).toBe("SJZYUR");
+    expect(pnrIn("ValueJet TICKET for ABUJA, ref MIIBMR")).toBe("MIIBMR");
+    expect(pnrIn("no code here")).toBeNull();
+  });
+
+  it("PNR in the message: control room picks the login, the result goes to the group", async () => {
+    const { sent, say, roomSay, api } = setup([]);
+    await say("open tkt SJZYUR");
+    expect(sent[0]).toEqual({ chatId: GROUP, text: "Copy" });
+    const ask = sent.find((s) => s.chatId === ROOM)!.text;
+    expect(ask).toContain("🎫 ValueJet open ticket — Don's group\nPNR: SJZYUR");
+    expect(api.logins).toHaveBeenCalledWith("VALUEJET");
+    await roomSay("2");
+    await vi.advanceTimersByTimeAsync(10);
+    expect(api.openTicket).toHaveBeenCalledWith({ userId: "u-mohammed", pnr: "SJZYUR" });
+    expect(sent.find((s) => s.image)).toEqual({ chatId: GROUP, text: "Ticket opened — PNR SJZYUR", image: true });
+  });
+
+  it("replying to the ticket picture reads the PNR from it", async () => {
+    const { sent, say, api } = setup([]);
+    await say("open tkt", { quoted: { messageId: "pic", text: "" }, quotedMedia: async () => ({ buffer: Buffer.from("jpg"), mimeType: "image/jpeg" }) });
+    expect(api.readPnr).toHaveBeenCalled();
+    expect(sent.find((s) => s.chatId === ROOM)!.text).toContain("PNR: SJZYUR");
+  });
+
+  it("no PNR anywhere: asks for it", async () => {
+    const { sent, say } = setup([]);
+    await say("open tkt");
+    expect(sent).toEqual([{ chatId: GROUP, text: 'Please send the PNR, e.g. "open tkt ABC123", or reply "open tkt" to the ticket.' }]);
+  });
+
+  it("a failure goes to the control room only", async () => {
+    const { sent, say, roomSay, api } = setup([]);
+    api.openTicket = vi.fn(async () => {
+      throw new Error("SJZYUR has no issued e-ticket (no TKT/ET line) — nothing was changed");
+    });
+    await say("open tkt SJZYUR");
+    await roomSay("1");
+    await vi.advanceTimersByTimeAsync(10);
+    expect(sent.filter((s) => s.chatId === GROUP).map((s) => s.text)).toEqual(["Copy"]);
+    expect(sent.find((s) => s.chatId === ROOM && s.text.startsWith("❌"))!.text).toContain("no issued e-ticket");
   });
 });

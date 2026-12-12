@@ -19,11 +19,13 @@ export async function GET(req: Request) {
 // recorded | already | no_match | not_ticket. Silent on the WhatsApp side.
 export async function POST(req: Request) {
   if (!bookingDeskAuthorized(req)) return unauthorized();
-  const body = (await req.json().catch(() => ({}))) as { image?: string };
+  // readOnly: just the PNR on the ticket ("open tkt" replying to a ticket picture); nothing recorded.
+  const body = (await req.json().catch(() => ({}))) as { image?: string; readOnly?: boolean };
   if (!body.image?.startsWith("data:image/")) return Response.json({ error: "image (data URL) is required" }, { status: 400 });
   try {
     const ticket = await readIssuedTicket(body.image);
     if (!ticket) return Response.json({ status: "not_ticket" });
+    if (body.readOnly) return Response.json({ status: "read", pnr: ticket.pnr });
     return Response.json(await recordIssuedTicket(ticket));
   } catch (err) {
     console.error("[booking-desk] issued-ticket read failed:", err);

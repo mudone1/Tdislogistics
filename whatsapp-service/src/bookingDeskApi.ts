@@ -1,5 +1,6 @@
 import { MAIN_APP_URL } from "./config";
 import { getBookingJobStatus, getBookingScreenshot } from "./assistantClient";
+import { pdfToPngPages } from "./pdfHandler";
 import type { DeskApi, DeskLogin, ReadResult } from "./bookingDesk";
 
 // Website endpoints behind the booking desk, called with the internal key
@@ -59,4 +60,36 @@ export const bookingDeskApi: DeskApi = {
     };
   },
   screenshot: (url) => getBookingScreenshot(url),
+  async readPnr(media) {
+    let png = media.buffer;
+    let mime = media.mimeType;
+    if (/pdf/i.test(mime)) {
+      png = (await pdfToPngPages(media.buffer, 1))[0];
+      mime = "image/png";
+    }
+    if (!png) return null;
+    const res = await fetch(`${MAIN_APP_URL}/api/assistant/booking-desk/issued`, {
+      method: "POST",
+      headers: headers(),
+      body: JSON.stringify({ image: `data:${mime};base64,${png.toString("base64")}`, readOnly: true }),
+      signal: AbortSignal.timeout(75_000),
+    });
+    const body = (await res.json().catch(() => null)) as { pnr?: string } | null;
+    return body?.pnr ?? null;
+  },
+  async openTicket(input) {
+    // Straight to connector-service: it takes about a minute, past the website's limit.
+    const domain = process.env.RAILWAY_SERVICE_CONNECTOR_SERVICE_URL;
+    const base = process.env.CONNECTOR_SERVICE_URL || (domain ? `https://${domain}` : "");
+    if (!base) throw new Error("No connector-service address on this service");
+    const res = await fetch(`${base}/internal/valuejet/open-ticket`, {
+      method: "POST",
+      headers: headers(),
+      body: JSON.stringify(input),
+      signal: AbortSignal.timeout(10 * 60_000), // waits behind that login's other jobs
+    });
+    const body = (await res.json().catch(() => null)) as { error?: string; pnr?: string; screenshot?: string | null; flightsCancelled?: string[] } | null;
+    if (!res.ok || !body) throw new Error(body?.error || `Open ticket returned HTTP ${res.status}`);
+    return { pnr: body.pnr ?? input.pnr, flights: body.flightsCancelled ?? [], screenshot: body.screenshot ? Buffer.from(body.screenshot, "base64") : null };
+  },
 };

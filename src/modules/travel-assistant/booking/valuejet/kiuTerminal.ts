@@ -189,3 +189,24 @@ export function readPerPassengerPrice(text: string): number | null {
 export function sellConfirmed(text: string, seats: number): boolean {
   return new RegExp(`\\b(?:SS|HK|KK)${seats}\\b`).test(text);
 }
+
+// ── Opening a ticket (TDIS steps, 2026-12-12) ───────────────────────────
+//   *SJZYUR   show the booking
+//   X1        cancel flight 1: "OK - FARE DELETED, SSR ARE DELETED"
+//   6         "OK"
+//   ER        save: the issued ticket stays (TKT/ET ...), the flight is gone
+// A return trip has two flights: the same again for the second one.
+
+/** The flight lines of a booking display ("1  VK321 D 13DEC SU PHCABV HK1  1005 1115"). */
+export function bookingSegments(text: string): string[] {
+  return text.split(/\r?\n/).map((l) => l.replace(/^>\s?/, "")).filter((l) => /^\s*\d+\s+VK\s?\d{2,4}\s+[A-Z]\s+\d{2}[A-Z]{3}\b/.test(l)).map((l) => l.trim());
+}
+
+/** An issued e-ticket on the booking ("TKT/ET 6880300225988 ..."). */
+export function issuedTicketNumbers(text: string): string[] {
+  return Array.from(text.matchAll(/TKT\/ET\s+(\d{10,14})/g), (m) => m[1]);
+}
+
+export function retrieveCommand(pnr: string): string {
+  return `*${pnr.trim().toUpperCase()}`;
+}
