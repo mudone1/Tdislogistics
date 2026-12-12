@@ -18,6 +18,7 @@ const item = {
 
 // Off for now (2026-12-12); set true to show the tile again.
 const SHOW_AVAILABLE_TKT = false;
+const SHOW_CLIENTS = false;
 
 export default function DashboardSection({ onNavigate }: { onNavigate: (id: SectionId) => void }) {
   const { balances, clients, bookingUpdates, settings, isSyncing, lastSyncedAt, syncNow } = useApp();
@@ -157,14 +158,17 @@ export default function DashboardSection({ onNavigate }: { onNavigate: (id: Sect
           <div className="priority-tile-sub">Your last generated reports</div>
         </motion.div>
 
-        <motion.button variants={item} className="priority-tile" onClick={() => onNavigate("clients")}>
-          <div className="priority-tile-icon">
-            <Icon name="users" size={18} />
-          </div>
-          <div className="priority-tile-title">Clients With Debt</div>
-          <div className="priority-tile-value">{clientsWithDebt}</div>
-          <div className="priority-tile-sub">{formatNaira(stats.totalOwed)} outstanding</div>
-        </motion.button>
+        {/* Clients With Debt: hidden for now (2026-12-12), like the Clients pages. */}
+        {SHOW_CLIENTS && (
+          <motion.button variants={item} className="priority-tile" onClick={() => onNavigate("clients")}>
+            <div className="priority-tile-icon">
+              <Icon name="users" size={18} />
+            </div>
+            <div className="priority-tile-title">Clients With Debt</div>
+            <div className="priority-tile-value">{clientsWithDebt}</div>
+            <div className="priority-tile-sub">{formatNaira(stats.totalOwed)} outstanding</div>
+          </motion.button>
+        )}
       </motion.div>
 
       <div className="dash-two-col">

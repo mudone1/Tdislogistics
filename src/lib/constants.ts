@@ -168,15 +168,15 @@ export const SIDEBAR_SECTIONS: {
       { id: "airlines", icon: "building-2", label: "Airlines" },
       { id: "balances", icon: "wallet", label: "Airline Deposits" },
       { id: "availableTkt", icon: "ticket", label: "Available TKT to Issue", permission: "update_bookings", hidden: true },
-      { id: "clients", icon: "users", label: "Clients", permission: "view_clients" },
+      { id: "clients", icon: "users", label: "Clients", permission: "view_clients", hidden: true },
       { id: "airlineConnector", icon: "key-round", label: "Airline Connector" },
     ],
   },
   {
     label: "Client Accounts",
     items: [
-      { id: "clientDebt", icon: "book-open", label: "Client Debt Tracker" },
-      { id: "debtDashboard", icon: "line-chart", label: "Debt Dashboard" },
+      { id: "clientDebt", icon: "book-open", label: "Client Debt Tracker", hidden: true },
+      { id: "debtDashboard", icon: "line-chart", label: "Debt Dashboard", hidden: true },
     ],
   },
   {
