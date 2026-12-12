@@ -14,6 +14,7 @@ export async function POST(req: Request) {
   const body = (await req.json().catch(() => ({}))) as {
     request?: BookingRequest;
     departureTime?: string;
+    returnTime?: string;
     userId?: string;
     sessionKey?: string;
     createdBy?: string;
@@ -35,6 +36,8 @@ export async function POST(req: Request) {
     origin: r.origin,
     destination: r.destination,
     departureDate: r.date,
+    returnDate: r.returnDate ?? null,
+    preferredReturnTime: r.returnDate ? (body.returnTime ?? null) : null,
     title: lead.title ?? undefined,
     firstName: lead.firstName,
     lastName: lead.lastName,

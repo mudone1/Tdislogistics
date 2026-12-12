@@ -19,12 +19,12 @@ async function json<T>(res: Response, what: string): Promise<T> {
 }
 
 export const bookingDeskApi: DeskApi = {
-  async read(text) {
+  async read(text, departureTime) {
     const res = await fetch(`${MAIN_APP_URL}/api/assistant/booking-desk/request`, {
       method: "POST",
       headers: headers(),
-      body: JSON.stringify({ text }),
-      signal: AbortSignal.timeout(75_000),
+      body: JSON.stringify({ text, departureTime }),
+      signal: AbortSignal.timeout(90_000),
     });
     return json<ReadResult>(res, "Booking request reader");
   },

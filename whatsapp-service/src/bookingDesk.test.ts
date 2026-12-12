@@ -114,6 +114,36 @@ describe("booking desk", () => {
     expect(sent.find((s) => s.chatId === ROOM)!.text).toContain("11:10 AM");
   });
 
+  it("round trip: both flights go to the control room and the booking", async () => {
+    const trip = { ...details, returnDate: "2099-01-05", returnTime: "16:00" };
+    const { sent, say, roomSay, api } = setup([
+      { status: "ready", request: trip, flight: { departureTime: "07:10", label: "07:10 AM" }, returnFlight: { departureTime: "16:00", label: "04:00 PM" } },
+    ]);
+    await say("B United ABV LOS 2 Jan 7am return LOS ABV 5 Jan 4pm, Mr John Okafor, 0803, j@x.com");
+    const ask = sent.find((s) => s.chatId === ROOM)!.text;
+    expect(ask).toContain("ABV → LOS");
+    expect(ask).toMatch(/LOS → ABV · \w+ 5 Jan · 04:00 PM \(return\)/);
+    await roomSay("1");
+    expect(api.book).toHaveBeenCalledWith(expect.objectContaining({ departureTime: "07:10", returnTime: "16:00" }));
+  });
+
+  it("round trip: pick the outbound, then the return", async () => {
+    const trip = { ...details, time: null, returnDate: "2099-01-05", returnTime: null };
+    const out = { departureTime: "07:10", label: "07:10 AM" };
+    const { sent, say, roomSay, api } = setup([
+      { status: "choose", leg: "outbound", request: trip, askedTime: null, flights: [out, { departureTime: "12:15", label: "12:15 PM" }] },
+      { status: "choose", leg: "return", request: trip, askedTime: null, flight: out, flights: [{ departureTime: "09:00", label: "09:00 AM" }, { departureTime: "16:00", label: "04:00 PM" }] },
+    ]);
+    await say("B United ABV LOS 2 Jan return 5 Jan, Mr John Okafor, 0803, j@x.com");
+    expect(sent[1].text).toContain("United times:");
+    await say("1");
+    expect((api.read as ReturnType<typeof vi.fn>).mock.calls[1][1]).toBe("07:10");
+    expect(sent.find((s) => s.text.includes("return (LOS → ABV"))!.text).toContain("2. 04:00 PM");
+    await say("2");
+    await roomSay("1");
+    expect(api.book).toHaveBeenCalledWith(expect.objectContaining({ departureTime: "07:10", returnTime: "16:00" }));
+  });
+
   it("reminds twice, then cancels; replying B starts it again", async () => {
     const ready = { status: "ready" as const, request: details, flight: { departureTime: "07:00", label: "07:00 AM" } };
     const { sent, say } = setup([ready, ready]);
@@ -154,7 +184,7 @@ describe("booking desk: where requests come from", () => {
     const text = "United Abuja to Lagos 2 Jan 7am, Mr John Okafor, 08031234567, john@example.com";
     expect(await say("B", { quoted: { messageId: "orig", text } })).toBe(true);
     expect(sent[0]).toEqual({ chatId: GROUP, text: "Copy" });
-    expect(api.read).toHaveBeenCalledWith(text);
+    expect(api.read).toHaveBeenCalledWith(text, undefined);
     expect(sent.some((s) => s.chatId === ROOM && s.text.includes("Which login"))).toBe(true);
   });
 

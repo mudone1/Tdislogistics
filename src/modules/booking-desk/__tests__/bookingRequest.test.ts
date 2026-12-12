@@ -3,7 +3,7 @@ import { describe, it, expect, jest } from "@jest/globals";
 jest.mock("@/modules/travel-assistant/ai/llmClient", () => ({ jsonCompletion: jest.fn() }));
 jest.mock("@/lib/prisma", () => ({ prisma: {} }));
 
-import { matchFlightTime, missingDetails, parseClockTime, to12h, type BookingRequest } from "../bookingRequest";
+import { matchFlightTime, missingDetails, parseClockTime, to12h, type BookingRequest, fixRepeatedSurname } from "../bookingRequest";
 
 describe("parseClockTime", () => {
   it.each([
@@ -60,6 +60,8 @@ describe("missingDetails", () => {
     destination: "LOS",
     date: "2099-01-02",
     time: "07:00",
+    returnDate: null,
+    returnTime: null,
     passengers: [{ title: "Mr", firstName: "John", lastName: "Okafor" }],
     phone: "08031234567",
     email: "john@example.com",
@@ -87,5 +89,14 @@ describe("title from the name", () => {
     expect(titleFromGender("female")).toBe("Ms");
     expect(titleFromGender(null)).toBeNull();
     expect(titleFromGender("unknown")).toBeNull();
+  });
+});
+
+describe("fixRepeatedSurname", () => {
+  it("keeps the surname out of the first name", () => {
+    expect(fixRepeatedSurname({ firstName: "AFE Efemesan Theresa", lastName: "Theresa" })).toEqual({ firstName: "Efemesan Theresa", lastName: "AFE" });
+    expect(fixRepeatedSurname({ firstName: "John Okafor", lastName: "Okafor" })).toEqual({ firstName: "John", lastName: "Okafor" });
+    expect(fixRepeatedSurname({ firstName: "Favour", lastName: "AUDU" })).toEqual({ firstName: "Favour", lastName: "AUDU" });
+    expect(fixRepeatedSurname({ firstName: "Efemesan Theresa", lastName: "AFE" })).toEqual({ firstName: "Efemesan Theresa", lastName: "AFE" });
   });
 });

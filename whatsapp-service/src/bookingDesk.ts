@@ -25,6 +25,8 @@ export interface DeskRequestDetails {
   destination: string | null;
   date: string | null;
   time: string | null;
+  returnDate?: string | null;
+  returnTime?: string | null;
   passengers: { title: string | null; firstName: string; lastName: string }[];
   phone: string | null;
   email: string | null;
@@ -32,9 +34,9 @@ export interface DeskRequestDetails {
 
 export type ReadResult =
   | { status: "missing"; missing: string[]; request: DeskRequestDetails }
-  | { status: "choose"; request: DeskRequestDetails; flights: DeskFlight[]; askedTime: string | null }
-  | { status: "ready"; request: DeskRequestDetails; flight: DeskFlight }
-  | { status: "none"; request: DeskRequestDetails }
+  | { status: "choose"; request: DeskRequestDetails; flights: DeskFlight[]; askedTime: string | null; leg?: "outbound" | "return"; flight?: DeskFlight }
+  | { status: "ready"; request: DeskRequestDetails; flight: DeskFlight; returnFlight?: DeskFlight }
+  | { status: "none"; request: DeskRequestDetails; leg?: "outbound" | "return" }
   | { status: "error"; message: string; request: DeskRequestDetails };
 
 export interface DeskFlight {
@@ -54,9 +56,10 @@ export interface DeskJob {
 }
 
 export interface DeskApi {
-  read(text: string): Promise<ReadResult>;
+  /** departureTime: the outbound flight already picked (round trips: only the return is left). */
+  read(text: string, departureTime?: string): Promise<ReadResult>;
   logins(airline: string): Promise<DeskLogin[]>;
-  book(input: { request: DeskRequestDetails; departureTime: string; userId: string; sessionKey: string; createdBy: string; groupName?: string }): Promise<{ jobId: string; status: string; error?: string }>;
+  book(input: { request: DeskRequestDetails; departureTime: string; returnTime?: string; userId: string; sessionKey: string; createdBy: string; groupName?: string }): Promise<{ jobId: string; status: string; error?: string }>;
   job(jobId: string): Promise<DeskJob>;
   screenshot(url: string): Promise<Buffer>;
 }
@@ -90,6 +93,8 @@ interface DeskRequest {
   details: DeskRequestDetails | null;
   flights: DeskFlight[];
   flight: DeskFlight | null;
+  returnFlight: DeskFlight | null;
+  chooseLeg: "outbound" | "return";
   logins: DeskLogin[];
   reminders: number;
   timer: ReturnType<typeof setTimeout> | null;
@@ -194,9 +199,18 @@ export class BookingDesk {
     if (open.stage === "choose") {
       const n = chosenNumber(msg.text, open.flights.length);
       if (n) {
-        open.flight = open.flights[n - 1];
+        const picked = open.flights[n - 1];
         await this.io.sendText(msg.chatId, "Copy");
-        await this.askControlRoom(open);
+        if (open.chooseLeg === "return") {
+          open.returnFlight = picked;
+          await this.askControlRoom(open);
+        } else if (open.details?.returnDate) {
+          open.flight = picked;
+          await this.read(open); // now the return flight
+        } else {
+          open.flight = picked;
+          await this.askControlRoom(open);
+        }
         return true;
       }
     }
@@ -222,6 +236,8 @@ export class BookingDesk {
       details: null,
       flights: [],
       flight: null,
+      returnFlight: null,
+      chooseLeg: "outbound",
       logins: [],
       reminders: 0,
       timer: null,
@@ -237,7 +253,7 @@ export class BookingDesk {
     req.stage = "reading";
     let result: ReadResult;
     try {
-      result = await this.api.read(req.text);
+      result = await this.api.read(req.text, req.flight?.departureTime);
     } catch (err) {
       await this.toControlRoom(`❌ Couldn't read the booking request from ${req.group}: ${errorText(err)}`);
       this.drop(req);
@@ -253,7 +269,14 @@ export class BookingDesk {
       return;
     }
     if (result.status === "none") {
-      await this.io.sendText(req.chatId, `No ${airline} flights ${result.request.origin} → ${result.request.destination} on ${formatDate(result.request.date)}.`);
+      const back = result.leg === "return";
+      const r = result.request;
+      await this.io.sendText(
+        req.chatId,
+        back
+          ? `No ${airline} return flights ${r.destination} → ${r.origin} on ${formatDate(r.returnDate ?? null)}.`
+          : `No ${airline} flights ${r.origin} → ${r.destination} on ${formatDate(r.date)}.`
+      );
       this.drop(req);
       return;
     }
@@ -265,7 +288,10 @@ export class BookingDesk {
     if (result.status === "choose") {
       req.stage = "choose";
       req.flights = result.flights;
-      const head = result.askedTime ? `${result.askedTime} isn't available on ${airline}.` : `${airline} times:`;
+      req.chooseLeg = result.leg ?? "outbound";
+      if (result.flight) req.flight = result.flight;
+      const which = req.chooseLeg === "return" ? `return (${result.request.destination} → ${result.request.origin}, ${formatDate(result.request.returnDate ?? null)}) ` : "";
+      const head = result.askedTime ? `${result.askedTime} ${which}isn't available on ${airline}.` : `${airline} ${which}times:`;
       await this.io.sendText(
         req.chatId,
         `${head}\n\n${result.flights.map((f, i) => `${i + 1}. ${f.label}`).join("\n")}\n\nReply with the number.`
@@ -273,6 +299,7 @@ export class BookingDesk {
       return;
     }
     req.flight = result.flight;
+    req.returnFlight = result.returnFlight ?? null;
     await this.askControlRoom(req);
   }
 
@@ -282,6 +309,7 @@ export class BookingDesk {
     return [
       `📋 ${airline} booking request — ${req.group}`,
       `${d.origin} → ${d.destination} · ${formatDate(d.date)} · ${req.flight?.label ?? ""}`,
+      ...(d.returnDate ? [`${d.destination} → ${d.origin} · ${formatDate(d.returnDate)} · ${req.returnFlight?.label ?? ""} (return)`] : []),
       passengerLine(d),
     ].join("\n");
   }
@@ -357,6 +385,7 @@ export class BookingDesk {
       started = await this.api.book({
         request: req.details!,
         departureTime: req.flight!.departureTime,
+        returnTime: req.returnFlight?.departureTime,
         userId: login.userId,
         sessionKey: `whatsapp:${req.chatId}`,
         createdBy: `booking-desk:${login.name}`,
