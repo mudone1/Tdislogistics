@@ -164,13 +164,14 @@ export class BookingDesk {
       return true;
     }
 
-    if (room && msg.chatId === room) return this.handleControlRoom(msg);
-
-    // Customer side.
+    // A request: "B ..." or a bare "B" replying to the message with the
+    // details (whether or not that message started with B). Works in any
+    // group, the control room included.
     if (isBareTrigger(msg.text) && msg.quoted) {
       const original = (msg.quoted.messageId && this.bySource.get(msg.quoted.messageId)) || msg.quoted.text;
-      if (original && isBookingTrigger(original)) {
-        await this.start({ ...msg, text: original, messageId: msg.quoted.messageId ?? msg.messageId });
+      if (original && original.trim() && !isBareTrigger(original)) {
+        const text = isBookingTrigger(original) ? original : `B ${original}`;
+        await this.start({ ...msg, text, messageId: msg.quoted.messageId ?? msg.messageId });
         return true;
       }
       return false;
@@ -179,6 +180,8 @@ export class BookingDesk {
       await this.start(msg);
       return true;
     }
+
+    if (room && msg.chatId === room && (await this.handleControlRoom(msg))) return true;
 
     const open = this.byChat.get(msg.chatId);
     if (!open) return false;

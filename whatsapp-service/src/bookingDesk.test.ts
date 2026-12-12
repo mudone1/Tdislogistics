@@ -144,3 +144,32 @@ describe("booking desk", () => {
     expect(sentBefore).toBe(true);
   });
 });
+
+describe("booking desk: where requests come from", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it("a bare B replying to a message without B books from that message", async () => {
+    const { sent, say, api } = setup([{ status: "ready", request: details, flight: { departureTime: "07:10", label: "07:10 AM" } }]);
+    const text = "United Abuja to Lagos 2 Jan 7am, Mr John Okafor, 08031234567, john@example.com";
+    expect(await say("B", { quoted: { messageId: "orig", text } })).toBe(true);
+    expect(sent[0]).toEqual({ chatId: GROUP, text: "Copy" });
+    expect(api.read).toHaveBeenCalledWith(text);
+    expect(sent.some((s) => s.chatId === ROOM && s.text.includes("Which login"))).toBe(true);
+  });
+
+  it("a request sent in the control room itself works there", async () => {
+    const { sent, roomSay, api } = setup([{ status: "ready", request: details, flight: { departureTime: "07:10", label: "07:10 AM" } }]);
+    expect(await roomSay("B United ABV to LOS 2 Jan 7am, Mr John Okafor, 08031234567, john@example.com")).toBe(true);
+    expect(sent[0]).toEqual({ chatId: ROOM, text: "Copy" });
+    expect(await roomSay("1")).toBe(true);
+    expect(api.book).toHaveBeenCalledWith(expect.objectContaining({ userId: "u-florence" }));
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(sent.find((s) => s.image)?.chatId).toBe(ROOM);
+  });
+
+  it("a bare B with nothing tagged is left alone", async () => {
+    const { say } = setup([]);
+    expect(await say("B")).toBe(false);
+  });
+});

@@ -339,7 +339,7 @@ export async function connectWhatsApp(): Promise<void> {
             });
           if (handled) continue;
           workflow = "GENERAL";
-        } else if (isBookingTrigger(deskText) || (isBareTrigger(deskText) && isBookingTrigger(quotedText))) {
+        } else if (isBookingTrigger(deskText) || (isBareTrigger(deskText) && quotedText.trim())) {
           markInbound(inboundId, "IGNORED", "booking_desk_elsewhere");
           continue;
         }
