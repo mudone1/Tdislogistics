@@ -74,8 +74,13 @@ export const bookingDeskApi: DeskApi = {
       body: JSON.stringify({ image: `data:${mime};base64,${png.toString("base64")}`, readOnly: true }),
       signal: AbortSignal.timeout(75_000),
     });
-    const body = (await res.json().catch(() => null)) as { pnr?: string } | null;
-    return body?.pnr ?? null;
+    const body = (await res.json().catch(() => null)) as { pnr?: string; airline?: string | null } | null;
+    return body?.pnr ? { pnr: body.pnr, airline: body.airline ?? null } : null;
+  },
+  async airlineOf(pnr) {
+    const res = await fetch(`${MAIN_APP_URL}/api/assistant/booking-desk/issued?pnr=${encodeURIComponent(pnr)}`, { headers: headers(), signal: AbortSignal.timeout(15_000) });
+    const body = (await res.json().catch(() => null)) as { airline?: string | null } | null;
+    return body?.airline ?? null;
   },
   async openTicket(input) {
     // Straight to connector-service: it takes about a minute, past the website's limit.

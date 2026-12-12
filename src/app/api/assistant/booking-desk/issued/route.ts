@@ -1,5 +1,5 @@
 import { bookingDeskAuthorized, unauthorized } from "@/modules/booking-desk/internalAuth";
-import { chatHasOpenDeskBookings, readIssuedTicket, recordIssuedTicket } from "@/modules/booking-desk/issuedTicket";
+import { airlineOfPnr, chatHasOpenDeskBookings, readIssuedTicket, recordIssuedTicket } from "@/modules/booking-desk/issuedTicket";
 
 export const maxDuration = 60;
 export const dynamic = "force-dynamic";
@@ -9,6 +9,9 @@ export const dynamic = "force-dynamic";
 // pictures cost nothing.
 export async function GET(req: Request) {
   if (!bookingDeskAuthorized(req)) return unauthorized();
+  // ?pnr= — { airline }: which airline the bot booked this PNR on, if it did.
+  const pnr = new URL(req.url).searchParams.get("pnr");
+  if (pnr) return Response.json({ airline: await airlineOfPnr(pnr) });
   const chatId = new URL(req.url).searchParams.get("chatId");
   if (!chatId) return Response.json({ error: "chatId is required" }, { status: 400 });
   return Response.json({ watching: await chatHasOpenDeskBookings(chatId) });
@@ -25,7 +28,7 @@ export async function POST(req: Request) {
   try {
     const ticket = await readIssuedTicket(body.image);
     if (!ticket) return Response.json({ status: "not_ticket" });
-    if (body.readOnly) return Response.json({ status: "read", pnr: ticket.pnr });
+    if (body.readOnly) return Response.json({ status: "read", pnr: ticket.pnr, airline: ticket.airline ?? null });
     return Response.json(await recordIssuedTicket(ticket));
   } catch (err) {
     console.error("[booking-desk] issued-ticket read failed:", err);

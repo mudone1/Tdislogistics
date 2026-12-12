@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { BookingDesk, isOpenTicketTrigger, pnrIn, isBareTrigger, isBookingTrigger, stripTrigger, REMINDER_MS, type DeskApi, type DeskMessage, type ReadResult } from "./bookingDesk";
+import { BookingDesk, airlineInText, isOpenTicketTrigger, pnrIn, isBareTrigger, isBookingTrigger, stripTrigger, REMINDER_MS, type DeskApi, type DeskMessage, type ReadResult } from "./bookingDesk";
 
 const GROUP = "dons@g.us";
 const ROOM = "room@g.us";
@@ -28,7 +28,8 @@ function setup(readResults: ReadResult[]) {
     book: vi.fn(async () => ({ jobId: "job1", status: "PENDING" })),
     job: vi.fn(async () => ({ status: "SUCCESS", result: { pnr: "ABC123", totalPayable: 150000, currency: "NGN", hasScreenshot: true, screenshotUrl: "/s" } })),
     screenshot: vi.fn(async () => Buffer.from("png")),
-    readPnr: vi.fn(async () => "SJZYUR"),
+    readPnr: vi.fn(async () => ({ pnr: "SJZYUR", airline: "VALUEJET" as string | null })),
+    airlineOf: vi.fn(async () => "VALUEJET" as string | null),
     openTicket: vi.fn(async (input: { pnr: string }) => ({ pnr: input.pnr, flights: ["1 VK321 D 13DEC SU PHCABV HK1"], screenshot: Buffer.from("png") })),
   };
   const desk = new BookingDesk(
@@ -279,9 +280,23 @@ describe("open tkt (ValueJet)", () => {
     expect(sent.find((s) => s.chatId === ROOM)!.text).toContain("PNR: SJZYUR");
   });
 
-  it("no PNR anywhere: asks for it", async () => {
+  it("other airlines: the bot stays quiet for the staff", async () => {
+    expect(airlineInText("United ticket ABC123")).toBe("OTHER");
+    expect(airlineInText("VK321 PHC-ABV")).toBe("VALUEJET");
+    const { sent, say, api } = setup([]);
+    await say("open tkt", { quoted: { messageId: "q", text: "United Nigeria PNR AGXLQO" } });
+    api.airlineOf = vi.fn(async () => "ENUGU");
+    await say("open tkt AGXLQO");
+    api.airlineOf = vi.fn(async () => null);
+    await say("open tkt ZZZ999");
+    api.readPnr = vi.fn(async () => ({ pnr: "AGXLQO", airline: "UNITED" }));
+    await say("open tkt", { quoted: { messageId: "pic", text: "" }, quotedMedia: async () => ({ buffer: Buffer.from("jpg"), mimeType: "image/jpeg" }) });
+    expect(sent).toEqual([]);
+  });
+
+  it("ValueJet named but no PNR: asks for it", async () => {
     const { sent, say } = setup([]);
-    await say("open tkt");
+    await say("open tkt valuejet");
     expect(sent).toEqual([{ chatId: GROUP, text: 'Please send the PNR, e.g. "open tkt ABC123", or reply "open tkt" to the ticket.' }]);
   });
 

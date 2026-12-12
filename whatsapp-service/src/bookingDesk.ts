@@ -63,8 +63,10 @@ export interface DeskApi {
   book(input: { request: DeskRequestDetails; departureTime: string; returnTime?: string; userId: string; sessionKey: string; createdBy: string; groupName?: string }): Promise<{ jobId: string; status: string; error?: string }>;
   job(jobId: string): Promise<DeskJob>;
   screenshot(url: string): Promise<Buffer>;
-  /** The PNR on a ticket picture/PDF, or null. */
-  readPnr(media: { buffer: Buffer; mimeType: string }): Promise<string | null>;
+  /** The PNR (and airline, when it shows) on a ticket picture/PDF, or null. */
+  readPnr(media: { buffer: Buffer; mimeType: string }): Promise<{ pnr: string; airline: string | null } | null>;
+  /** The airline the bot booked this PNR on, or null when it didn't book it. */
+  airlineOf(pnr: string): Promise<string | null>;
   /** Opens an issued ValueJet ticket with this staff member's login (throws with the reason when it can't). */
   openTicket(input: { userId: string; pnr: string }): Promise<{ pnr: string; flights: string[]; screenshot: Buffer | null }>;
 }
@@ -133,6 +135,13 @@ export function isBareTrigger(text: string): boolean {
 
 export function stripTrigger(text: string): string {
   return text.replace(/^\s*b(?:\s*[:,.\-]\s*|\s+)/i, "").trim();
+}
+
+/** The airline a message names: VALUEJET for ValueJet / a VK flight, OTHER for United, Enugu Air, XeJet or Rano. */
+export function airlineInText(text: string): "VALUEJET" | "OTHER" | null {
+  if (/value\s*jet|\bVK\s?\d{2,4}\b/i.test(text)) return "VALUEJET";
+  if (/\bunited\b|\benugu\s*air\b|\bxe\s*jet\b|\brano\b/i.test(text)) return "OTHER";
+  return null;
 }
 
 /** "open tkt", "open ticket", "Open TKT ABC123". */
@@ -471,10 +480,24 @@ export class BookingDesk {
       await this.io.sendText(msg.chatId, "Booking isn't set up yet — no control room group. (Admin: send \"set control room\" in that group.)");
       return;
     }
+    // ValueJet only: on the other airlines a ticket can't be opened, so the
+    // staff answer those themselves and the bot stays quiet.
+    const words = `${msg.text}\n${msg.quoted?.text ?? ""}`;
+    let airline: string | null = airlineInText(words);
+    if (airline && airline !== "VALUEJET") return;
     let pnr = pnrIn(stripOpenTicketTrigger(msg.text)) ?? (msg.quoted ? pnrIn(msg.quoted.text) : null);
     if (!pnr && msg.quotedMedia) {
       const media = await msg.quotedMedia().catch(() => null);
-      if (media) pnr = await this.api.readPnr(media).catch(() => null);
+      const read = media ? await this.api.readPnr(media).catch(() => null) : null;
+      if (read) {
+        pnr = read.pnr;
+        airline = airline ?? read.airline;
+      }
+    }
+    if (!airline && pnr) airline = await this.api.airlineOf(pnr).catch(() => null);
+    if (airline !== "VALUEJET") {
+      console.log(`[booking-desk] open tkt in ${msg.chatId}: not a ValueJet ticket (${airline ?? "airline unknown"}${pnr ? `, ${pnr}` : ""}) — left to the staff`);
+      return;
     }
     if (!pnr) {
       await this.io.sendText(msg.chatId, "Please send the PNR, e.g. \"open tkt ABC123\", or reply \"open tkt\" to the ticket.");

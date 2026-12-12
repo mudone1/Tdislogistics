@@ -12,7 +12,12 @@ export interface IssuedTicket {
   passengers: string[];
   amount: number | null;
   currency: string | null;
+  /** Which airline's ticket, when the model could tell. */
+  airline?: TicketAirline;
 }
+
+export const TICKET_AIRLINES = ["VALUEJET", "UNITED", "ENUGU", "XEJET", "RANO"] as const;
+export type TicketAirline = (typeof TICKET_AIRLINES)[number];
 
 // What an issued ticket looks like, from the screenshots staff send:
 // - United, Enugu Air, XeJet, Rano Air (one portal, different colours):
@@ -33,7 +38,7 @@ Counts as ISSUED:
 NOT issued: a booking still on hold (for example a page with a "Pay Now" button and no invoice), a flight search, a quote, a bank receipt, anything else.
 
 Reply with JSON only:
-{"issued": true|false, "pnr": "the 6-character booking reference / PNR (letters and digits), or null", "passengers": ["each passenger name as printed"], "amount": the final total price as a plain number with no commas (e.g. 231000 or 185000.01), or null, "currency": "NGN" or the currency shown, or null}
+{"issued": true|false, "airline": "VALUEJET" | "UNITED" | "ENUGU" | "XEJET" | "RANO" | null (from the logo/name on the page), "pnr": "the 6-character booking reference / PNR (letters and digits), or null", "passengers": ["each passenger name as printed"], "amount": the final total price as a plain number with no commas (e.g. 231000 or 185000.01), or null, "currency": "NGN" or the currency shown, or null}
 
 The amount is the last/total price on the ticket: the Invoice line amount, the TRANSACTION TOTAL, or the FARE INFORMATION Total — never the fare or tax alone.`;
 
@@ -63,7 +68,14 @@ export function parseIssuedTicketJson(raw: string): IssuedTicket | null {
   }
   if (amount != null && amount <= 0) amount = null;
   const currency = typeof data.currency === "string" && data.currency.trim() ? data.currency.trim().toUpperCase().slice(0, 3) : null;
-  return { pnr, passengers, amount, currency };
+  const airline = TICKET_AIRLINES.find((a) => a === String(data.airline ?? "").toUpperCase().replace(/[^A-Z]/g, ""));
+  return { pnr, passengers, amount, currency, ...(airline ? { airline } : {}) };
+}
+
+/** The airline of a booking the bot made, by PNR (any status), or null. */
+export async function airlineOfPnr(pnr: string): Promise<string | null> {
+  const job = await prisma.bookingJob.findFirst({ where: { pnr: pnr.toUpperCase() }, orderBy: { createdAt: "desc" }, select: { airline: true } });
+  return job?.airline ?? null;
 }
 
 export async function readIssuedTicket(imageDataUrl: string): Promise<IssuedTicket | null> {
