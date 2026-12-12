@@ -3,7 +3,7 @@ import { describe, it, expect, jest } from "@jest/globals";
 jest.mock("@/modules/travel-assistant/ai/llmClient", () => ({ jsonCompletion: jest.fn() }));
 jest.mock("@/lib/prisma", () => ({ prisma: {} }));
 
-import { matchFlightTime, missingDetails, parseClockTime, to12h, type BookingRequest, fixRepeatedSurname } from "../bookingRequest";
+import { matchFlightTime, missingDetails, parseClockTime, to12h, type BookingRequest, fixRepeatedSurname, honorificIntoName } from "../bookingRequest";
 
 describe("parseClockTime", () => {
   it.each([
@@ -99,5 +99,17 @@ describe("fixRepeatedSurname", () => {
     expect(fixRepeatedSurname({ firstName: "John Okafor", lastName: "Okafor" })).toEqual({ firstName: "John", lastName: "Okafor" });
     expect(fixRepeatedSurname({ firstName: "Favour", lastName: "AUDU" })).toEqual({ firstName: "Favour", lastName: "AUDU" });
     expect(fixRepeatedSurname({ firstName: "Efemesan Theresa", lastName: "AFE" })).toEqual({ firstName: "Efemesan Theresa", lastName: "AFE" });
+  });
+});
+
+describe("honorifics are part of the first name", () => {
+  it("moves Professor/Honourable from the title into the first name", () => {
+    expect(honorificIntoName({ title: "Mr", rawTitle: "Professor", firstName: "Ibrahim", lastName: "Abbas" })).toEqual({ title: "Mr", firstName: "Professor Ibrahim", lastName: "Abbas" });
+    expect(honorificIntoName({ title: "Mr", rawTitle: "Honorable", firstName: "Honorable Sani", lastName: "Ibrahim" })).toEqual({ title: "Mr", firstName: "Honorable Sani", lastName: "Ibrahim" });
+  });
+  it("keeps real titles as titles", () => {
+    expect(honorificIntoName({ title: "Dr", rawTitle: "Dr.", firstName: "Aisha", lastName: "Bello" })).toEqual({ title: "Dr", firstName: "Aisha", lastName: "Bello" });
+    expect(honorificIntoName({ title: "Dr", rawTitle: "Doctor", firstName: "Aisha", lastName: "Bello" })).toEqual({ title: "Dr", firstName: "Aisha", lastName: "Bello" });
+    expect(honorificIntoName({ title: "Ms", rawTitle: null, firstName: "Aisha", lastName: "Bello" })).toEqual({ title: "Ms", firstName: "Aisha", lastName: "Bello" });
   });
 });

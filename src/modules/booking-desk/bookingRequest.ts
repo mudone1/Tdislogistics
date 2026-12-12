@@ -88,6 +88,7 @@ function normalizeTitle(raw: unknown): string | null {
   const s = typeof raw === "string" ? raw.trim().replace(/\.$/, "").toLowerCase() : "";
   if (!s) return null;
   if (s === "mstr") return "Master";
+  if (s === "doctor") return "Dr";
   return BOOKING_TITLES.find((t) => t.toLowerCase() === s) ?? null;
 }
 
@@ -124,11 +125,19 @@ Rules:
   male name (Nigerian — Yoruba, Igbo, Hausa — Muslim, Christian or English names, e.g. Muhammed, Chinedu, Tunde, John);
   "female" when a given name is widely known as a female name (e.g. Aisha, Ngozi, Funke, Mary); null when a name is
   unisex or you aren't sure (e.g. Tobi, Ayo, Chidi, Kelechi, Sam). Fill it whether or not a title is written.
-  firstName and lastName: the surname goes in lastName ONLY, never repeated in firstName; every other name (first and
-  middle) goes in firstName. A word written in CAPITALS among normal-case names is the surname, wherever it stands
-  ("AFE Efemesan Theresa" -> lastName "AFE", firstName "Efemesan Theresa"; "Favour AUDU" -> lastName "AUDU",
-  firstName "Favour"). "SURNAME, First" -> the part before the comma is the surname. Otherwise the surname is the
-  last word.
+  firstName and lastName (TDIS rules, in this order):
+  1. The surname goes in lastName ONLY, never repeated in firstName; every other name goes in firstName.
+  2. A word written in CAPITALS among normal-case names is the surname, wherever it stands ("AFE Efemesan Theresa" ->
+     lastName "AFE", firstName "Efemesan Theresa"; "MUHAMMED Abdulwahab" -> lastName "MUHAMMED", firstName
+     "Abdulwahab"). "SURNAME, First" -> the part before the comma is the surname.
+  3. Otherwise, when one of the names is a female name and another is a male name, the female name is the first name
+     and the male name is the surname, whatever order they're written in ("Ibrahim Aisha" -> firstName "Aisha",
+     lastName "Ibrahim").
+  4. Otherwise the first word is the first name and the last word is the surname.
+  Honorifics that aren't Mr/Mrs/Ms/Miss/Master/Dr (Honourable/Hon, Professor/Prof, Chief, Alhaji, Alhaja, Engr, Barr,
+  Pastor, Rev, ...) are part of the first name, written as given, and title stays null: "Honorable Sani Ibrahim" ->
+  firstName "Honorable Sani", lastName "Ibrahim"; "Professor Ibrahim Abbas" -> firstName "Professor Ibrahim",
+  lastName "Abbas". "Dr"/"Dr."/"Doctor" is the title "Dr" and NOT part of the name.
 - phone/email: the contact details, as written, or null.
 Never invent anything that isn't in the message.`;
 
@@ -150,7 +159,7 @@ export async function readBookingRequest(text: string): Promise<BookingRequest> 
   const airline = toStaffLoginAirline(airlineText) ?? airlineFromText(text);
   const passengers = (Array.isArray(ai.passengers) ? ai.passengers : [])
     .map((p) => p as Record<string, unknown>)
-    .map((p) => ({ title: normalizeTitle(p.title) ?? titleFromGender(p.gender), firstName: cleanName(p.firstName), lastName: cleanName(p.lastName) }))
+    .map((p) => honorificIntoName({ title: normalizeTitle(p.title) ?? titleFromGender(p.gender), rawTitle: p.title, firstName: cleanName(p.firstName), lastName: cleanName(p.lastName) }))
     .filter((p) => p.firstName || p.lastName);
   const code = (v: unknown) => (typeof v === "string" && /^[A-Za-z]{3}$/.test(v.trim()) ? v.trim().toUpperCase() : null);
   const date = typeof ai.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(ai.date) ? ai.date : plain.date;
@@ -175,6 +184,18 @@ export async function readBookingRequest(text: string): Promise<BookingRequest> 
     phone: phoneRaw ? (normalizePhone(phoneRaw) ?? phoneRaw.trim()) : null,
     email: emailRaw ? emailRaw.trim().toLowerCase() : null,
   };
+}
+
+/**
+ * An honorific the AI put in the title (Professor, Honourable, Chief…) is part
+ * of the first name (TDIS rule), unless the first name already starts with it.
+ */
+export function honorificIntoName(p: { title: string | null; rawTitle: unknown; firstName: string; lastName: string }): BookingPassenger {
+  const raw = typeof p.rawTitle === "string" ? p.rawTitle.trim() : "";
+  const known = normalizeTitle(raw);
+  const out = { title: p.title, firstName: p.firstName, lastName: p.lastName };
+  if (raw && !known && !p.firstName.toLowerCase().startsWith(raw.toLowerCase())) out.firstName = `${raw} ${p.firstName}`.trim();
+  return out;
 }
 
 /** Economy unless premium or business is asked. */

@@ -115,7 +115,11 @@ export async function bookValueJetViaTerminal(
 
     // --- Names and contacts ---
     await stage("FILLING_PASSENGER_DETAILS");
-    for (const p of passengers) await terminal.expectOk(nameCommand(p.lastName, p.firstName));
+    // ValueJet has no title field: a Dr goes in front of the first name (TDIS rule).
+    for (const p of passengers) {
+      const first = /^dr\.?$/i.test(p.title ?? "") && !/^dr\b/i.test(p.firstName) ? `DR ${p.firstName}` : p.firstName;
+      await terminal.expectOk(nameCommand(p.lastName, first));
+    }
     await terminal.run(phoneCommand(request.passenger.mobileNumber));
     if (request.passenger.email?.trim()) await terminal.run(emailCommand(request.passenger.email));
     await terminal.run(timeLimitCommand(request.departureDate));
