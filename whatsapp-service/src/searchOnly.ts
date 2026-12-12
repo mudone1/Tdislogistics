@@ -6,9 +6,10 @@ import { replyText } from "./monitoring";
 
 // Search-only mode (BOT_MODE=search-only on this WhatsApp number's
 // deployment). The bot does ONE thing: flight search.
-//   - Groups: no @tdisbot tag needed — any message that names a route AND a
-//     date is treated as a search request ("Copy", then the results).
-//     Tagged messages are answered too. Everything else is ignored silently.
+//   - Groups: only on request — a message starting with "Q" ("Q Abuja to
+//     Lagos tomorrow"), a bare "Q" replying to a message (that message is
+//     searched), or a message tagging the bot. Everything else is ignored
+//     silently, route or not.
 //   - Private chats: every message goes to the assistant.
 //   - The assistant is called with searchOnly, so holds, balance syncs,
 //     sales reports, settings and small talk get a fixed "search only"
@@ -130,6 +131,26 @@ export function looksLikeFlightSearch(text: string): boolean {
   return placesIn(text).size >= 2 || hasOpenRoute(text);
 }
 
+// "Q ..." asks for a quote in a group; a bare "Q" replying to a message
+// asks for a quote on that message.
+export function isQuoteTrigger(text: string): boolean {
+  return /^\s*q(?:\s*[:,.\-]\s*|\s+)\S/i.test(text);
+}
+export function isBareQuoteTrigger(text: string): boolean {
+  return /^\s*q\s*[.!]?\s*$/i.test(text);
+}
+export function stripQuoteTrigger(text: string): string {
+  return text.replace(/^\s*q(?:\s*[:,.\-]\s*|\s+)/i, "").trim();
+}
+
+/** What a group message asks to be quoted, or null when it doesn't ask. */
+export function groupQuoteRequest(text: string, quotedText: string | undefined, tagged: boolean): string | null {
+  if (isBareQuoteTrigger(text)) return quotedText?.trim() ? stripQuoteTrigger(quotedText) || quotedText.trim() : null;
+  if (isQuoteTrigger(text)) return stripQuoteTrigger(text);
+  if (tagged) return stripTrigger(text);
+  return null;
+}
+
 function keepTyping(setTyping: () => Promise<void>): () => void {
   setTyping().catch(() => {});
   const timer = setInterval(() => setTyping().catch(() => {}), 8_000);
@@ -138,7 +159,14 @@ function keepTyping(setTyping: () => Promise<void>): () => void {
 
 export async function handleSearchOnlyMessage(msg: IncomingMessage, sender: MessageSender): Promise<void> {
   const tagged = msg.isGroup && mentionsBot(msg.text);
-  const message = tagged ? stripTrigger(msg.text) : msg.text.trim();
+  const asked = msg.isGroup ? groupQuoteRequest(msg.text, msg.quotedText, tagged) : msg.text.trim();
+  if (asked === null) {
+    // Groups answer only on Q (or a tag), so ordinary chatter and booking
+    // details that mention a route are left alone.
+    sender.markInbound?.("IGNORED", "group_no_q");
+    return;
+  }
+  const message = asked;
   if (!message) {
     sender.markInbound?.("IGNORED", "empty_after_mention");
     return;
@@ -146,12 +174,6 @@ export async function handleSearchOnlyMessage(msg: IncomingMessage, sender: Mess
 
   const isSearch = looksLikeFlightSearch(message);
   console.log(`[search-only] tagged=${tagged} routeAndDate=${isSearch} places=${[...placesIn(message)].join("/") || "-"} date=${hasDate(message)}`);
-  // Groups: answer search-shaped messages (tagged or not) and tagged
-  // messages; stay silent on ordinary group chatter.
-  if (msg.isGroup && !isSearch && !tagged) {
-    sender.markInbound?.("IGNORED", "group_not_a_search");
-    return;
-  }
 
   const reply = (text: string) =>
     sender.sendText(msg.chatId, text).catch((err) => console.error(`[whatsapp] reply failed for chat ${msg.chatId}:`, err));

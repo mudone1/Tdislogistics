@@ -497,7 +497,9 @@ export async function connectWhatsApp(): Promise<void> {
         const searchText = isGroup
           ? normalizeNativeBotMention(raw, content?.extendedTextMessage?.contextInfo?.mentionedJid, sock.user)
           : raw;
-        await handleSearchOnlyMessage({ chatId, isGroup, senderName: m.pushName ?? null, text: searchText }, sender).catch((err) =>
+        const replyTo = content?.extendedTextMessage?.contextInfo?.quotedMessage;
+        const quotedText = replyTo?.conversation || replyTo?.extendedTextMessage?.text || replyTo?.imageMessage?.caption || "";
+        await handleSearchOnlyMessage({ chatId, isGroup, senderName: m.pushName ?? null, text: searchText, quotedText }, sender).catch((err) =>
           console.error(`[whatsapp] search-only handling failed for ${chatId}:`, err)
         );
         continue;

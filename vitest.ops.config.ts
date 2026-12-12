@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 export default defineConfig({
   resolve: { alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) } },
   test: {
-    include: ["src/modules/whatsapp-ops/**/*.test.ts", "whatsapp-service/src/monitoring/**/*.test.ts", "whatsapp-service/src/bookingDesk.test.ts"],
+    include: ["src/modules/whatsapp-ops/**/*.test.ts", "whatsapp-service/src/monitoring/**/*.test.ts", "whatsapp-service/src/bookingDesk.test.ts", "whatsapp-service/src/searchOnlyQ.test.ts"],
     environment: "node",
   },
 });

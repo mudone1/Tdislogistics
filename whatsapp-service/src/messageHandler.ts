@@ -15,6 +15,7 @@ export interface IncomingMessage {
   isGroup: boolean;
   senderName: string | null;
   text: string;
+  quotedText?: string; // text of the message this one replies to, if any
 }
 
 // Split into text/image rather than one "send whatever" call so a
