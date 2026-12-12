@@ -4,6 +4,16 @@ import QRCode from "qrcode";
 import { PORT } from "./config";
 import { connectWhatsApp, getQRState } from "./whatsapp";
 
+// The WhatsApp library sometimes fails in the background — e.g. asking a
+// sender to resend a message it couldn't decrypt, which WhatsApp can answer
+// with "bad-request". Nothing waits on those calls, so Node treated the
+// failure as fatal and the service crash-looped (2026-12-12). Log and carry
+// on: one lost retry must never take the bot down.
+process.on("unhandledRejection", (reason) => {
+  const msg = reason instanceof Error ? `${reason.name}: ${reason.message}` : String(reason);
+  console.error(`[whatsapp-service] background error ignored: ${msg}`);
+});
+
 const app = express();
 
 app.get("/internal/health", (_req, res) => res.json({ ok: true }));
