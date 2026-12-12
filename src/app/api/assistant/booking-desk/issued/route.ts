@@ -1,0 +1,32 @@
+import { bookingDeskAuthorized, unauthorized } from "@/modules/booking-desk/internalAuth";
+import { chatHasOpenDeskBookings, readIssuedTicket, recordIssuedTicket } from "@/modules/booking-desk/issuedTicket";
+
+export const maxDuration = 60;
+export const dynamic = "force-dynamic";
+
+// GET ?chatId= — { watching }: does this chat have a desk hold that isn't
+// issued yet? The bot asks before sending any picture, so ordinary group
+// pictures cost nothing.
+export async function GET(req: Request) {
+  if (!bookingDeskAuthorized(req)) return unauthorized();
+  const chatId = new URL(req.url).searchParams.get("chatId");
+  if (!chatId) return Response.json({ error: "chatId is required" }, { status: 400 });
+  return Response.json({ watching: await chatHasOpenDeskBookings(chatId) });
+}
+
+// POST { image: data URL } — reads the picture; when it is an issued ticket
+// whose PNR the desk booked, records it. Returns { status, pnr? }:
+// recorded | already | no_match | not_ticket. Silent on the WhatsApp side.
+export async function POST(req: Request) {
+  if (!bookingDeskAuthorized(req)) return unauthorized();
+  const body = (await req.json().catch(() => ({}))) as { image?: string };
+  if (!body.image?.startsWith("data:image/")) return Response.json({ error: "image (data URL) is required" }, { status: 400 });
+  try {
+    const ticket = await readIssuedTicket(body.image);
+    if (!ticket) return Response.json({ status: "not_ticket" });
+    return Response.json(await recordIssuedTicket(ticket));
+  } catch (err) {
+    console.error("[booking-desk] issued-ticket read failed:", err);
+    return Response.json({ status: "error", error: err instanceof Error ? err.message : String(err) }, { status: 502 });
+  }
+}

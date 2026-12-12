@@ -56,7 +56,7 @@ export interface DeskJob {
 export interface DeskApi {
   read(text: string): Promise<ReadResult>;
   logins(airline: string): Promise<DeskLogin[]>;
-  book(input: { request: DeskRequestDetails; departureTime: string; userId: string; sessionKey: string; createdBy: string }): Promise<{ jobId: string; status: string; error?: string }>;
+  book(input: { request: DeskRequestDetails; departureTime: string; userId: string; sessionKey: string; createdBy: string; groupName?: string }): Promise<{ jobId: string; status: string; error?: string }>;
   job(jobId: string): Promise<DeskJob>;
   screenshot(url: string): Promise<Buffer>;
 }
@@ -360,6 +360,7 @@ export class BookingDesk {
         userId: login.userId,
         sessionKey: `whatsapp:${req.chatId}`,
         createdBy: `booking-desk:${login.name}`,
+        groupName: req.chatId.endsWith("@g.us") ? req.group : undefined,
       });
     } catch (err) {
       started = { jobId: "", status: "FAILED", error: errorText(err) };

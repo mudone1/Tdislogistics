@@ -739,6 +739,13 @@ model BookingJob {
   preferredDepartureTime String?
   preferredReturnTime    String?
 
+  // WhatsApp booking desk: the customer group the hold was asked for, and
+  // what the issued ticket said once staff posted it there (the bot reads
+  // the screenshot and matches the PNR; it never issues tickets itself).
+  groupName        String?
+  issuedAmount     Decimal? @db.Decimal(14, 2)
+  issuedPassengers String?
+
   // Worker-pool progress — see BookingStage above. queuePosition is only
   // meaningful while stage is QUEUED (1-based; the poller derives an
   // estimated wait from it) and is cleared once the job actually starts.

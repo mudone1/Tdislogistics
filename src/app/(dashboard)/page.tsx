@@ -25,6 +25,7 @@ import SalesReportsSection from "@/components/sections/SalesReportsSection";
 import SalesAnalyticsSection from "@/components/sections/SalesAnalyticsSection";
 import AirlineConnectorSection from "@/components/sections/AirlineConnectorSection";
 import StaffAccountsSection from "@/components/sections/StaffAccountsSection";
+import BotBookingsSection from "@/components/sections/BotBookingsSection";
 
 export default function Home() {
   const { currentUser, authReady, hasPermission } = useApp();
@@ -69,6 +70,8 @@ export default function Home() {
         return isAdmin ? <SalesAnalyticsSection /> : <NoAccess />;
       case "airlineConnector":
         return <AirlineConnectorSection />;
+      case "botBookings":
+        return <BotBookingsSection />;
       case "staffApprovals":
         return isAdmin ? <StaffAccountsSection /> : <NoAccess />;
       case "admin":

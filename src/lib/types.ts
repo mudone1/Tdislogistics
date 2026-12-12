@@ -138,4 +138,5 @@ export type SectionId =
   | "salesReports"
   | "salesAnalytics"
   | "airlineConnector"
-  | "staffApprovals";
+  | "staffApprovals"
+  | "botBookings";

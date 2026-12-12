@@ -43,6 +43,7 @@ import { isBalanceUpdateMessage, handleBalanceUpdateMessage } from "./balanceUpd
 import { startDepositScheduler } from "./depositScheduler";
 import { BOT_MENTION_TRIGGER, SEARCH_ONLY_MODE } from "./config";
 import { handleSearchOnlyMessage } from "./searchOnly";
+import { checkIssuedTicket } from "./issuedTickets";
 import { bindSocketSend, gateway, isPaused, recordExtraction, recordInbound, markInbound, replyText, noteGroupTitle, opsEvent, seenInboundBefore, setConnectionState, setGroupTitle, type ExtractionReport, type Workflow } from "./monitoring";
 import { contentTypeOf } from "./monitoring/identity";
 
@@ -311,6 +312,22 @@ export async function connectWhatsApp(): Promise<void> {
       }
 
       const isGroup = chatId.endsWith("@g.us");
+
+      // Issued tickets: a picture or PDF in a group where the desk has an
+      // open hold is read quietly and, if it is that hold's issued ticket,
+      // recorded. Runs alongside whatever else handles the message.
+      if (bookingDeskEnabled() && isGroup) {
+        const media = normalizeMessageContent(m.message);
+        const doc = media?.documentMessage;
+        const kind = media?.imageMessage ? "image" : doc && /pdf/i.test(doc.mimetype ?? doc.fileName ?? "") ? "pdf" : null;
+        if (media && kind) {
+          void checkIssuedTicket(
+            chatId,
+            { kind, mimeType: (kind === "image" ? media.imageMessage?.mimetype : doc?.mimetype) || "image/jpeg" },
+            () => downloadMediaMessage({ ...m, message: media } as never, "buffer", {}).catch(() => null) as Promise<Buffer | null>
+          ).catch((err) => console.error(`[issued-ticket] failed for ${chatId}:`, err));
+        }
+      }
 
       // Booking desk ("B ..." requests, the control room). On only where
       // BOOKING_DESK=on; any other number leaves "B ..." messages alone so

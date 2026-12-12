@@ -1,0 +1,40 @@
+import { describe, it, expect, jest } from "@jest/globals";
+import { parseIssuedTicketJson } from "../issuedTicket";
+
+jest.mock("@/lib/prisma", () => ({ prisma: {} }));
+jest.mock("@/modules/travel-assistant/ai/llmClient", () => ({ visionJsonCompletion: jest.fn() }));
+
+// Model replies for the screenshots staff sent (United, Enugu Air, XeJet,
+// Rano Air, both ValueJet styles) and for a hold that isn't issued.
+describe("parseIssuedTicketJson", () => {
+  it("United / Enugu / XeJet / Rano: PNR and the invoice price", () => {
+    expect(parseIssuedTicketJson('{"issued":true,"pnr":"AGXLQO","passengers":["AKINBOBOYE AKINYEMI"],"amount":231000,"currency":"NGN"}')).toEqual({
+      pnr: "AGXLQO",
+      passengers: ["AKINBOBOYE AKINYEMI"],
+      amount: 231000,
+      currency: "NGN",
+    });
+    expect(parseIssuedTicketJson('{"issued":true,"pnr":"ABF97M","passengers":["ADELEKEOBAFEMI ODUWAYE"],"amount":"185000.01","currency":"NGN"}')?.amount).toBe(185000.01);
+    expect(parseIssuedTicketJson('```json\n{"issued":true,"pnr":"ab5xg5","passengers":["LAWAL LUKMAN"],"amount":"226,301","currency":"ngn"}\n```')).toEqual({
+      pnr: "AB5XG5",
+      passengers: ["LAWAL LUKMAN"],
+      amount: 226301,
+      currency: "NGN",
+    });
+  });
+
+  it("ValueJet, both styles", () => {
+    expect(parseIssuedTicketJson('{"issued":true,"pnr":"VFHACX","passengers":["AMOR NTAMI ERNEST"],"amount":262500,"currency":"NGN"}')?.pnr).toBe("VFHACX");
+    expect(parseIssuedTicketJson('{"issued":true,"pnr":"YZACNO","passengers":["WILLEM VAN RENSBURG"],"amount":"NGN542000.00","currency":"NGN"}')).toMatchObject({
+      pnr: "YZACNO",
+      amount: 542000,
+    });
+  });
+
+  it("not issued, or no readable PNR: nothing to record", () => {
+    expect(parseIssuedTicketJson('{"issued":false,"pnr":"AGXP5F","passengers":[],"amount":null,"currency":null}')).toBeNull();
+    expect(parseIssuedTicketJson('{"issued":true,"pnr":null,"passengers":["X"],"amount":1000}')).toBeNull();
+    expect(parseIssuedTicketJson('{"issued":true,"pnr":"123456","amount":1000}')).toBeNull();
+    expect(parseIssuedTicketJson("not json")).toBeNull();
+  });
+});

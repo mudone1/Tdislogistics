@@ -1,3 +1,4 @@
+import { prisma } from "@/lib/prisma";
 import { startBookOnHold } from "@/modules/travel-assistant/booking/startBookOnHold";
 import { bookingLoginsFor, toStaffLoginAirline } from "@/modules/staff/airlineLogins";
 import { bookingDeskAuthorized, unauthorized } from "@/modules/booking-desk/internalAuth";
@@ -6,7 +7,7 @@ import type { BookingRequest } from "@/modules/booking-desk/bookingRequest";
 export const maxDuration = 60;
 export const dynamic = "force-dynamic";
 
-// POST { request, departureTime, userId, sessionKey, createdBy } — starts the
+// POST { request, departureTime, userId, sessionKey, createdBy, groupName } — starts the
 // hold with the picked staff member's own login. Returns { jobId, status }.
 export async function POST(req: Request) {
   if (!bookingDeskAuthorized(req)) return unauthorized();
@@ -16,6 +17,7 @@ export async function POST(req: Request) {
     userId?: string;
     sessionKey?: string;
     createdBy?: string;
+    groupName?: string;
   };
   const r = body.request;
   const airline = toStaffLoginAirline(r?.airline);
@@ -42,5 +44,9 @@ export async function POST(req: Request) {
     preferredDepartureTime: body.departureTime ?? null,
     createdBy: body.createdBy ?? `booking-desk:${login.name}`,
   }).catch((err: unknown) => ({ jobId: "", status: "FAILED" as const, error: err instanceof Error ? err.message : String(err) }));
+  // The customer group's name, for the bot bookings page (best effort).
+  if (result.jobId && body.groupName) {
+    await prisma.bookingJob.update({ where: { id: result.jobId }, data: { groupName: body.groupName.slice(0, 200) } }).catch(() => null);
+  }
   return Response.json(result, { status: result.status === "FAILED" ? 502 : 202 });
 }

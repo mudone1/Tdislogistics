@@ -170,6 +170,7 @@ export const SIDEBAR_SECTIONS: {
       { id: "availableTkt", icon: "ticket", label: "Available TKT to Issue", permission: "update_bookings", hidden: true },
       { id: "clients", icon: "users", label: "Clients", permission: "view_clients", hidden: true },
       { id: "airlineConnector", icon: "key-round", label: "Airline Connector" },
+      { id: "botBookings", icon: "ticket", label: "Bot Bookings" },
     ],
   },
   {

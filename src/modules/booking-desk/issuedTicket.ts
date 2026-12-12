@@ -1,0 +1,117 @@
+import { prisma } from "@/lib/prisma";
+import { visionJsonCompletion } from "@/modules/travel-assistant/ai/llmClient";
+
+// Issued tickets posted in a customer group. Staff issue the ticket on the
+// airline portal and post its screenshot; the bot reads the PNR and, when it
+// matches a hold the booking desk made, records the ticket as issued with the
+// amount, the passenger names and the group. Tickets the desk didn't book
+// (manual bookings, manual rebooks of an expired hold) are ignored.
+
+export interface IssuedTicket {
+  pnr: string;
+  passengers: string[];
+  amount: number | null;
+  currency: string | null;
+}
+
+// What an issued ticket looks like, from the screenshots staff send:
+// - United, Enugu Air, XeJet, Rano Air (one portal, different colours):
+//   "Manage My Booking" with the PNR top left and right, the passenger
+//   list, and a "Payment Summary" whose "Invoice" line ends with the price
+//   ("231000 NGN"). A hold that isn't paid shows "Pay Now" and no invoice.
+// - ValueJet, style 1: "SUCCESSFUL TRANSACTION", the PNR in large letters,
+//   "ISSUANCE STATUS Issued", passengers, "TRANSACTION TOTAL NGN 262,500.00".
+// - ValueJet, style 2: "Your E-ticket Receipt and Flight Itinerary" with
+//   PASSENGER NAME, TICKET NUMBER, BOOKING REF (the PNR) and "Total
+//   NGN542000.00" under FARE INFORMATION.
+const PROMPT = `You are looking at a screenshot from a Nigerian airline agent portal. Decide whether it shows an ISSUED (paid) airline ticket, and read it.
+
+Counts as ISSUED:
+- A "Manage My Booking" page (United Nigeria, Enugu Air, XeJet, Rano Air) that has a "Payment Summary" with an "Invoice" line ending in a price such as "231000 NGN".
+- A ValueJet "SUCCESSFUL TRANSACTION" page with "ISSUANCE STATUS Issued" and a "TRANSACTION TOTAL".
+- A ValueJet "E-ticket Receipt and Flight Itinerary" with a TICKET NUMBER, a BOOKING REF and a Total under FARE INFORMATION.
+NOT issued: a booking still on hold (for example a page with a "Pay Now" button and no invoice), a flight search, a quote, a bank receipt, anything else.
+
+Reply with JSON only:
+{"issued": true|false, "pnr": "the 6-character booking reference / PNR (letters and digits), or null", "passengers": ["each passenger name as printed"], "amount": the final total price as a plain number with no commas (e.g. 231000 or 185000.01), or null, "currency": "NGN" or the currency shown, or null}
+
+The amount is the last/total price on the ticket: the Invoice line amount, the TRANSACTION TOTAL, or the FARE INFORMATION Total — never the fare or tax alone.`;
+
+/** Normalises the model's JSON. Returns null when it isn't an issued ticket with a readable PNR. */
+export function parseIssuedTicketJson(raw: string): IssuedTicket | null {
+  let data: Record<string, unknown>;
+  try {
+    const start = raw.indexOf("{");
+    const end = raw.lastIndexOf("}");
+    data = JSON.parse(start >= 0 && end > start ? raw.slice(start, end + 1) : raw) as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+  if (data.issued !== true) return null;
+  const pnr = String(data.pnr ?? "")
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, "");
+  if (!/^[A-Z0-9]{5,8}$/.test(pnr) || !/[A-Z]/.test(pnr)) return null;
+  const passengers = Array.isArray(data.passengers)
+    ? data.passengers.map((p) => String(p ?? "").replace(/\s+/g, " ").trim()).filter(Boolean)
+    : [];
+  let amount: number | null = null;
+  if (typeof data.amount === "number" && Number.isFinite(data.amount)) amount = data.amount;
+  else if (typeof data.amount === "string") {
+    const n = Number(data.amount.replace(/[^0-9.]/g, ""));
+    if (Number.isFinite(n) && n > 0) amount = n;
+  }
+  if (amount != null && amount <= 0) amount = null;
+  const currency = typeof data.currency === "string" && data.currency.trim() ? data.currency.trim().toUpperCase().slice(0, 3) : null;
+  return { pnr, passengers, amount, currency };
+}
+
+export async function readIssuedTicket(imageDataUrl: string): Promise<IssuedTicket | null> {
+  return parseIssuedTicketJson(await visionJsonCompletion(PROMPT, [imageDataUrl]));
+}
+
+const DESK = "booking-desk:";
+// How long after the hold a posted ticket is still checked for it. Holds
+// last a day or two; this leaves room for a late issue.
+const WATCH_DAYS = 14;
+
+/** True when the bot booked something on hold in this chat that isn't issued yet. */
+export async function chatHasOpenDeskBookings(chatId: string): Promise<boolean> {
+  const count = await prisma.bookingJob.count({
+    where: {
+      sessionKey: `whatsapp:${chatId}`,
+      createdBy: { startsWith: DESK },
+      status: "SUCCESS",
+      pnr: { not: null },
+      ticketStatus: { not: "ISSUED" },
+      createdAt: { gte: new Date(Date.now() - WATCH_DAYS * 86_400_000) },
+    },
+  });
+  return count > 0;
+}
+
+export type RecordResult =
+  | { status: "recorded"; jobId: string; pnr: string }
+  | { status: "already"; jobId: string; pnr: string }
+  | { status: "no_match"; pnr: string };
+
+/** Marks the desk's hold with this PNR as issued. Bookings the desk didn't make are left alone. */
+export async function recordIssuedTicket(ticket: IssuedTicket): Promise<RecordResult> {
+  const job = await prisma.bookingJob.findFirst({
+    where: { pnr: ticket.pnr, createdBy: { startsWith: DESK }, status: "SUCCESS" },
+    orderBy: { createdAt: "desc" },
+    select: { id: true, ticketStatus: true },
+  });
+  if (!job) return { status: "no_match", pnr: ticket.pnr };
+  if (job.ticketStatus === "ISSUED") return { status: "already", jobId: job.id, pnr: ticket.pnr };
+  await prisma.bookingJob.update({
+    where: { id: job.id },
+    data: {
+      ticketStatus: "ISSUED",
+      issuedAt: new Date(),
+      issuedAmount: ticket.amount,
+      issuedPassengers: ticket.passengers.join(", ") || null,
+    },
+  });
+  return { status: "recorded", jobId: job.id, pnr: ticket.pnr };
+}

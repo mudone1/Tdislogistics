@@ -248,3 +248,18 @@
   background: #f6e7dc;
   color: #a3623a;
 }
+
+/* Bot Bookings */
+.bb-bar { display: flex; flex-wrap: wrap; gap: 12px; justify-content: space-between; align-items: center; margin-bottom: 14px; }
+.bb-stats { display: flex; gap: 18px; flex-wrap: wrap; color: #4a5378; font-size: 14px; }
+.bb-stats b { color: #0d143c; font-size: 18px; margin-right: 4px; }
+.bb-filters { display: flex; gap: 8px; flex-wrap: wrap; }
+.bb-filters .ac-btn.on { background: #002a90; color: #fff; border-color: #002a90; }
+.bb-table-wrap { overflow-x: auto; background: #fff; border: 1px solid #e3e8f4; border-radius: 14px; }
+.bb-table { width: 100%; border-collapse: collapse; font-size: 13.5px; min-width: 980px; }
+.bb-table th { text-align: left; padding: 11px 12px; background: #f4f6fc; color: #4a5378; font-weight: 600; font-size: 12px; text-transform: uppercase; letter-spacing: 0.03em; white-space: nowrap; }
+.bb-table td { padding: 11px 12px; border-top: 1px solid #eef1f8; color: #0d143c; vertical-align: top; }
+.bb-table td small { display: block; color: #7a83a6; font-size: 12px; margin-top: 2px; }
+.bb-pnr { font-family: ui-monospace, Menlo, Consolas, monospace; font-weight: 700; letter-spacing: 0.04em; }
+.bb-pill { display: inline-block; padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; background: #fff4e5; color: #a35a10; white-space: nowrap; }
+.bb-pill.issued { background: #e6f6ec; color: #1a7f45; }
