@@ -269,7 +269,7 @@ describe("open tkt (ValueJet)", () => {
     await roomSay("2");
     await vi.advanceTimersByTimeAsync(10);
     expect(api.openTicket).toHaveBeenCalledWith({ userId: "u-mohammed", pnr: "SJZYUR" });
-    expect(sent.find((s) => s.image)).toEqual({ chatId: GROUP, text: "Ticket opened — PNR SJZYUR", image: true });
+    expect(sent.find((s) => s.image)).toEqual({ chatId: GROUP, text: "Ticket opened as requested", image: true });
   });
 
   it("replying to the ticket picture reads the PNR from it", async () => {

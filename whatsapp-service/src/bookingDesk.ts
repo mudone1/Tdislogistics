@@ -509,7 +509,7 @@ export class BookingDesk {
   private async runOpen(req: DeskRequest, login: DeskLogin): Promise<void> {
     try {
       const done = await this.api.openTicket({ userId: login.userId, pnr: req.pnr! });
-      const caption = `Ticket opened — PNR ${done.pnr}`;
+      const caption = "Ticket opened as requested";
       if (done.screenshot) await this.io.sendImage(req.chatId, done.screenshot, caption);
       else await this.io.sendText(req.chatId, caption);
     } catch (err) {
