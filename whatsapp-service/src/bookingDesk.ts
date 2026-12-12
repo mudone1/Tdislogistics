@@ -401,7 +401,7 @@ export class BookingDesk {
             }
           }
           if (!sent) await this.io.sendText(req.chatId, caption);
-          await this.toControlRoom(`✅ ${airline} booked for ${req.group} with ${login.name}'s login${job.result.pnr ? ` — PNR ${job.result.pnr}` : ""}.`);
+          // No success note in the control room: the customer group gets the screenshot.
           return;
         }
         if (job.status === "FAILED" || job.status === "CANCELLED") {
