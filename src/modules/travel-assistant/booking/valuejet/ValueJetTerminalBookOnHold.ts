@@ -129,16 +129,28 @@ export async function bookValueJetViaTerminal(
     saved = true;
     console.log(`[${LOG}] saved, PNR ${pnr}`);
 
-    // --- Itinerary picture: IE, then the red ITINERARY link ---
     await stage("REVIEWING_ITINERARY");
-    await terminal.run("IE");
-    const screenshot = await itineraryPicture(page, context).catch((err) => {
-      console.warn(`[${LOG}] itinerary picture failed, using the terminal instead:`, err);
-      return page.screenshot().catch(() => null);
-    });
+    let screenshot: Buffer | null = null;
+    let priced: string;
+    if (cabin === "ECONOMY") {
+      // --- Itinerary picture: IE, then the red ITINERARY link ---
+      await terminal.run("IE");
+      screenshot = await itineraryPicture(page, context).catch((err) => {
+        console.warn(`[${LOG}] itinerary picture failed, using the terminal instead:`, err);
+        return page.screenshot().catch(() => null);
+      });
+      priced = await terminal.run("WS");
+    } else {
+      // Premium/business (TDIS team): no itinerary; the picture is the
+      // terminal itself, from the ER display down to the WS fare.
+      priced = await terminal.run("WS");
+      screenshot = await terminalPicture(page).catch((err) => {
+        console.warn(`[${LOG}] terminal picture failed, using the whole page:`, err);
+        return page.screenshot().catch(() => null);
+      });
+    }
 
     // --- Price: WS, per passenger ---
-    const priced = await terminal.run("WS");
     const perPassenger = readPerPassengerPrice(priced);
     if (perPassenger == null) console.warn(`[${LOG}] no price read from WS: ${tidy(priced)}`);
 
@@ -272,6 +284,69 @@ function afterCommand(screen: string, command: string): string | null {
     }
   }
   return null;
+}
+
+/**
+ * The terminal from the last "ER" command down to the end of what WS
+ * printed. The terminal panel scrolls inside a fixed height, so it's opened
+ * up to its full height first, then that stretch is cut out.
+ */
+export async function terminalPicture(page: Page): Promise<Buffer> {
+  await page.setViewportSize({ width: 1400, height: 4000 });
+  const box = await page.evaluate(() => {
+    // Let every scrolling box that holds the terminal text show all of it.
+    for (const el of Array.from(document.querySelectorAll<HTMLElement>("body *"))) {
+      const style = getComputedStyle(el);
+      if (/(auto|scroll)/.test(style.overflowY) && /RECEIVED FROM|TOTALS/.test(el.innerText)) {
+        el.style.maxHeight = "none";
+        el.style.height = "auto";
+        el.style.overflowY = "visible";
+      }
+    }
+    const texts: Text[] = [];
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) if ((n.textContent ?? "").trim()) texts.push(n as Text);
+    const rectOf = (t: Text) => {
+      const r = document.createRange();
+      r.selectNodeContents(t);
+      return r.getBoundingClientRect();
+    };
+    // The echo of the ER command: a line that is just "ER" (maybe after the ">" prompt).
+    let start = -1;
+    for (let i = texts.length - 1; i >= 0; i--) {
+      if (/^(>\s*)?ER$/.test(texts[i].textContent!.trim())) {
+        start = i;
+        break;
+      }
+    }
+    if (start < 0) return null;
+    // The end: the last line WS printed (a bare ">" prompt doesn't count).
+    let end = texts.length - 1;
+    while (end > start && /^>?$/.test(texts[end].textContent!.trim())) end--;
+    const top = rectOf(texts[start]).top;
+    let bottom = top;
+    let left = Infinity;
+    let right = 0;
+    for (let i = start; i <= end; i++) {
+      const r = rectOf(texts[i]);
+      if (!r.width) continue;
+      bottom = Math.max(bottom, r.bottom);
+      left = Math.min(left, r.left);
+      right = Math.max(right, r.right);
+    }
+    return { top: top + window.scrollY, bottom: bottom + window.scrollY, left, right };
+  });
+  if (!box || box.bottom - box.top < 40) throw new Error("couldn't find the ER and WS lines on the terminal");
+  const pad = 16;
+  return page.screenshot({
+    fullPage: true,
+    clip: {
+      x: Math.max(0, box.left - pad),
+      y: Math.max(0, box.top - 4),
+      width: Math.min(1400, box.right - box.left + pad * 4),
+      height: box.bottom - box.top + 10,
+    },
+  });
 }
 
 /** Clicks the red "ITINERARY * PNR" line and photographs the itinerary it opens. */
