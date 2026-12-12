@@ -387,10 +387,14 @@ export class BookingDesk {
           continue;
         }
         if (job.status === "SUCCESS" && job.result) {
-          const lines = ["✅ Booked on hold"];
-          if (job.result.pnr) lines.push(`PNR: ${job.result.pnr}`);
+          // Screenshot caption: the amount and a reminder to check the
+          // itinerary (the PNR is on the screenshot itself).
+          const lines: string[] = [];
           if (job.result.totalPayable != null) lines.push(`Amount: ${job.result.currency ? `${job.result.currency} ` : ""}${job.result.totalPayable.toLocaleString("en-US")}`);
+          lines.push("Kindly confirm the itinerary before advising issuance");
           const caption = lines.join("\n");
+          // Text only when the screenshot can't be sent: the PNR goes in then.
+          const textOnly = job.result.pnr ? `PNR: ${job.result.pnr}\n${caption}` : caption;
           let sent = false;
           if (job.result.hasScreenshot && job.result.screenshotUrl) {
             try {
@@ -400,7 +404,7 @@ export class BookingDesk {
               console.error(`[booking-desk] screenshot send failed for job ${jobId}:`, err);
             }
           }
-          if (!sent) await this.io.sendText(req.chatId, caption);
+          if (!sent) await this.io.sendText(req.chatId, textOnly);
           // No success note in the control room: the customer group gets the screenshot.
           return;
         }

@@ -78,7 +78,7 @@ describe("booking desk", () => {
     await vi.advanceTimersByTimeAsync(6000);
     const done = sent.find((s) => s.image)!;
     expect(done.chatId).toBe(GROUP);
-    expect(done.text).toContain("PNR: ABC123");
+    expect(done.text).toBe("Amount: NGN 150,000\nKindly confirm the itinerary before advising issuance");
     // nothing about the booking failure or staff goes to the customer
     expect(sent.filter((s) => s.chatId === GROUP).map((s) => s.text)).toEqual(["Copy", done.text]);
   });
