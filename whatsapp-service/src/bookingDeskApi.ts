@@ -98,7 +98,7 @@ export const bookingDeskApi: DeskApi = {
     });
     const body = (await res.json().catch(() => null)) as (RescheduleAsk & { error?: string }) | null;
     if (!res.ok || !body?.date) throw new Error(body?.error || `Reading the change returned HTTP ${res.status}`);
-    return { origin: body.origin, destination: body.destination, date: body.date, time: body.time, leg: body.leg };
+    return { origin: body.origin, destination: body.destination, date: body.date, time: body.time, sameTime: body.sameTime ?? false, leg: body.leg };
   },
   async airlineOf(pnr) {
     const res = await fetch(`${MAIN_APP_URL}/api/assistant/booking-desk/issued?pnr=${encodeURIComponent(pnr)}`, { headers: headers(), signal: AbortSignal.timeout(15_000) });
@@ -114,7 +114,9 @@ export const bookingDeskApi: DeskApi = {
     });
     const body = (await res.json().catch(() => null)) as {
       error?: string;
-      status?: "quote" | "done" | "mail" | "free";
+      status?: "quote" | "done" | "mail" | "free" | "choose";
+      times?: string[];
+      date?: string;
       oldFlight?: string;
       newFlight?: string;
       amount?: number;
@@ -125,6 +127,7 @@ export const bookingDeskApi: DeskApi = {
       time?: string | null;
     } | null;
     if (!res.ok || !body?.status) throw new Error(body?.error || `Reschedule returned HTTP ${res.status}`);
+    if (body.status === "choose") return { status: "choose", times: body.times ?? [], date: body.date ?? "", route: body.route ?? "" };
     if (body.status === "free") return { status: "free", oldFlight: body.oldFlight ?? "", newFlight: body.newFlight ?? "" };
     if (body.status === "mail") return { status: "mail", lastName: body.lastName ?? null, flights: body.flights ?? [], route: body.route ?? null, time: body.time ?? null };
     return { status: body.status, amount: body.amount ?? 0, screenshot: body.screenshot ? Buffer.from(body.screenshot, "base64") : null };

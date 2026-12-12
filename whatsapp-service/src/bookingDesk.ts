@@ -72,10 +72,11 @@ export interface DeskApi {
   /** Opens an issued ValueJet ticket with this staff member's login (throws with the reason when it can't). */
   openTicket(input: { userId: string; pnr: string }): Promise<{ pnr: string; flights: string[]; screenshot: Buffer | null }>;
   /** Reschedules a United/Enugu/XeJet/Rano ticket: "quote" stops at the amount to pay; "done" went through (nothing to pay). */
-  reschedule(input: { userId: string; airline: string; pnr: string; text: string; confirmFree?: boolean }): Promise<
+  reschedule(input: { userId: string; airline: string; pnr: string; text: string; confirmFree?: boolean; time?: string }): Promise<
     | { status: "quote" | "done"; amount: number; screenshot: Buffer | null }
     | { status: "mail"; lastName: string | null; flights: string[]; route: string | null; time: string | null }
     | { status: "free"; oldFlight: string; newFlight: string }
+    | { status: "choose"; times: string[]; date: string; route: string }
   >;
 }
 
@@ -104,6 +105,7 @@ interface DeskRequest {
   kind: "book" | "open" | "reschedule"; // open: "open tkt" on a ValueJet ticket; reschedule: "R ..." on the others
   pnr: string | null; // open and reschedule
   change?: RescheduleChange; // reschedule only
+  time?: string; // reschedule: the flight time the group picked
   chatId: string;
   group: string;
   senderId: string;
@@ -170,6 +172,7 @@ export interface RescheduleAsk {
   destination: string | null;
   date: string; // YYYY-MM-DD
   time: string | null;
+  sameTime?: boolean;
   leg: "outbound" | "return" | null;
 }
 
@@ -216,6 +219,7 @@ export function rescheduleMail(m: { pnr: string; surname: string | null; route: 
   ].join("\n");
 }
 const FREE_CHANGE_TTL_MS = 6 * 60 * 60_000; // an unanswered free change is forgotten after 6 hours
+const TIME_CHOICE_TTL_MS = 2 * 60 * 60_000; // an unanswered time pick is forgotten after 2 hours
 
 /** "R ABV-LOS 20th Dec 2pm" replying to a ticket. */
 export function isRescheduleTrigger(text: string): boolean {
@@ -274,6 +278,8 @@ export class BookingDesk {
   private busyLogins = new Map<string, number>(); // `${userId}:${airline}` -> bookings in progress
   // Free reschedules waiting for the control room's Y (go ahead) or N (cancel), newest last.
   private freeChanges: { req: DeskRequest; login: DeskLogin; at: number }[] = [];
+  // Reschedules waiting for the group to pick a flight time, by chat.
+  private timeChoices = new Map<string, { req: DeskRequest; login: DeskLogin; times: string[]; at: number }>();
 
   constructor(
     private readonly api: DeskApi,
@@ -318,6 +324,29 @@ export class BookingDesk {
     if (isBookingTrigger(msg.text)) {
       await this.start(msg);
       return true;
+    }
+
+    // A flight time picked for a reschedule ("1", "2"...).
+    const choice = this.timeChoices.get(msg.chatId);
+    if (choice && Date.now() - choice.at < TIME_CHOICE_TTL_MS) {
+      const n = chosenNumber(msg.text, choice.times.length);
+      if (n) {
+        this.timeChoices.delete(msg.chatId);
+        const time = choice.times[n - 1];
+        choice.req.time = time;
+        if (choice.req.change) choice.req.change.time = time;
+        await this.io.sendText(msg.chatId, "Copy");
+        const busyKey = `${choice.login.userId}:${choice.req.details!.airline}`;
+        this.busyLogins.set(busyKey, (this.busyLogins.get(busyKey) ?? 0) + 1);
+        void this.runReschedule(choice.req, choice.login).finally(() => {
+          const left = (this.busyLogins.get(busyKey) ?? 1) - 1;
+          if (left > 0) this.busyLogins.set(busyKey, left);
+          else this.busyLogins.delete(busyKey);
+        });
+        return true;
+      }
+    } else if (choice) {
+      this.timeChoices.delete(msg.chatId);
     }
 
     if (room && msg.chatId === room && (await this.handleControlRoom(msg))) return true;
@@ -667,7 +696,7 @@ export class BookingDesk {
     const flight = flights.length > 1 && ask.leg === "return" ? flights[flights.length - 1] : flights[0];
     const change: RescheduleChange = {
       date: ask.date,
-      time: ask.time ?? flight?.time ?? null,
+      time: ask.time ?? (ask.sameTime ? flight?.time ?? null : null),
       route: ask.origin && ask.destination ? `${ask.origin}-${ask.destination}` : flight ? `${flight.from}-${flight.to}` : null,
       newRoute: !!(ask.origin && ask.destination),
       surname,
@@ -725,7 +754,23 @@ export class BookingDesk {
 
   private async runReschedule(req: DeskRequest, login: DeskLogin, confirmFree = false): Promise<void> {
     try {
-      const done = await this.api.reschedule({ userId: login.userId, airline: req.details!.airline ?? "", pnr: req.pnr!, text: req.text, confirmFree });
+      const done = await this.api.reschedule({
+        userId: login.userId,
+        airline: req.details!.airline ?? "",
+        pnr: req.pnr!,
+        text: req.text,
+        confirmFree,
+        ...(req.time ? { time: req.time } : {}),
+      });
+      if (done.status === "choose") {
+        // No time given (or none at the time asked): the group picks from that day's flights.
+        this.timeChoices.set(req.chatId, { req, login, times: done.times, at: Date.now() });
+        await this.io.sendText(
+          req.chatId,
+          [`Available flights, ${done.route}, ${shortDate(done.date)}:`, ...done.times.map((t, i) => `${i + 1}. ${t}`), "", "Reply with the number."].join("\n")
+        );
+        return;
+      }
       if (done.status === "free") {
         // Nothing to pay: nothing is changed until the control room says Y (TDIS safety net).
         const airline = AIRLINE_NAMES[req.details!.airline ?? ""] ?? req.details!.airline;

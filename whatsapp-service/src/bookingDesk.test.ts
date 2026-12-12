@@ -34,6 +34,7 @@ function setup(readResults: ReadResult[]) {
       destination: /JOS-ABV/.test(text) ? "ABV" : null,
       date: "2026-12-20",
       time: /12:20/.test(text) ? "12:20" : null,
+      sameTime: /same time/.test(text),
       leg: null as "outbound" | "return" | null,
     })),
     airlineOf: vi.fn(async () => "VALUEJET" as string | null),
@@ -381,7 +382,25 @@ describe("R: reschedule (United, Enugu Air, XeJet, Rano)", () => {
       quotedMedia: async () => ({ buffer: Buffer.from("jpg"), mimeType: "image/jpeg" }),
     });
     expect(sent[0]).toEqual({ chatId: GROUP, text: "Copy" });
-    expect(sent.find((s) => s.chatId === ROOM)!.text).toContain("🔁 Enugu Air rescheduling — Don's group\nChange to: 20 Dec 2026, 09:05\n");
+    expect(sent.find((s) => s.chatId === ROOM)!.text).toContain("🔁 Enugu Air rescheduling — Don's group\nChange to: 20 Dec 2026\n");
+  });
+
+  it("no time given: the group picks from that day's flights, then it continues with the same login", async () => {
+    const { sent, say, roomSay, api } = setup([]);
+    api.reschedule = vi.fn(async (input: { time?: string }) =>
+      input.time
+        ? { status: "quote" as const, amount: 50000, screenshot: Buffer.from("png") }
+        : { status: "choose" as const, times: ["09:00", "16:25", "17:45"], date: "2026-12-16", route: "ENU-ABV" }
+    ) as never;
+    await say("R Enu Abv on Wednesday", { quoted: ticket });
+    expect(sent.find((s) => s.chatId === ROOM)!.text).toContain("Change to: 20 Dec 2026\n");
+    await roomSay("1");
+    await vi.advanceTimersByTimeAsync(10);
+    expect(sent.filter((s) => s.chatId === GROUP).pop()!.text).toBe("Available flights, ENU-ABV, 16 Dec 2026:\n1. 09:00\n2. 16:25\n3. 17:45\n\nReply with the number.");
+    await say("2");
+    await vi.advanceTimersByTimeAsync(10);
+    expect(api.reschedule).toHaveBeenLastCalledWith(expect.objectContaining({ userId: "u-florence", pnr: "AGXPDV", time: "16:25" }));
+    expect(sent.find((s) => s.image)).toEqual({ chatId: GROUP, text: "Kindly advise issuance", image: true });
   });
 
   it("ValueJet: left to the staff; R without a reply: not a reschedule", async () => {

@@ -71,6 +71,8 @@ export type RescheduleResult =
   | { status: "done"; screenshot: Buffer; flight: string }
   // Nothing to pay and no Y from the control room yet: stopped before the password.
   | { status: "free"; oldFlight: string; newFlight: string }
+  // No time given (or no flight at the time given) and several flights that day: the group picks one.
+  | { status: "choose"; times: string[]; date: string; route: string }
   | { status: "mail"; lastName: string | null; flights: string[]; route: string | null; time: string | null };
 
 interface TicketLeg {
@@ -106,7 +108,9 @@ export function readTotalPayable(text: string): number | null {
 
 /** The flight at the asked time: the exact time, else the same hour. */
 export function pickDepartureTime(times: string[], wanted: string | null): string | null {
-  if (times.length <= 1) return times[0] ?? null;
+  if (times.length === 0) return null;
+  // The only flight that day, unless a different time was asked for.
+  if (times.length === 1 && (!wanted || times[0].slice(0, 2) === wanted.slice(0, 2))) return times[0];
   if (!wanted) throw new Error(`${times.length} flights that day (${times.join(", ")}). Add the time, e.g. "R 20 Dec 12:20".`);
   if (times.includes(wanted)) return wanted;
   const sameHour = times.filter((t) => t.slice(0, 2) === wanted.slice(0, 2));
@@ -165,8 +169,9 @@ export async function rescheduleVarsTicket(
       console.log(`[${logTag}] ${pnr}: no tick box for ${describe(leg)} — needs a mail`);
       return mail(leg, [describe(leg)]);
     }
-    // "Same time": the ticket's own departure time.
-    if (!request.time) request = { ...request, time: departureTime(leg.departs) };
+    // "Same time": the ticket's own departure time. Otherwise the time is never guessed.
+    if (!request.time && request.sameTime) request = { ...request, time: departureTime(leg.departs) };
+    const newRoute = request.origin && request.destination ? `${request.origin}-${request.destination}` : leg.route.replace(/\s+/g, "");
     console.log(`[${logTag}] ${pnr}: changing ${leg.flight} ${leg.route} ${leg.departs} (${legs.length} flight(s) on the ticket)`);
     const cabin = ticketCabin(basket, legIndex);
     const seats = passengerSeats(basket);
@@ -200,7 +205,14 @@ export async function rescheduleVarsTicket(
     if (await noFlight.isVisible().catch(() => false)) throw new Error(`No flight on ${request.date} for that route.`);
     if (!(await panels.count())) throw new Error(`The flights for ${request.date} never showed. Page: ${tidy(await bodyText(page))}`);
     const times = await panels.evaluateAll((els) => els.map((el) => el.querySelector(".cal-Depart-time .time")?.textContent?.trim() ?? ""));
-    const time = pickDepartureTime(times.filter(Boolean), request.time);
+    const listed = times.filter(Boolean);
+    let time: string | null;
+    try {
+      time = pickDepartureTime(listed, request.time);
+    } catch {
+      console.log(`[${logTag}] ${pnr}: ${request.time ? `no flight at ${request.time}` : "no time given"} — asking the group (flights: ${listed.join(", ")})`);
+      return { status: "choose", times: listed, date: request.date, route: newRoute };
+    }
     let fare;
     try {
       fare = await selectCheapestFare(page, 0, cabin, times.length > 1 ? (time ?? undefined) : undefined, logTag, seats);

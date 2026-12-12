@@ -23,7 +23,8 @@ describe("R: reading the change", () => {
     expect(parseRescheduleText("R return 22nd Dec").leg).toBe("return");
     expect(parseRescheduleText("R Enu Abv on Wednesday")).toMatchObject({ origin: "ENU", destination: "ABV" });
     const tomorrow = parseRescheduleText("R for tomorrow, same route, same time");
-    expect(tomorrow).toMatchObject({ origin: null, destination: null, time: null });
+    expect(tomorrow).toMatchObject({ origin: null, destination: null, time: null, sameTime: true });
+    expect(parseRescheduleText("R Enu Abv on Wednesday")).toMatchObject({ time: null, sameTime: false });
     expect(tomorrow.date).toMatch(/^\d{4}-\d{2}-\d{2}$/);
     expect(() => parseRescheduleText("R next week sometime")).toThrow(/No new date/);
   });
@@ -48,6 +49,8 @@ describe("reschedule pages (from the United recording)", () => {
   });
   it("picks the flight at the asked time", () => {
     expect(pickDepartureTime(["12:20"], null)).toBe("12:20");
+    expect(pickDepartureTime(["12:20"], "12:00")).toBe("12:20");
+    expect(() => pickDepartureTime(["17:45"], "15:45")).toThrow(/No flight at 15:45/);
     expect(pickDepartureTime(["07:10", "12:20"], "12:00")).toBe("12:20");
     expect(() => pickDepartureTime(["07:10", "12:20"], null)).toThrow(/Add the time/);
     expect(() => pickDepartureTime(["07:10", "12:20"], "16:00")).toThrow(/No flight at 16:00/);

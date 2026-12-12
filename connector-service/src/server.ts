@@ -637,6 +637,7 @@ app.post("/internal/vars/reschedule", async (req, res) => {
     pnr?: string;
     text?: string;
     confirmFree?: boolean; // the control room said Y to a free change
+    time?: string; // the flight time the group picked
   };
   const portal = airline ? VARS_PORTALS[airline as keyof typeof VARS_PORTALS] : undefined;
   if (!userId || !pnr || !text || !portal) {
@@ -646,6 +647,7 @@ app.post("/internal/vars/reschedule", async (req, res) => {
   let change: ReturnType<typeof parseRescheduleText>;
   try {
     change = parseRescheduleText(text);
+    if (typeof req.body?.time === "string" && /^\d{2}:\d{2}$/.test(req.body.time)) change = { ...change, time: req.body.time, sameTime: false };
   } catch (err) {
     res.status(422).json({ error: err instanceof Error ? err.message : String(err) });
     return;
@@ -683,6 +685,10 @@ app.post("/internal/vars/reschedule", async (req, res) => {
     return;
   }
   const r = done.result;
+  if (r.status === "choose") {
+    res.json({ status: "choose", times: r.times, date: r.date, route: r.route });
+    return;
+  }
   if (r.status === "free") {
     res.json({ status: "free", oldFlight: r.oldFlight, newFlight: r.newFlight });
     return;

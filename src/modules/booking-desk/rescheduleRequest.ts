@@ -9,6 +9,7 @@ export interface RescheduleRequest {
   destination: string | null;
   date: string; // YYYY-MM-DD
   time: string | null; // "HH:MM", when a time was written
+  sameTime: boolean; // "same time": the ticket's own departure time
   leg: "outbound" | "return" | null; // which flight of a return ticket, when written
 }
 
@@ -51,6 +52,7 @@ export function parseRescheduleText(raw: string): RescheduleRequest {
       ? "outbound"
       : null;
   return {
+    sameTime: !time && /\bsame\s+time\b/i.test(text),
     origin: plain.origin && plain.destination ? plain.origin : null,
     destination: plain.origin && plain.destination ? plain.destination : null,
     date: plain.date,
