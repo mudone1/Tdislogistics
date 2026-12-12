@@ -14,7 +14,9 @@ export interface StaffProfile {
   isAdmin: boolean;
 }
 
-export type StaffSignInResult = { ok: true; staff: StaffProfile } | { ok: false; error: string; info?: boolean };
+export type StaffSignInResult =
+  | { ok: true; staff: StaffProfile }
+  | { ok: false; error: string; info?: boolean; needsProfile?: boolean };
 
 async function token(): Promise<string | null> {
   if (!supabaseConfigured()) return null;
@@ -42,8 +44,10 @@ async function resolveStaff(session: Session): Promise<StaffSignInResult> {
   let res = await staffFetch("/api/staff/me");
   if (res.status === 404) {
     const meta = (session.user.user_metadata ?? {}) as { first_name?: string; last_name?: string };
+    // Signed in, but no names on record (an account made before staff
+    // sign-up, e.g. the WhatsApp dashboard one): ask for them once.
     if (!meta.first_name || !meta.last_name) {
-      return { ok: false, error: "This email has no TDIS staff account. Use Create account first." };
+      return { ok: false, needsProfile: true, info: true, error: "Add your name to finish setting up your account." };
     }
     res = await staffFetch("/api/staff/me", {
       method: "POST",
@@ -71,8 +75,24 @@ export async function staffSignIn(email: string, password: string): Promise<Staf
     return { ok: false, error: /confirm/i.test(msg) ? "Confirm your email first — check your inbox." : "Wrong email or password." };
   }
   const result = await resolveStaff(data.session);
-  if (!result.ok) await getSupabase().auth.signOut();
+  if (!result.ok && !result.needsProfile) await getSupabase().auth.signOut();
   return result;
+}
+
+/** Saves first and last name for a signed-in account that has none yet. */
+export async function staffCompleteProfile(firstName: string, lastName: string): Promise<StaffSignInResult> {
+  if (!supabaseConfigured()) return notConfigured();
+  const { data } = await getSupabase().auth.getSession();
+  if (!data.session) return { ok: false, error: "Please sign in again." };
+  await getSupabase()
+    .auth.updateUser({ data: { first_name: firstName.trim(), last_name: lastName.trim() } })
+    .catch(() => null);
+  const res = await staffFetch("/api/staff/me", { method: "POST", body: JSON.stringify({ firstName, lastName }) });
+  if (!res.ok) return { ok: false, error: await errorText(res, "Couldn't save your name") };
+  const { staff } = (await res.json()) as { staff: StaffProfile };
+  if (staff.status === "APPROVED" || staff.isAdmin) return { ok: true, staff };
+  await getSupabase().auth.signOut();
+  return { ok: false, info: true, error: `Thanks ${staff.firstName}, your account is waiting for an admin to approve it.` };
 }
 
 export async function staffSignUp(firstName: string, lastName: string, email: string, password: string): Promise<StaffSignInResult> {
