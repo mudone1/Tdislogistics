@@ -19,6 +19,8 @@ import { bookEnuguAirOnHold } from "../../src/modules/travel-assistant/booking/e
 import { bookUnitedNigeriaOnHold } from "../../src/modules/travel-assistant/booking/united/UnitedBookOnHold";
 import { bookRanoAirOnHold } from "../../src/modules/travel-assistant/booking/rano/RanoBookOnHold";
 import { bookXeJetOnHold } from "../../src/modules/travel-assistant/booking/xejet/XeJetBookOnHold";
+import { rescheduleVarsTicket, VARS_PORTALS } from "../../src/modules/travel-assistant/booking/vars-platform/VarsReschedule";
+import { parseRescheduleText } from "../../src/modules/booking-desk/rescheduleRequest";
 import { openValueJetTicket } from "../../src/modules/travel-assistant/booking/valuejet/ValueJetOpenTicket";
 import { bookValueJetViaTerminal } from "../../src/modules/travel-assistant/booking/valuejet/ValueJetTerminalBookOnHold";
 import { BookingJobRepository } from "../../src/modules/travel-assistant/storage/BookingJobRepository";
@@ -624,6 +626,60 @@ const personalLoginQueues = new Map<string, Promise<void>>();
 // ValueJet login — see ValueJetOpenTicket.ts. Called by the WhatsApp booking
 // desk ("open tkt"). Waits for the result (about a minute); one job per
 // login at a time, shared with that login's bookings.
+// Reschedule a United / Enugu Air / XeJet / Rano ticket ("R ..." in a
+// group) with the picked staff member's login — see VarsReschedule.ts.
+// Returns { status: "quote", amount } with the payment page picture, or
+// { status: "done" } when the change cost nothing and went through.
+app.post("/internal/vars/reschedule", async (req, res) => {
+  const { userId, airline, pnr, text } = (req.body ?? {}) as { userId?: string; airline?: string; pnr?: string; text?: string };
+  const portal = airline ? VARS_PORTALS[airline as keyof typeof VARS_PORTALS] : undefined;
+  if (!userId || !pnr || !text || !portal) {
+    res.status(400).json({ error: "userId, airline (UNITED/ENUGU/XEJET/RANO), pnr and text are required" });
+    return;
+  }
+  let change: ReturnType<typeof parseRescheduleText>;
+  try {
+    change = parseRescheduleText(text);
+  } catch (err) {
+    res.status(422).json({ error: err instanceof Error ? err.message : String(err) });
+    return;
+  }
+  let credentials: { username: string; password: string };
+  try {
+    const cred = await UserCredentialRepository.findByUserAndAirline(userId, airline as never);
+    if (!cred?.encryptedUsername || !cred.encryptedPassword) {
+      res.status(400).json({ error: `That staff member has no ${portal.label} login saved` });
+      return;
+    }
+    credentials = { username: decryptSecret(cred.encryptedUsername), password: decryptSecret(cred.encryptedPassword) };
+  } catch (err) {
+    res.status(500).json({ error: `Couldn't load the ${portal.label} login: ${err instanceof Error ? err.message : String(err)}` });
+    return;
+  }
+  const loginKey = `${userId}:${airline}`;
+  const before = personalLoginQueues.get(loginKey) ?? Promise.resolve();
+  type Outcome = { ok: true; result: Awaited<ReturnType<typeof rescheduleVarsTicket>> } | { ok: false; error: string };
+  let outcome = { ok: false, error: "not run" } as Outcome;
+  const run = before.then(async () => {
+    try {
+      outcome = { ok: true, result: await rescheduleVarsTicket(portal, credentials, pnr, change) };
+    } catch (err) {
+      outcome = { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  });
+  personalLoginQueues.set(loginKey, run);
+  await run;
+  if (personalLoginQueues.get(loginKey) === run) personalLoginQueues.delete(loginKey);
+  const done = outcome as Outcome;
+  if (!done.ok) {
+    console.warn(`[reschedule] ${airline} ${pnr} failed: ${done.error}`);
+    res.status(422).json({ error: done.error });
+    return;
+  }
+  const r = done.result;
+  res.json({ status: r.status, amount: r.status === "quote" ? r.amount : 0, flight: r.flight, screenshot: r.screenshot.toString("base64") });
+});
+
 app.post("/internal/valuejet/open-ticket", async (req, res) => {
   const { userId, pnr } = (req.body ?? {}) as { userId?: string; pnr?: string };
   if (!userId || !pnr) {

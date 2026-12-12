@@ -326,7 +326,7 @@ async function setPassengerCounts(
   }
 }
 
-function withCarriedSessionId(targetUrl: string, currentPageUrl: string): string {
+export function withCarriedSessionId(targetUrl: string, currentPageUrl: string): string {
   const sessionId = new URL(currentPageUrl).searchParams.get("VARSSessionID");
   if (!sessionId) return targetUrl;
   const url = new URL(targetUrl);
@@ -902,7 +902,7 @@ async function verifyBookingReference(
   }
 }
 
-function dateParts(dateISO: string): { y: number; m: number; d: number } {
+export function dateParts(dateISO: string): { y: number; m: number; d: number } {
   const [y, m, d] = dateISO.split("-").map(Number);
   return { y, m: m - 1, d };
 }
@@ -1014,7 +1014,7 @@ export function fareCabin(name: string): CabinName {
   return "ECONOMY";
 }
 
-async function selectCheapestFare(
+export async function selectCheapestFare(
   page: import("playwright").Page,
   legIndex: number,
   cabin: CabinName,
@@ -1147,7 +1147,7 @@ async function selectCheapestFare(
   return { band: winner.name, amount: winner.amount, plan };
 }
 
-async function clickNext(
+export async function clickNext(
   page: import("playwright").Page,
   stage: string,
   logTag: string,

@@ -69,6 +69,8 @@ export interface DeskApi {
   airlineOf(pnr: string): Promise<string | null>;
   /** Opens an issued ValueJet ticket with this staff member's login (throws with the reason when it can't). */
   openTicket(input: { userId: string; pnr: string }): Promise<{ pnr: string; flights: string[]; screenshot: Buffer | null }>;
+  /** Reschedules a United/Enugu/XeJet/Rano ticket: "quote" stops at the amount to pay; "done" went through (nothing to pay). */
+  reschedule(input: { userId: string; airline: string; pnr: string; text: string }): Promise<{ status: "quote" | "done"; amount: number; screenshot: Buffer | null }>;
 }
 
 export interface DeskIO {
@@ -93,7 +95,7 @@ type Stage = "reading" | "details" | "choose" | "login" | "booking" | "done";
 
 interface DeskRequest {
   id: number;
-  kind: "book" | "open"; // open: "open tkt" on a ValueJet ticket
+  kind: "book" | "open" | "reschedule"; // open: "open tkt" on a ValueJet ticket; reschedule: "R ..." on the others
   pnr: string | null; // open only
   chatId: string;
   group: string;
@@ -137,11 +139,25 @@ export function stripTrigger(text: string): string {
   return text.replace(/^\s*b(?:\s*[:,.\-]\s*|\s+)/i, "").trim();
 }
 
-/** The airline a message names: VALUEJET for ValueJet / a VK flight, OTHER for United, Enugu Air, XeJet or Rano. */
-export function airlineInText(text: string): "VALUEJET" | "OTHER" | null {
+/** The airline a message names: ValueJet / a VK flight, United / UN flight, Enugu Air, XeJet, Rano. */
+export function airlineInText(text: string): "VALUEJET" | "UNITED" | "ENUGU" | "XEJET" | "RANO" | null {
   if (/value\s*jet|\bVK\s?\d{2,4}\b/i.test(text)) return "VALUEJET";
-  if (/\bunited\b|\benugu\s*air\b|\bxe\s*jet\b|\brano\b/i.test(text)) return "OTHER";
+  if (/\bunited\b|\bUN\s?0?\d{3}\b/i.test(text)) return "UNITED";
+  if (/\benugu\s*air\b/i.test(text)) return "ENUGU";
+  if (/\bxe\s*jet\b/i.test(text)) return "XEJET";
+  if (/\brano\b/i.test(text)) return "RANO";
   return null;
+}
+
+const RESCHEDULE_AIRLINES = ["UNITED", "ENUGU", "XEJET", "RANO"];
+
+/** "R ABV-LOS 20th Dec 2pm" replying to a ticket. */
+export function isRescheduleTrigger(text: string): boolean {
+  return /^\s*R\s+\S/i.test(text);
+}
+
+export function stripRescheduleTrigger(text: string): string {
+  return text.replace(/^\s*R\s+/i, "").trim();
 }
 
 /** "open tkt", "open ticket", "Open TKT ABC123". */
@@ -210,6 +226,12 @@ export class BookingDesk {
     // "open tkt" (with the PNR, or replying to the ticket): open a ValueJet ticket.
     if (isOpenTicketTrigger(msg.text)) {
       await this.startOpen(msg);
+      return true;
+    }
+
+    // "R <route> <date> <time>" replying to a ticket: reschedule it (United, Enugu Air, XeJet, Rano).
+    if (isRescheduleTrigger(msg.text) && msg.quoted) {
+      await this.startReschedule(msg);
       return true;
     }
 
@@ -351,6 +373,7 @@ export class BookingDesk {
 
   private requestSummary(req: DeskRequest): string {
     if (req.kind === "open") return `🎫 ValueJet open ticket — ${req.group}\nPNR: ${req.pnr}`;
+    if (req.kind === "reschedule") return `🔁 ${AIRLINE_NAMES[req.details!.airline ?? ""] ?? req.details!.airline} reschedule — ${req.group}\nPNR: ${req.pnr}\nChange to: ${stripRescheduleTrigger(req.text)}`;
     const d = req.details!;
     const airline = AIRLINE_NAMES[d.airline ?? ""] ?? d.airline;
     return [
@@ -429,7 +452,7 @@ export class BookingDesk {
     );
 
     this.busyLogins.set(busyKey, busy + 1);
-    void (req.kind === "open" ? this.runOpen(req, login) : this.bookAll(req, login)).finally(() => {
+    void (req.kind === "open" ? this.runOpen(req, login) : req.kind === "reschedule" ? this.runReschedule(req, login) : this.bookAll(req, login)).finally(() => {
       const left = (this.busyLogins.get(busyKey) ?? 1) - 1;
       if (left > 0) this.busyLogins.set(busyKey, left);
       else this.busyLogins.delete(busyKey);
@@ -527,6 +550,69 @@ export class BookingDesk {
     this.byChat.set(msg.chatId, req);
     await this.io.sendText(msg.chatId, "Copy");
     await this.askControlRoom(req);
+  }
+
+  private async startReschedule(msg: DeskMessage): Promise<void> {
+    if (!this.controlRoom.get()) {
+      await this.io.sendText(msg.chatId, "Booking isn't set up yet — no control room group. (Admin: send \"set control room\" in that group.)");
+      return;
+    }
+    const quotedText = msg.quoted?.text ?? "";
+    let airline: string | null = airlineInText(`${quotedText}\n${msg.text}`);
+    let pnr = pnrIn(quotedText);
+    if ((!pnr || !airline) && msg.quotedMedia) {
+      const media = await msg.quotedMedia().catch(() => null);
+      const read = media ? await this.api.readPnr(media).catch(() => null) : null;
+      if (read) {
+        pnr = pnr ?? read.pnr;
+        airline = airline ?? read.airline;
+      }
+    }
+    if (!pnr) {
+      await this.io.sendText(msg.chatId, 'Reply "R" to the ticket with the new date, e.g. "R ABV-LOS 20th Dec 2pm". I couldn\'t find the PNR on that message.');
+      return;
+    }
+    if (!airline) airline = await this.api.airlineOf(pnr).catch(() => null);
+    if (airline === "VALUEJET") return; // ValueJet changes are done by the staff
+    if (!airline || !RESCHEDULE_AIRLINES.includes(airline)) {
+      await this.io.sendText(msg.chatId, `Which airline is ${pnr} on? Reply "R" to the ticket picture, or add the airline, e.g. "R United 20th Dec 2pm".`);
+      return;
+    }
+    const previous = this.byChat.get(msg.chatId);
+    if (previous && previous.stage !== "booking" && previous.stage !== "done") this.drop(previous);
+    const req: DeskRequest = {
+      id: this.nextId++,
+      kind: "reschedule",
+      pnr,
+      chatId: msg.chatId,
+      group: msg.isGroup ? await this.io.groupName(msg.chatId).catch(() => "a group") : "a private chat",
+      senderId: msg.senderId,
+      sourceMessageId: msg.messageId,
+      text: msg.text,
+      stage: "reading",
+      details: { airline, origin: null, destination: null, date: null, time: null, passengers: [], phone: null, email: null },
+      flights: [],
+      flight: null,
+      returnFlight: null,
+      chooseLeg: "outbound",
+      logins: [],
+      reminders: 0,
+      timer: null,
+    };
+    this.byChat.set(msg.chatId, req);
+    await this.io.sendText(msg.chatId, "Copy");
+    await this.askControlRoom(req);
+  }
+
+  private async runReschedule(req: DeskRequest, login: DeskLogin): Promise<void> {
+    try {
+      const done = await this.api.reschedule({ userId: login.userId, airline: req.details!.airline ?? "", pnr: req.pnr!, text: req.text });
+      const caption = done.status === "quote" ? "Kindly advise issuance" : "Ticket rescheduled as requested";
+      if (done.screenshot) await this.io.sendImage(req.chatId, done.screenshot, caption);
+      else await this.io.sendText(req.chatId, caption);
+    } catch (err) {
+      await this.toControlRoom(`❌ Reschedule ${req.pnr} for ${req.group} failed (${login.name}'s login): ${errorText(err)}`);
+    }
   }
 
   private async runOpen(req: DeskRequest, login: DeskLogin): Promise<void> {

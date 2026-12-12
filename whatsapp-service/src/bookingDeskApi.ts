@@ -12,6 +12,13 @@ function headers(): Record<string, string> {
   return { "content-type": "application/json", "x-internal-api-key": key };
 }
 
+function connectorBase(): string {
+  const domain = process.env.RAILWAY_SERVICE_CONNECTOR_SERVICE_URL;
+  const base = process.env.CONNECTOR_SERVICE_URL || (domain ? `https://${domain}` : "");
+  if (!base) throw new Error("No connector-service address on this service");
+  return base;
+}
+
 async function json<T>(res: Response, what: string): Promise<T> {
   const body = (await res.json().catch(() => null)) as (T & { error?: string }) | null;
   if (!res.ok && !(body && "status" in (body as object))) throw new Error(body?.error || `${what} returned HTTP ${res.status}`);
@@ -82,12 +89,20 @@ export const bookingDeskApi: DeskApi = {
     const body = (await res.json().catch(() => null)) as { airline?: string | null } | null;
     return body?.airline ?? null;
   },
+  async reschedule(input) {
+    const res = await fetch(`${connectorBase()}/internal/vars/reschedule`, {
+      method: "POST",
+      headers: headers(),
+      body: JSON.stringify(input),
+      signal: AbortSignal.timeout(10 * 60_000),
+    });
+    const body = (await res.json().catch(() => null)) as { error?: string; status?: "quote" | "done"; amount?: number; screenshot?: string | null } | null;
+    if (!res.ok || !body?.status) throw new Error(body?.error || `Reschedule returned HTTP ${res.status}`);
+    return { status: body.status, amount: body.amount ?? 0, screenshot: body.screenshot ? Buffer.from(body.screenshot, "base64") : null };
+  },
   async openTicket(input) {
     // Straight to connector-service: it takes about a minute, past the website's limit.
-    const domain = process.env.RAILWAY_SERVICE_CONNECTOR_SERVICE_URL;
-    const base = process.env.CONNECTOR_SERVICE_URL || (domain ? `https://${domain}` : "");
-    if (!base) throw new Error("No connector-service address on this service");
-    const res = await fetch(`${base}/internal/valuejet/open-ticket`, {
+    const res = await fetch(`${connectorBase()}/internal/valuejet/open-ticket`, {
       method: "POST",
       headers: headers(),
       body: JSON.stringify(input),

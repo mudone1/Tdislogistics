@@ -1,0 +1,83 @@
+import { parseFlightQuery } from "../travel-assistant/parser/parseFlightQuery";
+
+// "R ..." — a staff member replies R to a customer's ticket with the new
+// route (optional) and date, and maybe a time: "R ABV-LOS 20th Dec 2pm",
+// "R 20 Dec", "R return 22nd Dec 7am". Read without the AI.
+
+export interface RescheduleRequest {
+  origin: string | null; // null: keep the ticket's route
+  destination: string | null;
+  date: string; // YYYY-MM-DD
+  time: string | null; // "HH:MM", when a time was written
+  leg: "outbound" | "return" | null; // which flight of a return ticket, when written
+}
+
+export function isRescheduleTrigger(text: string): boolean {
+  return /^\s*R\s+\S/i.test(text) && !/^\s*R\s*(?:ok|okay)\b/i.test(text);
+}
+
+export function stripRescheduleTrigger(text: string): string {
+  return text.replace(/^\s*R\s+/i, "");
+}
+
+/** A time written as 14:05, 2.30pm, 2pm or 7 am (not the day of a date), and the words it was in. */
+export function writtenTime(text: string): { time: string; words: string } | null {
+  const withMinutes = /\b(\d{1,2})[:.](\d{2})\s*(am|pm)?\b/i.exec(text);
+  const hourOnly = withMinutes ? null : /\b(\d{1,2})\s*(am|pm)\b/i.exec(text);
+  const m = withMinutes ?? hourOnly;
+  if (!m) return null;
+  let hour = Number(m[1]);
+  const minute = withMinutes ? Number(withMinutes[2]) : 0;
+  const suffix = ((withMinutes ? withMinutes[3] : hourOnly![2]) ?? "").toLowerCase();
+  if (suffix === "pm" && hour < 12) hour += 12;
+  if (suffix === "am" && hour === 12) hour = 0;
+  if (hour > 23 || minute > 59) return null;
+  return { time: `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`, words: m[0] };
+}
+
+/** Reads the text after "R". Throws with a message for the control room when there's no date. */
+export function parseRescheduleText(raw: string): RescheduleRequest {
+  const text = stripRescheduleTrigger(raw).trim();
+  const written = writtenTime(text);
+  const time = written?.time ?? null;
+  // The time is taken out first so "2.30pm" isn't read as part of the date.
+  // The leg words too, so "return 22 Dec" isn't read as a round trip.
+  const dateText = (written ? text.replace(written.words, " ") : text).replace(/\b(return|returning|back|coming back|outbound|going|departure|(?:1st|2nd|first|second) leg)\b/gi, " ");
+  const plain = parseFlightQuery(dateText);
+  if (!plain.date) throw new Error(`No new date in "${text}". Send it like "R ABV-LOS 20th Dec 2pm" or "R 20 Dec".`);
+  const leg = /\b(return|returning|back|coming back|2nd leg|second leg)\b/i.test(text)
+    ? "return"
+    : /\b(outbound|going|departure|1st leg|first leg)\b/i.test(text)
+      ? "outbound"
+      : null;
+  return {
+    origin: plain.origin && plain.destination ? plain.origin : null,
+    destination: plain.origin && plain.destination ? plain.destination : null,
+    date: plain.date,
+    time,
+    leg,
+  };
+}
+
+/** The flight to change on a ticket: the only one, the one written, or the one on the new route. */
+export function pickLegToChange(
+  legs: { route: string }[],
+  req: Pick<RescheduleRequest, "origin" | "destination" | "leg">
+): number {
+  if (legs.length === 1) return 0;
+  if (req.leg === "outbound") return 0;
+  if (req.leg === "return") return legs.length - 1;
+  const ends = (route: string) => route.toUpperCase().match(/[A-Z]{3}/g) ?? [];
+  if (req.origin && req.destination) {
+    const same = legs.findIndex((l) => {
+      const [from, to] = ends(l.route);
+      return from === req.origin && to === req.destination;
+    });
+    if (same >= 0) return same;
+    const sameFrom = legs.findIndex((l) => ends(l.route)[0] === req.origin);
+    if (sameFrom >= 0) return sameFrom;
+  }
+  throw new Error(
+    `This ticket has ${legs.length} flights (${legs.map((l) => l.route).join(", ")}). Say which one: "R return 22 Dec" or "R outbound 20 Dec", or give the route.`
+  );
+}

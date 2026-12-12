@@ -18,7 +18,7 @@ import { isAlertsOnCommand, registerAlertChat, saveAdminChatIfNew, startOpsAlert
 let liveSendText: ((chatId: string, text: string) => Promise<void>) | null = null;
 // Group subject lookup on the live connection (booking desk).
 let liveGroupName: ((chatId: string) => Promise<string>) | null = null;
-import { BookingDesk, bookingDeskEnabled, fileControlRoomStore, isBareTrigger, isBookingTrigger, isOpenTicketTrigger } from "./bookingDesk";
+import { BookingDesk, bookingDeskEnabled, fileControlRoomStore, isBareTrigger, isBookingTrigger, isOpenTicketTrigger, isRescheduleTrigger } from "./bookingDesk";
 import { bookingDeskApi } from "./bookingDeskApi";
 import { alertNumber } from "./opsAlerts";
 import { getLastImage } from "./lastImageCache";
@@ -370,7 +370,12 @@ export async function connectWhatsApp(): Promise<void> {
             });
           if (handled) continue;
           workflow = "GENERAL";
-        } else if (isBookingTrigger(deskText) || isOpenTicketTrigger(deskText) || (isBareTrigger(deskText) && quotedText.trim())) {
+        } else if (
+          isBookingTrigger(deskText) ||
+          isOpenTicketTrigger(deskText) ||
+          (isRescheduleTrigger(deskText) && contextInfo?.quotedMessage) ||
+          (isBareTrigger(deskText) && quotedText.trim())
+        ) {
           markInbound(inboundId, "IGNORED", "booking_desk_elsewhere");
           continue;
         }

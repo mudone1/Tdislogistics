@@ -30,6 +30,7 @@ function setup(readResults: ReadResult[]) {
     screenshot: vi.fn(async () => Buffer.from("png")),
     readPnr: vi.fn(async () => ({ pnr: "SJZYUR", airline: "VALUEJET" as string | null })),
     airlineOf: vi.fn(async () => "VALUEJET" as string | null),
+    reschedule: vi.fn(async () => ({ status: "quote" as "quote" | "done", amount: 984000, screenshot: Buffer.from("png") as Buffer | null })),
     openTicket: vi.fn(async (input: { pnr: string }) => ({ pnr: input.pnr, flights: ["1 VK321 D 13DEC SU PHCABV HK1"], screenshot: Buffer.from("png") })),
   };
   const desk = new BookingDesk(
@@ -281,7 +282,7 @@ describe("open tkt (ValueJet)", () => {
   });
 
   it("other airlines: the bot stays quiet for the staff", async () => {
-    expect(airlineInText("United ticket ABC123")).toBe("OTHER");
+    expect(airlineInText("United ticket ABC123")).toBe("UNITED");
     expect(airlineInText("VK321 PHC-ABV")).toBe("VALUEJET");
     const { sent, say, api } = setup([]);
     await say("open tkt", { quoted: { messageId: "q", text: "United Nigeria PNR AGXLQO" } });
@@ -310,5 +311,50 @@ describe("open tkt (ValueJet)", () => {
     await vi.advanceTimersByTimeAsync(10);
     expect(sent.filter((s) => s.chatId === GROUP).map((s) => s.text)).toEqual(["Copy"]);
     expect(sent.find((s) => s.chatId === ROOM && s.text.startsWith("❌"))!.text).toContain("no issued e-ticket");
+  });
+});
+
+describe("R: reschedule (United, Enugu Air, XeJet, Rano)", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+  const ticket = { messageId: "t1", text: "United Nigeria ticket\nPNR: AGXPDV\nUN0595 ABV-LOS 15 Dec 19:30" };
+
+  it("with an amount to pay: the payment page goes to the group with 'Kindly advise issuance'", async () => {
+    const { sent, say, roomSay, api } = setup([]);
+    await say("R JOS-ABV 20th Dec 12:20pm", { quoted: ticket });
+    expect(sent[0]).toEqual({ chatId: GROUP, text: "Copy" });
+    expect(sent.find((s) => s.chatId === ROOM)!.text).toContain("🔁 United reschedule — Don's group\nPNR: AGXPDV\nChange to: JOS-ABV 20th Dec 12:20pm");
+    expect(api.logins).toHaveBeenCalledWith("UNITED");
+    await roomSay("1");
+    await vi.advanceTimersByTimeAsync(10);
+    expect(api.reschedule).toHaveBeenCalledWith({ userId: "u-florence", airline: "UNITED", pnr: "AGXPDV", text: "R JOS-ABV 20th Dec 12:20pm" });
+    expect(sent.find((s) => s.image)).toEqual({ chatId: GROUP, text: "Kindly advise issuance", image: true });
+  });
+
+  it("nothing to pay: 'Ticket rescheduled as requested'", async () => {
+    const { sent, say, roomSay, api } = setup([]);
+    api.reschedule = vi.fn(async () => ({ status: "done" as const, amount: 0, screenshot: Buffer.from("png") }));
+    await say("R 20 Dec", { quoted: ticket });
+    await roomSay("1");
+    await vi.advanceTimersByTimeAsync(10);
+    expect(sent.find((s) => s.image)).toEqual({ chatId: GROUP, text: "Ticket rescheduled as requested", image: true });
+  });
+
+  it("ValueJet: left to the staff; R without a reply: not a reschedule", async () => {
+    const { sent, say } = setup([]);
+    await say("R 20 Dec", { quoted: { messageId: "v", text: "ValueJet VK321 PNR SJZYUR" } });
+    expect(sent).toEqual([]);
+  });
+
+  it("a failure goes to the control room only", async () => {
+    const { sent, say, roomSay, api } = setup([]);
+    api.reschedule = vi.fn(async () => {
+      throw new Error("No flight on 2026-12-20 for that route.");
+    });
+    await say("R 20 Dec", { quoted: ticket });
+    await roomSay("1");
+    await vi.advanceTimersByTimeAsync(10);
+    expect(sent.filter((s) => s.chatId === GROUP).map((s) => s.text)).toEqual(["Copy"]);
+    expect(sent.find((s) => s.chatId === ROOM && s.text.startsWith("❌"))!.text).toContain("No flight on 2026-12-20");
   });
 });
