@@ -122,6 +122,7 @@ export const bookingDeskApi: DeskApi = {
       amount?: number;
       screenshot?: string | null;
       lastName?: string | null;
+      lastNames?: string[];
       flights?: string[];
       route?: string | null;
       time?: string | null;
@@ -129,7 +130,7 @@ export const bookingDeskApi: DeskApi = {
     if (!res.ok || !body?.status) throw new Error(body?.error || `Reschedule returned HTTP ${res.status}`);
     if (body.status === "choose") return { status: "choose", times: body.times ?? [], date: body.date ?? "", route: body.route ?? "" };
     if (body.status === "free") return { status: "free", oldFlight: body.oldFlight ?? "", newFlight: body.newFlight ?? "" };
-    if (body.status === "mail") return { status: "mail", lastName: body.lastName ?? null, flights: body.flights ?? [], route: body.route ?? null, time: body.time ?? null };
+    if (body.status === "mail") return { status: "mail", lastName: body.lastName ?? null, lastNames: body.lastNames ?? [], flights: body.flights ?? [], route: body.route ?? null, time: body.time ?? null };
     return { status: body.status, amount: body.amount ?? 0, screenshot: body.screenshot ? Buffer.from(body.screenshot, "base64") : null };
   },
   async openTicket(input) {

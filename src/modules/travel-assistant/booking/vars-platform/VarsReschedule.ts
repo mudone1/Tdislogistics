@@ -73,7 +73,7 @@ export type RescheduleResult =
   | { status: "free"; oldFlight: string; newFlight: string }
   // No time given (or no flight at the time given) and several flights that day: the group picks one.
   | { status: "choose"; times: string[]; date: string; route: string }
-  | { status: "mail"; lastName: string | null; flights: string[]; route: string | null; time: string | null };
+  | { status: "mail"; lastName: string | null; lastNames: string[]; flights: string[]; route: string | null; time: string | null };
 
 interface TicketLeg {
   flight: string;
@@ -149,6 +149,7 @@ export async function rescheduleVarsTicket(
     const mail = (l: TicketLeg, flights: string[]): RescheduleResult => ({
       status: "mail",
       lastName: surnames[0] ?? null,
+      lastNames: surnames,
       flights,
       route: request.origin && request.destination ? `${request.origin}-${request.destination}` : l.route.replace(/\s+/g, "") || null,
       time: request.time ?? departureTime(l.departs),

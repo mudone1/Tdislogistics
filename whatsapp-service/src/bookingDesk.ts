@@ -74,7 +74,7 @@ export interface DeskApi {
   /** Reschedules a United/Enugu/XeJet/Rano ticket: "quote" stops at the amount to pay; "done" went through (nothing to pay). */
   reschedule(input: { userId: string; airline: string; pnr: string; text: string; confirmFree?: boolean; time?: string }): Promise<
     | { status: "quote" | "done"; amount: number; screenshot: Buffer | null }
-    | { status: "mail"; lastName: string | null; flights: string[]; route: string | null; time: string | null }
+    | { status: "mail"; lastName: string | null; lastNames?: string[]; flights: string[]; route: string | null; time: string | null }
     | { status: "free"; oldFlight: string; newFlight: string }
     | { status: "choose"; times: string[]; date: string; route: string }
   >;
@@ -181,7 +181,7 @@ interface RescheduleChange {
   time: string | null;
   route: string | null; // "ABV-LOS"
   newRoute: boolean; // the route was written in the R message
-  surname: string | null;
+  surnames: string[]; // every passenger's surname, from the ticket picture
 }
 
 /** "2026-12-13" → "13 Dec 2026". */
@@ -204,12 +204,12 @@ export function flightsInText(text: string): TicketRead["flights"] {
 }
 
 /** The reschedule mail, the way TDIS staff write it. */
-export function rescheduleMail(m: { pnr: string; surname: string | null; route: string | null; date: string | null; time: string | null }): string {
+export function rescheduleMail(m: { pnr: string; surnames: string[]; route: string | null; date: string | null; time: string | null }): string {
   return [
     "Kindly reschedule tickets,",
     "",
     m.pnr,
-    m.surname ?? "(surname: see the ticket)",
+    ...(m.surnames.length ? m.surnames : ["(surname: see the ticket)"]),
     "",
     m.route ?? "(route: see the ticket)",
     m.date ? shortDate(m.date) : "(date: see the request)",
@@ -662,7 +662,7 @@ export class BookingDesk {
     const quotedText = msg.quoted?.text ?? "";
     let airline: string | null = airlineInText(`${quotedText}\n${msg.text}`);
     let pnr = pnrIn(quotedText);
-    let surname: string | null = null;
+    let surnames: string[] = [];
     let flights: TicketRead["flights"] = flightsInText(quotedText);
     if (msg.quotedMedia) {
       const media = await msg.quotedMedia().catch(() => null);
@@ -671,7 +671,7 @@ export class BookingDesk {
         // The ticket picture itself wins over its caption.
         pnr = read.pnr;
         airline = read.airline ?? airline;
-        surname = read.surnames?.[0] ?? null;
+        surnames = read.surnames ?? [];
         if (read.flights?.length) flights = read.flights;
       }
     }
@@ -699,7 +699,7 @@ export class BookingDesk {
       time: ask.time ?? (ask.sameTime ? flight?.time ?? null : null),
       route: ask.origin && ask.destination ? `${ask.origin}-${ask.destination}` : flight ? `${flight.from}-${flight.to}` : null,
       newRoute: !!(ask.origin && ask.destination),
-      surname,
+      surnames,
     };
     const previous = this.byChat.get(msg.chatId);
     if (previous && previous.stage !== "booking" && previous.stage !== "done") this.drop(previous);
@@ -797,7 +797,7 @@ export class BookingDesk {
         await this.toControlRoom(
           rescheduleMail({
             pnr: req.pnr!,
-            surname: c?.surname ?? done.lastName,
+            surnames: c?.surnames?.length ? c.surnames : done.lastNames?.length ? done.lastNames : done.lastName ? [done.lastName] : [],
             route: (c?.newRoute ? c.route : null) ?? done.route ?? c?.route ?? null,
             date: c?.date ?? null,
             time: c?.time ?? done.time,

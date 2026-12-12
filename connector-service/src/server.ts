@@ -694,7 +694,7 @@ app.post("/internal/vars/reschedule", async (req, res) => {
     return;
   }
   if (r.status === "mail") {
-    res.json({ status: "mail", lastName: r.lastName, flights: r.flights, route: r.route, time: r.time, label: portal.label });
+    res.json({ status: "mail", lastName: r.lastName, lastNames: r.lastNames, flights: r.flights, route: r.route, time: r.time, label: portal.label });
     return;
   }
   res.json({ status: r.status, amount: r.status === "quote" ? r.amount : 0, flight: r.flight, screenshot: r.screenshot.toString("base64") });

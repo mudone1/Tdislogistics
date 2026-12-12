@@ -419,14 +419,14 @@ describe("R: reschedule (United, Enugu Air, XeJet, Rano)", () => {
       time: "19:30",
     })) as never;
     // "R for tomorrow, same route, same time" on a ticket picture: surname, route and time come from the ticket.
-    api.readPnr = vi.fn(async () => ({ pnr: "AGXPDV", airline: "UNITED", surnames: ["ABDULWAHAB"], flights: [{ from: "ABV", to: "LOS", date: "2026-12-15", time: "19:30" }] }));
+    api.readPnr = vi.fn(async () => ({ pnr: "AGXPDV", airline: "UNITED", surnames: ["ABDULWAHAB", "IBRAHIM"], flights: [{ from: "ABV", to: "LOS", date: "2026-12-15", time: "19:30" }] }));
     await say("R for tomorrow, same route, same time", { quoted: { messageId: "pic", text: "" }, quotedMedia: async () => ({ buffer: Buffer.from("jpg"), mimeType: "image/jpeg" }) });
     expect(sent.find((s) => s.chatId === ROOM)!.text).toContain("🔁 United rescheduling — Don's group\nChange to: 20 Dec 2026, 19:30\n");
     await roomSay("1");
     await vi.advanceTimersByTimeAsync(10);
     const room = sent.filter((s) => s.chatId === ROOM).map((s) => s.text);
     expect(room).toContain("📧 *Kindly send mail to reschedule* — United, Don's group");
-    expect(room).toContain("Kindly reschedule tickets,\n\nAGXPDV\nABDULWAHAB\n\nABV-LOS\n20 Dec 2026\n19:30\n\nBest regards");
+    expect(room).toContain("Kindly reschedule tickets,\n\nAGXPDV\nABDULWAHAB\nIBRAHIM\n\nABV-LOS\n20 Dec 2026\n19:30\n\nBest regards");
     expect(sent.filter((s) => s.chatId === GROUP).map((s) => s.text)).toEqual(["Copy", "Sending mail"]);
   });
 
