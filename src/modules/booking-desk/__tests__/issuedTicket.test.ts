@@ -38,3 +38,11 @@ describe("parseIssuedTicketJson", () => {
     expect(parseIssuedTicketJson("not json")).toBeNull();
   });
 });
+
+describe("reading a hold for R / open tkt", () => {
+  it("anyStatus keeps the PNR of a booking still on hold", () => {
+    const raw = '{"issued":false,"airline":"ENUGU","pnr":"ABC12D","passengers":[],"amount":null,"currency":null,"surnames":["MARSHALL"],"flights":[{"from":"ENU","to":"ABV","date":"2026-12-14","time":"9:05"}]}';
+    expect(parseIssuedTicketJson(raw)).toBeNull();
+    expect(parseIssuedTicketJson(raw, { anyStatus: true })).toMatchObject({ pnr: "ABC12D", airline: "ENUGU", surnames: ["MARSHALL"], flights: [{ from: "ENU", to: "ABV", time: "09:05" }] });
+  });
+});

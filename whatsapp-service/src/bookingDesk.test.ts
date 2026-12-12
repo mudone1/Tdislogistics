@@ -28,7 +28,14 @@ function setup(readResults: ReadResult[]) {
     book: vi.fn(async () => ({ jobId: "job1", status: "PENDING" })),
     job: vi.fn(async () => ({ status: "SUCCESS", result: { pnr: "ABC123", totalPayable: 150000, currency: "NGN", hasScreenshot: true, screenshotUrl: "/s" } })),
     screenshot: vi.fn(async () => Buffer.from("png")),
-    readPnr: vi.fn(async () => ({ pnr: "SJZYUR", airline: "VALUEJET" as string | null })),
+    readPnr: vi.fn(async () => ({ pnr: "SJZYUR", airline: "VALUEJET" as string | null, surnames: ["JACKRICH"], flights: [] as { from: string; to: string; date: string | null; time: string | null }[] })),
+    readReschedule: vi.fn(async (text: string) => ({
+      origin: /JOS-ABV/.test(text) ? "JOS" : null,
+      destination: /JOS-ABV/.test(text) ? "ABV" : null,
+      date: "2026-12-20",
+      time: /12:20/.test(text) ? "12:20" : null,
+      leg: null as "outbound" | "return" | null,
+    })),
     airlineOf: vi.fn(async () => "VALUEJET" as string | null),
     reschedule: vi.fn(async () => ({ status: "quote" as "quote" | "done", amount: 984000, screenshot: Buffer.from("png") as Buffer | null })),
     openTicket: vi.fn(async (input: { pnr: string }) => ({ pnr: input.pnr, flights: ["1 VK321 D 13DEC SU PHCABV HK1"], screenshot: Buffer.from("png") })),
@@ -290,7 +297,7 @@ describe("open tkt (ValueJet)", () => {
     await say("open tkt AGXLQO");
     api.airlineOf = vi.fn(async () => null);
     await say("open tkt ZZZ999");
-    api.readPnr = vi.fn(async () => ({ pnr: "AGXLQO", airline: "UNITED" }));
+    api.readPnr = vi.fn(async () => ({ pnr: "AGXLQO", airline: "UNITED", surnames: [], flights: [] }));
     await say("open tkt", { quoted: { messageId: "pic", text: "" }, quotedMedia: async () => ({ buffer: Buffer.from("jpg"), mimeType: "image/jpeg" }) });
     expect(sent).toEqual([]);
   });
@@ -323,7 +330,7 @@ describe("R: reschedule (United, Enugu Air, XeJet, Rano)", () => {
     const { sent, say, roomSay, api } = setup([]);
     await say("R JOS-ABV 20th Dec 12:20pm", { quoted: ticket });
     expect(sent[0]).toEqual({ chatId: GROUP, text: "Copy" });
-    expect(sent.find((s) => s.chatId === ROOM)!.text).toContain("🔁 United reschedule — Don's group\nPNR: AGXPDV\nChange to: JOS-ABV 20th Dec 12:20pm");
+    expect(sent.find((s) => s.chatId === ROOM)!.text).toContain("🔁 United rescheduling — Don's group\nChange to: JOS-ABV, 20 Dec 2026, 12:20\n");
     expect(api.logins).toHaveBeenCalledWith("UNITED");
     await roomSay("1");
     await vi.advanceTimersByTimeAsync(10);
@@ -374,14 +381,22 @@ describe("R: reschedule (United, Enugu Air, XeJet, Rano)", () => {
 
   it("no tick box (no-show / flown): control room gets the mail details, the group 'Sending mail'", async () => {
     const { sent, say, roomSay, api } = setup([]);
-    api.reschedule = vi.fn(async () => ({ status: "mail" as const, lastName: "ABDULWAHAB", flights: ["UN0595 ABV - LOS Tue, 15 Dec 2026 19:30"] })) as never;
-    await say("R ABV-LOS 20 Dec 7pm", { quoted: ticket });
+    api.reschedule = vi.fn(async () => ({
+      status: "mail" as const,
+      lastName: null,
+      flights: ["UN0595 ABV - LOS Tue, 15 Dec 2026 19:30"],
+      route: "ABV-LOS",
+      time: "19:30",
+    })) as never;
+    // "R for tomorrow, same route, same time" on a ticket picture: surname, route and time come from the ticket.
+    api.readPnr = vi.fn(async () => ({ pnr: "AGXPDV", airline: "UNITED", surnames: ["ABDULWAHAB"], flights: [{ from: "ABV", to: "LOS", date: "2026-12-15", time: "19:30" }] }));
+    await say("R for tomorrow, same route, same time", { quoted: { messageId: "pic", text: "" }, quotedMedia: async () => ({ buffer: Buffer.from("jpg"), mimeType: "image/jpeg" }) });
+    expect(sent.find((s) => s.chatId === ROOM)!.text).toContain("🔁 United rescheduling — Don's group\nChange to: 20 Dec 2026, 19:30\n");
     await roomSay("1");
     await vi.advanceTimersByTimeAsync(10);
-    const mail = sent.find((s) => s.chatId === ROOM && s.text.startsWith("📧"))!.text;
-    expect(mail).toBe(
-      "📧 *Kindly send mail to reschedule* — United, Don's group\nPNR: AGXPDV\nLast name: ABDULWAHAB\nBooked: UN0595 ABV - LOS Tue, 15 Dec 2026 19:30\nChange to: ABV-LOS 20 Dec 7pm\n(No tick box on Change Flight — the ticket is a no-show or already flown.)"
-    );
+    const room = sent.filter((s) => s.chatId === ROOM).map((s) => s.text);
+    expect(room).toContain("📧 *Kindly send mail to reschedule* — United, Don's group");
+    expect(room).toContain("Kindly reschedule ticket\n\nAGXPDV\nABDULWAHAB\n\nABV-LOS\n20 Dec 2026\n19:30\n\nBest regards");
     expect(sent.filter((s) => s.chatId === GROUP).map((s) => s.text)).toEqual(["Copy", "Sending mail"]);
   });
 

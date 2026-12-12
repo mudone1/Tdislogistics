@@ -26,9 +26,15 @@ export async function POST(req: Request) {
   const body = (await req.json().catch(() => ({}))) as { image?: string; readOnly?: boolean };
   if (!body.image?.startsWith("data:image/")) return Response.json({ error: "image (data URL) is required" }, { status: 400 });
   try {
-    const ticket = await readIssuedTicket(body.image);
+    const ticket = await readIssuedTicket(body.image, { anyStatus: body.readOnly === true });
     if (!ticket) return Response.json({ status: "not_ticket" });
-    if (body.readOnly) return Response.json({ status: "read", pnr: ticket.pnr, airline: ticket.airline ?? null });
+    if (body.readOnly) return Response.json({
+        status: "read",
+        pnr: ticket.pnr,
+        airline: ticket.airline ?? null,
+        surnames: ticket.surnames ?? [],
+        flights: ticket.flights ?? [],
+      });
     return Response.json(await recordIssuedTicket(ticket));
   } catch (err) {
     console.error("[booking-desk] issued-ticket read failed:", err);

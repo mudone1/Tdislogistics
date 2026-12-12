@@ -336,7 +336,12 @@ export async function connectWhatsApp(): Promise<void> {
         const content = normalizeMessageContent(m.message);
         const deskText = content?.conversation || content?.extendedTextMessage?.text || "";
         const contextInfo = content?.extendedTextMessage?.contextInfo;
-        const quotedText = contextInfo?.quotedMessage?.conversation || contextInfo?.quotedMessage?.extendedTextMessage?.text || "";
+        const quotedText =
+          contextInfo?.quotedMessage?.conversation ||
+          contextInfo?.quotedMessage?.extendedTextMessage?.text ||
+          contextInfo?.quotedMessage?.imageMessage?.caption ||
+          contextInfo?.quotedMessage?.documentMessage?.caption ||
+          "";
         if (bookingDeskEnabled() && deskText.trim()) {
           workflow = "BOOKING";
           const key = m.key as typeof m.key & { senderPn?: string; participantPn?: string };

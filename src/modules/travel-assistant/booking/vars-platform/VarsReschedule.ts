@@ -71,13 +71,19 @@ export type RescheduleResult =
   | { status: "done"; screenshot: Buffer; flight: string }
   // Nothing to pay and no Y from the control room yet: stopped before the password.
   | { status: "free"; oldFlight: string; newFlight: string }
-  | { status: "mail"; lastName: string | null; flights: string[] };
+  | { status: "mail"; lastName: string | null; flights: string[]; route: string | null; time: string | null };
 
 interface TicketLeg {
   flight: string;
   route: string;
   departs: string;
   hasBox: boolean;
+}
+
+/** "Tue, 15 Dec 2026 19:30" → "19:30". */
+export function departureTime(departs: string): string | null {
+  const m = /\b(\d{1,2}):(\d{2})\b/.exec(departs);
+  return m ? `${m[1].padStart(2, "0")}:${m[2]}` : null;
 }
 
 /** Surnames on the booking page: "MR MUHAMMED ABDULWAHAB" → ABDULWAHAB. */
@@ -135,16 +141,32 @@ export async function rescheduleVarsTicket(
     if (!legs.length) throw new Error(`${pnr}: no flights listed to change. Page: ${tidy(basket)}`);
     const describe = (l: TicketLeg) => [l.flight, l.route, l.departs].filter(Boolean).join(" ");
     // No tick boxes (or stars instead): a no-show or flown ticket — staff email the airline.
+    // The route and time for the mail: the new ones asked for, else the ticket's own.
+    const mail = (l: TicketLeg, flights: string[]): RescheduleResult => ({
+      status: "mail",
+      lastName: surnames[0] ?? null,
+      flights,
+      route: request.origin && request.destination ? `${request.origin}-${request.destination}` : l.route.replace(/\s+/g, "") || null,
+      time: request.time ?? departureTime(l.departs),
+    });
     if (!legs.some((l) => l.hasBox)) {
       console.log(`[${logTag}] ${pnr}: no tick boxes on Change Flight — needs a mail`);
-      return { status: "mail", lastName: surnames[0] ?? null, flights: legs.map(describe) };
+      let which = legs[0];
+      try {
+        which = legs[pickLegToChange(legs, request)];
+      } catch {
+        /* two flights and none named: the first one */
+      }
+      return mail(which, legs.map(describe));
     }
     const legIndex = pickLegToChange(legs, request);
     const leg = legs[legIndex];
     if (!leg.hasBox) {
       console.log(`[${logTag}] ${pnr}: no tick box for ${describe(leg)} — needs a mail`);
-      return { status: "mail", lastName: surnames[0] ?? null, flights: [describe(leg)] };
+      return mail(leg, [describe(leg)]);
     }
+    // "Same time": the ticket's own departure time.
+    if (!request.time) request = { ...request, time: departureTime(leg.departs) };
     console.log(`[${logTag}] ${pnr}: changing ${leg.flight} ${leg.route} ${leg.departs} (${legs.length} flight(s) on the ticket)`);
     const cabin = ticketCabin(basket, legIndex);
     const seats = passengerSeats(basket);

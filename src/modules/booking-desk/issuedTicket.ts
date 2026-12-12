@@ -14,6 +14,17 @@ export interface IssuedTicket {
   currency: string | null;
   /** Which airline's ticket, when the model could tell. */
   airline?: TicketAirline;
+  /** Each passenger's surname, when the model could tell (used for reschedule mails). */
+  surnames?: string[];
+  /** The flights on the ticket (used for "R ... same route, same time"). */
+  flights?: TicketFlight[];
+}
+
+export interface TicketFlight {
+  from: string; // airport code
+  to: string;
+  date: string | null; // YYYY-MM-DD
+  time: string | null; // HH:MM departure
 }
 
 export const TICKET_AIRLINES = ["VALUEJET", "UNITED", "ENUGU", "XEJET", "RANO"] as const;
@@ -38,12 +49,13 @@ Counts as ISSUED:
 NOT issued: a booking still on hold (for example a page with a "Pay Now" button and no invoice), a flight search, a quote, a bank receipt, anything else.
 
 Reply with JSON only:
-{"issued": true|false, "airline": "VALUEJET" | "UNITED" | "ENUGU" | "XEJET" | "RANO" | null (from the logo/name on the page), "pnr": "the 6-character booking reference / PNR (letters and digits), or null", "passengers": ["each passenger name as printed"], "amount": the final total price as a plain number with no commas (e.g. 231000 or 185000.01), or null, "currency": "NGN" or the currency shown, or null}
+{"issued": true|false, "airline": "VALUEJET" | "UNITED" | "ENUGU" | "XEJET" | "RANO" | null (from the logo/name on the page), "pnr": "the 6-character booking reference / PNR (letters and digits), or null", "passengers": ["each passenger name as printed"], "amount": the final total price as a plain number with no commas (e.g. 231000 or 185000.01), or null, "currency": "NGN" or the currency shown, or null, "surnames": ["each passenger's SURNAME (family name) only, in capitals"], "flights": [{"from": "3-letter airport code", "to": "3-letter airport code", "date": "YYYY-MM-DD", "time": "HH:MM departure, 24-hour"}]}
 
 The amount is the last/total price on the ticket: the Invoice line amount, the TRANSACTION TOTAL, or the FARE INFORMATION Total — never the fare or tax alone.`;
 
 /** Normalises the model's JSON. Returns null when it isn't an issued ticket with a readable PNR. */
-export function parseIssuedTicketJson(raw: string): IssuedTicket | null {
+/** anyStatus: read a booking still on hold too (for "R" / "open tkt", which only need the PNR and flights). */
+export function parseIssuedTicketJson(raw: string, opts: { anyStatus?: boolean } = {}): IssuedTicket | null {
   let data: Record<string, unknown>;
   try {
     const start = raw.indexOf("{");
@@ -52,7 +64,7 @@ export function parseIssuedTicketJson(raw: string): IssuedTicket | null {
   } catch {
     return null;
   }
-  if (data.issued !== true) return null;
+  if (data.issued !== true && !opts.anyStatus) return null;
   const pnr = String(data.pnr ?? "")
     .toUpperCase()
     .replace(/[^A-Z0-9]/g, "");
@@ -69,7 +81,31 @@ export function parseIssuedTicketJson(raw: string): IssuedTicket | null {
   if (amount != null && amount <= 0) amount = null;
   const currency = typeof data.currency === "string" && data.currency.trim() ? data.currency.trim().toUpperCase().slice(0, 3) : null;
   const airline = TICKET_AIRLINES.find((a) => a === String(data.airline ?? "").toUpperCase().replace(/[^A-Z]/g, ""));
-  return { pnr, passengers, amount, currency, ...(airline ? { airline } : {}) };
+  const surnames = Array.isArray(data.surnames)
+    ? data.surnames.map((s) => String(s ?? "").replace(/[^A-Za-z' -]/g, "").trim().toUpperCase()).filter(Boolean)
+    : [];
+  const flights = Array.isArray(data.flights)
+    ? data.flights
+        .map((f) => {
+          const o = (f ?? {}) as Record<string, unknown>;
+          const code = (v: unknown) => (typeof v === "string" && /^[A-Za-z]{3}$/.test(v.trim()) ? v.trim().toUpperCase() : null);
+          const from = code(o.from);
+          const to = code(o.to);
+          const date = typeof o.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(o.date) ? o.date : null;
+          const time = typeof o.time === "string" && /^\d{1,2}:\d{2}$/.test(o.time.trim()) ? o.time.trim().padStart(5, "0") : null;
+          return from && to ? { from, to, date, time } : null;
+        })
+        .filter((f): f is TicketFlight => !!f)
+    : [];
+  return {
+    pnr,
+    passengers,
+    amount,
+    currency,
+    ...(airline ? { airline } : {}),
+    ...(surnames.length ? { surnames } : {}),
+    ...(flights.length ? { flights } : {}),
+  };
 }
 
 /** The airline of a booking the bot made, by PNR (any status), or null. */
@@ -78,8 +114,8 @@ export async function airlineOfPnr(pnr: string): Promise<string | null> {
   return job?.airline ?? null;
 }
 
-export async function readIssuedTicket(imageDataUrl: string): Promise<IssuedTicket | null> {
-  return parseIssuedTicketJson(await visionJsonCompletion(PROMPT, [imageDataUrl]));
+export async function readIssuedTicket(imageDataUrl: string, opts: { anyStatus?: boolean } = {}): Promise<IssuedTicket | null> {
+  return parseIssuedTicketJson(await visionJsonCompletion(PROMPT, [imageDataUrl]), opts);
 }
 
 const DESK = "booking-desk:";

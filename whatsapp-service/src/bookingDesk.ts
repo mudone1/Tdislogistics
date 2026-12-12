@@ -64,7 +64,9 @@ export interface DeskApi {
   job(jobId: string): Promise<DeskJob>;
   screenshot(url: string): Promise<Buffer>;
   /** The PNR (and airline, when it shows) on a ticket picture/PDF, or null. */
-  readPnr(media: { buffer: Buffer; mimeType: string }): Promise<{ pnr: string; airline: string | null } | null>;
+  readPnr(media: { buffer: Buffer; mimeType: string }): Promise<TicketRead | null>;
+  /** The "R ..." text read into a real date (and time/route when written). Throws with the reason when there's no date. */
+  readReschedule(text: string): Promise<RescheduleAsk>;
   /** The airline the bot booked this PNR on, or null when it didn't book it. */
   airlineOf(pnr: string): Promise<string | null>;
   /** Opens an issued ValueJet ticket with this staff member's login (throws with the reason when it can't). */
@@ -72,7 +74,7 @@ export interface DeskApi {
   /** Reschedules a United/Enugu/XeJet/Rano ticket: "quote" stops at the amount to pay; "done" went through (nothing to pay). */
   reschedule(input: { userId: string; airline: string; pnr: string; text: string; confirmFree?: boolean }): Promise<
     | { status: "quote" | "done"; amount: number; screenshot: Buffer | null }
-    | { status: "mail"; lastName: string | null; flights: string[] }
+    | { status: "mail"; lastName: string | null; flights: string[]; route: string | null; time: string | null }
     | { status: "free"; oldFlight: string; newFlight: string }
   >;
 }
@@ -100,7 +102,8 @@ type Stage = "reading" | "details" | "choose" | "login" | "booking" | "done";
 interface DeskRequest {
   id: number;
   kind: "book" | "open" | "reschedule"; // open: "open tkt" on a ValueJet ticket; reschedule: "R ..." on the others
-  pnr: string | null; // open only
+  pnr: string | null; // open and reschedule
+  change?: RescheduleChange; // reschedule only
   chatId: string;
   group: string;
   senderId: string;
@@ -154,6 +157,64 @@ export function airlineInText(text: string): "VALUEJET" | "UNITED" | "ENUGU" | "
 }
 
 const RESCHEDULE_AIRLINES = ["UNITED", "ENUGU", "XEJET", "RANO"];
+
+export interface TicketRead {
+  pnr: string;
+  airline: string | null;
+  surnames?: string[];
+  flights: { from: string; to: string; date: string | null; time: string | null }[];
+}
+
+export interface RescheduleAsk {
+  origin: string | null;
+  destination: string | null;
+  date: string; // YYYY-MM-DD
+  time: string | null;
+  leg: "outbound" | "return" | null;
+}
+
+interface RescheduleChange {
+  date: string;
+  time: string | null;
+  route: string | null; // "ABV-LOS"
+  newRoute: boolean; // the route was written in the R message
+  surname: string | null;
+}
+
+/** "2026-12-13" → "13 Dec 2026". */
+export function shortDate(iso: string): string {
+  const [y, m, d] = iso.split("-").map(Number);
+  const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  return `${d} ${months[m - 1]} ${y}`;
+}
+
+/** Flights written on a ticket message: "KAN-ABV ... 16:30". */
+export function flightsInText(text: string): TicketRead["flights"] {
+  const out: TicketRead["flights"] = [];
+  for (const line of text.split(/\n/)) {
+    const route = /\b([A-Z]{3})\s*[-–]\s*([A-Z]{3})\b/.exec(line);
+    if (!route) continue;
+    const time = /\b(\d{1,2}):(\d{2})\b/.exec(line);
+    out.push({ from: route[1], to: route[2], date: null, time: time ? `${time[1].padStart(2, "0")}:${time[2]}` : null });
+  }
+  return out;
+}
+
+/** The reschedule mail, the way TDIS staff write it. */
+export function rescheduleMail(m: { pnr: string; surname: string | null; route: string | null; date: string | null; time: string | null }): string {
+  return [
+    "Kindly reschedule ticket",
+    "",
+    m.pnr,
+    m.surname ?? "(surname: see the ticket)",
+    "",
+    m.route ?? "(route: see the ticket)",
+    m.date ? shortDate(m.date) : "(date: see the request)",
+    ...(m.time ? [m.time] : []),
+    "",
+    "Best regards",
+  ].join("\n");
+}
 const FREE_CHANGE_TTL_MS = 6 * 60 * 60_000; // an unanswered free change is forgotten after 6 hours
 
 /** "R ABV-LOS 20th Dec 2pm" replying to a ticket. */
@@ -380,7 +441,11 @@ export class BookingDesk {
 
   private requestSummary(req: DeskRequest): string {
     if (req.kind === "open") return `🎫 ValueJet open ticket — ${req.group}\nPNR: ${req.pnr}`;
-    if (req.kind === "reschedule") return `🔁 ${AIRLINE_NAMES[req.details!.airline ?? ""] ?? req.details!.airline} reschedule — ${req.group}\nPNR: ${req.pnr}\nChange to: ${stripRescheduleTrigger(req.text)}`;
+    if (req.kind === "reschedule") {
+      const c = req.change!;
+      const to = [c.newRoute ? c.route : null, shortDate(c.date), c.time].filter(Boolean).join(", ");
+      return `🔁 ${AIRLINE_NAMES[req.details!.airline ?? ""] ?? req.details!.airline} rescheduling — ${req.group}\nChange to: ${to}`;
+    }
     const d = req.details!;
     const airline = AIRLINE_NAMES[d.airline ?? ""] ?? d.airline;
     return [
@@ -568,12 +633,16 @@ export class BookingDesk {
     const quotedText = msg.quoted?.text ?? "";
     let airline: string | null = airlineInText(`${quotedText}\n${msg.text}`);
     let pnr = pnrIn(quotedText);
-    if ((!pnr || !airline) && msg.quotedMedia) {
+    let surname: string | null = null;
+    let flights: TicketRead["flights"] = flightsInText(quotedText);
+    if (msg.quotedMedia) {
       const media = await msg.quotedMedia().catch(() => null);
       const read = media ? await this.api.readPnr(media).catch(() => null) : null;
       if (read) {
         pnr = pnr ?? read.pnr;
         airline = airline ?? read.airline;
+        surname = read.surnames?.[0] ?? null;
+        if (read.flights?.length) flights = read.flights;
       }
     }
     if (!pnr) {
@@ -586,12 +655,29 @@ export class BookingDesk {
       await this.io.sendText(msg.chatId, `Which airline is ${pnr} on? Reply "R" to the ticket picture, or add the airline, e.g. "R United 20th Dec 2pm".`);
       return;
     }
+    let ask: RescheduleAsk;
+    try {
+      ask = await this.api.readReschedule(msg.text);
+    } catch (err) {
+      await this.io.sendText(msg.chatId, errorText(err));
+      return;
+    }
+    // "Same route, same time": the ticket's own, for the flight being changed.
+    const flight = flights.length > 1 && ask.leg === "return" ? flights[flights.length - 1] : flights[0];
+    const change: RescheduleChange = {
+      date: ask.date,
+      time: ask.time ?? flight?.time ?? null,
+      route: ask.origin && ask.destination ? `${ask.origin}-${ask.destination}` : flight ? `${flight.from}-${flight.to}` : null,
+      newRoute: !!(ask.origin && ask.destination),
+      surname,
+    };
     const previous = this.byChat.get(msg.chatId);
     if (previous && previous.stage !== "booking" && previous.stage !== "done") this.drop(previous);
     const req: DeskRequest = {
       id: this.nextId++,
       kind: "reschedule",
       pnr,
+      change,
       chatId: msg.chatId,
       group: msg.isGroup ? await this.io.groupName(msg.chatId).catch(() => "a group") : "a private chat",
       senderId: msg.senderId,
@@ -659,15 +745,17 @@ export class BookingDesk {
       if (done.status === "mail") {
         // No tick box on Change Flight: a no-show or flown ticket. Staff email the airline.
         const airline = AIRLINE_NAMES[req.details!.airline ?? ""] ?? req.details!.airline;
+        // The mail as staff write it (TDIS format), ready to copy.
+        const c = req.change;
+        await this.toControlRoom(`📧 *Kindly send mail to reschedule* — ${airline}, ${req.group}`);
         await this.toControlRoom(
-          [
-            `📧 *Kindly send mail to reschedule* — ${airline}, ${req.group}`,
-            `PNR: ${req.pnr}`,
-            `Last name: ${done.lastName ?? "(see the ticket)"}`,
-            ...(done.flights.length ? [`Booked: ${done.flights.join(" / ")}`] : []),
-            `Change to: ${stripRescheduleTrigger(req.text)}`,
-            "(No tick box on Change Flight — the ticket is a no-show or already flown.)",
-          ].join("\n")
+          rescheduleMail({
+            pnr: req.pnr!,
+            surname: c?.surname ?? done.lastName,
+            route: (c?.newRoute ? c.route : null) ?? done.route ?? c?.route ?? null,
+            date: c?.date ?? null,
+            time: c?.time ?? done.time,
+          })
         );
         await this.io.sendText(req.chatId, "Sending mail");
         return;

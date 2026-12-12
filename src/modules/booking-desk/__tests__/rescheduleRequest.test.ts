@@ -21,6 +21,10 @@ describe("R: reading the change", () => {
     expect(r.date).toMatch(/^\d{4}-12-20$/);
     expect(parseRescheduleText("R 17 Dec")).toMatchObject({ origin: null, destination: null, time: null });
     expect(parseRescheduleText("R return 22nd Dec").leg).toBe("return");
+    expect(parseRescheduleText("R Enu Abv on Wednesday")).toMatchObject({ origin: "ENU", destination: "ABV" });
+    const tomorrow = parseRescheduleText("R for tomorrow, same route, same time");
+    expect(tomorrow).toMatchObject({ origin: null, destination: null, time: null });
+    expect(tomorrow.date).toMatch(/^\d{4}-\d{2}-\d{2}$/);
     expect(() => parseRescheduleText("R next week sometime")).toThrow(/No new date/);
   });
   it("which flight of the ticket", () => {
