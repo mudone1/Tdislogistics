@@ -70,9 +70,10 @@ export interface DeskApi {
   /** Opens an issued ValueJet ticket with this staff member's login (throws with the reason when it can't). */
   openTicket(input: { userId: string; pnr: string }): Promise<{ pnr: string; flights: string[]; screenshot: Buffer | null }>;
   /** Reschedules a United/Enugu/XeJet/Rano ticket: "quote" stops at the amount to pay; "done" went through (nothing to pay). */
-  reschedule(input: { userId: string; airline: string; pnr: string; text: string }): Promise<
+  reschedule(input: { userId: string; airline: string; pnr: string; text: string; confirmFree?: boolean }): Promise<
     | { status: "quote" | "done"; amount: number; screenshot: Buffer | null }
     | { status: "mail"; lastName: string | null; flights: string[] }
+    | { status: "free"; oldFlight: string; newFlight: string }
   >;
 }
 
@@ -153,6 +154,7 @@ export function airlineInText(text: string): "VALUEJET" | "UNITED" | "ENUGU" | "
 }
 
 const RESCHEDULE_AIRLINES = ["UNITED", "ENUGU", "XEJET", "RANO"];
+const FREE_CHANGE_TTL_MS = 6 * 60 * 60_000; // an unanswered free change is forgotten after 6 hours
 
 /** "R ABV-LOS 20th Dec 2pm" replying to a ticket. */
 export function isRescheduleTrigger(text: string): boolean {
@@ -209,6 +211,8 @@ export class BookingDesk {
   private bySource = new Map<string, string>(); // source message id -> its text, for "reply B"
   private waitingForLogin: DeskRequest[] = [];
   private busyLogins = new Map<string, number>(); // `${userId}:${airline}` -> bookings in progress
+  // Free reschedules waiting for the control room's Y (go ahead) or N (cancel), newest last.
+  private freeChanges: { req: DeskRequest; login: DeskLogin; at: number }[] = [];
 
   constructor(
     private readonly api: DeskApi,
@@ -435,6 +439,7 @@ export class BookingDesk {
   }
 
   private async handleControlRoom(msg: DeskMessage): Promise<boolean> {
+    if (await this.answerFreeChange(msg)) return true;
     const req = this.waitingForLogin[0];
     if (!req) return false;
     const n = chosenNumber(msg.text, req.logins.length);
@@ -607,9 +612,50 @@ export class BookingDesk {
     await this.askControlRoom(req);
   }
 
-  private async runReschedule(req: DeskRequest, login: DeskLogin): Promise<void> {
+  /** "Y" / "N" (optionally with the PNR) in the control room, answering a free change. */
+  private async answerFreeChange(msg: DeskMessage): Promise<boolean> {
+    this.freeChanges = this.freeChanges.filter((f) => Date.now() - f.at < FREE_CHANGE_TTL_MS);
+    const m = /^\s*(y|yes|n|no)\b\s*([A-Za-z0-9]{6})?\s*$/i.exec(msg.text);
+    if (!m || !this.freeChanges.length) return false;
+    const pnr = m[2]?.toUpperCase();
+    const index = pnr ? this.freeChanges.findIndex((f) => f.req.pnr === pnr) : this.freeChanges.length - 1;
+    if (index < 0) return false;
+    const [{ req, login }] = this.freeChanges.splice(index, 1);
+    if (/^n/i.test(m[1])) {
+      await this.toControlRoom("Aborted");
+      return true;
+    }
+    await this.toControlRoom("On it");
+    const busyKey = `${login.userId}:${req.details!.airline}`;
+    this.busyLogins.set(busyKey, (this.busyLogins.get(busyKey) ?? 0) + 1);
+    void this.runReschedule(req, login, true).finally(() => {
+      const left = (this.busyLogins.get(busyKey) ?? 1) - 1;
+      if (left > 0) this.busyLogins.set(busyKey, left);
+      else this.busyLogins.delete(busyKey);
+    });
+    return true;
+  }
+
+  private async runReschedule(req: DeskRequest, login: DeskLogin, confirmFree = false): Promise<void> {
     try {
-      const done = await this.api.reschedule({ userId: login.userId, airline: req.details!.airline ?? "", pnr: req.pnr!, text: req.text });
+      const done = await this.api.reschedule({ userId: login.userId, airline: req.details!.airline ?? "", pnr: req.pnr!, text: req.text, confirmFree });
+      if (done.status === "free") {
+        // Nothing to pay: nothing is changed until the control room says Y (TDIS safety net).
+        const airline = AIRLINE_NAMES[req.details!.airline ?? ""] ?? req.details!.airline;
+        this.freeChanges = this.freeChanges.filter((f) => f.req.pnr !== req.pnr);
+        this.freeChanges.push({ req, login, at: Date.now() });
+        await this.toControlRoom(
+          [
+            `🔁 *Free change* — ${airline}, ${req.group}`,
+            `PNR: ${req.pnr}`,
+            `Requested to change from: ${done.oldFlight}`,
+            `To: ${done.newFlight}`,
+            "No payment — the change is free.",
+            "Kindly confirm: reply *Y* to proceed or *N* to cancel.",
+          ].join("\n")
+        );
+        return;
+      }
       if (done.status === "mail") {
         // No tick box on Change Flight: a no-show or flown ticket. Staff email the airline.
         const airline = AIRLINE_NAMES[req.details!.airline ?? ""] ?? req.details!.airline;

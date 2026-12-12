@@ -631,7 +631,13 @@ const personalLoginQueues = new Map<string, Promise<void>>();
 // Returns { status: "quote", amount } with the payment page picture, or
 // { status: "done" } when the change cost nothing and went through.
 app.post("/internal/vars/reschedule", async (req, res) => {
-  const { userId, airline, pnr, text } = (req.body ?? {}) as { userId?: string; airline?: string; pnr?: string; text?: string };
+  const { userId, airline, pnr, text, confirmFree } = (req.body ?? {}) as {
+    userId?: string;
+    airline?: string;
+    pnr?: string;
+    text?: string;
+    confirmFree?: boolean; // the control room said Y to a free change
+  };
   const portal = airline ? VARS_PORTALS[airline as keyof typeof VARS_PORTALS] : undefined;
   if (!userId || !pnr || !text || !portal) {
     res.status(400).json({ error: "userId, airline (UNITED/ENUGU/XEJET/RANO), pnr and text are required" });
@@ -662,7 +668,7 @@ app.post("/internal/vars/reschedule", async (req, res) => {
   let outcome = { ok: false, error: "not run" } as Outcome;
   const run = before.then(async () => {
     try {
-      outcome = { ok: true, result: await rescheduleVarsTicket(portal, credentials, pnr, change) };
+      outcome = { ok: true, result: await rescheduleVarsTicket(portal, credentials, pnr, change, confirmFree === true) };
     } catch (err) {
       outcome = { ok: false, error: err instanceof Error ? err.message : String(err) };
     }
@@ -677,6 +683,10 @@ app.post("/internal/vars/reschedule", async (req, res) => {
     return;
   }
   const r = done.result;
+  if (r.status === "free") {
+    res.json({ status: "free", oldFlight: r.oldFlight, newFlight: r.newFlight });
+    return;
+  }
   if (r.status === "mail") {
     res.json({ status: "mail", lastName: r.lastName, flights: r.flights, label: portal.label });
     return;

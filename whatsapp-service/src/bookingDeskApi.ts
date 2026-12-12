@@ -98,13 +98,16 @@ export const bookingDeskApi: DeskApi = {
     });
     const body = (await res.json().catch(() => null)) as {
       error?: string;
-      status?: "quote" | "done" | "mail";
+      status?: "quote" | "done" | "mail" | "free";
+      oldFlight?: string;
+      newFlight?: string;
       amount?: number;
       screenshot?: string | null;
       lastName?: string | null;
       flights?: string[];
     } | null;
     if (!res.ok || !body?.status) throw new Error(body?.error || `Reschedule returned HTTP ${res.status}`);
+    if (body.status === "free") return { status: "free", oldFlight: body.oldFlight ?? "", newFlight: body.newFlight ?? "" };
     if (body.status === "mail") return { status: "mail", lastName: body.lastName ?? null, flights: body.flights ?? [] };
     return { status: body.status, amount: body.amount ?? 0, screenshot: body.screenshot ? Buffer.from(body.screenshot, "base64") : null };
   },

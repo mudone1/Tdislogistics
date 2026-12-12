@@ -22,8 +22,10 @@ import {
 //   Payment: "Total Payable: 984,000.00 NGN" and a Password box, Next
 // With an amount to pay, the bot stops there: that page is the picture,
 // "Kindly advise issuance", and staff take it from there. With nothing to
-// pay, it enters the staff member's password and clicks Next, so the change
-// goes through; the result page is the picture, with the money parts cut out.
+// pay, it stops too and the control room is asked Y/N (TDIS safety net);
+// only after a Y is the whole thing run again with confirmFree, entering the
+// staff member's password and clicking Next so the change goes through; the
+// result page is the picture, with the money parts cut out.
 //
 // Not run against the live portal yet: the steps and words come from the
 // recording; element ids are found by their visible text.
@@ -67,6 +69,8 @@ export const VARS_PORTALS: Record<"UNITED" | "ENUGU" | "XEJET" | "RANO", VarsPor
 export type RescheduleResult =
   | { status: "quote"; amount: number; screenshot: Buffer; flight: string }
   | { status: "done"; screenshot: Buffer; flight: string }
+  // Nothing to pay and no Y from the control room yet: stopped before the password.
+  | { status: "free"; oldFlight: string; newFlight: string }
   | { status: "mail"; lastName: string | null; flights: string[] };
 
 interface TicketLeg {
@@ -108,7 +112,8 @@ export async function rescheduleVarsTicket(
   portal: VarsPortal,
   credentials: BookOnHoldCredentials,
   pnrRaw: string,
-  request: RescheduleRequest
+  request: RescheduleRequest,
+  confirmFree = false
 ): Promise<RescheduleResult> {
   const { logTag } = portal;
   const pnr = pnrRaw.trim().toUpperCase();
@@ -197,7 +202,12 @@ export async function rescheduleVarsTicket(
       return { status: "quote", amount: total, screenshot, flight: flightLine };
     }
 
-    // Nothing to pay: confirm with the password.
+    const newFlight = `${request.origin && request.destination ? `${request.origin} - ${request.destination}` : leg.route} ${flightLine}`;
+    if (!confirmFree) {
+      console.log(`[${logTag}] ${pnr}: nothing to pay — asking the control room before changing`);
+      return { status: "free", oldFlight: describe(leg), newFlight };
+    }
+    // Nothing to pay and the control room said Y: confirm with the password.
     const password = page.locator('#txtAgentPassword, input[type="password"]').filter({ visible: true }).first();
     if (!(await password.count())) throw new Error(`${pnr}: no amount and no password box on the payment page. Page: ${tidy(await bodyText(page))}`);
     await password.fill(credentials.password);

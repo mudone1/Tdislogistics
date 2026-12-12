@@ -327,17 +327,43 @@ describe("R: reschedule (United, Enugu Air, XeJet, Rano)", () => {
     expect(api.logins).toHaveBeenCalledWith("UNITED");
     await roomSay("1");
     await vi.advanceTimersByTimeAsync(10);
-    expect(api.reschedule).toHaveBeenCalledWith({ userId: "u-florence", airline: "UNITED", pnr: "AGXPDV", text: "R JOS-ABV 20th Dec 12:20pm" });
+    expect(api.reschedule).toHaveBeenCalledWith({ userId: "u-florence", airline: "UNITED", pnr: "AGXPDV", text: "R JOS-ABV 20th Dec 12:20pm", confirmFree: false });
     expect(sent.find((s) => s.image)).toEqual({ chatId: GROUP, text: "Kindly advise issuance", image: true });
   });
 
-  it("nothing to pay: 'Ticket rescheduled as requested'", async () => {
+  it("nothing to pay: the control room is asked Y/N; Y changes it and the group gets the itinerary", async () => {
     const { sent, say, roomSay, api } = setup([]);
-    api.reschedule = vi.fn(async () => ({ status: "done" as const, amount: 0, screenshot: Buffer.from("png") }));
+    api.reschedule = vi.fn(async (input: { confirmFree?: boolean }) =>
+      input.confirmFree
+        ? { status: "done" as const, amount: 0, screenshot: Buffer.from("png") }
+        : { status: "free" as const, oldFlight: "UN0595 ABV - LOS Tue, 15 Dec 2026 19:30", newFlight: "ABV - LOS 2026-12-20 19:30 (Economy Saver)" }
+    ) as never;
     await say("R 20 Dec", { quoted: ticket });
     await roomSay("1");
     await vi.advanceTimersByTimeAsync(10);
+    const ask = sent.find((s) => s.chatId === ROOM && s.text.startsWith("🔁 *Free change*"))!.text;
+    expect(ask).toBe(
+      "🔁 *Free change* — United, Don's group\nPNR: AGXPDV\nRequested to change from: UN0595 ABV - LOS Tue, 15 Dec 2026 19:30\nTo: ABV - LOS 2026-12-20 19:30 (Economy Saver)\nNo payment — the change is free.\nKindly confirm: reply *Y* to proceed or *N* to cancel."
+    );
+    expect(sent.filter((s) => s.chatId === GROUP).map((s) => s.text)).toEqual(["Copy"]);
+    await roomSay("Y");
+    await vi.advanceTimersByTimeAsync(10);
+    expect(sent.filter((s) => s.chatId === ROOM).pop()!.text).toBe("On it");
+    expect(api.reschedule).toHaveBeenLastCalledWith(expect.objectContaining({ pnr: "AGXPDV", confirmFree: true }));
     expect(sent.find((s) => s.image)).toEqual({ chatId: GROUP, text: "Ticket rescheduled as requested", image: true });
+  });
+
+  it("free change, N: 'Aborted' in the control room, nothing to the group", async () => {
+    const { sent, say, roomSay, api } = setup([]);
+    api.reschedule = vi.fn(async () => ({ status: "free" as const, oldFlight: "UN0595 ABV - LOS", newFlight: "ABV - LOS 2026-12-20" })) as never;
+    await say("R 20 Dec", { quoted: ticket });
+    await roomSay("1");
+    await vi.advanceTimersByTimeAsync(10);
+    await roomSay("N");
+    await vi.advanceTimersByTimeAsync(10);
+    expect(sent.filter((s) => s.chatId === ROOM).pop()!.text).toBe("Aborted");
+    expect(api.reschedule).toHaveBeenCalledTimes(1);
+    expect(sent.filter((s) => s.chatId === GROUP).map((s) => s.text)).toEqual(["Copy"]);
   });
 
   it("ValueJet: left to the staff; R without a reply: not a reschedule", async () => {
