@@ -13,7 +13,7 @@ import {
   AIRLINES,
   DEFAULT_SETTINGS,
   DEFAULT_USERS,
-  LOCAL_CREDENTIALS,
+  ADMIN_PERMISSIONS,
   STAFF_PERMISSIONS,
   isAdminRole,
 } from "./constants";
@@ -31,6 +31,24 @@ import type {
   SystemSettings,
 } from "./types";
 import { formatDateTime, formatNaira, todayISO, nowTime, uid } from "./utils";
+import {
+  staffRestore,
+  staffSignIn,
+  staffSignOut,
+  staffSignUp,
+  type StaffProfile,
+  type StaffSignInResult,
+} from "@/modules/staff/ui/staffClient";
+
+function staffToCurrentUser(staff: StaffProfile): CurrentUser {
+  return {
+    uid: staff.id,
+    email: staff.email,
+    name: `${staff.firstName} ${staff.lastName}`,
+    role: staff.isAdmin ? "admin" : "staff",
+    permissions: staff.isAdmin ? [...ADMIN_PERMISSIONS] : [...STAFF_PERMISSIONS],
+  };
+}
 
 // ─── local storage helpers ───
 function readLS<T>(key: string, fallback: T): T {
@@ -71,8 +89,8 @@ interface AppState {
   // auth
   currentUser: CurrentUser | null;
   authReady: boolean;
-  login: (email: string, password: string) => Promise<boolean>;
-  signup: (name: string, email: string, password: string, role: string) => Promise<boolean>;
+  login: (email: string, password: string) => Promise<StaffSignInResult>;
+  signup: (firstName: string, lastName: string, email: string, password: string) => Promise<StaffSignInResult>;
   logout: () => void;
   hasPermission: (permission: string) => boolean;
 
@@ -231,9 +249,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setDebtGroups(readLS("tdis_debtGroups", []));
     setSettings(readLS("tdis_settings", DEFAULT_SETTINGS));
 
-    const savedSession = readLS<CurrentUser | null>("tdis_currentUser_session", null);
-    if (savedSession) setCurrentUser(savedSession);
-    setAuthReady(true);
+    // Signed in only through a verified staff account (Supabase session +
+    // approved staff_accounts row) — no longer from a saved browser copy.
+    if (typeof window !== "undefined") localStorage.removeItem("tdis_currentUser_session");
+    staffRestore()
+      .then((staff) => {
+        if (staff) setCurrentUser(staffToCurrentUser(staff));
+      })
+      .finally(() => setAuthReady(true));
 
     pullFromCloud();
 
@@ -327,95 +350,37 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   // ─── AUTH ───
   const login = useCallback(
-    async (email: string, password: string) => {
-      const normalizedEmail = email.trim().toLowerCase();
-      const pwd = password.trim();
-      const savedLocalUsers = readLS<
-        { email: string; password: string; name: string; role: string; permissions: string[] }[]
-      >("tdis_localUsers", []);
-      const localUser = [...LOCAL_CREDENTIALS, ...savedLocalUsers].find(
-        (u) => u.email === normalizedEmail && u.password === pwd
-      );
-      if (localUser) {
-        const user: CurrentUser = {
-          uid: normalizedEmail,
-          email: localUser.email,
-          name: localUser.name,
-          role: localUser.role as CurrentUser["role"],
-          permissions: localUser.permissions,
-        };
+    async (email: string, password: string): Promise<StaffSignInResult> => {
+      const result = await staffSignIn(email, password);
+      if (result.ok) {
+        const user = staffToCurrentUser(result.staff);
         setCurrentUser(user);
-        writeLS("tdis_currentUser_session", user);
-        showToast(`✓ Welcome, ${user.name}!`, "success");
-        return true;
+        showToast(`✓ Welcome, ${result.staff.firstName}!`, "success");
+      } else if (!result.info) {
+        logActivity("FAILED_LOGIN", `Failed login attempt with email: ${email.trim().toLowerCase()}`);
       }
-      try {
-        await authHelper.signIn(normalizedEmail, pwd);
-        return true;
-      } catch {
-        logActivity("FAILED_LOGIN", `Failed login attempt with username: ${normalizedEmail}`);
-        return false;
-      }
+      return result;
     },
     [showToast, logActivity]
   );
 
   const signup = useCallback(
-    async (name: string, email: string, password: string, role: string) => {
-      const normalizedEmail = email.trim().toLowerCase();
-      const savedUsers = readLS<
-        { email: string; password: string; name: string; role: string; permissions: string[]; status: string; createdAt: string }[]
-      >("tdis_localUsers", []);
-      const allLocal = [...LOCAL_CREDENTIALS, ...savedUsers];
-      if (allLocal.find((u) => u.email === normalizedEmail)) return false;
-
-      const permissions = isAdminRole(role)
-        ? ["view_all", "manage_users", "manage_balances", "view_analytics", "edit_clients", "delete_bookings", "view_balances", "update_bookings", "manage_clients", "view_clients"]
-        : STAFF_PERMISSIONS;
-
-      const newLocalUser = {
-        email: normalizedEmail,
-        password: password.trim(),
-        name,
-        role,
-        permissions,
-        status: "active",
-        createdAt: new Date().toISOString(),
-      };
-      savedUsers.push(newLocalUser);
-      writeLS("tdis_localUsers", savedUsers);
-
-      const newStaffEntry: AppUser = {
-        id: Date.now(),
-        username: normalizedEmail,
-        password: password.trim(),
-        name,
-        role: role as AppUser["role"],
-        permissions,
-        status: "active",
-        createdAt: new Date().toISOString(),
-      };
-      persistUsers([...allUsers, newStaffEntry]);
-
-      const user: CurrentUser = {
-        uid: normalizedEmail,
-        email: normalizedEmail,
-        name,
-        role: role as CurrentUser["role"],
-        permissions,
-      };
-      setCurrentUser(user);
-      writeLS("tdis_currentUser_session", user);
-      showToast(`✓ Account created! Welcome, ${name}!`, "success");
-      return true;
+    async (firstName: string, lastName: string, email: string, password: string): Promise<StaffSignInResult> => {
+      const result = await staffSignUp(firstName, lastName, email, password);
+      if (result.ok) {
+        setCurrentUser(staffToCurrentUser(result.staff));
+        showToast(`✓ Welcome, ${result.staff.firstName}!`, "success");
+      }
+      return result;
     },
-    [allUsers, persistUsers, showToast]
+    [showToast]
   );
 
   const logout = useCallback(() => {
     if (currentUser) logActivity("LOGOUT", `${currentUser.name} logged out`);
     setCurrentUser(null);
     if (typeof window !== "undefined") localStorage.removeItem("tdis_currentUser_session");
+    staffSignOut().catch(() => {});
     authHelper.signOut().catch(() => {});
     showToast("✓ Logged out successfully", "success");
   }, [currentUser, logActivity, showToast]);

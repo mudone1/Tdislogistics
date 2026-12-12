@@ -1,152 +1,159 @@
 "use client";
 
-import { useState } from "react";
-import { motion } from "framer-motion";
+import { useEffect, useState } from "react";
+import { motion, AnimatePresence } from "framer-motion";
 import { useApp } from "@/lib/store";
-import { LOCAL_CREDENTIALS } from "@/lib/constants";
+import { staffSignupOpen } from "@/modules/staff/ui/staffClient";
+import "./staffLogin.css";
+
+// Staff sign-in for the back office. Sign-up asks for first and last name
+// (the first name labels the staff member's airline logins in the bot's
+// booking control room); new accounts wait for an admin's approval.
+
+type Mode = "login" | "signup";
+
+function Icon({ d }: { d: string }) {
+  return (
+    <svg className="sl-icon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+      <path d={d} fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+const ICON_MAIL = "M4 6h16v12H4z M4 7l8 6 8-6";
+const ICON_LOCK = "M6 11h12v9H6z M8.5 11V8a3.5 3.5 0 0 1 7 0v3";
+const ICON_USER = "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8z M4.5 20a7.5 7.5 0 0 1 15 0";
 
 export default function LoginScreen() {
   const { login, signup } = useApp();
-  const [mode, setMode] = useState<"login" | "signup">("login");
+  const [mode, setMode] = useState<Mode>("login");
+  const [signupAllowed, setSignupAllowed] = useState(true);
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState("");
+  const [message, setMessage] = useState<{ text: string; info: boolean } | null>(null);
+  const [showPassword, setShowPassword] = useState(false);
 
-  const [loginEmail, setLoginEmail] = useState("");
-  const [loginPassword, setLoginPassword] = useState("");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [firstName, setFirstName] = useState("");
+  const [lastName, setLastName] = useState("");
 
-  const [signupName, setSignupName] = useState("");
-  const [signupEmail, setSignupEmail] = useState("");
-  const [signupPassword, setSignupPassword] = useState("");
-  const [signupRole, setSignupRole] = useState("agent");
+  useEffect(() => {
+    staffSignupOpen().then(setSignupAllowed);
+  }, []);
 
-  async function handleLogin(e: React.FormEvent) {
-    e.preventDefault();
-    setError("");
-    setLoading(true);
-    const ok = await login(loginEmail, loginPassword);
-    setLoading(false);
-    if (!ok) setError("Invalid email or password. Please try again.");
+  function switchMode(next: Mode) {
+    setMode(next);
+    setMessage(null);
   }
 
-  async function handleSignup(e: React.FormEvent) {
+  async function submit(e: React.FormEvent) {
     e.preventDefault();
-    setError("");
-    if (signupPassword.length < 6) {
-      setError("Password must be at least 6 characters.");
+    setMessage(null);
+    if (mode === "signup" && password.length < 8) {
+      setMessage({ text: "Use at least 8 characters for your password.", info: false });
       return;
     }
     setLoading(true);
-    const ok = await signup(signupName, signupEmail, signupPassword, signupRole);
+    const result = mode === "login" ? await login(email, password) : await signup(firstName, lastName, email, password);
     setLoading(false);
-    if (!ok) setError("An account with this email already exists.");
-  }
-
-  async function demoLogin(kind: "admin" | "agent1") {
-    setError("");
-    setLoading(true);
-    const cred = kind === "admin" ? LOCAL_CREDENTIALS[0] : LOCAL_CREDENTIALS[1];
-    const ok = await login(cred.email, cred.password);
-    setLoading(false);
-    if (!ok) setError("Demo login failed.");
+    if (!result.ok) {
+      setMessage({ text: result.error, info: !!result.info });
+      if (result.info) setPassword("");
+    }
   }
 
   return (
-    <div className="login-overlay">
+    <div className="sl-page">
+      <div className="sl-top">
+        <div className="sl-pattern" aria-hidden="true" />
+        <img className="sl-logo" src="/images/Tdis_logo.jpeg" alt="TDIS" />
+        <div className="sl-tagline">Back office</div>
+      </div>
+
       <motion.div
-        className="login-container"
-        initial={{ opacity: 0, scale: 0.9, y: 30 }}
-        animate={{ opacity: 1, scale: 1, y: 0 }}
-        transition={{ duration: 0.5, ease: [0.34, 1.56, 0.64, 1] }}
+        className="sl-sheet"
+        initial={{ y: 40, opacity: 0 }}
+        animate={{ y: 0, opacity: 1 }}
+        transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
       >
-        <div className="login-header">
-          <div className="login-logo">🛫 TDIS</div>
-          <div className="login-subtitle">Logistics Agent Dashboard</div>
-        </div>
+        <AnimatePresence mode="wait">
+          <motion.div
+            key={mode}
+            initial={{ opacity: 0, x: mode === "login" ? -16 : 16 }}
+            animate={{ opacity: 1, x: 0 }}
+            exit={{ opacity: 0, x: mode === "login" ? 16 : -16 }}
+            transition={{ duration: 0.2 }}
+          >
+            <h1 className="sl-title">
+              {mode === "login" ? (
+                <>
+                  Welcome <b>back</b>
+                </>
+              ) : (
+                <>
+                  Create your <b>account</b>
+                </>
+              )}
+            </h1>
+            <p className="sl-sub">{mode === "login" ? "Sign in to the TDIS dashboard." : "An admin approves new accounts."}</p>
 
-        {error && <div className="login-error show">{error}</div>}
+            {message && <div className={`sl-msg ${message.info ? "info" : "error"}`}>{message.text}</div>}
 
-        {mode === "login" ? (
-          <form className="login-form" onSubmit={handleLogin}>
-            <input
-              type="email"
-              placeholder="Email"
-              required
-              autoComplete="off"
-              value={loginEmail}
-              onChange={(e) => setLoginEmail(e.target.value)}
-            />
-            <input
-              type="password"
-              placeholder="Password"
-              required
-              autoComplete="off"
-              value={loginPassword}
-              onChange={(e) => setLoginPassword(e.target.value)}
-            />
-            <button type="submit" className="login-btn" disabled={loading}>
-              {loading ? "Logging in…" : "Login →"}
-            </button>
-            <p style={{ textAlign: "center", marginTop: 15, fontSize: 14 }}>
-              Don&apos;t have an account?{" "}
-              <a href="#" onClick={(e) => { e.preventDefault(); setMode("signup"); setError(""); }} style={{ color: "var(--gold)", cursor: "pointer" }}>
-                Sign up
-              </a>
-            </p>
-          </form>
-        ) : (
-          <form className="login-form" onSubmit={handleSignup}>
-            <input
-              type="text"
-              placeholder="Full Name"
-              required
-              autoComplete="off"
-              value={signupName}
-              onChange={(e) => setSignupName(e.target.value)}
-            />
-            <input
-              type="email"
-              placeholder="Email"
-              required
-              autoComplete="off"
-              value={signupEmail}
-              onChange={(e) => setSignupEmail(e.target.value)}
-            />
-            <input
-              type="password"
-              placeholder="Password (min 6 chars)"
-              required
-              autoComplete="off"
-              value={signupPassword}
-              onChange={(e) => setSignupPassword(e.target.value)}
-            />
-            <select value={signupRole} onChange={(e) => setSignupRole(e.target.value)}>
-              <option value="agent">Staff Agent</option>
-              <option value="manager">Operational Manager</option>
-              <option value="independent">TDIS Independent Agent</option>
-              <option value="frontdesk">Front Desk Staff</option>
-            </select>
-            <button type="submit" className="login-btn" disabled={loading}>
-              {loading ? "Creating account…" : "Create Account →"}
-            </button>
-            <p style={{ textAlign: "center", marginTop: 15, fontSize: 14 }}>
-              Already have an account?{" "}
-              <a href="#" onClick={(e) => { e.preventDefault(); setMode("login"); setError(""); }} style={{ color: "var(--gold)", cursor: "pointer" }}>
-                Login
-              </a>
-            </p>
-          </form>
-        )}
+            <form className="sl-form" onSubmit={submit}>
+              {mode === "signup" && (
+                <div className="sl-row">
+                  <label className="sl-field">
+                    <Icon d={ICON_USER} />
+                    <input placeholder="First name" required autoComplete="given-name" value={firstName} onChange={(e) => setFirstName(e.target.value)} />
+                  </label>
+                  <label className="sl-field">
+                    <input placeholder="Last name" required autoComplete="family-name" value={lastName} onChange={(e) => setLastName(e.target.value)} />
+                  </label>
+                </div>
+              )}
+              <label className="sl-field">
+                <Icon d={ICON_MAIL} />
+                <input type="email" placeholder="Email address" required autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} />
+              </label>
+              <label className="sl-field">
+                <Icon d={ICON_LOCK} />
+                <input
+                  type={showPassword ? "text" : "password"}
+                  placeholder="Password"
+                  required
+                  autoComplete={mode === "login" ? "current-password" : "new-password"}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                />
+                <button type="button" className="sl-eye" onClick={() => setShowPassword((v) => !v)}>
+                  {showPassword ? "Hide" : "Show"}
+                </button>
+              </label>
 
-        <div className="demo-link">
-          <p style={{ marginBottom: 10, fontSize: 12 }}>Test Accounts (will be deprecated):</p>
-          <button type="button" onClick={() => demoLogin("admin")} style={{ fontSize: 12 }}>
-            Admin Demo
-          </button>{" "}
-          ·{" "}
-          <button type="button" onClick={() => demoLogin("agent1")} style={{ fontSize: 12 }}>
-            Agent Demo
-          </button>
-        </div>
+              <button className="sl-submit" type="submit" disabled={loading}>
+                {loading ? "Please wait…" : mode === "login" ? "Sign in" : "Create account"}
+              </button>
+            </form>
+
+            {mode === "login" ? (
+              signupAllowed && (
+                <p className="sl-switch">
+                  New to TDIS?{" "}
+                  <button type="button" onClick={() => switchMode("signup")}>
+                    Create account
+                  </button>
+                </p>
+              )
+            ) : (
+              <p className="sl-switch">
+                Already have an account?{" "}
+                <button type="button" onClick={() => switchMode("login")}>
+                  Sign in
+                </button>
+              </p>
+            )}
+          </motion.div>
+        </AnimatePresence>
       </motion.div>
     </div>
   );

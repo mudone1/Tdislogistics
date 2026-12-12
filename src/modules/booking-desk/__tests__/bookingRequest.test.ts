@@ -1,0 +1,81 @@
+import { describe, it, expect, jest } from "@jest/globals";
+
+jest.mock("@/modules/travel-assistant/ai/llmClient", () => ({ jsonCompletion: jest.fn() }));
+jest.mock("@/lib/prisma", () => ({ prisma: {} }));
+
+import { matchFlightTime, missingDetails, parseClockTime, to12h, type BookingRequest } from "../bookingRequest";
+
+describe("parseClockTime", () => {
+  it.each([
+    ["1pm", 13, 0],
+    ["1 PM", 13, 0],
+    ["13:00", 13, 0],
+    ["13 hours", 13, 0],
+    ["13hrs", 13, 0],
+    ["13 o'clock", 13, 0],
+    ["7am", 7, 0],
+    ["7 a.m.", 7, 0],
+    ["1:30 pm", 13, 30],
+    ["12pm", 12, 0],
+    ["12am", 0, 0],
+    ["07.45", 7, 45],
+  ])("%s", (raw, hour, minute) => {
+    expect(parseClockTime(raw)).toEqual({ hour, minute });
+  });
+
+  it("refuses nonsense", () => {
+    expect(parseClockTime("tomorrow")).toBeNull();
+    expect(parseClockTime("25:00")).toBeNull();
+  });
+});
+
+describe("matchFlightTime", () => {
+  const flights = [{ departureTime: "07:00" }, { departureTime: "13:30" }, { departureTime: "14:45" }, { departureTime: "14:05" }];
+
+  it("1 PM matches the 1:30 PM flight", () => {
+    expect(matchFlightTime("13:00", flights)).toEqual({ departureTime: "13:30" });
+  });
+
+  it("2 PM picks the closest flight in that hour", () => {
+    expect(matchFlightTime("14:00", flights)).toEqual({ departureTime: "14:05" });
+  });
+
+  it("no flight in the hour -> null", () => {
+    expect(matchFlightTime("10:00", flights)).toBeNull();
+  });
+});
+
+describe("to12h", () => {
+  it("formats like the quotes", () => {
+    expect(to12h("13:30")).toBe("01:30 PM");
+    expect(to12h("07:05")).toBe("07:05 AM");
+  });
+});
+
+describe("missingDetails", () => {
+  const full: BookingRequest = {
+    airline: "UNITED",
+    airlineText: null,
+    origin: "ABV",
+    destination: "LOS",
+    date: "2099-01-02",
+    time: "07:00",
+    passengers: [{ title: "Mr", firstName: "John", lastName: "Okafor" }],
+    phone: "08031234567",
+    email: "john@example.com",
+  };
+
+  it("nothing missing", () => {
+    expect(missingDetails(full, "2099-01-01")).toEqual([]);
+  });
+
+  it("asks for the title, phone and email", () => {
+    const m = missingDetails({ ...full, passengers: [{ title: null, firstName: "Ada", lastName: "Eze" }], phone: null, email: null }, "2099-01-01");
+    expect(m).toEqual(["title (Mr/Mrs/Ms/Miss) for Ada Eze", "phone number", "email address"]);
+  });
+
+  it("names the airlines we book when another is asked for", () => {
+    const m = missingDetails({ ...full, airline: null, airlineText: "Air Peace" }, "2099-01-01");
+    expect(m[0]).toContain("not Air Peace");
+  });
+});

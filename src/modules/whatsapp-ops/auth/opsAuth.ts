@@ -77,7 +77,12 @@ function remoteJwks(supabaseUrl: string): JWTVerifyGetKey {
   return jwks;
 }
 
-export async function verifyOpsToken(token: string, config: OpsAuthConfig): Promise<OpsUser> {
+// Verifies a Supabase access token and returns who it belongs to, with no
+// allowlist check. Shared with staff sign-in (src/modules/staff).
+export async function verifySupabaseToken(
+  token: string,
+  config: Pick<OpsAuthConfig, "supabaseUrl" | "jwtSecret" | "jwks">
+): Promise<{ userId: string; email: string | null }> {
   let alg: string | undefined;
   try {
     alg = decodeProtectedHeader(token).alg;
@@ -106,12 +111,17 @@ export async function verifyOpsToken(token: string, config: OpsAuthConfig): Prom
   if (!userId || payload.is_anonymous === true) throw new OpsAuthError(401, "Not a signed-in user");
 
   const email = typeof payload.email === "string" ? payload.email : null;
+  return { userId, email };
+}
+
+export async function verifyOpsToken(token: string, config: OpsAuthConfig): Promise<OpsUser> {
+  const { userId, email } = await verifySupabaseToken(token, config);
   if (config.adminIds.has(userId)) return { userId, email, role: "ops_admin" };
   if (config.viewerIds.has(userId)) return { userId, email, role: "ops_viewer" };
   throw new OpsAuthError(403, "This account is not allowed to use the WhatsApp ops dashboard");
 }
 
-function bearerToken(req: Request): string | null {
+export function bearerToken(req: Request): string | null {
   const header = req.headers.get("authorization") ?? "";
   const match = /^Bearer\s+(.+)$/i.exec(header);
   return match ? match[1].trim() : null;

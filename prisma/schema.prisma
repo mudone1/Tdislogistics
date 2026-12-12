@@ -1365,3 +1365,29 @@ model WaReplyTemplate {
   @@id([channelId, key])
   @@map("wa_reply_templates")
 }
+
+// Back-office staff accounts (dashboard sign-in, Supabase Auth). A new
+// sign-up waits as PENDING until an admin approves it. The first name labels
+// the staff member's airline logins in the bot's booking control room.
+// Airline logins themselves stay in user_airline_credentials, keyed by this id.
+enum StaffStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+model StaffAccount {
+  id         String      @id // Supabase user id
+  email      String      @unique
+  firstName  String
+  lastName   String
+  status     StaffStatus @default(PENDING)
+  isAdmin    Boolean     @default(false)
+  approvedBy String?
+  approvedAt DateTime?
+  createdAt  DateTime    @default(now())
+  updatedAt  DateTime    @updatedAt
+
+  @@index([status])
+  @@map("staff_accounts")
+}

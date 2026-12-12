@@ -1,0 +1,46 @@
+import { startBookOnHold } from "@/modules/travel-assistant/booking/startBookOnHold";
+import { bookingLoginsFor, toStaffLoginAirline } from "@/modules/staff/airlineLogins";
+import { bookingDeskAuthorized, unauthorized } from "@/modules/booking-desk/internalAuth";
+import type { BookingRequest } from "@/modules/booking-desk/bookingRequest";
+
+export const maxDuration = 60;
+export const dynamic = "force-dynamic";
+
+// POST { request, departureTime, userId, sessionKey, createdBy } — starts the
+// hold with the picked staff member's own login. Returns { jobId, status }.
+export async function POST(req: Request) {
+  if (!bookingDeskAuthorized(req)) return unauthorized();
+  const body = (await req.json().catch(() => ({}))) as {
+    request?: BookingRequest;
+    departureTime?: string;
+    userId?: string;
+    sessionKey?: string;
+    createdBy?: string;
+  };
+  const r = body.request;
+  const airline = toStaffLoginAirline(r?.airline);
+  if (!r || !airline || !r.origin || !r.destination || !r.date || !r.phone || !r.email || !r.passengers?.length) {
+    return Response.json({ error: "Booking details incomplete" }, { status: 400 });
+  }
+  const login = (await bookingLoginsFor(airline)).find((l) => l.userId === body.userId);
+  if (!login) return Response.json({ error: "That staff member has no saved login for this airline" }, { status: 400 });
+
+  const [lead, ...others] = r.passengers;
+  const result = await startBookOnHold({
+    airline,
+    userId: login.userId,
+    sessionKey: body.sessionKey ?? null,
+    origin: r.origin,
+    destination: r.destination,
+    departureDate: r.date,
+    title: lead.title ?? undefined,
+    firstName: lead.firstName,
+    lastName: lead.lastName,
+    phone: r.phone,
+    email: r.email,
+    additionalPassengers: others.map((p) => ({ type: "ADULT" as const, title: p.title ?? "Mr", firstName: p.firstName, lastName: p.lastName })),
+    preferredDepartureTime: body.departureTime ?? null,
+    createdBy: body.createdBy ?? `booking-desk:${login.name}`,
+  }).catch((err: unknown) => ({ jobId: "", status: "FAILED" as const, error: err instanceof Error ? err.message : String(err) }));
+  return Response.json(result, { status: result.status === "FAILED" ? 502 : 202 });
+}

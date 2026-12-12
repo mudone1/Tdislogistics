@@ -48,6 +48,7 @@ export interface StartBookOnHoldInput {
   preferredReturnTime?: string | null;
   cabinClass?: CabinClass | null;
   createdBy?: string | null;
+  userId?: string | null;
 }
 
 export interface StartBookOnHoldResult {
@@ -80,6 +81,7 @@ export async function startBookOnHold(input: StartBookOnHoldInput): Promise<Star
     preferredReturnTime: input.preferredReturnTime ?? null,
     cabinClass: input.cabinClass ?? null,
     createdBy: input.createdBy ?? null,
+    userId: input.userId ?? null,
   });
 
   try {

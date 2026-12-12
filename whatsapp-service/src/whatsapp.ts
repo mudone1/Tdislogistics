@@ -16,7 +16,28 @@ import { isAlertsOnCommand, registerAlertChat, saveAdminChatIfNew, startOpsAlert
 // The live connection's send, for alerts that outlive one socket (it is
 // replaced on every reconnect).
 let liveSendText: ((chatId: string, text: string) => Promise<void>) | null = null;
+// Group subject lookup on the live connection (booking desk).
+let liveGroupName: ((chatId: string) => Promise<string>) | null = null;
+import { BookingDesk, bookingDeskEnabled, fileControlRoomStore, isBareTrigger, isBookingTrigger } from "./bookingDesk";
+import { bookingDeskApi } from "./bookingDeskApi";
+import { alertNumber } from "./opsAlerts";
 import { getLastImage } from "./lastImageCache";
+
+// One booking desk per process: its requests and reminders outlive both a
+// single message and a reconnect.
+const bookingDesk = new BookingDesk(
+  bookingDeskApi,
+  {
+    sendText: async (chatId, text) => {
+      await gateway.send(chatId, { kind: "text", text }, { workflow: "BOOKING" });
+    },
+    sendImage: async (chatId, buffer, caption) => {
+      await gateway.send(chatId, { kind: "image", buffer, caption }, { workflow: "BOOKING" });
+    },
+    groupName: (chatId) => (liveGroupName ? liveGroupName(chatId) : Promise.resolve("a group")),
+  },
+  fileControlRoomStore(alertNumber)
+);
 import { isPaymentTagReply, handlePaymentTagReply } from "./depositTracking";
 import { isBalanceUpdateMessage, handleBalanceUpdateMessage } from "./balanceUpdateTracking";
 import { startDepositScheduler } from "./depositScheduler";
@@ -193,6 +214,7 @@ export async function connectWhatsApp(): Promise<void> {
         }
         await sock.sendMessage(target, { text });
       };
+      liveGroupName = (chatId) => sock.groupMetadata(chatId).then((g) => g.subject);
       startOpsAlerts((chatId, text) => (liveSendText ? liveSendText(chatId, text) : Promise.reject(new Error("WhatsApp not connected"))));
       if (!schedulerStarted && !SEARCH_ONLY_MODE) {
         schedulerStarted = true;
@@ -287,6 +309,41 @@ export async function connectWhatsApp(): Promise<void> {
         markInbound(inboundId, "DEFERRED", "paused_global");
         continue;
       }
+
+      const isGroup = chatId.endsWith("@g.us");
+
+      // Booking desk ("B ..." requests, the control room). On only where
+      // BOOKING_DESK=on; any other number leaves "B ..." messages alone so
+      // two bots in one group don't both answer.
+      {
+        const content = normalizeMessageContent(m.message);
+        const deskText = content?.conversation || content?.extendedTextMessage?.text || "";
+        const contextInfo = content?.extendedTextMessage?.contextInfo;
+        const quotedText = contextInfo?.quotedMessage?.conversation || contextInfo?.quotedMessage?.extendedTextMessage?.text || "";
+        if (bookingDeskEnabled() && deskText.trim()) {
+          workflow = "BOOKING";
+          const key = m.key as typeof m.key & { senderPn?: string; participantPn?: string };
+          const handled = await bookingDesk
+            .handle({
+              chatId,
+              isGroup,
+              senderId: (isGroup ? m.key.participant : chatId) ?? chatId,
+              senderIds: [m.key.remoteJid, m.key.participant, key.senderPn, key.participantPn],
+              messageId: m.key.id ?? null,
+              text: deskText,
+              quoted: contextInfo?.quotedMessage ? { messageId: contextInfo.stanzaId ?? null, text: quotedText } : null,
+            })
+            .catch((err) => {
+              console.error(`[booking-desk] failed for ${chatId}:`, err);
+              return true;
+            });
+          if (handled) continue;
+          workflow = "GENERAL";
+        } else if (isBookingTrigger(deskText) || (isBareTrigger(deskText) && isBookingTrigger(quotedText))) {
+          markInbound(inboundId, "IGNORED", "booking_desk_elsewhere");
+          continue;
+        }
+      }
       // Same for a single paused workflow, checked once the message has
       // been routed to it (below).
       const deferredFor = (w: Workflow): boolean => {
@@ -295,7 +352,6 @@ export async function connectWhatsApp(): Promise<void> {
         return true;
       };
 
-      const isGroup = chatId.endsWith("@g.us");
 
       // Search-only number: flight searches plus ID / ticket extraction from
       // images (same as the main bot). No deposit tracking, balance updates

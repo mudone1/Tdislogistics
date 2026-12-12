@@ -1,0 +1,250 @@
+/* Airline Connector + Staff Accounts. TDIS palette: royal #002A90,
+   cornflower #315BB5, navy #0D143C, copper #C07C4C. */
+.ac-page {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.ac-intro h2 {
+  margin: 0 0 6px;
+  font-size: 22px;
+  color: #0d143c;
+}
+
+.ac-intro p {
+  margin: 0;
+  max-width: 680px;
+  color: #4a5578;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.ac-intro b {
+  color: #002a90;
+}
+
+.ac-loading {
+  color: #6b7699;
+  font-size: 14px;
+}
+
+.ac-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 14px;
+}
+
+.ac-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 18px;
+  border-radius: 18px;
+  background: #fff;
+  border: 1px solid #e1e7f5;
+  box-shadow: 0 4px 16px rgba(13, 20, 60, 0.05);
+}
+
+.ac-card.saved {
+  border-color: rgba(49, 91, 181, 0.35);
+}
+
+.ac-card-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.ac-logo {
+  width: 42px;
+  height: 42px;
+  border-radius: 12px;
+  object-fit: contain;
+  background: #f3f6fd;
+}
+
+.ac-logo-text {
+  display: grid;
+  place-items: center;
+  color: #002a90;
+  font-weight: 700;
+  font-size: 13px;
+}
+
+.ac-airline {
+  font-weight: 700;
+  color: #0d143c;
+}
+
+.ac-status {
+  font-size: 12.5px;
+  color: #8a93b0;
+}
+
+.ac-status.ok {
+  color: #315bb5;
+}
+
+.ac-status.err {
+  color: #c0392b;
+}
+
+.ac-form {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.ac-form input {
+  height: 42px;
+  padding: 0 13px;
+  border-radius: 12px;
+  border: 1px solid #d9e0f0;
+  background: #f8faff;
+  font-size: 14px;
+  color: #0d143c;
+}
+
+.ac-form input:focus {
+  outline: 0;
+  border-color: #315bb5;
+  background: #fff;
+}
+
+.ac-saved {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ac-user span {
+  display: block;
+  font-size: 12px;
+  color: #8a93b0;
+}
+
+.ac-user b {
+  color: #0d143c;
+  word-break: break-all;
+}
+
+.ac-actions {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+}
+
+.ac-btn {
+  height: 36px;
+  padding: 0 16px;
+  border-radius: 999px;
+  border: 0;
+  background: #002a90;
+  color: #fff;
+  font-weight: 600;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.ac-btn:hover {
+  background: #315bb5;
+}
+
+.ac-btn:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.ac-btn.ghost {
+  background: transparent;
+  color: #002a90;
+  border: 1px solid #c9d4ee;
+}
+
+.ac-btn.ghost:hover {
+  background: #eef2fb;
+}
+
+.ac-btn.ghost.danger {
+  color: #b4472e;
+  border-color: #efcfc4;
+}
+
+.ac-error {
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: #fdeeee;
+  color: #a12e2e;
+  font-size: 13px;
+}
+
+.sa-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.sa-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 16px;
+  border-radius: 16px;
+  background: #fff;
+  border: 1px solid #e1e7f5;
+  flex-wrap: wrap;
+}
+
+.sa-row.pending {
+  border-color: #c07c4c;
+  background: #fffaf6;
+}
+
+.sa-row.rejected {
+  opacity: 0.6;
+}
+
+.sa-avatar {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: #002a90;
+  color: #fff;
+  font-weight: 700;
+}
+
+.sa-info {
+  flex: 1;
+  min-width: 180px;
+}
+
+.sa-name {
+  font-weight: 700;
+  color: #0d143c;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.sa-meta {
+  font-size: 13px;
+  color: #6b7699;
+}
+
+.sa-tag {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #e7eefc;
+  color: #315bb5;
+}
+
+.sa-tag.you {
+  background: #f6e7dc;
+  color: #a3623a;
+}

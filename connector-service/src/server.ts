@@ -604,8 +604,19 @@ app.post("/internal/travel-assistant/book-hold", async (req, res) => {
     `[book-hold] starting job=${jobId} ${airline} ${job.origin}->${job.destination} ${job.departureDate}${job.returnDate ? ` / return ${job.returnDate}` : ""} [using ${credentialSource} credentials]`
   );
   res.status(202).json({ accepted: true, jobId, airline });
-  await executeBookingAutomation(job, handler, credentials, fareClassPreference);
+  // One booking at a time per staff login: a second one picked for the same
+  // login waits for the first (one portal session per account).
+  const loginKey = `${job.userId ?? "admin"}:${airline}`;
+  const before = personalLoginQueues.get(loginKey) ?? Promise.resolve();
+  const run = before.then(() => executeBookingAutomation(job, handler, credentials!, fareClassPreference)).catch((err) => {
+    console.error(`[book-hold] job=${jobId} failed outside the automation:`, err);
+  });
+  personalLoginQueues.set(loginKey, run);
+  await run;
+  if (personalLoginQueues.get(loginKey) === run) personalLoginQueues.delete(loginKey);
 });
+
+const personalLoginQueues = new Map<string, Promise<void>>();
 
 const PORT = Number(process.env.PORT) || 4100;
 // SEARCH_ONLY=true runs just the public flight search (no airline logins):

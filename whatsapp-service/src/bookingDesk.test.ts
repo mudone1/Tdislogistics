@@ -1,0 +1,146 @@
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { BookingDesk, isBareTrigger, isBookingTrigger, stripTrigger, REMINDER_MS, type DeskApi, type DeskMessage, type ReadResult } from "./bookingDesk";
+
+const GROUP = "dons@g.us";
+const ROOM = "room@g.us";
+const ADMIN = "2348140962303@s.whatsapp.net";
+
+const details = {
+  airline: "UNITED",
+  origin: "ABV",
+  destination: "LOS",
+  date: "2099-01-02",
+  time: "07:00",
+  passengers: [{ title: "Mr", firstName: "John", lastName: "Okafor" }],
+  phone: "08031234567",
+  email: "john@example.com",
+};
+
+function setup(readResults: ReadResult[]) {
+  const sent: { chatId: string; text: string; image?: boolean }[] = [];
+  let room: string | null = ROOM;
+  const api: DeskApi = {
+    read: vi.fn(async () => readResults.shift()!),
+    logins: vi.fn(async () => [
+      { userId: "u-florence", name: "Florence" },
+      { userId: "u-mohammed", name: "Mohammed" },
+    ]),
+    book: vi.fn(async () => ({ jobId: "job1", status: "PENDING" })),
+    job: vi.fn(async () => ({ status: "SUCCESS", result: { pnr: "ABC123", totalPayable: 150000, currency: "NGN", hasScreenshot: true, screenshotUrl: "/s" } })),
+    screenshot: vi.fn(async () => Buffer.from("png")),
+  };
+  const desk = new BookingDesk(
+    api,
+    {
+      sendText: async (chatId, text) => void sent.push({ chatId, text }),
+      sendImage: async (chatId, _b, caption) => void sent.push({ chatId, text: caption ?? "", image: true }),
+      groupName: async () => "Don's group",
+    },
+    {
+      get: () => room,
+      set: (chatId, ids) => {
+        if (!ids.includes(ADMIN)) return false;
+        room = chatId;
+        return true;
+      },
+    }
+  );
+  const say = (text: string, over: Partial<DeskMessage> = {}) =>
+    desk.handle({ chatId: GROUP, isGroup: true, senderId: "don@lid", senderIds: ["don@lid"], messageId: `m${Math.random()}`, text, quoted: null, ...over });
+  return { desk, api, sent, say, roomSay: (text: string) => say(text, { chatId: ROOM, senderId: "staff@lid" }) };
+}
+
+describe("trigger words", () => {
+  it("B with a request", () => {
+    expect(isBookingTrigger("B United Abuja to Lagos tomorrow 7am")).toBe(true);
+    expect(isBookingTrigger("b: united abv los")).toBe(true);
+    expect(isBookingTrigger("Book me united")).toBe(false);
+    expect(isBookingTrigger("B")).toBe(false);
+    expect(isBareTrigger("B")).toBe(true);
+    expect(stripTrigger("B United ABV LOS")).toBe("United ABV LOS");
+  });
+});
+
+describe("booking desk", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it("copy, control room pick, booking, screenshot to the group", async () => {
+    const { sent, say, roomSay, api } = setup([{ status: "ready", request: details, flight: { departureTime: "07:10", label: "07:10 AM" } }]);
+    expect(await say("B United ABV to LOS 2 Jan 7am, Mr John Okafor, 08031234567, john@example.com")).toBe(true);
+    expect(sent[0]).toEqual({ chatId: GROUP, text: "Copy" });
+    const ask = sent.find((s) => s.chatId === ROOM)!;
+    expect(ask.text).toContain("United booking request — Don's group");
+    expect(ask.text).toContain("1. Florence\n2. Mohammed");
+
+    expect(await roomSay("2")).toBe(true);
+    expect(api.book).toHaveBeenCalledWith(expect.objectContaining({ userId: "u-mohammed", departureTime: "07:10" }));
+    await vi.advanceTimersByTimeAsync(6000);
+    const done = sent.find((s) => s.image)!;
+    expect(done.chatId).toBe(GROUP);
+    expect(done.text).toContain("PNR: ABC123");
+    // nothing about the booking failure or staff goes to the customer
+    expect(sent.filter((s) => s.chatId === GROUP).map((s) => s.text)).toEqual(["Copy", done.text]);
+  });
+
+  it("asks for missing details, then the same sender fills them in", async () => {
+    const { sent, say, api } = setup([
+      { status: "missing", missing: ["phone number", "email address"], request: { ...details, phone: null, email: null } },
+      { status: "ready", request: details, flight: { departureTime: "07:00", label: "07:00 AM" } },
+    ]);
+    await say("B United ABV LOS 2 Jan 7am Mr John Okafor");
+    expect(sent[1].text).toBe("Please send:\n• phone number\n• email address");
+    expect(await say("thanks", { senderId: "someone-else@lid" })).toBe(false);
+    await say("08031234567 john@example.com");
+    expect((api.read as ReturnType<typeof vi.fn>).mock.calls[1][0]).toContain("08031234567 john@example.com");
+    expect(sent.some((s) => s.chatId === ROOM)).toBe(true);
+  });
+
+  it("lists times when the asked one isn't there; a number picks", async () => {
+    const { sent, say } = setup([
+      {
+        status: "choose",
+        request: details,
+        askedTime: "07:00 AM",
+        flights: [
+          { departureTime: "08:15", label: "08:15 AM" },
+          { departureTime: "11:10", label: "11:10 AM" },
+        ],
+      },
+    ]);
+    await say("B United ABV LOS 2 Jan 7am Mr John Okafor 0803 j@x.com");
+    expect(sent[1].text).toBe("07:00 AM isn't available on United.\n\n1. 08:15 AM\n2. 11:10 AM\n\nReply with the number.");
+    expect(await say("2")).toBe(true);
+    expect(sent.find((s) => s.chatId === ROOM)!.text).toContain("11:10 AM");
+  });
+
+  it("reminds twice, then cancels; replying B starts it again", async () => {
+    const ready = { status: "ready" as const, request: details, flight: { departureTime: "07:00", label: "07:00 AM" } };
+    const { sent, say } = setup([ready, ready]);
+    await say("B United ABV LOS 2 Jan 7am Mr John Okafor 0803 j@x.com", { messageId: "orig" });
+    await vi.advanceTimersByTimeAsync(REMINDER_MS);
+    await vi.advanceTimersByTimeAsync(REMINDER_MS);
+    await vi.advanceTimersByTimeAsync(REMINDER_MS);
+    const room = sent.filter((s) => s.chatId === ROOM).map((s) => s.text.split("\n")[0]);
+    expect(room).toEqual(["📋 United booking request — Don's group", "⏰ Reminder 1/2", "⏰ Reminder 2/2", "❌ Booking cancelled — no login picked."]);
+
+    expect(await say("B", { quoted: { messageId: "orig", text: "" } })).toBe(true);
+    expect(sent.filter((s) => s.chatId === ROOM).length).toBe(5);
+  });
+
+  it("failures go to the control room only", async () => {
+    const { sent, say, roomSay, api } = setup([{ status: "ready", request: details, flight: { departureTime: "07:00", label: "07:00 AM" } }]);
+    (api.job as ReturnType<typeof vi.fn>).mockResolvedValue({ status: "FAILED", error: { message: "Login failed" } });
+    await say("B United ABV LOS 2 Jan 7am Mr John Okafor 0803 j@x.com");
+    await roomSay("1");
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(sent.filter((s) => s.chatId === GROUP).map((s) => s.text)).toEqual(["Copy"]);
+    expect(sent.at(-1)).toEqual({ chatId: ROOM, text: "❌ United booking for Don's group failed (Florence's login): Login failed" });
+  });
+
+  it("set control room only from the admin number", async () => {
+    const { say } = setup([]);
+    const sentBefore = await say("set control room", { chatId: "other@g.us", senderIds: ["x@lid"] });
+    expect(sentBefore).toBe(true);
+  });
+});

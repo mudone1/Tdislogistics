@@ -1,0 +1,181 @@
+import { jsonCompletion } from "@/modules/travel-assistant/ai/llmClient";
+import { parseFlightQuery } from "@/modules/travel-assistant/parser/parseFlightQuery";
+import { EMAIL_SEARCH_RE, findPhoneInText, normalizePhone } from "@/modules/travel-assistant/contactFields";
+import { STAFF_LOGIN_AIRLINES, STAFF_LOGIN_AIRLINE_NAMES, toStaffLoginAirline, type StaffLoginAirline } from "@/modules/staff/airlineLogins";
+
+// Reads a WhatsApp booking request ("B United Abuja to Lagos tomorrow 7am,
+// Mr John Okafor, 0803..., john@x.com") into what a book-on-hold needs, and
+// says what's missing.
+
+export const BOOKING_TITLES = ["Mr", "Mrs", "Ms", "Miss", "Master", "Dr"] as const;
+
+export interface BookingPassenger {
+  title: string | null;
+  firstName: string;
+  lastName: string;
+}
+
+export interface BookingRequest {
+  airline: StaffLoginAirline | null;
+  airlineText: string | null; // what the customer wrote, when it isn't one we book
+  origin: string | null;
+  destination: string | null;
+  date: string | null; // YYYY-MM-DD
+  time: string | null; // "HH:MM" 24h, as asked
+  passengers: BookingPassenger[];
+  phone: string | null;
+  email: string | null;
+}
+
+// ─── time ───────────────────────────────────────────────────────────────
+
+/**
+ * "7am", "7 a.m.", "07:30", "13:00", "13 hours", "13hrs", "1pm", "1:30 PM",
+ * "13 o'clock" -> { hour, minute }. Bare "7" is read as given (07:00).
+ */
+export function parseClockTime(raw: string | null | undefined): { hour: number; minute: number } | null {
+  if (!raw) return null;
+  const s = raw.toLowerCase().replace(/\s+/g, " ").trim();
+  const m = /(\d{1,2})(?:\s*[:.h]\s*(\d{2}))?\s*(a\.?\s?m\.?|p\.?\s?m\.?|hours?|hrs?|o'?clock)?/.exec(s);
+  if (!m) return null;
+  let hour = Number(m[1]);
+  const minute = m[2] ? Number(m[2]) : 0;
+  const suffix = (m[3] ?? "").replace(/[.\s]/g, "");
+  if (suffix.startsWith("p") && hour < 12) hour += 12;
+  if (suffix.startsWith("a") && hour === 12) hour = 0;
+  if (hour > 23 || minute > 59) return null;
+  return { hour, minute };
+}
+
+export function toHHMM(t: { hour: number; minute: number }): string {
+  return `${String(t.hour).padStart(2, "0")}:${String(t.minute).padStart(2, "0")}`;
+}
+
+export function to12h(hhmm: string): string {
+  const t = parseClockTime(hhmm);
+  if (!t) return hhmm;
+  const h = t.hour % 12 === 0 ? 12 : t.hour % 12;
+  return `${String(h).padStart(2, "0")}:${String(t.minute).padStart(2, "0")} ${t.hour < 12 ? "AM" : "PM"}`;
+}
+
+/**
+ * The flight that matches the asked time: same clock hour counts ("1 PM"
+ * matches 1:00–1:59 PM). When several share the hour, the closest wins.
+ */
+export function matchFlightTime<T extends { departureTime: string }>(asked: string, flights: T[]): T | null {
+  const want = parseClockTime(asked);
+  if (!want) return null;
+  let best: { flight: T; gap: number } | null = null;
+  for (const flight of flights) {
+    const dep = parseClockTime(flight.departureTime);
+    if (!dep || dep.hour !== want.hour) continue;
+    const gap = Math.abs(dep.minute - want.minute);
+    if (!best || gap < best.gap) best = { flight, gap };
+  }
+  return best?.flight ?? null;
+}
+
+// ─── reading the message ────────────────────────────────────────────────
+
+function lagosToday(): string {
+  return new Date(Date.now() + 60 * 60_000).toISOString().slice(0, 10);
+}
+
+function normalizeTitle(raw: unknown): string | null {
+  const s = typeof raw === "string" ? raw.trim().replace(/\.$/, "").toLowerCase() : "";
+  if (!s) return null;
+  if (s === "mstr") return "Master";
+  return BOOKING_TITLES.find((t) => t.toLowerCase() === s) ?? null;
+}
+
+function cleanName(raw: unknown): string {
+  return typeof raw === "string" ? raw.trim().replace(/\s+/g, " ") : "";
+}
+
+const EXTRACT_PROMPT = `You read flight booking requests sent to a Nigerian travel agency on WhatsApp.
+Return ONLY JSON:
+{"airline": string|null, "origin": string|null, "destination": string|null, "date": "YYYY-MM-DD"|null,
+ "time": string|null, "passengers": [{"title": string|null, "firstName": string, "lastName": string}],
+ "phone": string|null, "email": string|null}
+Rules:
+- airline: the airline named, as written (e.g. "United", "Enugu Air", "Rano", "XeJet", "ValueJet").
+- origin/destination: 3-letter IATA codes (Abuja=ABV, Lagos=LOS, Port Harcourt=PHC, Kano=KAN, Enugu=ENU, Owerri=QOW, Asaba=ABB, Benin=BNI, Calabar=CBQ, Uyo=QUO, Kaduna=KAD, Sokoto=SKO, Maiduguri=MIU, Yola=YOL, Jos=JOS, Ilorin=ILR, Akure=AKR, Gombe=GMO, Bauchi=BCU, Katsina=DKA, Minna=MXJ, Makurdi=MDI, Warri=QRW, Ibadan=IBA).
+- date: resolve words like "tomorrow" or "Friday" against today's date, given below.
+- time: the departure time asked for, exactly as written ("7am", "13:00", "1 pm"), or null.
+- passengers: every traveller. title is Mr, Mrs, Ms, Miss, Master or Dr ONLY if written; otherwise null. Never guess a title.
+  firstName and lastName as written (surname is usually the last word unless written "SURNAME, First").
+- phone/email: the contact details, as written, or null.
+Never invent anything that isn't in the message.`;
+
+export async function readBookingRequest(text: string): Promise<BookingRequest> {
+  const today = lagosToday();
+  let ai: Record<string, unknown> = {};
+  try {
+    const raw = await jsonCompletion([
+      { role: "system", content: EXTRACT_PROMPT },
+      { role: "user", content: `Today is ${today}.\n\nMessage:\n${text}` },
+    ]);
+    ai = JSON.parse(raw) as Record<string, unknown>;
+  } catch (err) {
+    console.warn("[booking-desk] AI read failed, using the plain parser only:", err);
+  }
+
+  const plain = parseFlightQuery(text);
+  const airlineText = typeof ai.airline === "string" && ai.airline.trim() ? ai.airline.trim() : null;
+  const airline = toStaffLoginAirline(airlineText) ?? airlineFromText(text);
+  const passengers = (Array.isArray(ai.passengers) ? ai.passengers : [])
+    .map((p) => p as Record<string, unknown>)
+    .map((p) => ({ title: normalizeTitle(p.title), firstName: cleanName(p.firstName), lastName: cleanName(p.lastName) }))
+    .filter((p) => p.firstName || p.lastName);
+  const code = (v: unknown) => (typeof v === "string" && /^[A-Za-z]{3}$/.test(v.trim()) ? v.trim().toUpperCase() : null);
+  const date = typeof ai.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(ai.date) ? ai.date : plain.date;
+  const timeParsed = parseClockTime(typeof ai.time === "string" ? ai.time : null);
+  const phoneRaw = typeof ai.phone === "string" && ai.phone.trim() ? ai.phone : findPhoneInText(text);
+  const emailRaw = typeof ai.email === "string" && EMAIL_SEARCH_RE.test(ai.email) ? ai.email : (EMAIL_SEARCH_RE.exec(text)?.[0] ?? null);
+
+  return {
+    airline,
+    airlineText: airline ? null : airlineText,
+    origin: code(ai.origin) ?? plain.origin,
+    destination: code(ai.destination) ?? plain.destination,
+    date,
+    time: timeParsed ? toHHMM(timeParsed) : null,
+    passengers,
+    phone: phoneRaw ? (normalizePhone(phoneRaw) ?? phoneRaw.trim()) : null,
+    email: emailRaw ? emailRaw.trim().toLowerCase() : null,
+  };
+}
+
+function airlineFromText(text: string): StaffLoginAirline | null {
+  const t = text.toLowerCase();
+  if (/\bunited\b/.test(t)) return "UNITED";
+  if (/\benugu\s*air\b/.test(t)) return "ENUGU";
+  if (/\brano\b/.test(t)) return "RANO";
+  if (/\bxe\s*-?jet\b/.test(t)) return "XEJET";
+  if (/\bvalue\s*-?jet\b/.test(t)) return "VALUEJET";
+  return null;
+}
+
+/** What still has to come from the customer before the control room is asked. */
+export function missingDetails(req: BookingRequest, today = lagosToday()): string[] {
+  const missing: string[] = [];
+  if (!req.airline) {
+    missing.push(
+      req.airlineText
+        ? `airline — we book on hold for ${STAFF_LOGIN_AIRLINES.map((a) => STAFF_LOGIN_AIRLINE_NAMES[a]).join(", ")} (not ${req.airlineText})`
+        : "airline"
+    );
+  }
+  if (!req.origin || !req.destination) missing.push("route (from and to)");
+  if (!req.date) missing.push("travel date");
+  else if (req.date < today) missing.push("travel date (the date given has passed)");
+  if (req.passengers.length === 0) missing.push("passenger name with title (Mr/Mrs/Ms)");
+  for (const p of req.passengers) {
+    const name = `${p.firstName} ${p.lastName}`.trim();
+    if (!p.firstName || !p.lastName) missing.push(`full name (first and last) for ${name || "a passenger"}`);
+    if (!p.title) missing.push(`title (Mr/Mrs/Ms/Miss) for ${name}`);
+  }
+  if (!req.phone) missing.push("phone number");
+  if (!req.email) missing.push("email address");
+  return missing;
+}

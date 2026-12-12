@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { UserCredentialRepository } from "@/modules/airline-connectors/storage/UserCredentialRepository";
 import { encryptSecret } from "@/modules/airline-connectors/services/CredentialService";
 import type { AirlineKey } from "@prisma/client";
+import { requireStaff } from "@/modules/staff/staffAuth";
 
 interface SaveCredentialBody {
   airline: string;
@@ -9,28 +10,12 @@ interface SaveCredentialBody {
   password: string;
 }
 
-// Extract and verify Firebase ID token from Authorization header
+// Old per-user endpoint: kept for compatibility, now behind the same verified
+// staff sign-in as /api/staff/airline-logins (it used to trust any token).
 async function verifyFirebaseToken(req: Request): Promise<string | null> {
-  const authHeader = req.headers.get("Authorization");
-  if (!authHeader?.startsWith("Bearer ")) {
-    return null;
-  }
-
-  const token = authHeader.slice(7);
   try {
-    // For now, we'll trust the token from the client-side Firebase SDK.
-    // In production, you should verify the token using Firebase Admin SDK:
-    // const admin = require("firebase-admin");
-    // const decoded = await admin.auth().verifyIdToken(token);
-    // return decoded.uid;
-
-    // TEMPORARY: Extract uid from token payload (not secure, for development only)
-    // In production, uncomment the above and use Firebase Admin SDK
-    const parts = token.split(".");
-    if (parts.length !== 3) return null;
-    const payload = JSON.parse(Buffer.from(parts[1], "base64").toString("utf-8"));
-    return payload.sub || payload.uid;
-  } catch (err) {
+    return (await requireStaff(req)).id;
+  } catch {
     return null;
   }
 }

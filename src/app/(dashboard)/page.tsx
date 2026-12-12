@@ -23,6 +23,8 @@ import ClientDebtSection from "@/components/sections/ClientDebtSection";
 import DebtDashboardSection from "@/components/sections/DebtDashboardSection";
 import SalesReportsSection from "@/components/sections/SalesReportsSection";
 import SalesAnalyticsSection from "@/components/sections/SalesAnalyticsSection";
+import AirlineConnectorSection from "@/components/sections/AirlineConnectorSection";
+import StaffAccountsSection from "@/components/sections/StaffAccountsSection";
 
 export default function Home() {
   const { currentUser, authReady, hasPermission } = useApp();
@@ -65,6 +67,10 @@ export default function Home() {
         return isAdmin ? <SalesReportsSection /> : <NoAccess />;
       case "salesAnalytics":
         return isAdmin ? <SalesAnalyticsSection /> : <NoAccess />;
+      case "airlineConnector":
+        return <AirlineConnectorSection />;
+      case "staffApprovals":
+        return isAdmin ? <StaffAccountsSection /> : <NoAccess />;
       case "admin":
         return isAdmin ? <AdminSection /> : <NoAccess />;
       default:

@@ -1,0 +1,225 @@
+/* Staff sign-in. TDIS palette: royal #002A90, cornflower #315BB5,
+   deep navy #0D143C, copper #C07C4C. Light top with the logo, dark sheet
+   below with the form. */
+.sl-page {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  flex-direction: column;
+  background: #eef2fb;
+  font-family: inherit;
+  overflow-y: auto;
+}
+
+.sl-top {
+  position: relative;
+  flex: 1 0 34vh;
+  min-height: 220px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  overflow: hidden;
+}
+
+.sl-pattern {
+  position: absolute;
+  inset: 0;
+  background-image: radial-gradient(circle at 1px 1px, rgba(49, 91, 181, 0.18) 1px, transparent 0);
+  background-size: 22px 22px;
+  mask-image: linear-gradient(to bottom, #000 30%, transparent 100%);
+}
+
+.sl-logo {
+  position: relative;
+  width: 132px;
+  height: auto;
+  border-radius: 18px;
+  box-shadow: 0 10px 30px rgba(0, 42, 144, 0.18);
+}
+
+.sl-tagline {
+  position: relative;
+  font-size: 13px;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: #315bb5;
+  font-weight: 600;
+}
+
+.sl-sheet {
+  width: 100%;
+  max-width: 480px;
+  margin: 0 auto;
+  background: linear-gradient(180deg, #0d143c 0%, #081032 100%);
+  color: #fff;
+  border-radius: 32px 32px 0 0;
+  padding: 34px 26px 40px;
+  box-shadow: 0 -12px 40px rgba(13, 20, 60, 0.25);
+}
+
+@media (min-width: 700px) {
+  .sl-page {
+    justify-content: center;
+  }
+  .sl-top {
+    flex: 0 0 auto;
+    min-height: 0;
+    padding: 36px 0 26px;
+  }
+  .sl-sheet {
+    border-radius: 32px;
+    margin-bottom: 40px;
+  }
+}
+
+.sl-title {
+  margin: 0;
+  font-size: 32px;
+  line-height: 1.15;
+  font-weight: 300;
+  letter-spacing: -0.01em;
+}
+
+.sl-title b {
+  font-weight: 700;
+  color: #8fb0f0;
+}
+
+.sl-sub {
+  margin: 8px 0 22px;
+  font-size: 14px;
+  color: rgba(255, 255, 255, 0.6);
+}
+
+.sl-msg {
+  margin-bottom: 16px;
+  padding: 11px 14px;
+  border-radius: 14px;
+  font-size: 13.5px;
+  line-height: 1.4;
+}
+
+.sl-msg.error {
+  background: rgba(220, 70, 70, 0.16);
+  color: #ffc9c9;
+}
+
+.sl-msg.info {
+  background: rgba(192, 124, 76, 0.18);
+  color: #f6d9c3;
+}
+
+.sl-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.sl-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 10px;
+}
+
+.sl-row .sl-field {
+  min-width: 0;
+}
+
+@media (max-width: 380px) {
+  .sl-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.sl-field {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 52px;
+  padding: 0 16px;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  transition: border-color 0.15s, background 0.15s;
+}
+
+.sl-field:focus-within {
+  border-color: #315bb5;
+  background: rgba(49, 91, 181, 0.14);
+}
+
+.sl-icon {
+  flex: none;
+  color: rgba(255, 255, 255, 0.55);
+}
+
+.sl-field input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: #fff;
+  font-size: 15px;
+  padding: 0;
+  margin: 0;
+  box-shadow: none;
+}
+
+.sl-field input::placeholder {
+  color: rgba(255, 255, 255, 0.45);
+}
+
+.sl-eye {
+  border: 0;
+  background: none;
+  color: #8fb0f0;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.sl-submit {
+  margin-top: 8px;
+  height: 54px;
+  border: 0;
+  border-radius: 999px;
+  background: #fff;
+  color: #002a90;
+  font-size: 16px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: transform 0.1s, background 0.15s;
+}
+
+.sl-submit:hover {
+  background: #e7eefc;
+}
+
+.sl-submit:active {
+  transform: scale(0.98);
+}
+
+.sl-submit:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.sl-switch {
+  margin: 20px 0 0;
+  text-align: center;
+  font-size: 14px;
+  color: rgba(255, 255, 255, 0.6);
+}
+
+.sl-switch button {
+  border: 0;
+  background: none;
+  color: #c07c4c;
+  font-weight: 600;
+  font-size: 14px;
+  cursor: pointer;
+}

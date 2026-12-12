@@ -19,6 +19,8 @@ import {
   AlertTriangle,
   CheckCircle2,
   Search,
+  KeyRound,
+  UserCheck,
   type LucideIcon,
 } from "lucide-react";
 
@@ -46,6 +48,8 @@ export const ICONS: Record<string, LucideIcon> = {
   "alert-triangle": AlertTriangle,
   "check-circle": CheckCircle2,
   search: Search,
+  "key-round": KeyRound,
+  "user-check": UserCheck,
 };
 
 export function Icon({ name, size = 16, className }: { name: string; size?: number; className?: string }) {

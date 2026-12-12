@@ -1,0 +1,475 @@
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+
+// Booking desk: book on hold from a customer group, with staff picking whose
+// airline login to use in a control-room group.
+//
+//   Customer group: "B United Abuja to Lagos tomorrow 7am, Mr John Okafor,
+//   0803..., john@x.com"  -> bot: "Copy"
+//     - missing details -> bot asks; the same person's next message fills them
+//     - asked time not there -> bot lists times; a number picks one
+//   Control room: "United booking request — <group> ... Which login? 1. Florence
+//   2. Mohammed" -> the next number sent there answers the oldest request.
+//     - no answer: reminder at 2 min, again at 4 min, cancelled at 6 min
+//   Booking runs with that staff member's own login (connector-service queues
+//   a second booking on a login that's still busy). Screenshot -> customer
+//   group; any failure -> control room only.
+//   Replying "B" to the original request message starts it again.
+//
+// On when BOOKING_DESK=on. State is in memory: a restart drops requests that
+// are still waiting (the customer can reply B to start again).
+
+export interface DeskRequestDetails {
+  airline: string | null;
+  origin: string | null;
+  destination: string | null;
+  date: string | null;
+  time: string | null;
+  passengers: { title: string | null; firstName: string; lastName: string }[];
+  phone: string | null;
+  email: string | null;
+}
+
+export type ReadResult =
+  | { status: "missing"; missing: string[]; request: DeskRequestDetails }
+  | { status: "choose"; request: DeskRequestDetails; flights: DeskFlight[]; askedTime: string | null }
+  | { status: "ready"; request: DeskRequestDetails; flight: DeskFlight }
+  | { status: "none"; request: DeskRequestDetails }
+  | { status: "error"; message: string; request: DeskRequestDetails };
+
+export interface DeskFlight {
+  departureTime: string;
+  label: string;
+}
+
+export interface DeskLogin {
+  userId: string;
+  name: string;
+}
+
+export interface DeskJob {
+  status: string;
+  result?: { pnr: string | null; totalPayable: number | null; currency: string | null; hasScreenshot: boolean; screenshotUrl: string | null };
+  error?: { message?: string; detail?: string | null };
+}
+
+export interface DeskApi {
+  read(text: string): Promise<ReadResult>;
+  logins(airline: string): Promise<DeskLogin[]>;
+  book(input: { request: DeskRequestDetails; departureTime: string; userId: string; sessionKey: string; createdBy: string }): Promise<{ jobId: string; status: string; error?: string }>;
+  job(jobId: string): Promise<DeskJob>;
+  screenshot(url: string): Promise<Buffer>;
+}
+
+export interface DeskIO {
+  sendText(chatId: string, text: string): Promise<void>;
+  sendImage(chatId: string, buffer: Buffer, caption?: string): Promise<void>;
+  groupName(chatId: string): Promise<string>;
+}
+
+export interface DeskMessage {
+  chatId: string;
+  isGroup: boolean;
+  senderId: string; // who sent it (group participant id, or the chat for a private chat)
+  senderIds: (string | null | undefined)[]; // every id WhatsApp gives for the sender, for the admin check
+  messageId: string | null;
+  text: string;
+  quoted: { messageId: string | null; text: string } | null; // the message this one replies to
+}
+
+type Stage = "reading" | "details" | "choose" | "login" | "booking" | "done";
+
+interface DeskRequest {
+  id: number;
+  chatId: string;
+  group: string;
+  senderId: string;
+  sourceMessageId: string | null;
+  text: string;
+  stage: Stage;
+  details: DeskRequestDetails | null;
+  flights: DeskFlight[];
+  flight: DeskFlight | null;
+  logins: DeskLogin[];
+  reminders: number;
+  timer: ReturnType<typeof setTimeout> | null;
+}
+
+export const REMINDER_MS = Number(process.env.BOOKING_DESK_REMINDER_MS) || 2 * 60_000;
+const POLL_MS = 5000;
+const POLL_LIMIT_MS = 25 * 60_000; // a booking queued behind a busy login can wait a while
+
+const AIRLINE_NAMES: Record<string, string> = {
+  UNITED: "United",
+  ENUGU: "Enugu Air",
+  RANO: "Rano Air",
+  XEJET: "XeJet",
+  VALUEJET: "ValueJet",
+};
+
+/** "B ..." / "b: ..." with something after it. */
+export function isBookingTrigger(text: string): boolean {
+  return /^\s*b(?:\s*[:,.\-]\s*|\s+)\S/i.test(text) && !/^\s*b\s*[:,.\-]?\s*$/i.test(text);
+}
+
+/** Bare "B" (a reply to an earlier request, to start it again). */
+export function isBareTrigger(text: string): boolean {
+  return /^\s*b\s*[.!]?\s*$/i.test(text);
+}
+
+export function stripTrigger(text: string): string {
+  return text.replace(/^\s*b(?:\s*[:,.\-]\s*|\s+)/i, "").trim();
+}
+
+function chosenNumber(text: string, max: number): number | null {
+  const m = /^\s*(\d{1,2})\s*[.)]?\s*$/.exec(text);
+  if (!m) return null;
+  const n = Number(m[1]);
+  return n >= 1 && n <= max ? n : null;
+}
+
+function formatDate(iso: string | null): string {
+  if (!iso) return "";
+  const d = new Date(`${iso}T12:00:00Z`);
+  return d.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
+}
+
+function passengerLine(details: DeskRequestDetails): string {
+  const [lead, ...rest] = details.passengers;
+  if (!lead) return "";
+  const name = [lead.title, lead.firstName, lead.lastName].filter(Boolean).join(" ");
+  return rest.length ? `${name} (+${rest.length} more)` : name;
+}
+
+export class BookingDesk {
+  private nextId = 1;
+  private byChat = new Map<string, DeskRequest>();
+  private bySource = new Map<string, string>(); // source message id -> its text, for "reply B"
+  private waitingForLogin: DeskRequest[] = [];
+  private busyLogins = new Map<string, number>(); // `${userId}:${airline}` -> bookings in progress
+
+  constructor(
+    private readonly api: DeskApi,
+    private readonly io: DeskIO,
+    private readonly controlRoom: ControlRoomStore
+  ) {}
+
+  /** Handles a message if it belongs to the booking desk. Returns true when it did. */
+  async handle(msg: DeskMessage): Promise<boolean> {
+    const room = this.controlRoom.get();
+
+    if (msg.isGroup && /^\s*set\s+control\s+room\s*$/i.test(msg.text)) {
+      const ok = this.controlRoom.set(msg.chatId, msg.senderIds);
+      await this.io.sendText(msg.chatId, ok ? "✅ This group is now the booking control room." : "Only the admin number can set the control room.");
+      return true;
+    }
+
+    if (room && msg.chatId === room) return this.handleControlRoom(msg);
+
+    // Customer side.
+    if (isBareTrigger(msg.text) && msg.quoted) {
+      const original = (msg.quoted.messageId && this.bySource.get(msg.quoted.messageId)) || msg.quoted.text;
+      if (original && isBookingTrigger(original)) {
+        await this.start({ ...msg, text: original, messageId: msg.quoted.messageId ?? msg.messageId });
+        return true;
+      }
+      return false;
+    }
+    if (isBookingTrigger(msg.text)) {
+      await this.start(msg);
+      return true;
+    }
+
+    const open = this.byChat.get(msg.chatId);
+    if (!open) return false;
+    if (open.stage === "details" && msg.senderId === open.senderId && msg.text.trim()) {
+      open.text = `${open.text}\n${msg.text.trim()}`;
+      await this.io.sendText(msg.chatId, "Copy");
+      await this.read(open);
+      return true;
+    }
+    if (open.stage === "choose") {
+      const n = chosenNumber(msg.text, open.flights.length);
+      if (n) {
+        open.flight = open.flights[n - 1];
+        await this.io.sendText(msg.chatId, "Copy");
+        await this.askControlRoom(open);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private async start(msg: DeskMessage): Promise<void> {
+    if (!this.controlRoom.get()) {
+      await this.io.sendText(msg.chatId, "Booking isn't set up yet — no control room group. (Admin: send \"set control room\" in that group.)");
+      return;
+    }
+    const previous = this.byChat.get(msg.chatId);
+    if (previous && previous.stage !== "booking" && previous.stage !== "done") this.drop(previous);
+
+    const req: DeskRequest = {
+      id: this.nextId++,
+      chatId: msg.chatId,
+      group: msg.isGroup ? await this.io.groupName(msg.chatId).catch(() => "a group") : "a private chat",
+      senderId: msg.senderId,
+      sourceMessageId: msg.messageId,
+      text: stripTrigger(msg.text),
+      stage: "reading",
+      details: null,
+      flights: [],
+      flight: null,
+      logins: [],
+      reminders: 0,
+      timer: null,
+    };
+    if (msg.messageId) this.bySource.set(msg.messageId, msg.text);
+    if (this.bySource.size > 500) this.bySource.delete(this.bySource.keys().next().value!);
+    this.byChat.set(msg.chatId, req);
+    await this.io.sendText(msg.chatId, "Copy");
+    await this.read(req);
+  }
+
+  private async read(req: DeskRequest): Promise<void> {
+    req.stage = "reading";
+    let result: ReadResult;
+    try {
+      result = await this.api.read(req.text);
+    } catch (err) {
+      await this.toControlRoom(`❌ Couldn't read the booking request from ${req.group}: ${errorText(err)}`);
+      this.drop(req);
+      return;
+    }
+    if (this.byChat.get(req.chatId) !== req) return; // replaced meanwhile
+    req.details = result.request;
+    const airline = AIRLINE_NAMES[result.request.airline ?? ""] ?? result.request.airline ?? "";
+
+    if (result.status === "missing") {
+      req.stage = "details";
+      await this.io.sendText(req.chatId, `Please send:\n${result.missing.map((m) => `• ${m}`).join("\n")}`);
+      return;
+    }
+    if (result.status === "none") {
+      await this.io.sendText(req.chatId, `No ${airline} flights ${result.request.origin} → ${result.request.destination} on ${formatDate(result.request.date)}.`);
+      this.drop(req);
+      return;
+    }
+    if (result.status === "error") {
+      await this.toControlRoom(`❌ ${airline} search failed for the request from ${req.group}: ${result.message}`);
+      this.drop(req);
+      return;
+    }
+    if (result.status === "choose") {
+      req.stage = "choose";
+      req.flights = result.flights;
+      const head = result.askedTime ? `${result.askedTime} isn't available on ${airline}.` : `${airline} times:`;
+      await this.io.sendText(
+        req.chatId,
+        `${head}\n\n${result.flights.map((f, i) => `${i + 1}. ${f.label}`).join("\n")}\n\nReply with the number.`
+      );
+      return;
+    }
+    req.flight = result.flight;
+    await this.askControlRoom(req);
+  }
+
+  private requestSummary(req: DeskRequest): string {
+    const d = req.details!;
+    const airline = AIRLINE_NAMES[d.airline ?? ""] ?? d.airline;
+    return [
+      `📋 ${airline} booking request — ${req.group}`,
+      `${d.origin} → ${d.destination} · ${formatDate(d.date)} · ${req.flight?.label ?? ""}`,
+      passengerLine(d),
+    ].join("\n");
+  }
+
+  private loginList(req: DeskRequest): string {
+    return `Which login should I use?\n${req.logins.map((l, i) => `${i + 1}. ${l.name}`).join("\n")}\n\nReply with the number.`;
+  }
+
+  private async askControlRoom(req: DeskRequest): Promise<void> {
+    const airline = req.details!.airline!;
+    try {
+      req.logins = await this.api.logins(airline);
+    } catch (err) {
+      await this.toControlRoom(`❌ Couldn't load staff logins for ${AIRLINE_NAMES[airline] ?? airline}: ${errorText(err)}`);
+      this.drop(req);
+      return;
+    }
+    if (req.logins.length === 0) {
+      await this.toControlRoom(
+        `${this.requestSummary(req)}\n\n❌ Nobody has a ${AIRLINE_NAMES[airline] ?? airline} login saved. Add one in Airline Connector, then reply B to the request in ${req.group}.`
+      );
+      this.drop(req);
+      return;
+    }
+    req.stage = "login";
+    req.reminders = 0;
+    this.waitingForLogin.push(req);
+    await this.toControlRoom(`${this.requestSummary(req)}\n\n${this.loginList(req)}`);
+    this.scheduleReminder(req);
+  }
+
+  private scheduleReminder(req: DeskRequest): void {
+    if (req.timer) clearTimeout(req.timer);
+    req.timer = setTimeout(() => {
+      void this.remind(req);
+    }, REMINDER_MS);
+  }
+
+  private async remind(req: DeskRequest): Promise<void> {
+    if (req.stage !== "login") return;
+    req.reminders++;
+    if (req.reminders <= 2) {
+      await this.toControlRoom(`⏰ Reminder ${req.reminders}/2\n${this.requestSummary(req)}\n\n${this.loginList(req)}`);
+      this.scheduleReminder(req);
+      return;
+    }
+    await this.toControlRoom(`❌ Booking cancelled — no login picked.\n${this.requestSummary(req)}\n\nReply B to the request in ${req.group} to start it again.`);
+    this.drop(req);
+  }
+
+  private async handleControlRoom(msg: DeskMessage): Promise<boolean> {
+    const req = this.waitingForLogin[0];
+    if (!req) return false;
+    const n = chosenNumber(msg.text, req.logins.length);
+    if (!n) return false;
+    const login = req.logins[n - 1];
+    this.waitingForLogin.shift();
+    if (req.timer) clearTimeout(req.timer);
+    req.timer = null;
+    req.stage = "booking";
+
+    const airline = req.details!.airline!;
+    const busyKey = `${login.userId}:${airline}`;
+    const busy = this.busyLogins.get(busyKey) ?? 0;
+    await this.toControlRoom(
+      busy > 0
+        ? `Copy — ${login.name}'s ${AIRLINE_NAMES[airline] ?? airline} login is still on another booking; this one (${req.group}) is next.`
+        : `Copy — booking for ${req.group} with ${login.name}'s login.`
+    );
+
+    let started: { jobId: string; status: string; error?: string };
+    try {
+      started = await this.api.book({
+        request: req.details!,
+        departureTime: req.flight!.departureTime,
+        userId: login.userId,
+        sessionKey: `whatsapp:${req.chatId}`,
+        createdBy: `booking-desk:${login.name}`,
+      });
+    } catch (err) {
+      started = { jobId: "", status: "FAILED", error: errorText(err) };
+    }
+    if (started.status === "FAILED" || !started.jobId) {
+      await this.toControlRoom(`❌ ${AIRLINE_NAMES[airline] ?? airline} booking for ${req.group} didn't start: ${started.error ?? "unknown error"}`);
+      this.finish(req);
+      return true;
+    }
+    this.busyLogins.set(busyKey, busy + 1);
+    void this.follow(req, started.jobId, login, busyKey);
+    return true;
+  }
+
+  private async follow(req: DeskRequest, jobId: string, login: DeskLogin, busyKey: string): Promise<void> {
+    const airline = AIRLINE_NAMES[req.details!.airline!] ?? req.details!.airline;
+    const startedAt = Date.now();
+    try {
+      while (Date.now() - startedAt < POLL_LIMIT_MS) {
+        await new Promise((r) => setTimeout(r, POLL_MS));
+        let job: DeskJob;
+        try {
+          job = await this.api.job(jobId);
+        } catch {
+          continue;
+        }
+        if (job.status === "SUCCESS" && job.result) {
+          const lines = ["✅ Booked on hold"];
+          if (job.result.pnr) lines.push(`PNR: ${job.result.pnr}`);
+          if (job.result.totalPayable != null) lines.push(`Amount: ${job.result.currency ? `${job.result.currency} ` : ""}${job.result.totalPayable.toLocaleString("en-US")}`);
+          const caption = lines.join("\n");
+          let sent = false;
+          if (job.result.hasScreenshot && job.result.screenshotUrl) {
+            try {
+              await this.io.sendImage(req.chatId, await this.api.screenshot(job.result.screenshotUrl), caption);
+              sent = true;
+            } catch (err) {
+              console.error(`[booking-desk] screenshot send failed for job ${jobId}:`, err);
+            }
+          }
+          if (!sent) await this.io.sendText(req.chatId, caption);
+          await this.toControlRoom(`✅ ${airline} booked for ${req.group} with ${login.name}'s login${job.result.pnr ? ` — PNR ${job.result.pnr}` : ""}.`);
+          return;
+        }
+        if (job.status === "FAILED" || job.status === "CANCELLED") {
+          const reason = job.error?.detail || job.error?.message || job.status.toLowerCase();
+          await this.toControlRoom(`❌ ${airline} booking for ${req.group} failed (${login.name}'s login): ${reason}`);
+          return;
+        }
+      }
+      await this.toControlRoom(`⚠️ ${airline} booking for ${req.group} is taking too long — check job ${jobId}.`);
+    } finally {
+      const left = (this.busyLogins.get(busyKey) ?? 1) - 1;
+      if (left > 0) this.busyLogins.set(busyKey, left);
+      else this.busyLogins.delete(busyKey);
+      this.finish(req);
+    }
+  }
+
+  private finish(req: DeskRequest): void {
+    req.stage = "done";
+    if (this.byChat.get(req.chatId) === req) this.byChat.delete(req.chatId);
+  }
+
+  private drop(req: DeskRequest): void {
+    if (req.timer) clearTimeout(req.timer);
+    req.timer = null;
+    this.waitingForLogin = this.waitingForLogin.filter((r) => r !== req);
+    this.finish(req);
+  }
+
+  private async toControlRoom(text: string): Promise<void> {
+    const room = this.controlRoom.get();
+    if (!room) {
+      console.warn(`[booking-desk] no control room for: ${text}`);
+      return;
+    }
+    await this.io.sendText(room, text).catch((err) => console.error("[booking-desk] control room send failed:", err));
+  }
+}
+
+function errorText(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
+// ─── control room group (saved next to the WhatsApp login) ───────────────
+
+export interface ControlRoomStore {
+  get(): string | null;
+  set(chatId: string, senderIds: (string | null | undefined)[]): boolean;
+}
+
+export function fileControlRoomStore(adminNumber: () => string | null): ControlRoomStore {
+  const file = join(process.env.AUTH_DIR || "auth_info", "booking-control-room.txt");
+  let cached: string | null | undefined;
+  return {
+    get() {
+      if (cached === undefined) {
+        cached = process.env.BOOKING_CONTROL_ROOM?.trim() || (existsSync(file) ? readFileSync(file, "utf8").trim() || null : null);
+      }
+      return cached;
+    },
+    set(chatId, senderIds) {
+      const number = adminNumber();
+      const numbers = senderIds.filter((id): id is string => !!id && /@s\.whatsapp\.net$/.test(id)).map((id) => id.split(/[:@]/)[0]);
+      if (!number || !numbers.includes(number)) return false;
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(file, chatId);
+      cached = chatId;
+      console.log(`[booking-desk] control room set to ${chatId}`);
+      return true;
+    },
+  };
+}
+
+export const bookingDeskEnabled = () => (process.env.BOOKING_DESK ?? "").trim().toLowerCase() === "on";

@@ -168,6 +168,7 @@ export const SIDEBAR_SECTIONS: {
       { id: "balances", icon: "wallet", label: "Airline Deposits" },
       { id: "availableTkt", icon: "ticket", label: "Available TKT to Issue", permission: "update_bookings" },
       { id: "clients", icon: "users", label: "Clients", permission: "view_clients" },
+      { id: "airlineConnector", icon: "key-round", label: "Airline Connector" },
     ],
   },
   {
@@ -189,7 +190,10 @@ export const SIDEBAR_SECTIONS: {
   },
   {
     label: "System",
-    items: [{ id: "admin", icon: "settings", label: "Admin Dashboard", requiresAdmin: true }],
+    items: [
+      { id: "staffApprovals", icon: "user-check", label: "Staff Accounts", requiresAdmin: true },
+      { id: "admin", icon: "settings", label: "Admin Dashboard", requiresAdmin: true },
+    ],
   },
 ];
 
