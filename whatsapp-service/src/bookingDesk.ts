@@ -348,8 +348,8 @@ export class BookingDesk {
     const busy = this.busyLogins.get(busyKey) ?? 0;
     await this.toControlRoom(
       busy > 0
-        ? `Copy — ${login.name}'s ${AIRLINE_NAMES[airline] ?? airline} login is still on another booking; this one (${req.group}) is next.`
-        : `Copy — booking for ${req.group} with ${login.name}'s login.`
+        ? `On it — ${login.name}'s login is on another booking, this one is next.`
+        : "On it"
     );
 
     let started: { jobId: string; status: string; error?: string };
