@@ -19,7 +19,7 @@ import { bookEnuguAirOnHold } from "../../src/modules/travel-assistant/booking/e
 import { bookUnitedNigeriaOnHold } from "../../src/modules/travel-assistant/booking/united/UnitedBookOnHold";
 import { bookRanoAirOnHold } from "../../src/modules/travel-assistant/booking/rano/RanoBookOnHold";
 import { bookXeJetOnHold } from "../../src/modules/travel-assistant/booking/xejet/XeJetBookOnHold";
-import { bookValueJetOnHold } from "../../src/modules/travel-assistant/booking/valuejet/ValueJetBookOnHold";
+import { bookValueJetViaTerminal } from "../../src/modules/travel-assistant/booking/valuejet/ValueJetTerminalBookOnHold";
 import { BookingJobRepository } from "../../src/modules/travel-assistant/storage/BookingJobRepository";
 import { categorizeBookingError } from "../../src/modules/travel-assistant/booking/categorizeBookingError";
 import { decryptSecret } from "../../src/modules/airline-connectors/services/CredentialService";
@@ -259,7 +259,7 @@ const BOOK_ON_HOLD_HANDLERS: Record<string, typeof bookEnuguAirOnHold> = {
   UNITED: bookUnitedNigeriaOnHold,
   RANO: bookRanoAirOnHold,
   XEJET: bookXeJetOnHold,
-  VALUEJET: bookValueJetOnHold,
+  VALUEJET: bookValueJetViaTerminal,
 };
 
 // Fare classband names are airline-specific and not guessable — using the
@@ -354,6 +354,7 @@ async function executeBookingAutomation(
         additionalPassengers: Array.isArray(job.additionalPassengers)
           ? (job.additionalPassengers as { type?: "ADULT" | "CHILD" | "INFANT"; title: string; firstName: string; lastName: string; dateOfBirth?: string }[])
           : undefined,
+        receivedFrom: job.createdBy?.startsWith("booking-desk:") ? job.createdBy.slice("booking-desk:".length) : undefined,
       },
       onStage,
       forceFreshLogin,

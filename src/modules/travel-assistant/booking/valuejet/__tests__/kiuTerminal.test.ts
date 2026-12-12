@@ -1,0 +1,112 @@
+import { describe, expect, it } from "@jest/globals";
+import {
+  availabilityCommand,
+  cheapestClass,
+  emailCommand,
+  nameCommand,
+  parseAvailability,
+  phoneCommand,
+  pickOption,
+  readPerPassengerPrice,
+  readPnr,
+  receivedFromCommand,
+  sellCommand,
+  sellConfirmed,
+  timeLimitCommand,
+} from "../kiuTerminal";
+
+// Text as the terminal printed it in the staff recording (2026-12-12).
+const AVAILABILITY = `
+** KIU AVAILABILITY ** TO LOS/LAGOS, NG   WED 23DEC26
+  1  VK   203  J2 CC W9 D5 S9 B9 H9 K7    ABV   LOS    06:30   07:45   S   0 CR9 X67  01:15
+               L5 MC NC OC QC TC
+  2  VK   205  J3 C1 W9 D8 S9 B9 H9 K9    ABV   LOS    09:15   10:30   S   0 CR9 X67  01:15
+               L9 M9 N9 O9 Q9 T9
+  8  VK   324  J3 C1 W9 D8 S9 B9          ABV   PHC    10:55   12:05   S   0 CR9 1235 01:10
+     VK   227  W9 D4 S9 B9 H9 K9 L9       PHC   LOS    17:05   18:15   S   0 738 D    01:10 >7:20
+               M9 N9 O9 Q9 T9
+  9  VK   354  W7 DC S9 BC                ABV   JOS    11:15   12:00   S   0 CR9 135  00:45
+     VK   253  W9 DC S9 BC                JOS   LOS    12:40   14:00   S   0 CR9 135  01:20 >2:45
+  1* MORE CARRIER DISPLAY
+`;
+
+const ER = `RP/ABVCB730 - TDIS LOGISTICS LIMITED
+  1.1ABDULWAHAB/MUHAMMED
+  2.1ALIYU/IBRAHIM
+  1  VK203 L 23DEC WE ABVLOS HK2   0630 0745
+TKT/TIME LIMIT
+  1 TX ABV 2300/12DEC-SAT
+CONTACTS
+  1-ABV 08140962303
+RECEIVED FROM - MUHAMMED
+ABV.ABV1000-08 1655/12DEC26   *MIIBMR
+`;
+
+const WS = `FARE NOT GUARANTEED UNTIL TICKETED
+
+    PASSENGER          TYPE      FARE (IN NGN)       TAX       FEE      PER PSGR
+ 1. ALIYU/IBRAHIM       ADT             240000    142000         0        382000
+              TOTALS    2             240000    142000         0        382000
+
+BAGGAGE ALLOWANCE`;
+
+describe("KIU terminal commands", () => {
+  it("builds the commands staff type", () => {
+    expect(availabilityCommand("2026-12-23", "abv", "los")).toBe("123DECABVLOS");
+    expect(sellCommand(2, "L", 1)).toBe("02L1");
+    expect(nameCommand("Abdulwahab", "Muhammed")).toBe("-ABDULWAHAB/MUHAMMED");
+    expect(nameCommand("Van Der-Berg", "Anna Marie")).toBe("-VANDERBERG/ANNA MARIE");
+    expect(phoneCommand("+234 814 096 2303")).toBe("AP08140962303");
+    expect(phoneCommand("8140962303")).toBe("AP08140962303");
+    expect(emailCommand("muhammed@gmail.com")).toBe("APE-MUHAMMED@GMAIL.COM");
+    expect(receivedFromCommand("Muhammed Abdulwahab")).toBe("RFMUHAMMED");
+  });
+
+  it("time limit: 23:00 for later days, an hour from now for today", () => {
+    const sixPmLagos = new Date("2026-12-12T17:00:00Z");
+    expect(timeLimitCommand("2026-12-23", sixPmLagos)).toBe("8X2300");
+    expect(timeLimitCommand("2026-12-12", sixPmLagos)).toBe("8X1900");
+    const elevenThirtyPm = new Date("2026-12-12T22:30:00Z");
+    expect(timeLimitCommand("2026-12-13", elevenThirtyPm)).toBe("8X2359");
+    expect(timeLimitCommand("2026-12-13", new Date("2026-12-12T21:30:00Z"))).toBe("8X2330");
+  });
+});
+
+describe("reading the terminal", () => {
+  it("reads the flight list, with connections marked", () => {
+    const options = parseAvailability(AVAILABILITY);
+    expect(options.map((o) => o.line)).toEqual([1, 2, 8, 9]);
+    expect(options[0]).toMatchObject({ flight: "VK203", from: "ABV", to: "LOS", departure: "06:30", segments: 1 });
+    expect(options[0].classes).toContain("L5");
+    expect(options[0].classes).toContain("TC");
+    expect(options[2]).toMatchObject({ segments: 2, to: "LOS", arrival: "18:15" });
+  });
+
+  it("picks the direct flight at the asked time", () => {
+    const options = parseAvailability(AVAILABILITY);
+    expect(pickOption(options, "ABV", "LOS", "06:30")?.line).toBe(1);
+    expect(pickOption(options, "ABV", "LOS", "09:00")?.line).toBe(2); // same hour
+    expect(pickOption(options, "ABV", "LOS", "17:05")).toBeNull(); // only a connection then
+  });
+
+  it("takes the cheapest open class with enough seats", () => {
+    const classes = parseAvailability(AVAILABILITY)[0].classes;
+    expect(cheapestClass(classes, 2)).toBe("L"); // what staff chose in the video
+    expect(cheapestClass(classes, 6)).toBe("K"); // L has only 5
+    expect(cheapestClass(classes, 1, "PREMIUM")).toBe("D");
+    expect(cheapestClass("MC NC OC", 1)).toBeNull();
+  });
+
+  it("confirms the sell", () => {
+    expect(sellConfirmed("  1   VK203 L 23DEC WE ABVLOS SS2  0630 0745", 2)).toBe(true);
+    expect(sellConfirmed("UNABLE - CLASS CLOSED", 2)).toBe(false);
+  });
+
+  it("reads the PNR and the per-passenger price", () => {
+    expect(readPnr(ER)).toBe("MIIBMR");
+    expect(readPnr("ITINERARY * MIIBMR")).toBe("MIIBMR");
+    expect(readPnr("NEED RECEIVED FROM")).toBeNull();
+    expect(readPerPassengerPrice(WS)).toBe(382000);
+    expect(readPerPassengerPrice("NO FARE")).toBeNull();
+  });
+});

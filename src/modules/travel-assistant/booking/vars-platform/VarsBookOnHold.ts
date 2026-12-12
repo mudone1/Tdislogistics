@@ -131,6 +131,8 @@ export interface BookOnHoldRequest {
   // array's type breakdown (lead passenger always counts as one ADULT)
   // before Search runs.
   additionalPassengers?: AdditionalBookOnHoldPassenger[];
+  // First name of the staff whose login is used (ValueJet terminal RF line).
+  receivedFrom?: string;
 }
 
 export interface BookOnHoldResult {

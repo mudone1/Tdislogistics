@@ -1,0 +1,283 @@
+import { chromium, type BrowserContext, type Page } from "playwright";
+import { BookingCancelledError } from "../BookingCancelledError";
+import type {
+  BookOnHoldCredentials,
+  BookOnHoldRequest,
+  BookOnHoldResult,
+  BookingStageName,
+  OnBookingStage,
+} from "../vars-platform/VarsBookOnHold";
+import {
+  availabilityCommand,
+  cheapestClass,
+  emailCommand,
+  nameCommand,
+  parseAvailability,
+  phoneCommand,
+  pickOption,
+  readPerPassengerPrice,
+  readPnr,
+  receivedFromCommand,
+  sellCommand,
+  sellConfirmed,
+  timeLimitCommand,
+} from "./kiuTerminal";
+import { bookValueJetOnHold } from "./ValueJetBookOnHold";
+
+// ValueJet on hold through the KIU terminal (kiu.click/bypass/), the way
+// staff do it by hand — see kiuTerminal.ts for the commands. Children and
+// infants still go through the older Reservations screens
+// (ValueJetBookOnHold.ts), since the terminal steps for them weren't shown.
+
+const LOG = "valuejet-terminal";
+const LOGIN_URL = "https://kiu.click/login/";
+const TERMINAL_URL = "https://kiu.click/bypass/";
+
+export async function bookValueJetViaTerminal(
+  credentials: BookOnHoldCredentials,
+  request: BookOnHoldRequest,
+  onStage?: OnBookingStage,
+  forceFreshLogin?: boolean,
+  isCancelled?: () => Promise<boolean>
+): Promise<BookOnHoldResult> {
+  const others = request.additionalPassengers ?? [];
+  if (others.some((p) => p.type === "CHILD" || p.type === "INFANT")) {
+    console.log(`[${LOG}] child/infant on the booking: using the Reservations screens`);
+    return bookValueJetOnHold(credentials, request, onStage, forceFreshLogin, isCancelled);
+  }
+
+  const stage = async (s: BookingStageName) => {
+    try {
+      onStage?.(s);
+    } catch {
+      /* a progress callback never stops the booking */
+    }
+    if (await isCancelled?.()) throw new BookingCancelledError(`ValueJet hold cancelled before "${s}"`);
+  };
+
+  const passengers = [request.passenger, ...others];
+  const seats = passengers.length;
+  const cabin = request.cabinClass === "PREMIUM" ? "PREMIUM" : "ECONOMY";
+
+  const browser = await chromium.launch({ headless: true, args: ["--no-sandbox", "--disable-setuid-sandbox"] });
+  let terminal: KiuTerminal | null = null;
+  let saved = false;
+  try {
+    const context = await browser.newContext({ viewport: { width: 1400, height: 950 } });
+    const page = await context.newPage();
+    await login(page, credentials);
+    terminal = await KiuTerminal.open(page);
+
+    // --- Flights ---
+    await stage("SEARCHING");
+    const legs = [
+      { date: request.departureDate, from: request.origin, to: request.destination, time: request.preferredDepartureTime },
+      ...(request.returnDate
+        ? [{ date: request.returnDate, from: request.destination, to: request.origin, time: request.preferredReturnTime }]
+        : []),
+    ];
+    for (const leg of legs) {
+      const shown = await terminal.run(availabilityCommand(leg.date, leg.from, leg.to));
+      const options = parseAvailability(shown);
+      const option = pickOption(options, leg.from, leg.to, leg.time);
+      if (!option) {
+        const times = options.filter((o) => o.segments === 1).map((o) => `${o.flight} ${o.departure}`).join(", ");
+        throw new Error(
+          `No direct ValueJet ${leg.from}-${leg.to} flight on ${leg.date}${leg.time ? ` at ${leg.time}` : ""}. Flights shown: ${times || "none"}`
+        );
+      }
+      const classCode = cheapestClass(option.classes, seats, cabin);
+      if (!classCode) throw new Error(`${option.flight} ${option.departure} has no open class with ${seats} seat(s): ${option.classes}`);
+      const sold = await terminal.run(sellCommand(seats, classCode, option.line));
+      if (!sellConfirmed(sold, seats)) throw new Error(`Couldn't take ${seats} seat(s) in class ${classCode} on ${option.flight}: ${tidy(sold)}`);
+      console.log(`[${LOG}] sold ${option.flight} ${option.departure} class ${classCode} x${seats}`);
+    }
+    await stage("FLIGHT_FOUND");
+
+    // --- Names and contacts ---
+    await stage("FILLING_PASSENGER_DETAILS");
+    for (const p of passengers) await terminal.expectOk(nameCommand(p.lastName, p.firstName));
+    await terminal.run(phoneCommand(request.passenger.mobileNumber));
+    if (request.passenger.email?.trim()) await terminal.run(emailCommand(request.passenger.email));
+    await terminal.run(timeLimitCommand(request.departureDate));
+    await terminal.expectOk(receivedFromCommand(request.receivedFrom ?? "TDIS"));
+
+    // --- Save ---
+    await stage("CREATING_HOLD");
+    const record = await terminal.run("ER", 30000);
+    const pnr = readPnr(record);
+    if (!pnr) throw new Error(`The booking didn't save: ${tidy(record)}`);
+    saved = true;
+    console.log(`[${LOG}] saved, PNR ${pnr}`);
+
+    // --- Itinerary picture: IE, then the red ITINERARY link ---
+    await stage("REVIEWING_ITINERARY");
+    await terminal.run("IE");
+    const screenshot = await itineraryPicture(page, context).catch((err) => {
+      console.warn(`[${LOG}] itinerary picture failed, using the terminal instead:`, err);
+      return page.screenshot().catch(() => null);
+    });
+
+    // --- Price: WS, per passenger ---
+    const priced = await terminal.run("WS");
+    const perPassenger = readPerPassengerPrice(priced);
+    if (perPassenger == null) console.warn(`[${LOG}] no price read from WS: ${tidy(priced)}`);
+
+    return {
+      pnr,
+      holdExpiresAt: null,
+      totalPayable: perPassenger,
+      currency: perPassenger != null ? "NGN" : null,
+      raw: `${record}\n${priced}`,
+      screenshot,
+    };
+  } catch (err) {
+    // Nothing saved yet: drop the half-built booking so the seats go back.
+    if (terminal && !saved) await terminal.run("I", 8000).catch(() => {});
+    throw err;
+  } finally {
+    await browser.close().catch(() => {});
+  }
+}
+
+function tidy(text: string): string {
+  return text.replace(/\s+/g, " ").trim().slice(0, 400);
+}
+
+async function login(page: Page, credentials: BookOnHoldCredentials): Promise<void> {
+  console.log(`[${LOG}] logging in`);
+  await page.goto(LOGIN_URL, { waitUntil: "domcontentloaded" });
+  await page.locator('input[name="username"]').fill(credentials.username);
+  await page.locator('input[name="password"]').fill(credentials.password);
+  // Not the "Log in with Office" checkbox: the real submit button.
+  const button = page.locator('button[type="submit"]').filter({ hasText: /^Log in$/ }).first();
+  await button.click({ timeout: 10000 }).catch(async (err) => {
+    await page.waitForTimeout(1000);
+    await button.click({ timeout: 8000, force: true }).catch(() => {
+      throw err;
+    });
+  });
+  await page.waitForURL((url) => !/\/login\/?$/.test(url.pathname), { timeout: 45000 }).catch(async () => {
+    const text = await page.evaluate(() => document.body.innerText).catch(() => "");
+    throw new Error(`ValueJet login didn't go through: ${tidy(text)}`);
+  });
+}
+
+/** The terminal on kiu.click/bypass/: type a command, press Enter, read what it printed. */
+export class KiuTerminal {
+  constructor(private readonly page: Page) {}
+
+  static async open(page: Page): Promise<KiuTerminal> {
+    await page.goto(TERMINAL_URL, { waitUntil: "domcontentloaded" });
+    await page.getByText(/Terminal:/).first().waitFor({ state: "visible", timeout: 60000 });
+    await page.waitForTimeout(1500); // the loading cover fades out after the panel appears
+    return new KiuTerminal(page);
+  }
+
+  private async screenText(): Promise<string> {
+    return this.page.evaluate(() => document.body.innerText);
+  }
+
+  private async focus(): Promise<void> {
+    const box = this.page.locator("input:visible, textarea:visible, [contenteditable='true']:visible").last();
+    if (await box.count()) {
+      await box.click({ timeout: 5000 }).catch(() => {});
+      return;
+    }
+    // No input box found: click the bottom of the terminal panel, where the prompt is.
+    const panel = this.page.getByText(/Terminal:/).first();
+    const area = await panel.boundingBox();
+    if (area) await this.page.mouse.click(area.x + 200, Math.min(area.y + 600, (this.page.viewportSize()?.height ?? 900) - 80));
+  }
+
+  /** Runs one command and returns everything printed after it. */
+  async run(command: string, timeoutMs = 20000): Promise<string> {
+    const before = await this.screenText();
+    await this.focus();
+    await this.page.keyboard.type(command, { delay: 15 });
+    await this.page.keyboard.press("Enter");
+
+    // Wait until the screen grows past the echoed command and then stops changing.
+    const started = Date.now();
+    let last = "";
+    let stableSince = Date.now();
+    while (Date.now() - started < timeoutMs) {
+      await this.page.waitForTimeout(400);
+      const now = await this.screenText();
+      if (now !== last) {
+        last = now;
+        stableSince = Date.now();
+        continue;
+      }
+      if (afterCommand(now, command) && now !== before && Date.now() - stableSince >= 1200) break;
+    }
+    const reply = afterCommand(last, command) ?? "";
+    console.log(`[${LOG}] > ${command.startsWith("AP") ? `${command.slice(0, 4)}…` : command}  →  ${tidy(reply).slice(0, 200)}`);
+    return reply;
+  }
+
+  async expectOk(command: string): Promise<void> {
+    const reply = await this.run(command);
+    if (!/\bOK\b/.test(reply)) throw new Error(`The terminal refused "${command}": ${tidy(reply)}`);
+  }
+}
+
+/** The text printed after the last time the command was echoed, if it was echoed. */
+function afterCommand(screen: string, command: string): string | null {
+  const lines = screen.split(/\r?\n/);
+  for (let i = lines.length - 1; i >= 0; i--) {
+    if (lines[i].replace(/^>\s*/, "").trim() === command) {
+      const rest = lines.slice(i + 1);
+      return rest.some((l) => l.replace(/^>\s*/, "").trim()) ? rest.join("\n") : null;
+    }
+  }
+  return null;
+}
+
+/** Clicks the red "ITINERARY * PNR" line and photographs the itinerary it opens. */
+export async function itineraryPicture(page: Page, context: BrowserContext): Promise<Buffer> {
+  const link = page.getByText(/ITINERARY\s*\*\s*[A-Z0-9]{6}/).last();
+  const popup = context.waitForEvent("page", { timeout: 20000 }).catch(() => null);
+  await link.click({ timeout: 10000 });
+  const win = await popup;
+  if (win) {
+    await win.waitForLoadState("domcontentloaded").catch(() => {});
+    await win.getByText(/Reservation Code/i).first().waitFor({ timeout: 20000 }).catch(() => {});
+    await win.setViewportSize({ width: 900, height: 1100 }).catch(() => {});
+    await win.waitForTimeout(800);
+    const shot = await itineraryOnly(win);
+    await win.close().catch(() => {});
+    return shot;
+  }
+  // Opened inside the page instead (a pop-up panel).
+  await page.getByText(/Reservation Code/i).first().waitFor({ timeout: 20000 });
+  await page.waitForTimeout(800);
+  const shot = await itineraryOnly(page);
+  await page.getByText(/^\s*Close\s*$/i).last().click({ timeout: 5000 }).catch(() => page.keyboard.press("Escape"));
+  return shot;
+}
+
+/** Just the itinerary sheet, without the print/close bar, when it can be found. */
+async function itineraryOnly(target: Page): Promise<Buffer> {
+  const sheet = await target
+    .evaluate(() => {
+      const code = Array.from(document.querySelectorAll<HTMLElement>("body *")).find(
+        (el) => el.children.length === 0 && /reservation code/i.test(el.textContent ?? "")
+      );
+      // Walk up to the block that also holds the passenger table.
+      let el: HTMLElement | null = code ?? null;
+      while (el && !/passenger name[\s\S]*type name/i.test(el.innerText)) el = el.parentElement;
+      if (!el) return null;
+      const r = el.getBoundingClientRect();
+      return { x: r.x + window.scrollX, y: r.y + window.scrollY, width: r.width, height: el.scrollHeight };
+    })
+    .catch(() => null);
+  if (sheet && sheet.width > 200 && sheet.height > 200) {
+    const pad = 12;
+    return target.screenshot({
+      fullPage: true,
+      clip: { x: Math.max(0, sheet.x - pad), y: Math.max(0, sheet.y - pad), width: sheet.width + pad * 2, height: sheet.height + pad * 2 },
+    });
+  }
+  return target.screenshot({ fullPage: true });
+}
