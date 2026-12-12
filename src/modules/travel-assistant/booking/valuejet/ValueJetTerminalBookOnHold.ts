@@ -147,20 +147,40 @@ function tidy(text: string): string {
 async function login(page: Page, credentials: BookOnHoldCredentials): Promise<void> {
   console.log(`[${LOG}] logging in`);
   await page.goto(LOGIN_URL, { waitUntil: "domcontentloaded" });
+  // The site's cookie notice (its only button is "Accept"; the cookies are
+  // the ones it needs for login security) covers the form until accepted.
+  await acceptCookieNotice(page, 8000);
   await page.locator('input[name="username"]').fill(credentials.username);
   await page.locator('input[name="password"]').fill(credentials.password);
   // Not the "Log in with Office" checkbox: the real submit button.
   const button = page.locator('button[type="submit"]').filter({ hasText: /^Log in$/ }).first();
   await button.click({ timeout: 10000 }).catch(async (err) => {
+    await acceptCookieNotice(page, 3000);
     await page.waitForTimeout(1000);
     await button.click({ timeout: 8000, force: true }).catch(() => {
       throw err;
     });
   });
   await page.waitForURL((url) => !/\/login\/?$/.test(url.pathname), { timeout: 45000 }).catch(async () => {
-    const text = await page.evaluate(() => document.body.innerText).catch(() => "");
-    throw new Error(`ValueJet login didn't go through: ${tidy(text)}`);
+    // Only the site's own error line (wrong password, locked…), not the whole page.
+    const problem = await page
+      .locator('[role="alert"], .p-toast-message, .p-message, [class*="error" i]')
+      .allInnerTexts()
+      .then((t) => tidy(t.join(" ")).slice(0, 160))
+      .catch(() => "");
+    throw new Error(`ValueJet login didn't go through${problem ? `: ${problem}` : " — check the saved ValueJet email and password"}`);
   });
+}
+
+async function acceptCookieNotice(page: Page, waitMs: number): Promise<void> {
+  const accept = page.locator('[data-pc-section="mask"] button[aria-label="Accept"], [role="dialog"] button:has-text("Accept")').first();
+  try {
+    await accept.waitFor({ state: "visible", timeout: waitMs });
+    await accept.click({ timeout: 5000 });
+    await accept.waitFor({ state: "hidden", timeout: 5000 }).catch(() => {});
+  } catch {
+    /* no notice shown */
+  }
 }
 
 /** The terminal on kiu.click/bypass/: type a command, press Enter, read what it printed. */
@@ -169,6 +189,7 @@ export class KiuTerminal {
 
   static async open(page: Page): Promise<KiuTerminal> {
     await page.goto(TERMINAL_URL, { waitUntil: "domcontentloaded" });
+    await acceptCookieNotice(page, 3000);
     await page.getByText(/Terminal:/).first().waitFor({ state: "visible", timeout: 60000 });
     await page.waitForTimeout(1500); // the loading cover fades out after the panel appears
     return new KiuTerminal(page);
