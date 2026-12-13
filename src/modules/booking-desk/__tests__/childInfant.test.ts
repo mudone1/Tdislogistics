@@ -60,3 +60,20 @@ describe("children and infants: date of birth after the name", () => {
     expect(missingDetails(req, "2026-12-13")).toEqual(["one adult for each infant (an infant sits on an adult's lap)"]);
   });
 });
+
+describe("backup passenger reader (AI gave none)", () => {
+  it("reads titled lines, as in 'Mr. Nicholas Achikasim'", async () => {
+    ai.mockResolvedValueOnce(JSON.stringify({ airline: "United", origin: "ABV", destination: "BNI", date: "2026-12-13", time: "2pm", passengers: [], phone: "08064205018", email: "x@gmail.com" }));
+    const r = await readBookingRequest("United Nigeria airline.\n\nMr. Nicholas Achikasim\nAbuja to Benin  2pm  13/12/26.\n\nx@gmail.com\n08064205018");
+    expect(r.passengers).toEqual([{ title: "Mr", firstName: "Nicholas", lastName: "Achikasim" }]);
+  });
+
+  it("works when the AI fails, and reads a date of birth at the end", async () => {
+    ai.mockRejectedValueOnce(new Error("down"));
+    const r = await readBookingRequest("United ABV-LOS 20/12/26\nMrs Aisha BELLO\nMiss Amina Bello 12/03/2025\n08031234567 a@b.com");
+    expect(r.passengers).toEqual([
+      { title: "Mrs", firstName: "Aisha", lastName: "BELLO" },
+      { title: "Miss", firstName: "Amina", lastName: "Bello", type: "INFANT", dateOfBirth: "2025-03-12" },
+    ]);
+  });
+});

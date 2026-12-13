@@ -164,7 +164,9 @@ export async function readBookingRequest(text: string): Promise<BookingRequest> 
   const plain = parseFlightQuery(text);
   const airlineText = typeof ai.airline === "string" && ai.airline.trim() ? ai.airline.trim() : null;
   const airline = toStaffLoginAirline(airlineText) ?? airlineFromText(text);
-  const passengers = (Array.isArray(ai.passengers) ? ai.passengers : [])
+  const aiPassengers = Array.isArray(ai.passengers) && ai.passengers.length > 0 ? ai.passengers : titledLines(text);
+  if (aiPassengers !== ai.passengers && aiPassengers.length > 0) console.warn(`[booking-desk] AI gave no passengers; read ${aiPassengers.length} from titled lines`);
+  const passengers = aiPassengers
     .map((p) => p as Record<string, unknown>)
     .map((p) => ({
       ...honorificIntoName({ title: normalizeTitle(p.title) ?? titleFromGender(p.gender), rawTitle: p.title, firstName: cleanName(p.firstName), lastName: cleanName(p.lastName) }),
@@ -195,6 +197,34 @@ export async function readBookingRequest(text: string): Promise<BookingRequest> 
     phone: phoneRaw ? (normalizePhone(phoneRaw) ?? phoneRaw.trim()) : null,
     email: emailRaw ? emailRaw.trim().toLowerCase() : null,
   };
+}
+
+/**
+ * Backup when the AI gives no passengers: each line that starts with a title
+ * ("Mr. Nicholas Achikasim", "Miss Amina BELLO 12/03/2025") is a passenger.
+ * A CAPS word is the surname, otherwise the last word; a date at the end is
+ * the date of birth (day first).
+ */
+export function titledLines(text: string): Record<string, unknown>[] {
+  const out: Record<string, unknown>[] = [];
+  for (const line of text.split(/\r?\n/)) {
+    const m = /^\s*(mr|mrs|ms|miss|master|mstr|dr|doctor)\.?\s+(.+?)\s*$/i.exec(line);
+    if (!m) continue;
+    let rest = m[2].replace(/[.,;]+$/, "");
+    let dateOfBirth: string | null = null;
+    const d = /\s+(\d{1,2})[/.-](\d{1,2})[/.-](\d{2}|\d{4})$/.exec(rest);
+    if (d) {
+      const year = d[3].length === 2 ? 2000 + Number(d[3]) : Number(d[3]);
+      dateOfBirth = `${year}-${d[2].padStart(2, "0")}-${d[1].padStart(2, "0")}`;
+      rest = rest.slice(0, d.index);
+    }
+    const words = rest.split(/\s+/).filter((w) => /^[A-Za-z'-]+$/.test(w));
+    if (words.length < 2) continue;
+    const caps = words.find((w) => w.length > 1 && w === w.toUpperCase());
+    const lastName = caps ?? words[words.length - 1];
+    out.push({ title: m[1], gender: null, firstName: words.filter((w) => w !== lastName).join(" "), lastName, dateOfBirth });
+  }
+  return out;
 }
 
 /** Age in whole years on a date (both YYYY-MM-DD). */
