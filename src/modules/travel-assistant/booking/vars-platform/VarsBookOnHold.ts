@@ -548,27 +548,43 @@ export async function bookVarsPlatformOnHold(
     await page.locator(".RemoveProductButton2").first().waitFor({ state: "visible", timeout: 15000 }).catch(() => {
       /* nothing auto-added — fine */
     });
+    // Insurance must never be booked (TDIS team, 2026-12-13): remove every
+    // add-on, check the list is empty, try again, and if anything is still
+    // there stop BEFORE the passenger page — nothing is held — so the
+    // control room can send the B request again.
     const removeButtons = page.locator(".RemoveProductButton2");
-    const removeCount = await removeButtons.count();
-    for (let i = 0; i < removeCount; i++) {
-      // Confirmed via a real run (United Nigeria): a loading spinner
-      // ("#spinnerModal.in") can intercept the click here even though the
-      // button itself is visible/enabled — wait for it to clear both
-      // before and after, and don't let one failed removal (still
-      // best-effort — a leftover add-on isn't worth aborting the booking
-      // over) abort the loop.
-      await page.locator("#spinnerModal.in").waitFor({ state: "hidden", timeout: 10000 }).catch(() => {});
-      // Always click index 0 — each removal re-renders the list and shifts indices.
-      await removeButtons
-        .first()
-        .click({ timeout: 10000 })
-        .catch((err) => console.warn(`[${logTag}] remove-product click ${i} failed, continuing: ${err}`));
-      await page.locator("#spinnerModal.in").waitFor({ state: "hidden", timeout: 10000 }).catch(() => {});
-      // Reduced from 300ms — the spinner-hidden wait above already
-      // confirms the removal's postback finished; this is just a small
-      // margin for the list DOM to re-render before the next iteration's
-      // index-0 click, not a real settle time we've seen fail at 150ms.
-      await page.waitForTimeout(150);
+    const addOnsLeft = async () => {
+      let n = 0;
+      const all = await removeButtons.count();
+      for (let i = 0; i < all; i++) if (await removeButtons.nth(i).isVisible().catch(() => false)) n++;
+      return n;
+    };
+    for (let round = 0; round < 3; round++) {
+      const left = await addOnsLeft();
+      if (left === 0) break;
+      for (let i = 0; i < left; i++) {
+        // Confirmed via a real run (United Nigeria): a loading spinner
+        // ("#spinnerModal.in") can intercept the click here even though the
+        // button itself is visible/enabled — wait for it to clear both
+        // before and after. A failed click is retried in the next round.
+        await page.locator("#spinnerModal.in").waitFor({ state: "hidden", timeout: 10000 }).catch(() => {});
+        // Always click the first visible one — each removal re-renders the list and shifts indices.
+        await removeButtons
+          .filter({ visible: true })
+          .first()
+          .click({ timeout: 10000 })
+          .catch((err) => console.warn(`[${logTag}] remove-product click failed (round ${round + 1}): ${err}`));
+        await page.locator("#spinnerModal.in").waitFor({ state: "hidden", timeout: 10000 }).catch(() => {});
+        // Small margin for the list DOM to re-render before the next click.
+        await page.waitForTimeout(150);
+      }
+      await page.waitForTimeout(500);
+    }
+    const stillOn = await addOnsLeft();
+    if (stillOn > 0) {
+      throw new Error(
+        `Travel insurance (or another add-on) could not be removed — ${stillOn} still on the booking, so I stopped and nothing was booked. Please send the B request again.`
+      );
     }
 
     await clickNext(page, "products", logTag);
