@@ -1242,7 +1242,6 @@ export async function clickNext(
   const next = page
     .locator('button, a, input[type="submit"], input[type="button"]')
     .filter({ hasText: /^next$/i })
-    .filter({ visible: true })
     .last();
 
   try {
@@ -1250,6 +1249,11 @@ export async function clickNext(
     // here on three pages of one booking, each time followed by the direct
     // click below working at once — 45s of every booking spent waiting.
     // A page that has no Next at all (confirmation-summary) is told sooner.
+    // Keep `.last()` over ALL Next controls (not just visible ones): on a
+    // United round trip the last VISIBLE Next on the products page is the
+    // wrong one — clicking it left the passenger form unopened, three
+    // failed holds on 2026-12-13 — while the fallback below (the FIRST
+    // Next, dispatched) is the one that works there.
     await next.click({ timeout: required ? 5000 : 3000 });
   } catch (err) {
     // Same custom-toggle-control pattern seen on the Return/OneWay,
