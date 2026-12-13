@@ -32,7 +32,10 @@ export async function parseUnknownDocumentImage(
 ): Promise<DocumentParseResult> {
   const [idResult, ticketResult] = await Promise.allSettled([
     parseIdDocumentImage(buffer, mimeType),
-    opts.checkTicket
+    // With name lists on, a ticket is still recognised (so it's never read as a
+    // list of names), but only answered when checkTicket says so (TDIS: names
+    // from a ticket only on "X", 2026-12-13).
+    opts.checkTicket || opts.checkNote
       ? parseTicketImage(buffer, mimeType)
       : Promise.resolve<TicketParseResult>({ isTicket: false, readable: false, passengerNames: [], pnr: null, ticketNumber: null }),
   ]);
@@ -41,7 +44,7 @@ export async function parseUnknownDocumentImage(
   const ticket = ticketResult.status === "fulfilled" ? ticketResult.value : null;
 
   if (id?.isIdDocument) return { kind: "ID", id };
-  if (ticket?.isTicket) return { kind: "TICKET", ticket };
+  if (ticket?.isTicket) return opts.checkTicket ? { kind: "TICKET", ticket } : { kind: "NONE" };
 
   // Both checks came back with a real (non-throwing) answer, neither found
   // anything — genuinely not an ID or a ticket, stay silent as before.

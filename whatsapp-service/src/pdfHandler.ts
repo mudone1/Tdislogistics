@@ -72,7 +72,7 @@ export async function handleIncomingPdf(msg: IncomingPdf, sender: MessageSender)
   for (const [i, page] of pages.entries()) {
     const startedAt = Date.now();
     try {
-      const result = await sendDocumentImage(sessionKey, msg.senderName, page, "image/png", deliberate, deliberate);
+      const result = await sendDocumentImage(sessionKey, msg.senderName, page, "image/png", msg.hasExplicitCommand, deliberate); // a ticket only on "X"
       const useful = result.kind !== "NONE" && !!result.reply;
       if (useful && !replies.includes(result.reply!)) replies.push(result.reply!);
       if (result.kind !== "NONE") {

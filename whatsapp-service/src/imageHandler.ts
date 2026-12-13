@@ -56,7 +56,9 @@ export async function handleIncomingImage(msg: IncomingImage, sender: MessageSen
   const sessionKey = `whatsapp:${msg.chatId}`;
   setLastImage(msg.chatId, msg.buffer, msg.mimeType);
 
-  const checkTicket = !msg.isGroup || msg.hasExplicitCommand;
+  // Names from a ticket or booking screenshot only on "X" (TDIS, 2026-12-13);
+  // ID cards and handwritten / typed name lists are read without it.
+  const checkTicket = msg.hasExplicitCommand;
 
   // Deposit-tracking's own vision check, independent of the ID/ticket
   // check below — runs for any GROUP image (private chats never track
@@ -84,7 +86,7 @@ export async function handleIncomingImage(msg: IncomingImage, sender: MessageSen
   const startedAt = Date.now();
   const source = msg.source ?? "PHOTO";
   try {
-    const result = await sendDocumentImage(sessionKey, msg.senderName, msg.buffer, msg.mimeType, checkTicket, !!msg.checkNote && checkTicket);
+    const result = await sendDocumentImage(sessionKey, msg.senderName, msg.buffer, msg.mimeType, checkTicket, !!msg.checkNote);
     const willReply = result.kind !== "NONE" && !!result.reply;
     // Recorded before the reply goes out, so a failed send can't lose it;
     // "replied" means the bot produced a reply for the customer.
