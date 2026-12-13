@@ -195,6 +195,12 @@ const sessionCache = new Map<
 // in either direction only costs a little speed, never correctness.
 const SESSION_MAX_AGE_MS = 25 * 60 * 1000;
 
+// Drops the saved login for one account, so its next booking logs in from
+// scratch instead of reusing this session's cookies.
+export function forgetSession(logTag: string, username: string): void {
+  sessionCache.delete(`${logTag}:${username}`);
+}
+
 // Establishes a logged-in page, reusing a cached session when one exists
 // and still checks out live, otherwise falling back to a full login —
 // identical mechanism/selectors as before, just conditionally skipped.
@@ -582,6 +588,9 @@ export async function bookVarsPlatformOnHold(
     }
     const stillOn = await addOnsLeft();
     if (stillOn > 0) {
+      // Close the session entirely (the browser closes in `finally`) and
+      // forget its cookies, so the B request sent again starts afresh.
+      forgetSession(logTag, credentials.username);
       throw new Error(
         `Travel insurance (or another add-on) could not be removed — ${stillOn} still on the booking, so I stopped and nothing was booked. Please send the B request again.`
       );
