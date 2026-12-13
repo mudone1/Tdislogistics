@@ -334,9 +334,17 @@ export async function terminalPicture(page: Page, fromCommand = "ER"): Promise<B
       }
     }
     if (start < 0) return null;
-    // The end: the last line WS printed (a bare ">" prompt doesn't count).
-    let end = texts.length - 1;
-    while (end > start && /^>?$/.test(texts[end].textContent!.trim())) end--;
+    // The end: the last line before the next bare ">" prompt (or the KIU
+    // copyright bar). Was "the last text on the page", which reached the
+    // copyright line at the foot of the opened-up terminal: each part came
+    // out thousands of pixels tall, mostly empty (2026-12-13, 1018x7594).
+    let end = start;
+    for (let i = start + 1; i < texts.length; i++) {
+      const t = texts[i].textContent!.trim();
+      if (/copyright|KIU System Solutions/i.test(t)) break;
+      if (t === ">" && i > start + 1) break;
+      end = i;
+    }
     const top = rectOf(texts[start]).top;
     let bottom = top;
     let left = Infinity;
