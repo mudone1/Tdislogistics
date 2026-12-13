@@ -83,6 +83,9 @@ export interface ReturnLegFollowUp {
 
 export interface OrchestratorOutput {
   reply: string;
+  // International route with no prices online: staff quote it by hand
+  // (the WhatsApp bot alerts the control room).
+  manualQuote?: { origin: string; destination: string; date: string; returnDate: string | null };
   followUp?: ReturnLegFollowUp;
   outbound?: FlightSearchResult;
   return?: FlightSearchResult;
@@ -613,9 +616,12 @@ async function runFlightQuote(
         !hasDirectLinks(slots.origin!, slots.destination!, slots.date!) &&
         !hasDirectLinks(slots.destination!, slots.origin!, slots.returnDate!)
       ) {
-        const reply = describeAllFailed([...outbound.failedAirlines, ...back.failedAirlines], airlines);
+        const allFailed = [...outbound.failedAirlines, ...back.failedAirlines];
+        const reply = describeAllFailed(allFailed, airlines);
         await ChatMemoryRepository.appendMessage(session.id, "ASSISTANT", reply);
-        return { reply };
+        return needsManualQuote(allFailed, airlines)
+          ? { reply, manualQuote: { origin: slots.origin!, destination: slots.destination!, date: slots.date!, returnDate: slots.returnDate ?? null } }
+          : { reply };
       }
 
       // One after the other, so the two legs get consecutive reference numbers.
@@ -656,7 +662,9 @@ async function runFlightQuote(
       const failed = describeAllFailed(data.failedAirlines, airlines);
       const reply = `${opts.legLabel ?? ""}${formatRouteHeader(slots.origin!, slots.destination!, slots.date!)}\n${failed}`;
       await ChatMemoryRepository.appendMessage(session.id, "ASSISTANT", reply);
-      return { reply };
+      return needsManualQuote(data.failedAirlines, airlines)
+        ? { reply, manualQuote: { origin: slots.origin!, destination: slots.destination!, date: slots.date!, returnDate: null } }
+        : { reply };
     }
 
     const record = data.options.length > 0 ? await FlightSearchHistoryRepository.saveSearch(session.id, data, airlines) : null;
@@ -684,6 +692,13 @@ async function runFlightQuote(
     await ChatMemoryRepository.appendMessage(session.id, "ASSISTANT", reply);
     return { reply };
   }
+}
+
+/** International route, Google Flights answered but had no prices, and the Nigerian airlines don't fly it. */
+export function needsManualQuote(failedAirlines: FailedAirline[], queriedAirlines: readonly string[]): boolean {
+  if (!queriedAirlines.includes("GOOGLEFLIGHTS")) return false;
+  if (failedAirlines.some((f) => f.airline === "GOOGLEFLIGHTS")) return false;
+  return failedAirlines.every((f) => /doesn'?t fly/i.test(f.error));
 }
 
 function describeAllFailed(failedAirlines: FailedAirline[], queriedAirlines: readonly string[] = []): string {

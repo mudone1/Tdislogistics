@@ -1,5 +1,5 @@
 import { SEARCH_ONLY_MODE } from "./config";
-import { askAssistant, askReturnLeg } from "./assistantClient";
+import { askAssistant, askReturnLeg, type ManualQuote } from "./assistantClient";
 import { mentionsBot, stripTrigger } from "./messageHandler";
 import type { IncomingMessage, MessageSender } from "./messageHandler";
 import { replyText } from "./monitoring";
@@ -157,7 +157,11 @@ function keepTyping(setTyping: () => Promise<void>): () => void {
   return () => clearInterval(timer);
 }
 
-export async function handleSearchOnlyMessage(msg: IncomingMessage, sender: MessageSender): Promise<void> {
+// Told when a quote needs staff (international, no prices online); the
+// WhatsApp service posts it to the control room.
+export type ManualQuoteAlert = (chatId: string, isGroup: boolean, quote: ManualQuote) => Promise<void>;
+
+export async function handleSearchOnlyMessage(msg: IncomingMessage, sender: MessageSender, onManualQuote?: ManualQuoteAlert): Promise<void> {
   const tagged = msg.isGroup && mentionsBot(msg.text);
   const asked = msg.isGroup ? groupQuoteRequest(msg.text, msg.quotedText, tagged) : msg.text.trim();
   if (asked === null) {
@@ -199,7 +203,7 @@ export async function handleSearchOnlyMessage(msg: IncomingMessage, sender: Mess
   queue.texts.add(textKey);
   // Acknowledge now, even when it has to wait its turn.
   if (isSearch) await reply(waitsBehind > 0 ? replyText("search.ack_queued") : replyText("general.ack"));
-  const turn = queue.tail.then(() => runSearchOnly(msg, message, reply, sender));
+  const turn = queue.tail.then(() => runSearchOnly(msg, message, reply, sender, onManualQuote));
   queue.tail = turn.catch(() => {});
   try {
     await turn;
@@ -217,7 +221,8 @@ async function runSearchOnly(
   msg: IncomingMessage,
   message: string,
   reply: (text: string) => Promise<void>,
-  sender: MessageSender
+  sender: MessageSender,
+  onManualQuote?: ManualQuoteAlert
 ): Promise<void> {
   const sessionKey = `whatsapp:${msg.chatId}`;
   let stopTyping = keepTyping(() => sender.setTyping(msg.chatId));
@@ -229,6 +234,9 @@ async function runSearchOnly(
     stopTyping();
     await reply(result.reply);
     followUp = result.followUp;
+    if (result.manualQuote && onManualQuote) {
+      await onManualQuote(msg.chatId, msg.isGroup, result.manualQuote).catch((err) => console.error("[search-only] manual quote alert failed:", err));
+    }
   } catch (err) {
     stopTyping();
     console.error(`[whatsapp] search-only assistant call failed for chat ${msg.chatId}:`, err);

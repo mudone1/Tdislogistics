@@ -403,6 +403,12 @@ describe("R: reschedule (United, Enugu Air, XeJet, Rano)", () => {
     expect(sent.find((s) => s.image)).toEqual({ chatId: GROUP, text: "Kindly advise issuance", image: true });
   });
 
+  it("manual quote alert: the control room gets the route and date", async () => {
+    const { sent, desk } = setup([]);
+    await desk.alertManualQuote(GROUP, true, { origin: "SAI", destination: "LOS", date: "2027-03-01", returnDate: null });
+    expect(sent.pop()).toEqual({ chatId: ROOM, text: "🔎 *Needs a manual quote* — Don's group\nSAI-LOS, 1 March 2027\nNo prices online (connecting flights). Kindly send the options to the group." });
+  });
+
   it("ValueJet: left to the staff; R without a reply: not a reschedule", async () => {
     const { sent, say } = setup([]);
     await say("R 20 Dec", { quoted: { messageId: "v", text: "ValueJet VK321 PNR SJZYUR" } });
