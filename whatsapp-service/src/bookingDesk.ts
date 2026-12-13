@@ -212,6 +212,9 @@ export function flightsInText(text: string): TicketRead["flights"] {
 }
 
 /** The reschedule mail, the way TDIS staff write it. */
+// Where staff send a reschedule mail, per airline (TDIS to supply each).
+export const RESCHEDULE_EMAILS: Record<string, string> = {};
+
 export function rescheduleMail(m: { pnr: string; surnames: string[]; route: string | null; date: string | null; time: string | null }): string {
   return [
     "Kindly reschedule tickets,",
@@ -811,6 +814,9 @@ export class BookingDesk {
             time: c?.time ?? done.time,
           })
         );
+        // The airline's address on its own, so staff copy it straight into the mail.
+        const email = RESCHEDULE_EMAILS[req.details!.airline ?? ""];
+        await this.toControlRoom(email ?? `(${airline}'s reschedule email isn't saved yet)`);
         await this.io.sendText(req.chatId, "Sending mail");
         return;
       }
