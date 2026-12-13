@@ -37,6 +37,12 @@ export async function replyText(
   return resolveTemplate(key, await overrides(), vars);
 }
 
+/** All edited wording at once, as a plain function (for code that builds a reply in one go). */
+export async function editedWording(): Promise<(key: string, vars?: Record<string, string | number | null | undefined>) => string> {
+  const map = await overrides();
+  return (key, vars) => resolveTemplate(key, map, vars);
+}
+
 /** Forget cached edits (after a save in this same instance). */
 export function clearTemplateCache(): void {
   cache = null;

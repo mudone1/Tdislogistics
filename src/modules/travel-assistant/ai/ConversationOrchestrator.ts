@@ -1,3 +1,5 @@
+import { resolveTemplate } from "../../whatsapp-ops/templates/catalog";
+import { editedWording } from "../../whatsapp-ops/templates/server";
 import { jsonCompletion, type ChatMessage } from "./llmClient";
 import { SYSTEM_PROMPT } from "./systemPrompt";
 import { STAFF_KNOWLEDGE } from "./staffProfiles";
@@ -613,7 +615,7 @@ async function runFlightQuote(
         !hasDirectLinks(slots.origin!, slots.destination!, slots.date!) &&
         !hasDirectLinks(slots.destination!, slots.origin!, slots.returnDate!)
       ) {
-        const reply = describeAllFailed([...outbound.failedAirlines, ...back.failedAirlines], airlines);
+        const reply = describeAllFailed([...outbound.failedAirlines, ...back.failedAirlines], airlines, await editedWording());
         await ChatMemoryRepository.appendMessage(session.id, "ASSISTANT", reply);
         return { reply };
       }
@@ -653,7 +655,7 @@ async function runFlightQuote(
     }
 
     if (chosen.length === 0 && dataAll.options.length === 0 && !hasDirectLinks(slots.origin!, slots.destination!, slots.date!)) {
-      const failed = describeAllFailed(data.failedAirlines, airlines);
+      const failed = describeAllFailed(data.failedAirlines, airlines, await editedWording());
       const reply = `${opts.legLabel ?? ""}${formatRouteHeader(slots.origin!, slots.destination!, slots.date!)}\n${failed}`;
       await ChatMemoryRepository.appendMessage(session.id, "ASSISTANT", reply);
       return { reply };
@@ -691,7 +693,10 @@ async function runFlightQuote(
 export const NO_FLIGHT_REPLY = "Sorry, there's no flight for this route on this date. Kindly search another date.";
 export const SEARCH_FAILED_REPLY = "Sorry, I couldn't complete that search just now. Kindly try again in a moment.";
 
-export function describeAllFailed(failedAirlines: FailedAirline[], queriedAirlines: readonly string[] = []): string {
+type Wording = (key: string, vars?: Record<string, string | number | null | undefined>) => string;
+const DEFAULT_WORDING: Wording = (key, vars) => resolveTemplate(key, new Map(), vars);
+
+export function describeAllFailed(failedAirlines: FailedAirline[], queriedAirlines: readonly string[] = [], say: Wording = DEFAULT_WORDING): string {
   if (failedAirlines.length > 0) {
     console.warn(`[travel-assistant] no options: ${failedAirlines.map((f) => `${f.airline}: ${f.error}`).join("; ")}`);
   }
@@ -701,14 +706,15 @@ export function describeAllFailed(failedAirlines: FailedAirline[], queriedAirlin
   const counted = international ? failedAirlines.filter((f) => f.airline === "GOOGLEFLIGHTS") : failedAirlines;
   // Every airline (or the international search) couldn't be reached: an outage, not an answer.
   const queriedCount = international ? 1 : queriedAirlines.length || failedAirlines.length;
-  if (counted.length > 0 && counted.length >= queriedCount && !counted.some(answered)) return SEARCH_FAILED_REPLY;
+  if (counted.length > 0 && counted.length >= queriedCount && !counted.some(answered)) return say("quote.search_failed");
 
   // The earliest date an airline says it flies next, if any.
   const nextDates = failedAirlines
     .map((f) => f.error.match(/next available date is ([^;.)]+)/i)?.[1]?.trim())
     .filter((d): d is string => !!d && !Number.isNaN(Date.parse(d)))
     .sort((a, b) => Date.parse(a) - Date.parse(b));
-  return nextDates.length > 0 ? `${NO_FLIGHT_REPLY}\nThe next available flight is on ${nextDates[0]}.` : NO_FLIGHT_REPLY;
+  const none = say("quote.no_flight");
+  return nextDates.length > 0 ? `${none}\n${say("quote.next_date", { date: nextDates[0] })}` : none;
 }
 
 const FAILURE_CLAIM_PATTERNS = [/couldn'?t find/i, /couldn'?t reach/i, /no flights/i, /search failed/i, /didn'?t find/i];

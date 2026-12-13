@@ -18,10 +18,10 @@ import { isAlertsOnCommand, registerAlertChat, saveAdminChatIfNew, startOpsAlert
 let liveSendText: ((chatId: string, text: string) => Promise<void>) | null = null;
 // Group subject lookup on the live connection (booking desk).
 let liveGroupName: ((chatId: string) => Promise<string>) | null = null;
-import { BookingDesk, bookingDeskEnabled, fileControlRoomStore, isBareTrigger, isBookingTrigger, isOpenTicketTrigger, isRescheduleTrigger } from "./bookingDesk";
+import { BookingDesk, bookingDeskEnabled, setDeskWording, fileControlRoomStore, isBareTrigger, isBookingTrigger, isOpenTicketTrigger, isRescheduleTrigger } from "./bookingDesk";
 import { bookingDeskApi } from "./bookingDeskApi";
 import { alertNumber } from "./opsAlerts";
-import { getLastImage } from "./lastImageCache";
+import { getLastImage, setLastImage } from "./lastImageCache";
 
 // One booking desk per process: its requests and reminders outlive both a
 // single message and a reconnect.
@@ -45,8 +45,14 @@ import { startDepositScheduler } from "./depositScheduler";
 import { BOT_MENTION_TRIGGER, SEARCH_ONLY_MODE } from "./config";
 import { handleSearchOnlyMessage } from "./searchOnly";
 import { checkIssuedTicket } from "./issuedTickets";
-import { bindSocketSend, gateway, isPaused, recordExtraction, recordInbound, markInbound, replyText, noteGroupTitle, opsEvent, seenInboundBefore, setConnectionState, setGroupTitle, type ExtractionReport, type Workflow } from "./monitoring";
+import { bindSocketSend, featureOn, gateway, isPaused, recordExtraction, recordInbound, markInbound, replyText, noteGroupTitle, opsEvent, seenInboundBefore, setConnectionState, setGroupTitle, type ExtractionReport, type Workflow } from "./monitoring";
 import { contentTypeOf } from "./monitoring/identity";
+
+// What this number does is set per number in the ops dashboard; the env
+// settings are the defaults until a switch is set there.
+const deskOn = () => featureOn("BOOKING_DESK", bookingDeskEnabled());
+// The desk's fixed messages follow the dashboard's edited wording.
+setDeskWording(replyText);
 
 // "2348012345678:12@s.whatsapp.net" / "123456789@lid" -> "2348012345678" / "123456789"
 function jidUser(jid: string): string {
@@ -317,7 +323,7 @@ export async function connectWhatsApp(): Promise<void> {
       // Issued tickets: a picture or PDF in a group or private chat where the
       // desk has an open hold is read quietly and, if it is that hold's issued
       // ticket, recorded. Runs alongside whatever else handles the message.
-      if (bookingDeskEnabled()) {
+      if (deskOn()) {
         const media = normalizeMessageContent(m.message);
         const doc = media?.documentMessage;
         const kind = media?.imageMessage ? "image" : doc && /pdf/i.test(doc.mimetype ?? doc.fileName ?? "") ? "pdf" : null;
@@ -346,13 +352,13 @@ export async function connectWhatsApp(): Promise<void> {
         // "R ..." sent on its own right after a ticket picture (not as a reply):
         // it means that picture (TDIS, 2026-12-13).
         const lastTicket = isRescheduleTrigger(deskText) && !contextInfo?.quotedMessage ? getLastImage(chatId) : null;
-        if (bookingDeskEnabled() && !isGroup && isRescheduleTrigger(deskText) && !contextInfo?.quotedMessage && !lastTicket) {
+        if (deskOn() && !isGroup && isRescheduleTrigger(deskText) && !contextInfo?.quotedMessage && !lastTicket) {
           workflow = "BOOKING";
           markInbound(inboundId, "ANSWERED", "reschedule_needs_ticket");
-          await sender.sendText(chatId, "To reschedule, reply R to the ticket picture, e.g. \"R Wednesday 4pm\".");
+          await sender.sendText(chatId, replyText("desk.r_needs_ticket"));
           continue;
         }
-        if (bookingDeskEnabled() && deskText.trim()) {
+        if (deskOn() && deskText.trim()) {
           workflow = "BOOKING";
           const key = m.key as typeof m.key & { senderPn?: string; participantPn?: string };
           const handled = await bookingDesk
@@ -425,6 +431,10 @@ export async function connectWhatsApp(): Promise<void> {
         const docMime = doc?.mimetype ?? "";
         if (doc && (docMime === "application/pdf" || docMime.startsWith("image/"))) {
           workflow = "OCR";
+          if (!featureOn("DOCUMENTS")) {
+            markInbound(inboundId, "IGNORED", "documents_off_for_this_number");
+            continue;
+          }
           if (deferredFor("OCR")) continue;
           const buffer = await downloadMediaMessage({ ...m, message: content } as never, "buffer", {}).catch((err) => {
             console.error(`[search-only] document download failed for ${chatId}:`, err);
@@ -456,6 +466,15 @@ export async function connectWhatsApp(): Promise<void> {
         }
         if (content?.imageMessage) {
           workflow = "OCR";
+          if (!featureOn("DOCUMENTS")) {
+            // Not read on this number, but kept for an "R" sent right after it.
+            if (deskOn()) {
+              const pic = await downloadMediaMessage({ ...m, message: content } as never, "buffer", {}).catch(() => null);
+              if (pic) setLastImage(chatId, pic as Buffer, content.imageMessage.mimetype || "image/jpeg");
+            }
+            markInbound(inboundId, "IGNORED", "documents_off_for_this_number");
+            continue;
+          }
           if (deferredFor("OCR")) continue;
           const image = content.imageMessage;
           const buffer = await downloadMediaMessage({ ...m, message: content } as never, "buffer", {}).catch((err) => {
@@ -483,6 +502,10 @@ export async function connectWhatsApp(): Promise<void> {
         // Extract/X/"use this name" as its own message: the replied-to image,
         // or (private chat) the last image sent here.
         if (isExtractCommand(raw)) {
+          if (!featureOn("DOCUMENTS")) {
+            markInbound(inboundId, "IGNORED", "documents_off_for_this_number");
+            continue;
+          }
           if (deferredFor("OCR")) continue;
           workflow = "OCR";
           const contextInfo = content?.extendedTextMessage?.contextInfo;
@@ -544,6 +567,10 @@ export async function connectWhatsApp(): Promise<void> {
         }
         if (!raw.trim()) {
           markInbound(inboundId, "IGNORED", "not_text");
+          continue;
+        }
+        if (!featureOn("QUOTES")) {
+          markInbound(inboundId, "IGNORED", "quotes_off_for_this_number");
           continue;
         }
         if (deferredFor("FLIGHT_SEARCH")) continue;

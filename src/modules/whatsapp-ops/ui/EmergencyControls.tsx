@@ -96,6 +96,9 @@ export default function EmergencyControls() {
         </div>
       </div>
 
+      {/* What this number does */}
+      <FeaturesCard isAdmin={isAdmin} />
+
       {/* Per workflow */}
       <div className="card">
         <h2>Individual workflows</h2>
@@ -175,7 +178,7 @@ export default function EmergencyControls() {
           onConfirm={async (reason) => {
             const res = await api<{ state: ControlStateView }>("/api/ops/whatsapp/control", {
               method: "POST",
-              body: JSON.stringify({ scope: pending.control.scope, action: pending.action, reason, expectedVersion: pending.control.version }),
+              body: JSON.stringify({ channelId: status.channelId, scope: pending.control.scope, action: pending.action, reason, expectedVersion: pending.control.version }),
             });
             setLastChange({ scope: res.state.scope, version: res.state.version, at: res.state.changedAt });
             setPending(null);
@@ -281,4 +284,76 @@ function ConfirmDialog({ pending, onCancel, onConfirm }: { pending: Pending; onC
       </form>
     </div>
   );
+}
+
+// Which jobs this WhatsApp number does. Unlike a pause, this is the number's
+// normal setup: e.g. the main number does quotes only and the second number
+// does the booking desk.
+function FeaturesCard({ isAdmin }: { isAdmin: boolean }) {
+  const { status, api, refreshStatus } = useOps();
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  if (!status) return null;
+  const name = status.channels.find((c) => c.id === status.channelId)?.label ?? status.channelId;
+  return (
+    <div className="card">
+      <h2>What this number does — {name}</h2>
+      <p className="muted small">
+        Turn a job on or off for this number. The bot applies it within a few seconds. &quot;Server default&quot; means it follows the
+        bot&apos;s own setup until you choose here.
+      </p>
+      {error && <div className="error-text small">{error}</div>}
+      <div className="workflow-list">
+        {status.features.map((f) => {
+          const on = f.state === "ON";
+          const off = f.state === "OFF";
+          return (
+            <div key={f.key} className={`workflow-row ${off ? "is-paused" : ""}`}>
+              <div className="workflow-text">
+                <div className="row gap-s">
+                  <strong>{f.label}</strong>
+                  <span className={`pill pill-${on ? "ok" : off ? "danger" : "neutral"}`}>{on ? "On" : off ? "Off" : "Server default"}</span>
+                </div>
+                <div className="muted small">{f.description}</div>
+                {f.changedAt && (
+                  <div className="small">
+                    Set {lagosDateTime(f.changedAt)} by {f.changedByEmail ?? "an admin"}
+                  </div>
+                )}
+              </div>
+              <div className="row gap-s">
+                <button
+                  className={`btn btn-small ${on ? "btn-ok" : "btn-ghost"}`}
+                  disabled={!isAdmin || busy !== null || on}
+                  onClick={() => void change(f.key, true)}
+                >
+                  On
+                </button>
+                <button
+                  className={`btn btn-small ${off ? "btn-danger" : "btn-ghost"}`}
+                  disabled={!isAdmin || busy !== null || off}
+                  onClick={() => void change(f.key, false)}
+                >
+                  Off
+                </button>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+
+  async function change(key: string, on: boolean) {
+    setBusy(key);
+    setError(null);
+    try {
+      await api("/api/ops/whatsapp/features", { method: "POST", body: JSON.stringify({ channelId: status!.channelId, key, on }) });
+      await refreshStatus();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(null);
+    }
+  }
 }

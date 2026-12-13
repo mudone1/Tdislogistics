@@ -592,6 +592,398 @@ export const TEMPLATES: TemplateDef[] = [
     defaultText: "That's not one of the options above.\n\n{page}",
   },
   {
+    "key": "quote.no_flight",
+    "group": "Quotes (Q)",
+    "audience": "Customers & staff",
+    "label": "No flight on that date",
+    "description": "A search found no flight for the route on that date.",
+    "placeholders": [],
+    "defaultText": "Sorry, there's no flight for this route on this date. Kindly search another date."
+  },
+  {
+    "key": "quote.next_date",
+    "group": "Quotes (Q)",
+    "audience": "Customers & staff",
+    "label": "Next available date",
+    "description": "Added under \"No flight on that date\" when an airline gives its next flying date.",
+    "placeholders": [
+      {
+        "name": "date",
+        "required": true,
+        "sample": "2027-03-05",
+        "description": "the next date the airline flies"
+      }
+    ],
+    "defaultText": "The next available flight is on {date}."
+  },
+  {
+    "key": "quote.search_failed",
+    "group": "Quotes (Q)",
+    "audience": "Customers & staff",
+    "label": "Search couldn't be completed",
+    "description": "Every airline search failed (an outage, not \"no flight\").",
+    "placeholders": [],
+    "defaultText": "Sorry, I couldn't complete that search just now. Kindly try again in a moment."
+  },
+  {
+    "key": "desk.ack",
+    "group": "Booking desk (B, R, open tkt)",
+    "audience": "Customers & staff",
+    "label": "Request received",
+    "description": "First reply to B, R or open tkt.",
+    "placeholders": [],
+    "defaultText": "Copy"
+  },
+  {
+    "key": "desk.not_set_up",
+    "group": "Booking desk (B, R, open tkt)",
+    "audience": "Customers & staff",
+    "label": "No control room yet",
+    "description": "B, R or open tkt sent before a control room group was set.",
+    "placeholders": [],
+    "defaultText": "Booking isn't set up yet — no control room group. (Admin: send \"set control room\" in that group.)"
+  },
+  {
+    "key": "desk.control_room_set",
+    "group": "Booking desk (B, R, open tkt)",
+    "audience": "Staff",
+    "label": "Control room set",
+    "description": "After the admin sends \"set control room\".",
+    "placeholders": [],
+    "defaultText": "✅ This group is now the booking control room."
+  },
+  {
+    "key": "desk.control_room_not_admin",
+    "group": "Booking desk (B, R, open tkt)",
+    "audience": "Staff",
+    "label": "Control room: not the admin",
+    "description": "Someone other than the admin tried \"set control room\".",
+    "placeholders": [],
+    "defaultText": "Only the admin number can set the control room."
+  },
+  {
+    "key": "desk.missing",
+    "group": "Booking desk (B, R, open tkt)",
+    "audience": "Customers & staff",
+    "label": "Booking details missing",
+    "description": "A B request lacks details (names, titles, phone, ...).",
+    "placeholders": [
+      {
+        "name": "items",
+        "required": true,
+        "sample": "• Passenger title (Mr, Mrs, Ms, Dr)\n• Phone number",
+        "description": "the missing details, one per line"
+      }
+    ],
+    "defaultText": "Please send:\n{items}"
+  },
+  {
+    "key": "desk.no_flights",
+    "group": "Booking desk (B, R, open tkt)",
+    "audience": "Customers & staff",
+    "label": "No flights for the booking",
+    "description": "The airline has no flight for the booking's route and date.",
+    "placeholders": [
+      {
+        "name": "airline",
+        "required": false,
+        "sample": "United Nigeria",
+        "description": "the airline"
+      },
+      {
+        "name": "route",
+        "required": false,
+        "sample": "ABV → LOS",
+        "description": "the route"
+      },
+      {
+        "name": "date",
+        "required": false,
+        "sample": "16 Dec 2026",
+        "description": "the date"
+      }
+    ],
+    "defaultText": "No {airline} flights {route} on {date}."
+  },
+  {
+    "key": "desk.no_return_flights",
+    "group": "Booking desk (B, R, open tkt)",
+    "audience": "Customers & staff",
+    "label": "No return flights",
+    "description": "The airline has no return flight for the booking.",
+    "placeholders": [
+      {
+        "name": "airline",
+        "required": false,
+        "sample": "United Nigeria",
+        "description": "the airline"
+      },
+      {
+        "name": "route",
+        "required": false,
+        "sample": "LOS → ABV",
+        "description": "the return route"
+      },
+      {
+        "name": "date",
+        "required": false,
+        "sample": "20 Dec 2026",
+        "description": "the return date"
+      }
+    ],
+    "defaultText": "No {airline} return flights {route} on {date}."
+  },
+  {
+    "key": "desk.choose_login",
+    "group": "Booking desk (B, R, open tkt)",
+    "audience": "Staff",
+    "label": "Which login (control room)",
+    "description": "Asked in the control room when several airline logins are saved.",
+    "placeholders": [
+      {
+        "name": "logins",
+        "required": true,
+        "sample": "1. Muhammed\n2. Aisha",
+        "description": "the numbered logins"
+      }
+    ],
+    "defaultText": "Which login should I use?\n{logins}\n\nReply with the number."
+  },
+  {
+    "key": "desk.cabin_short",
+    "group": "Booking desk (B, R, open tkt)",
+    "audience": "Customers & staff",
+    "label": "Not enough seats in the cabin",
+    "description": "The asked cabin can't seat everyone; nothing booked.",
+    "placeholders": [
+      {
+        "name": "head",
+        "required": true,
+        "sample": "Only 2 passengers available on economy on this flight.",
+        "description": "how many seats are left"
+      },
+      {
+        "name": "not_booked",
+        "required": false,
+        "sample": "\nNot booked yet: ADA OBI.",
+        "description": "passengers still to book, if any"
+      }
+    ],
+    "defaultText": "{head}{not_booked}\nKindly readjust the booking: resend it with how many passengers to book on economy and how many on premium or business."
+  },
+  {
+    "key": "desk.split",
+    "group": "Booking desk (B, R, open tkt)",
+    "audience": "Customers & staff",
+    "label": "Booking in two parts",
+    "description": "The cheapest fare can't seat everyone, so it books some first.",
+    "placeholders": [
+      {
+        "name": "count",
+        "required": true,
+        "sample": "2",
+        "description": "how many are booked first"
+      },
+      {
+        "name": "passengers",
+        "required": false,
+        "sample": "passengers",
+        "description": "\"passenger\" or \"passengers\""
+      }
+    ],
+    "defaultText": "Only {count} {passengers} available on the cheapest fare, booking the {count} first."
+  },
+  {
+    "key": "desk.open_need_pnr",
+    "group": "Booking desk (B, R, open tkt)",
+    "audience": "Customers & staff",
+    "label": "Open ticket: PNR needed",
+    "description": "\"open tkt\" sent without a PNR.",
+    "placeholders": [],
+    "defaultText": "Please send the PNR, e.g. \"open tkt ABC123\", or reply \"open tkt\" to the ticket."
+  },
+  {
+    "key": "desk.opened",
+    "group": "Booking desk (B, R, open tkt)",
+    "audience": "Customers & staff",
+    "label": "Ticket opened",
+    "description": "Caption after a ValueJet open ticket.",
+    "placeholders": [],
+    "defaultText": "Ticket opened as requested"
+  },
+  {
+    "key": "desk.r_no_pnr",
+    "group": "Booking desk (B, R, open tkt)",
+    "audience": "Customers & staff",
+    "label": "Reschedule: no PNR found",
+    "description": "R replied to a message with no PNR on it.",
+    "placeholders": [],
+    "defaultText": "Reply \"R\" to the ticket with the new date, e.g. \"R ABV-LOS 20th Dec 2pm\". I couldn't find the PNR on that message."
+  },
+  {
+    "key": "desk.r_which_airline",
+    "group": "Booking desk (B, R, open tkt)",
+    "audience": "Customers & staff",
+    "label": "Reschedule: which airline",
+    "description": "The PNR was found but not the airline.",
+    "placeholders": [
+      {
+        "name": "pnr",
+        "required": true,
+        "sample": "AGQMC8",
+        "description": "the PNR"
+      }
+    ],
+    "defaultText": "Which airline is {pnr} on? Reply \"R\" to the ticket picture, or add the airline, e.g. \"R United 20th Dec 2pm\"."
+  },
+  {
+    "key": "desk.r_needs_ticket",
+    "group": "Booking desk (B, R, open tkt)",
+    "audience": "Customers & staff",
+    "label": "Reschedule: send the ticket",
+    "description": "R in a private chat with no ticket picture before it.",
+    "placeholders": [],
+    "defaultText": "To reschedule, reply R to the ticket picture, e.g. \"R Wednesday 4pm\"."
+  },
+  {
+    "key": "desk.r_times_footer",
+    "group": "Booking desk (B, R, open tkt)",
+    "audience": "Customers & staff",
+    "label": "Reschedule: pick a time",
+    "description": "Under the list of the day's flights when no time was given.",
+    "placeholders": [],
+    "defaultText": "Reply with the number."
+  },
+  {
+    "key": "desk.quote_caption",
+    "group": "Booking desk (B, R, open tkt)",
+    "audience": "Customers & staff",
+    "label": "Reschedule price",
+    "description": "Caption on the payment page picture.",
+    "placeholders": [],
+    "defaultText": "Kindly advise issuance"
+  },
+  {
+    "key": "desk.rescheduled",
+    "group": "Booking desk (B, R, open tkt)",
+    "audience": "Customers & staff",
+    "label": "Rescheduled",
+    "description": "Caption after a free change is done.",
+    "placeholders": [],
+    "defaultText": "Ticket rescheduled as requested"
+  },
+  {
+    "key": "desk.free_change",
+    "group": "Booking desk (B, R, open tkt)",
+    "audience": "Staff",
+    "label": "Free change (control room)",
+    "description": "Asks the control room to confirm a change with nothing to pay.",
+    "placeholders": [
+      {
+        "name": "airline",
+        "required": true,
+        "sample": "United Nigeria",
+        "description": "the airline"
+      },
+      {
+        "name": "group",
+        "required": true,
+        "sample": "TDIS Abuja",
+        "description": "the group that asked"
+      },
+      {
+        "name": "flight",
+        "required": true,
+        "sample": "ABV-LOS, 20 December, 19:30",
+        "description": "the new flight"
+      }
+    ],
+    "defaultText": "*Free change* — {airline}, {group}\n{flight}\n\nKindly confirm:\n*Y* to proceed\n*N* to cancel"
+  },
+  {
+    "key": "desk.free_on_it",
+    "group": "Booking desk (B, R, open tkt)",
+    "audience": "Staff",
+    "label": "Free change: Y",
+    "description": "Control room answered Y.",
+    "placeholders": [],
+    "defaultText": "On it"
+  },
+  {
+    "key": "desk.free_aborted",
+    "group": "Booking desk (B, R, open tkt)",
+    "audience": "Staff",
+    "label": "Free change: N",
+    "description": "Control room answered N.",
+    "placeholders": [],
+    "defaultText": "Aborted"
+  },
+  {
+    "key": "desk.mail_heading",
+    "group": "Booking desk (B, R, open tkt)",
+    "audience": "Staff",
+    "label": "Reschedule by mail (control room)",
+    "description": "Heading before the mail when the change must be emailed.",
+    "placeholders": [
+      {
+        "name": "airline",
+        "required": true,
+        "sample": "Enugu Air",
+        "description": "the airline"
+      },
+      {
+        "name": "group",
+        "required": true,
+        "sample": "TDIS Abuja",
+        "description": "the group that asked"
+      }
+    ],
+    "defaultText": "📧 *Kindly send mail to reschedule* — {airline}, {group}"
+  },
+  {
+    "key": "desk.mail",
+    "group": "Booking desk (B, R, open tkt)",
+    "audience": "Staff",
+    "label": "Reschedule mail",
+    "description": "The mail itself, ready to copy.",
+    "placeholders": [
+      {
+        "name": "pnr",
+        "required": true,
+        "sample": "AGQMC8",
+        "description": "the PNR"
+      },
+      {
+        "name": "surnames",
+        "required": true,
+        "sample": "SARUMI\nOBI",
+        "description": "every passenger's surname, one per line"
+      },
+      {
+        "name": "route",
+        "required": true,
+        "sample": "ABV-LOS",
+        "description": "the route"
+      },
+      {
+        "name": "date_time",
+        "required": true,
+        "sample": "16 Dec 2026\n09:00",
+        "description": "the date, and the time on the next line"
+      }
+    ],
+    "defaultText": "Kindly reschedule tickets,\n\n{pnr}\n{surnames}\n\n{route}\n{date_time}\n\nBest regards"
+  },
+  {
+    "key": "desk.mail_sending",
+    "group": "Booking desk (B, R, open tkt)",
+    "audience": "Customers & staff",
+    "label": "Reschedule by mail (group)",
+    "description": "Told to the group when the change goes by mail.",
+    "placeholders": [],
+    "defaultText": "Sending mail"
+  },
+  {
     key: "alerts.wrapper",
     group: "Admin alerts",
     audience: "Admin",

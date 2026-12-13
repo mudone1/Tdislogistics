@@ -1,5 +1,6 @@
 import { requireOpsUser } from "@/modules/whatsapp-ops/auth/opsAuth";
 import { getOpsStatus } from "@/modules/whatsapp-ops/status";
+import { channelFrom } from "@/modules/whatsapp-ops/control";
 import { noStore, opsRouteError } from "@/modules/whatsapp-ops/http";
 
 export const runtime = "nodejs";
@@ -11,7 +12,7 @@ export const dynamic = "force-dynamic";
 export async function GET(req: Request) {
   try {
     await requireOpsUser(req);
-    return Response.json(await getOpsStatus(), { headers: noStore });
+    return Response.json(await getOpsStatus(channelFrom(req)), { headers: noStore });
   } catch (err) {
     return opsRouteError(err);
   }

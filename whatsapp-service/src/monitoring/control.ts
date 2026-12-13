@@ -101,6 +101,15 @@ export class ControlState {
     }
   }
 
+  /**
+   * What this number does, set per number in the ops dashboard (rows
+   * "FEATURE:<key>", state ON/OFF). No row: the fallback (the old env setting).
+   */
+  featureOn(key: string, fallback: boolean): boolean {
+    const row = this.rows.get(`FEATURE:${key}` as ControlScope);
+    return row ? row.state === ("ON" as ControlStateValue) : fallback;
+  }
+
   private isScopePaused(scope: ControlScope): boolean {
     const row = this.rows.get(scope);
     return !!row && row.state !== "RUNNING";

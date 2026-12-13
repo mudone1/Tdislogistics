@@ -15,6 +15,9 @@ interface OpsContextValue {
   status: OpsStatus | null;
   statusError: string | null;
   refreshStatus: () => Promise<void>;
+  // The WhatsApp number the pages are showing (main number by default).
+  channel: string;
+  setChannel: (id: string) => void;
   api: <T>(path: string, init?: RequestInit) => Promise<T>;
   download: (path: string) => Promise<void>;
 }
@@ -194,6 +197,12 @@ function Dashboard({ me, session, children, theme, toggleTheme }: { me: OpsMe; s
   const [status, setStatus] = useState<OpsStatus | null>(null);
   const [statusError, setStatusError] = useState<string | null>(null);
   const [navOpen, setNavOpen] = useState(false);
+  const [channel, setChannelState] = useState<string>(() => (typeof window !== "undefined" && localStorage.getItem("ops-channel")) || "primary");
+  const setChannel = useCallback((id: string) => {
+    localStorage.setItem("ops-channel", id);
+    setChannelState(id);
+    setStatus(null);
+  }, []);
   const tokenRef = useRef(session.access_token);
   tokenRef.current = session.access_token;
 
@@ -226,12 +235,12 @@ function Dashboard({ me, session, children, theme, toggleTheme }: { me: OpsMe; s
 
   const refreshStatus = useCallback(async () => {
     try {
-      setStatus(await api<OpsStatus>("/api/ops/whatsapp/status"));
+      setStatus(await api<OpsStatus>(`/api/ops/whatsapp/status?channel=${encodeURIComponent(channel)}`));
       setStatusError(null);
     } catch (err) {
       setStatusError(err instanceof Error ? err.message : String(err));
     }
-  }, [api]);
+  }, [api, channel]);
 
   useEffect(() => {
     void refreshStatus();
@@ -239,7 +248,10 @@ function Dashboard({ me, session, children, theme, toggleTheme }: { me: OpsMe; s
     return () => clearInterval(t);
   }, [refreshStatus]);
 
-  const ctx = useMemo(() => ({ me, status, statusError, refreshStatus, api, download }), [me, status, statusError, refreshStatus, api, download]);
+  const ctx = useMemo(
+    () => ({ me, status, statusError, refreshStatus, channel, setChannel, api, download }),
+    [me, status, statusError, refreshStatus, channel, setChannel, api, download]
+  );
   const active = (slug: string) => (slug ? pathname?.startsWith(hrefFor(slug)) : pathname === BASE_PATH);
 
   return (
@@ -287,7 +299,7 @@ const CONNECTION_LABEL: Record<string, string> = {
 };
 
 function StatusStrip({ onMenu }: { onMenu: () => void }) {
-  const { status, statusError } = useOps();
+  const { status, statusError, channel, setChannel } = useOps();
   const bot = status?.bot.state;
   const botTone = !bot ? "neutral" : bot === "RUNNING" ? "ok" : bot === "PARTIALLY_PAUSED" ? "warn" : "danger";
   const botLabel = !bot ? "—" : bot === "RUNNING" ? "Running" : bot === "PARTIALLY_PAUSED" ? `${status!.bot.pausedWorkflows.length} workflow(s) paused` : bot === "SUSPENDED_AUTO" ? "Suspended (automatic)" : "PAUSED";
@@ -297,6 +309,20 @@ function StatusStrip({ onMenu }: { onMenu: () => void }) {
   return (
     <header className="strip">
       <button className="btn btn-ghost btn-small menu-btn" onClick={onMenu} aria-label="Menu">☰</button>
+      <div className="strip-item">
+        <span className="strip-label">Number</span>
+        {status && status.channels.length > 1 ? (
+          <select className="input input-small" value={channel} onChange={(e) => setChannel(e.target.value)} aria-label="WhatsApp number">
+            {status.channels.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.label}
+              </option>
+            ))}
+          </select>
+        ) : (
+          <span className="small">{status?.channels.find((c) => c.id === channel)?.label ?? "Main number"}</span>
+        )}
+      </div>
       <div className="strip-item">
         <span className="strip-label">WhatsApp</span>
         <span className={`pill pill-${connTone}`}>{CONNECTION_LABEL[conn]}</span>

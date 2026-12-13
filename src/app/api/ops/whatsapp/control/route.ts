@@ -1,5 +1,5 @@
 import { requireOpsUser } from "@/modules/whatsapp-ops/auth/opsAuth";
-import { changeControlState, getControlStates, type ControlChange } from "@/modules/whatsapp-ops/control";
+import { changeControlState, channelFrom, getControlStates, type ControlChange } from "@/modules/whatsapp-ops/control";
 import { clientIp, noStore, opsRouteError } from "@/modules/whatsapp-ops/http";
 
 export const runtime = "nodejs";
@@ -9,7 +9,7 @@ export const dynamic = "force-dynamic";
 export async function GET(req: Request) {
   try {
     await requireOpsUser(req);
-    return Response.json({ states: await getControlStates() }, { headers: noStore });
+    return Response.json({ states: await getControlStates(channelFrom(req)) }, { headers: noStore });
   } catch (err) {
     return opsRouteError(err);
   }

@@ -1,5 +1,16 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { resolveTemplate } from "../../src/modules/whatsapp-ops/templates/catalog";
+
+// The desk's fixed messages, editable in the ops dashboard (Settings →
+// Booking desk). whatsapp.ts plugs in the dashboard's edits; without it (tests)
+// the default wording is used.
+type Wording = (key: string, vars?: Record<string, string | number | null | undefined>) => string;
+let wording: Wording = (key, vars) => resolveTemplate(key, new Map(), vars);
+export function setDeskWording(fn: Wording): void {
+  wording = fn;
+}
+const say: Wording = (key, vars) => wording(key, vars);
 
 // Booking desk: book on hold from a customer group, with staff picking whose
 // airline login to use in a control-room group.
@@ -224,18 +235,12 @@ export const RESCHEDULE_EMAILS: Record<string, string> = {
 };
 
 export function rescheduleMail(m: { pnr: string; surnames: string[]; route: string | null; date: string | null; time: string | null }): string {
-  return [
-    "Kindly reschedule tickets,",
-    "",
-    m.pnr,
-    ...(m.surnames.length ? m.surnames : ["(surname: see the ticket)"]),
-    "",
-    m.route ?? "(route: see the ticket)",
-    m.date ? shortDate(m.date) : "(date: see the request)",
-    ...(m.time ? [m.time] : []),
-    "",
-    "Best regards",
-  ].join("\n");
+  return say("desk.mail", {
+    pnr: m.pnr,
+    surnames: (m.surnames.length ? m.surnames : ["(surname: see the ticket)"]).join("\n"),
+    route: m.route ?? "(route: see the ticket)",
+    date_time: [m.date ? shortDate(m.date) : "(date: see the request)", ...(m.time ? [m.time] : [])].join("\n"),
+  });
 }
 const FREE_CHANGE_TTL_MS = 6 * 60 * 60_000; // an unanswered free change is forgotten after 6 hours
 const TIME_CHOICE_TTL_MS = 2 * 60 * 60_000; // an unanswered time pick is forgotten after 2 hours
@@ -326,7 +331,7 @@ export class BookingDesk {
 
     if (msg.isGroup && /^\s*set\s+control\s+room\s*$/i.test(msg.text)) {
       const ok = this.controlRoom.set(msg.chatId, msg.senderIds);
-      await this.io.sendText(msg.chatId, ok ? "✅ This group is now the booking control room." : "Only the admin number can set the control room.");
+      await this.io.sendText(msg.chatId, ok ? say("desk.control_room_set") : say("desk.control_room_not_admin"));
       return true;
     }
 
@@ -368,7 +373,7 @@ export class BookingDesk {
         const time = choice.times[n - 1];
         choice.req.time = time;
         if (choice.req.change) choice.req.change.time = time;
-        await this.io.sendText(msg.chatId, "Copy");
+        await this.io.sendText(msg.chatId, say("desk.ack"));
         const busyKey = `${choice.login.userId}:${choice.req.details!.airline}`;
         this.busyLogins.set(busyKey, (this.busyLogins.get(busyKey) ?? 0) + 1);
         void this.runReschedule(choice.req, choice.login).finally(() => {
@@ -388,7 +393,7 @@ export class BookingDesk {
     if (!open) return false;
     if (open.stage === "details" && msg.senderId === open.senderId && msg.text.trim()) {
       open.text = `${open.text}\n${msg.text.trim()}`;
-      await this.io.sendText(msg.chatId, "Copy");
+      await this.io.sendText(msg.chatId, say("desk.ack"));
       await this.read(open);
       return true;
     }
@@ -396,7 +401,7 @@ export class BookingDesk {
       const n = chosenNumber(msg.text, open.flights.length);
       if (n) {
         const picked = open.flights[n - 1];
-        await this.io.sendText(msg.chatId, "Copy");
+        await this.io.sendText(msg.chatId, say("desk.ack"));
         if (open.chooseLeg === "return") {
           open.returnFlight = picked;
           await this.askControlRoom(open);
@@ -415,7 +420,7 @@ export class BookingDesk {
 
   private async start(msg: DeskMessage): Promise<void> {
     if (!this.controlRoom.get()) {
-      await this.io.sendText(msg.chatId, "Booking isn't set up yet — no control room group. (Admin: send \"set control room\" in that group.)");
+      await this.io.sendText(msg.chatId, say("desk.not_set_up"));
       return;
     }
     const previous = this.byChat.get(msg.chatId);
@@ -443,7 +448,7 @@ export class BookingDesk {
     if (msg.messageId) this.bySource.set(msg.messageId, msg.text);
     if (this.bySource.size > 500) this.bySource.delete(this.bySource.keys().next().value!);
     this.byChat.set(msg.chatId, req);
-    await this.io.sendText(msg.chatId, "Copy");
+    await this.io.sendText(msg.chatId, say("desk.ack"));
     await this.read(req);
   }
 
@@ -463,7 +468,7 @@ export class BookingDesk {
 
     if (result.status === "missing") {
       req.stage = "details";
-      await this.io.sendText(req.chatId, `Please send:\n${result.missing.map((m) => `• ${m}`).join("\n")}`);
+      await this.io.sendText(req.chatId, say("desk.missing", { items: result.missing.map((m) => `• ${m}`).join("\n") }));
       return;
     }
     if (result.status === "none") {
@@ -472,8 +477,8 @@ export class BookingDesk {
       await this.io.sendText(
         req.chatId,
         back
-          ? `No ${airline} return flights ${r.destination} → ${r.origin} on ${formatDate(r.returnDate ?? null)}.`
-          : `No ${airline} flights ${r.origin} → ${r.destination} on ${formatDate(r.date)}.`
+          ? say("desk.no_return_flights", { airline, route: `${r.destination} → ${r.origin}`, date: formatDate(r.returnDate ?? null) })
+          : say("desk.no_flights", { airline, route: `${r.origin} → ${r.destination}`, date: formatDate(r.date) })
       );
       this.drop(req);
       return;
@@ -492,7 +497,7 @@ export class BookingDesk {
       const head = result.askedTime ? `${result.askedTime} ${which}isn't available on ${airline}.` : `${airline} ${which}times:`;
       await this.io.sendText(
         req.chatId,
-        `${head}\n\n${result.flights.map((f, i) => `${i + 1}. ${f.label}`).join("\n")}\n\nReply with the number.`
+        `${head}\n\n${result.flights.map((f, i) => `${i + 1}. ${f.label}`).join("\n")}\n\n${say("desk.r_times_footer")}`
       );
       return;
     }
@@ -520,7 +525,7 @@ export class BookingDesk {
   }
 
   private loginList(req: DeskRequest): string {
-    return `Which login should I use?\n${req.logins.map((l, i) => `${i + 1}. ${l.name}`).join("\n")}\n\nReply with the number.`;
+    return say("desk.choose_login", { logins: req.logins.map((l, i) => `${i + 1}. ${l.name}`).join("\n") });
   }
 
   private async askControlRoom(req: DeskRequest): Promise<void> {
@@ -617,14 +622,14 @@ export class BookingDesk {
         const notBooked = rest.length < req.details!.passengers.length ? `\nNot booked yet: ${rest.map((p) => `${p.firstName} ${p.lastName}`).join(", ")}.` : "";
         await this.io.sendText(
           req.chatId,
-          `${head}${notBooked}\nKindly readjust the booking: resend it with how many passengers to book on economy and how many on premium or business.`
+          say("desk.cabin_short", { head, not_booked: notBooked })
         );
         return;
       }
       // split: book the ones that fit on the cheapest fare, then go on with the rest.
       const { group, left } = takeSeats(rest, outcome.count);
       const k = group.filter((p) => p.type !== "INFANT").length;
-      await this.io.sendText(req.chatId, `Only ${k} passenger${k === 1 ? "" : "s"} available on the cheapest fare, booking the ${k} first.`);
+      await this.io.sendText(req.chatId, say("desk.split", { count: k, passengers: k === 1 ? "passenger" : "passengers" }));
       const first = await this.bookGroup(req, login, group);
       if (first !== "done") {
         if (first !== "failed") await this.toControlRoom(`❌ Seats changed while booking for ${req.group} — please check and book the rest by hand.`);
@@ -636,7 +641,7 @@ export class BookingDesk {
 
   private async startOpen(msg: DeskMessage): Promise<void> {
     if (!this.controlRoom.get()) {
-      await this.io.sendText(msg.chatId, "Booking isn't set up yet — no control room group. (Admin: send \"set control room\" in that group.)");
+      await this.io.sendText(msg.chatId, say("desk.not_set_up"));
       return;
     }
     // ValueJet only: on the other airlines a ticket can't be opened, so the
@@ -659,7 +664,7 @@ export class BookingDesk {
       return;
     }
     if (!pnr) {
-      await this.io.sendText(msg.chatId, "Please send the PNR, e.g. \"open tkt ABC123\", or reply \"open tkt\" to the ticket.");
+      await this.io.sendText(msg.chatId, say("desk.open_need_pnr"));
       return;
     }
     const previous = this.byChat.get(msg.chatId);
@@ -684,13 +689,13 @@ export class BookingDesk {
       timer: null,
     };
     this.byChat.set(msg.chatId, req);
-    await this.io.sendText(msg.chatId, "Copy");
+    await this.io.sendText(msg.chatId, say("desk.ack"));
     await this.askControlRoom(req);
   }
 
   private async startReschedule(msg: DeskMessage): Promise<void> {
     if (!this.controlRoom.get()) {
-      await this.io.sendText(msg.chatId, "Booking isn't set up yet — no control room group. (Admin: send \"set control room\" in that group.)");
+      await this.io.sendText(msg.chatId, say("desk.not_set_up"));
       return;
     }
     const quotedText = msg.quoted?.text ?? "";
@@ -710,13 +715,13 @@ export class BookingDesk {
       }
     }
     if (!pnr) {
-      await this.io.sendText(msg.chatId, 'Reply "R" to the ticket with the new date, e.g. "R ABV-LOS 20th Dec 2pm". I couldn\'t find the PNR on that message.');
+      await this.io.sendText(msg.chatId, say("desk.r_no_pnr"));
       return;
     }
     if (!airline) airline = await this.api.airlineOf(pnr).catch(() => null);
     if (airline === "VALUEJET") return; // ValueJet changes are done by the staff
     if (!airline || !RESCHEDULE_AIRLINES.includes(airline)) {
-      await this.io.sendText(msg.chatId, `Which airline is ${pnr} on? Reply "R" to the ticket picture, or add the airline, e.g. "R United 20th Dec 2pm".`);
+      await this.io.sendText(msg.chatId, say("desk.r_which_airline", { pnr }));
       return;
     }
     let ask: RescheduleAsk;
@@ -758,7 +763,7 @@ export class BookingDesk {
       timer: null,
     };
     this.byChat.set(msg.chatId, req);
-    await this.io.sendText(msg.chatId, "Copy");
+    await this.io.sendText(msg.chatId, say("desk.ack"));
     await this.askControlRoom(req);
   }
 
@@ -772,10 +777,10 @@ export class BookingDesk {
     if (index < 0) return false;
     const [{ req, login }] = this.freeChanges.splice(index, 1);
     if (/^n/i.test(m[1])) {
-      await this.toControlRoom("Aborted");
+      await this.toControlRoom(say("desk.free_aborted"));
       return true;
     }
-    await this.toControlRoom("On it");
+    await this.toControlRoom(say("desk.free_on_it"));
     const busyKey = `${login.userId}:${req.details!.airline}`;
     this.busyLogins.set(busyKey, (this.busyLogins.get(busyKey) ?? 0) + 1);
     void this.runReschedule(req, login, true).finally(() => {
@@ -802,7 +807,7 @@ export class BookingDesk {
         this.timeChoices.set(req.chatId, { req, login, times: done.times, at: Date.now() });
         await this.io.sendText(
           req.chatId,
-          [`Available flights, ${done.route}, ${shortDate(done.date)}:`, ...done.times.map((t, i) => `${i + 1}. ${t}`), "", "Reply with the number."].join("\n")
+          [`Available flights, ${done.route}, ${shortDate(done.date)}:`, ...done.times.map((t, i) => `${i + 1}. ${t}`), "", say("desk.r_times_footer")].join("\n")
         );
         return;
       }
@@ -811,16 +816,7 @@ export class BookingDesk {
         const airline = AIRLINE_NAMES[req.details!.airline ?? ""] ?? req.details!.airline;
         this.freeChanges = this.freeChanges.filter((f) => f.req.pnr !== req.pnr);
         this.freeChanges.push({ req, login, at: Date.now() });
-        await this.toControlRoom(
-          [
-            `*Free change* — ${airline}, ${req.group}`,
-            newFlightLine(done.newFlight),
-            "",
-            "Kindly confirm:",
-            "*Y* to proceed",
-            "*N* to cancel",
-          ].join("\n")
-        );
+        await this.toControlRoom(say("desk.free_change", { airline, group: req.group, flight: newFlightLine(done.newFlight) }));
         return;
       }
       if (done.status === "mail") {
@@ -828,7 +824,7 @@ export class BookingDesk {
         const airline = AIRLINE_NAMES[req.details!.airline ?? ""] ?? req.details!.airline;
         // The mail as staff write it (TDIS format), ready to copy.
         const c = req.change;
-        await this.toControlRoom(`📧 *Kindly send mail to reschedule* — ${airline}, ${req.group}`);
+        await this.toControlRoom(say("desk.mail_heading", { airline, group: req.group }));
         await this.toControlRoom(
           rescheduleMail({
             pnr: req.pnr!,
@@ -841,10 +837,10 @@ export class BookingDesk {
         // The airline's address on its own, so staff copy it straight into the mail.
         const email = RESCHEDULE_EMAILS[req.details!.airline ?? ""];
         await this.toControlRoom(email ?? `(${airline}'s reschedule email isn't saved yet)`);
-        await this.io.sendText(req.chatId, "Sending mail");
+        await this.io.sendText(req.chatId, say("desk.mail_sending"));
         return;
       }
-      const caption = done.status === "quote" ? "Kindly advise issuance" : "Ticket rescheduled as requested";
+      const caption = done.status === "quote" ? say("desk.quote_caption") : say("desk.rescheduled");
       if (done.screenshot) await this.io.sendImage(req.chatId, done.screenshot, caption);
       else await this.io.sendText(req.chatId, caption);
     } catch (err) {
@@ -857,7 +853,7 @@ export class BookingDesk {
     try {
       const done = await this.api.openTicket({ userId: login.userId, pnr: req.pnr! });
       this.io.record?.({ kind: "open", airline: "VALUEJET", result: "done" });
-      const caption = "Ticket opened as requested";
+      const caption = say("desk.opened");
       if (done.screenshot) await this.io.sendImage(req.chatId, done.screenshot, caption);
       else await this.io.sendText(req.chatId, caption);
     } catch (err) {

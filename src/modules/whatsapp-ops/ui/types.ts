@@ -11,8 +11,26 @@ export interface ControlStateView {
   version: number;
 }
 
+export interface OpsChannel {
+  id: string;
+  label: string;
+  connectionState: string | null;
+  lastHeartbeatAt: string | null;
+}
+
+export interface OpsFeature {
+  key: string;
+  label: string;
+  description: string;
+  state: "ON" | "OFF" | "DEFAULT";
+  changedByEmail: string | null;
+  changedAt: string | null;
+}
+
 export interface OpsStatus {
   channelId: string;
+  channels: OpsChannel[];
+  features: OpsFeature[];
   generatedAt: string;
   todayStartsAt: string;
   connection: { state: "CONNECTED" | "DISCONNECTED" | "NEEDS_PAIRING" | "UNKNOWN"; since: string | null; detail: unknown };

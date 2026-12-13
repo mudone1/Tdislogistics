@@ -116,13 +116,19 @@ control.start();
 
 // Reply templates edited in the dashboard's Settings page (defaults otherwise).
 const TEMPLATES_FILE = IS_TEST ? null : process.env.TEMPLATES_FILE || join(process.env.AUTH_DIR || "auth_info", "tdis-reply-templates.json");
-const replies = new ReplyTemplates(() => store.loadReplyTemplates(CHANNEL_ID), TEMPLATES_FILE);
+// Shared by every number: wording edited once applies to all of them.
+const replies = new ReplyTemplates(() => store.loadReplyTemplates("primary"), TEMPLATES_FILE);
 replies.start();
 /** The wording for one fixed bot message, with {placeholders} filled in. */
 export function replyText(key: string, vars?: Record<string, string | number | null | undefined>): string {
   return replies.text(key, vars);
 }
 opsEvent("SERVICE_STARTED", "INFO", { detail: { pid: process.pid } });
+
+/** Whether this number does one job (Quotes, Booking desk, Documents), from the dashboard. */
+export function featureOn(key: "QUOTES" | "BOOKING_DESK" | "DOCUMENTS", fallback = true): boolean {
+  return control.featureOn(key, fallback);
+}
 
 export function isPaused(workflow?: Workflow | null): boolean {
   return control.isPaused(workflow);

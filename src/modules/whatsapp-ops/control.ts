@@ -57,17 +57,39 @@ export function isMissingTableError(err: unknown): boolean {
   return err.code === "P2010" && (pg === "42P01" || pg === "42703");
 }
 
-async function ensureControlRows(): Promise<void> {
-  await prisma.waChannel.upsert({ where: { id: CHANNEL_ID }, create: { id: CHANNEL_ID, provider: "baileys" }, update: {} });
+/** The number (channel) a dashboard request is about: ?channel=, else the main number. */
+export function channelFrom(req: Request): string {
+  const raw = new URL(req.url).searchParams.get("channel")?.trim();
+  if (!raw) return CHANNEL_ID;
+  if (!/^[a-z0-9_-]{1,40}$/i.test(raw)) throw new OpsRequestError(400, "Unknown number");
+  return raw;
+}
+
+/** Every WhatsApp number the bot has run on, main number first. */
+export async function listChannels(): Promise<{ id: string; label: string; connectionState: string | null; lastHeartbeatAt: string | null }[]> {
+  const rows = await prisma.waChannel.findMany({ orderBy: { createdAt: "asc" } });
+  if (!rows.some((r) => r.id === CHANNEL_ID)) rows.unshift({ id: CHANNEL_ID, displayNumberMasked: null, connectionState: null, lastHeartbeatAt: null } as never);
+  return rows
+    .sort((a, b) => (a.id === CHANNEL_ID ? -1 : b.id === CHANNEL_ID ? 1 : 0))
+    .map((r) => ({
+      id: r.id,
+      label: r.id === CHANNEL_ID ? "Main number" : r.displayNumberMasked ? `${r.id} (${r.displayNumberMasked})` : r.id,
+      connectionState: r.connectionState ?? null,
+      lastHeartbeatAt: r.lastHeartbeatAt?.toISOString() ?? null,
+    }));
+}
+
+async function ensureControlRows(channelId = CHANNEL_ID): Promise<void> {
+  await prisma.waChannel.upsert({ where: { id: channelId }, create: { id: channelId, provider: "baileys" }, update: {} });
   await prisma.waControlState.createMany({
-    data: SCOPES.map((scope) => ({ channelId: CHANNEL_ID, scope })),
+    data: SCOPES.map((scope) => ({ channelId, scope })),
     skipDuplicates: true,
   });
 }
 
-export async function getControlStates(): Promise<ControlStateView[]> {
-  await ensureControlRows();
-  const rows = await prisma.waControlState.findMany({ where: { channelId: CHANNEL_ID } });
+export async function getControlStates(channelId = CHANNEL_ID): Promise<ControlStateView[]> {
+  await ensureControlRows(channelId);
+  const rows = await prisma.waControlState.findMany({ where: { channelId } });
   const byScope = new Map(rows.map((r) => [r.scope, r]));
   return SCOPES.map((scope) => {
     const r = byScope.get(scope)!;
@@ -84,6 +106,7 @@ export async function getControlStates(): Promise<ControlStateView[]> {
 }
 
 export interface ControlChange {
+  channelId?: string;
   scope: string;
   action: string;
   reason: string;
@@ -105,7 +128,8 @@ export function validateControlChange(input: Partial<ControlChange>): ControlCha
 // same transaction — a change without an audit record can't happen.
 export async function changeControlState(change: ControlChange, user: OpsUser, ip: string | null): Promise<ControlStateView> {
   const c = validateControlChange(change);
-  await ensureControlRows();
+  const CHANNEL_ID = change.channelId && /^[a-z0-9_-]{1,40}$/i.test(change.channelId) ? change.channelId : DEFAULT_CHANNEL;
+  await ensureControlRows(CHANNEL_ID);
   const now = new Date();
   const nextState: ControlStateValue = c.action === "PAUSE" ? "PAUSED_MANUAL" : "RUNNING";
 
@@ -155,7 +179,62 @@ export async function changeControlState(change: ControlChange, user: OpsUser, i
     });
   });
 
-  return (await getControlStates()).find((s) => s.scope === c.scope)!;
+  return (await getControlStates(CHANNEL_ID)).find((s) => s.scope === c.scope)!;
+}
+
+const DEFAULT_CHANNEL = CHANNEL_ID;
+
+// ─── What each number does ───
+// Stored as wa_control_state rows "FEATURE:<key>" with state ON / OFF; the
+// bot reads them with its pause states (within ~2 s). No row: the bot's own
+// server setting decides.
+export const FEATURES = [
+  { key: "QUOTES", label: "Quotes (Q)", description: "Flight searches: Q in groups, any message in a private chat." },
+  { key: "BOOKING_DESK", label: "Booking desk (B, R, open tkt)", description: "Bookings with B, reschedules with R, ValueJet open ticket, and recording issued tickets." },
+  { key: "DOCUMENTS", label: "Reading IDs, names and tickets", description: "ID cards and name lists read automatically; names from a ticket with X." },
+] as const;
+export type FeatureKey = (typeof FEATURES)[number]["key"];
+export interface FeatureView {
+  key: FeatureKey;
+  label: string;
+  description: string;
+  state: "ON" | "OFF" | "DEFAULT";
+  changedByEmail: string | null;
+  changedAt: string | null;
+}
+
+export async function getFeatures(channelId = CHANNEL_ID): Promise<FeatureView[]> {
+  const rows = await prisma.waControlState.findMany({ where: { channelId, scope: { startsWith: "FEATURE:" } } });
+  const by = new Map(rows.map((r) => [r.scope.slice("FEATURE:".length), r]));
+  return FEATURES.map((f) => {
+    const r = by.get(f.key);
+    return {
+      ...f,
+      state: r ? (r.state === "ON" ? "ON" : "OFF") : "DEFAULT",
+      changedByEmail: r?.changedByEmail ?? null,
+      changedAt: r?.changedAt.toISOString() ?? null,
+    };
+  });
+}
+
+export async function setFeature(channelId: string, key: string, on: boolean, user: OpsUser, ip: string | null): Promise<FeatureView[]> {
+  if (!FEATURES.some((f) => f.key === key)) throw new OpsRequestError(400, "Unknown job");
+  if (!/^[a-z0-9_-]{1,40}$/i.test(channelId)) throw new OpsRequestError(400, "Unknown number");
+  await ensureControlRows(channelId);
+  const scope = `FEATURE:${key}`;
+  const now = new Date();
+  const state = on ? "ON" : "OFF";
+  await prisma.$transaction(async (tx) => {
+    await tx.waControlState.upsert({
+      where: { channelId_scope: { channelId, scope } },
+      create: { channelId, scope, state, changedBy: user.userId, changedByEmail: user.email, changedAt: now, version: 1 },
+      update: { state, changedBy: user.userId, changedByEmail: user.email, changedAt: now, version: { increment: 1 } },
+    });
+    await tx.opsAuditLog.create({
+      data: { actor: user.userId, email: user.email, action: on ? "FEATURE_ON" : "FEATURE_OFF", target: `${channelId}:${key}`, detail: { channelId, key, state }, ip, at: now },
+    });
+  });
+  return getFeatures(channelId);
 }
 
 // Used by existing code paths in the main app (booking creation) as a

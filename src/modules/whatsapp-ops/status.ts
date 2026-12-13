@@ -1,5 +1,5 @@
 import { prisma } from "../airline-connectors/storage/prismaClient";
-import { CHANNEL_ID, getControlStates } from "./control";
+import { getControlStates, getFeatures, listChannels, CHANNEL_ID as MAIN_CHANNEL } from "./control";
 
 // Africa/Lagos is UTC+1 all year (no DST), so "today in Lagos" starts at
 // 23:00 UTC the previous day.
@@ -31,10 +31,10 @@ export function summariseToday(groups: { direction: string; outcome: string; _co
   };
 }
 
-export async function getOpsStatus() {
+export async function getOpsStatus(CHANNEL_ID = MAIN_CHANNEL) {
   const since = lagosDayStart();
-  const [states, connectionEvent, lastApplied, todayGroups, heldCount, recentActions] = await Promise.all([
-    getControlStates(),
+  const [states, connectionEvent, lastApplied, todayGroups, heldCount, recentActions, features, channels] = await Promise.all([
+    getControlStates(CHANNEL_ID),
     prisma.waOpsEvent.findFirst({
       where: { channelId: CHANNEL_ID, type: { in: ["CONNECTION_OPEN", "CONNECTION_CLOSE", "QR_ISSUED"] } },
       orderBy: { occurredAt: "desc" },
@@ -47,6 +47,8 @@ export async function getOpsStatus() {
     }),
     prisma.waOutbox.count({ where: { channelId: CHANNEL_ID, status: "HELD" } }),
     prisma.opsAuditLog.findMany({ where: { action: { startsWith: "CONTROL_" } }, orderBy: { at: "desc" }, take: 15 }),
+    getFeatures(CHANNEL_ID),
+    listChannels(),
   ]);
 
   const connection = !connectionEvent
@@ -62,6 +64,8 @@ export async function getOpsStatus() {
 
   return {
     channelId: CHANNEL_ID,
+    channels,
+    features,
     generatedAt: new Date().toISOString(),
     todayStartsAt: since.toISOString(),
     connection,
