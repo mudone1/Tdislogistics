@@ -349,9 +349,9 @@ describe("R: reschedule (United, Enugu Air, XeJet, Rano)", () => {
     await say("R 20 Dec", { quoted: ticket });
     await roomSay("1");
     await vi.advanceTimersByTimeAsync(10);
-    const ask = sent.find((s) => s.chatId === ROOM && s.text.startsWith("🔁 *Free change*"))!.text;
+    const ask = sent.find((s) => s.chatId === ROOM && s.text.startsWith("*Free change*"))!.text;
     expect(ask).toBe(
-      "🔁 *Free change* — United, Don's group\nPNR: AGXPDV\nRequested to change from: UN0595 ABV - LOS Tue, 15 Dec 2026 19:30\nTo: ABV - LOS 2026-12-20 19:30 (Economy Saver)\nNo payment — the change is free.\nKindly confirm: reply *Y* to proceed or *N* to cancel."
+      "*Free change* — United, Don's group\nABV-LOS, 20 December, 19:30\n\nKindly confirm:\n*Y* to proceed\n*N* to cancel"
     );
     expect(sent.filter((s) => s.chatId === GROUP).map((s) => s.text)).toEqual(["Copy"]);
     await roomSay("Y");

@@ -191,6 +191,14 @@ export function shortDate(iso: string): string {
   return `${d} ${months[m - 1]} ${y}`;
 }
 
+/** The new flight for the free-change question: "ABV - LOS 2026-12-20 19:30 (Economy)" -> "ABV-LOS, 20 December, 19:30". */
+export function newFlightLine(newFlight: string): string {
+  const m = newFlight.match(/([A-Z]{3})\s*-\s*([A-Z]{3})\s+(\d{4})-(\d{2})-(\d{2})(?:\s+(\d{1,2}:\d{2}))?/);
+  if (!m) return newFlight;
+  const months = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+  return [`${m[1]}-${m[2]}`, `${Number(m[5])} ${months[Number(m[4]) - 1]}`, m[6]].filter(Boolean).join(", ");
+}
+
 /** Flights written on a ticket message: "KAN-ABV ... 16:30". */
 export function flightsInText(text: string): TicketRead["flights"] {
   const out: TicketRead["flights"] = [];
@@ -778,12 +786,12 @@ export class BookingDesk {
         this.freeChanges.push({ req, login, at: Date.now() });
         await this.toControlRoom(
           [
-            `🔁 *Free change* — ${airline}, ${req.group}`,
-            `PNR: ${req.pnr}`,
-            `Requested to change from: ${done.oldFlight}`,
-            `To: ${done.newFlight}`,
-            "No payment — the change is free.",
-            "Kindly confirm: reply *Y* to proceed or *N* to cancel.",
+            `*Free change* — ${airline}, ${req.group}`,
+            newFlightLine(done.newFlight),
+            "",
+            "Kindly confirm:",
+            "*Y* to proceed",
+            "*N* to cancel",
           ].join("\n")
         );
         return;
