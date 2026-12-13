@@ -704,6 +704,20 @@ function describeAllFailed(failedAirlines: FailedAirline[], queriedAirlines: rea
     return `I couldn't find any flights for that search — try a different date or route?${travelportNote}`;
   }
 
+  // International route (2026-12-13: SAI-LOS): the Nigerian airlines never fly
+  // it, so listing them is noise. Google Flights' quick page often has no
+  // prices for long trips with connections (they load later, and Google
+  // refuses automated browsers), so "no flights" would be wrong: staff check it.
+  if (travelatalQueried) {
+    const google = failedAirlines.find((f) => f.airline === "GOOGLEFLIGHTS");
+    const domesticOnly = failedAirlines.filter((f) => f.airline !== "GOOGLEFLIGHTS").every((f) => /doesn'?t fly/i.test(f.error));
+    if (domesticOnly) {
+      return google
+        ? "I couldn't reach the international flight search just now — please try again in a moment."
+        : "I couldn't get prices for this route online — it needs connecting flights. Our team will check and send you the options shortly.";
+    }
+  }
+
   // "doesn't fly from/to X" is a permanent routing fact, not a transient
   // reachability problem — telling the user to "try again in a moment"
   // for a route that will never exist is actively misleading. Distinguish
