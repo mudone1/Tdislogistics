@@ -27,7 +27,7 @@ export interface DeskRequestDetails {
   time: string | null;
   returnDate?: string | null;
   returnTime?: string | null;
-  cabin?: "ECONOMY" | "PREMIUM" | "BUSINESS";
+  cabin?: "ECONOMY" | "PREMIUM" | "BUSINESS" | "FIRST";
   passengers: { title: string | null; firstName: string; lastName: string; type?: "CHILD" | "INFANT"; dateOfBirth?: string }[];
   phone: string | null;
   email: string | null;
@@ -514,7 +514,7 @@ export class BookingDesk {
       `📋 ${airline} booking request — ${req.group}`,
       `${d.origin} → ${d.destination} · ${formatDate(d.date)} · ${req.flight?.label ?? ""}`,
       ...(d.returnDate ? [`${d.destination} → ${d.origin} · ${formatDate(d.returnDate)} · ${req.returnFlight?.label ?? ""} (return)`] : []),
-      ...(d.cabin && d.cabin !== "ECONOMY" ? [d.cabin === "BUSINESS" ? "Business class" : "Premium"] : []),
+      ...(d.cabin && d.cabin !== "ECONOMY" ? [d.cabin === "FIRST" ? "First class" : d.cabin === "BUSINESS" ? "Business class" : "Premium"] : []),
       passengerLine(d),
     ].join("\n");
   }

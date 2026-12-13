@@ -29,7 +29,7 @@ export interface BookingRequest {
   time: string | null; // "HH:MM" 24h, as asked
   returnDate: string | null; // YYYY-MM-DD, round trips only
   returnTime: string | null; // "HH:MM" 24h, as asked for the return
-  cabin: "ECONOMY" | "PREMIUM" | "BUSINESS"; // economy unless premium or business is asked
+  cabin: "ECONOMY" | "PREMIUM" | "BUSINESS" | "FIRST"; // economy unless another cabin is asked
   passengers: BookingPassenger[];
   phone: string | null;
   email: string | null;
@@ -114,7 +114,7 @@ const EXTRACT_PROMPT = `You read flight booking requests sent to a Nigerian trav
 Return ONLY JSON:
 {"airline": string|null, "origin": string|null, "destination": string|null, "date": "YYYY-MM-DD"|null,
  "time": string|null, "returnDate": "YYYY-MM-DD"|null, "returnTime": string|null,
- "cabin": "economy"|"premium"|"business"|null, "passengers": [{"title": string|null, "gender": "male"|"female"|null, "firstName": string, "lastName": string, "dateOfBirth": "YYYY-MM-DD"|null}],
+ "cabin": "economy"|"premium"|"business"|"first"|null, "passengers": [{"title": string|null, "gender": "male"|"female"|null, "firstName": string, "lastName": string, "dateOfBirth": "YYYY-MM-DD"|null}],
  "phone": string|null, "email": string|null}
 Rules:
 - airline: the airline named, as written (e.g. "United", "Enugu Air", "Rano", "XeJet", "ValueJet").
@@ -123,7 +123,7 @@ Rules:
 - time: the departure time asked for, exactly as written ("7am", "13:00", "1 pm"), or null.
 - returnDate/returnTime: for a round trip ("to return", "return on", "coming back", a second line with the route reversed,
   e.g. "Bni-Los 18th Dec to return Los-Bni 21st Dec"), the return flight's date and time asked for; null for one-way.
-- cabin: "business" when business (or first) class is asked, "premium" when premium (economy) is asked, "economy" when
+- cabin: "first" when first class is asked, "business" when business class is asked, "premium" when premium (economy) is asked, "economy" when
   economy is asked; null when no cabin is mentioned.
 - passengers: every traveller. title is Mr, Mrs, Ms, Miss, Master or Dr ONLY if written; otherwise null. Never guess a title.
   gender: from the given (first and middle) names only, not the surname. "male" when every given name is widely known as a
@@ -270,10 +270,12 @@ export function honorificIntoName(p: { title: string | null; rawTitle: unknown; 
 /** Economy unless premium or business is asked. */
 export function cabinFrom(ai: unknown, text: string): BookingRequest["cabin"] {
   const v = typeof ai === "string" ? ai.toLowerCase() : "";
+  if (v === "first") return "FIRST";
   if (v === "business") return "BUSINESS";
   if (v === "premium") return "PREMIUM";
   if (v === "economy") return "ECONOMY";
-  if (/\b(business|first)\s*class\b|\bbusiness\b/i.test(text)) return "BUSINESS";
+  if (/\bfirst\s*class\b/i.test(text)) return "FIRST";
+  if (/\bbusiness\b/i.test(text)) return "BUSINESS";
   if (/\bpremium\b/i.test(text)) return "PREMIUM";
   return "ECONOMY";
 }

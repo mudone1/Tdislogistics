@@ -77,3 +77,13 @@ describe("backup passenger reader (AI gave none)", () => {
     ]);
   });
 });
+
+import { cabinFrom } from "../bookingRequest";
+
+describe("first class", () => {
+  it("is read as its own cabin", () => {
+    expect(cabinFrom("first", "")).toBe("FIRST");
+    expect(cabinFrom(null, "B XeJet first class Abuja to Lagos")).toBe("FIRST");
+    expect(cabinFrom(null, "business class")).toBe("BUSINESS");
+  });
+});

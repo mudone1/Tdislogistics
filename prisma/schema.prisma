@@ -45,6 +45,7 @@ enum CabinClass {
   // Only fares of the asked cabin are booked (see SeatsShortError.ts).
   PREMIUM
   BUSINESS
+  FIRST // XeJet sells first class apart from business; elsewhere booked as business
 }
 
 enum SyncStatus {

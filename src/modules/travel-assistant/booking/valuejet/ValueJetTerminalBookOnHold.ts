@@ -60,7 +60,8 @@ export async function bookValueJetViaTerminal(
 
   const passengers = [request.passenger, ...others];
   const seats = passengers.length;
-  const cabin: KiuCabin = request.cabinClass === "PREMIUM" || request.cabinClass === "BUSINESS" ? request.cabinClass : "ECONOMY";
+  const cabin: KiuCabin =
+    request.cabinClass === "PREMIUM" || request.cabinClass === "BUSINESS" ? request.cabinClass : request.cabinClass === "FIRST" ? "BUSINESS" : "ECONOMY";
 
   const browser = await chromium.launch({ headless: true, args: ["--no-sandbox", "--disable-setuid-sandbox"] });
   let terminal: KiuTerminal | null = null;

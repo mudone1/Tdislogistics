@@ -133,7 +133,7 @@ export interface BookOnHoldRequest {
   // keyword, not exact name — see selectCheapestFare) and books the
   // cheapest available one, ignoring fareClassPreference entirely. Omit or
   // "ECONOMY" keeps today's default behavior unchanged.
-  cabinClass?: "ECONOMY" | "PREMIUM" | "BUSINESS";
+  cabinClass?: "ECONOMY" | "PREMIUM" | "BUSINESS" | "FIRST";
   // When a leg's route/date has more than one flight, the caller must
   // resolve that ambiguity (see searchVarsPlatformFlights in
   // VarsFlightSearch.ts to discover the options, and prompt the user)
@@ -496,11 +496,17 @@ export async function bookVarsPlatformOnHold(
     // another cabin instead (a sold-out economy is the customer's call — see
     // SeatsShortError). Every leg is checked for seats before any fare is
     // picked, so a short return stops the booking before the outbound is held.
-    const asked: CabinName = request.cabinClass === "PREMIUM" || request.cabinClass === "BUSINESS" ? request.cabinClass : "ECONOMY";
+    // First class is a business-cabin fare (fareCabin); only XeJet tells them apart.
+    const asked: CabinName =
+      request.cabinClass === "PREMIUM" || request.cabinClass === "BUSINESS" ? request.cabinClass : request.cabinClass === "FIRST" ? "BUSINESS" : "ECONOMY";
     const seatsNeeded = 1 + (request.additionalPassengers ?? []).filter((p) => p.type !== "INFANT").length;
     const timeFor = (leg: number) => (leg === 0 ? request.preferredDepartureTime : request.preferredReturnTime);
-    // Business asked on XeJet: business fares only, unless the flight has none.
-    let band: FareBand | undefined = asked === "BUSINESS" && config.businessBeforeFirst ? "BUSINESS_ONLY" : undefined;
+    // XeJet: business asked takes business fares, first class only when the
+    // flight has no business; first asked takes first class, business when
+    // the flight has no first class.
+    const preferred: FareBand = request.cabinClass === "FIRST" ? "FIRST_ONLY" : "BUSINESS_ONLY";
+    const fallback: FareBand = preferred === "FIRST_ONLY" ? "BUSINESS_ONLY" : "FIRST_ONLY";
+    let band: FareBand | undefined = asked === "BUSINESS" && config.businessBeforeFirst ? preferred : undefined;
     const plansFor = async (c: CabinName, b = band) => {
       const out = [];
       for (let leg = 0; leg < legCount; leg++) out.push((await selectCheapestFare(page, leg, c, timeFor(leg), logTag, seatsNeeded, true, b)).plan);
@@ -511,13 +517,13 @@ export async function bookVarsPlatformOnHold(
     if (band) {
       plans = await plansFor("BUSINESS");
       if (plans.some((p) => p.kind === "cabin")) {
-        const first = await plansFor("BUSINESS", "FIRST_ONLY");
-        if (first.every((p) => p.kind !== "cabin")) {
-          band = "FIRST_ONLY";
-          plans = first;
+        const other = await plansFor("BUSINESS", fallback);
+        if (other.every((p) => p.kind !== "cabin")) {
+          band = fallback;
+          plans = other;
         }
       }
-      console.log(`[${logTag}] business asked: booking ${band === "FIRST_ONLY" ? "first class" : "business"}`);
+      console.log(`[${logTag}] ${request.cabinClass === "FIRST" ? "first class" : "business"} asked: booking ${band === "FIRST_ONLY" ? "first class" : "business"}`);
     } else if (asked !== "ECONOMY" && config.premiumFirst) {
       const premium = await plansFor("PREMIUM");
       const business = premium.every((p) => p.kind !== "cabin") ? [] : await plansFor("BUSINESS");
