@@ -43,6 +43,7 @@ export async function bookUnitedNigeriaOnHold(
       requirementsUrl: REQUIREMENTS_URL,
       mmbUrl: MMB_URL,
       airlineLabel: "United Nigeria",
+      premiumFirst: true,
     },
     onStage,
     forceFreshLogin,

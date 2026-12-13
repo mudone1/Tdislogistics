@@ -45,6 +45,23 @@ export interface VarsAirlineBookingConfig {
   // a booking-management screen without an actual booking behind it.
   mmbUrl: string;
   airlineLabel: string;
+  // "Business" and "premium" mean the same to the customer on this airline
+  // (TDIS, 2026-12-13: Enugu Air, United): take premium economy when the
+  // flight has it, business only when it has no premium.
+  premiumFirst?: boolean;
+}
+
+/** The cabin to book: on a premiumFirst airline, premium when it has seats, else business. */
+export function chooseCabin(
+  asked: CabinName,
+  premiumFirst: boolean,
+  premiumPlans: { kind: string }[],
+  businessPlans: { kind: string }[]
+): CabinName {
+  if (asked === "ECONOMY" || !premiumFirst) return asked;
+  if (premiumPlans.every((p) => p.kind !== "cabin")) return "PREMIUM";
+  if (businessPlans.every((p) => p.kind !== "cabin")) return "BUSINESS";
+  return "PREMIUM"; // neither has room: report premium as short
 }
 
 const LOGGED_IN_MARKER = "text=/Logged in as:/i";
@@ -475,12 +492,24 @@ export async function bookVarsPlatformOnHold(
     // another cabin instead (a sold-out economy is the customer's call — see
     // SeatsShortError). Every leg is checked for seats before any fare is
     // picked, so a short return stops the booking before the outbound is held.
-    const cabin: CabinName = request.cabinClass === "PREMIUM" || request.cabinClass === "BUSINESS" ? request.cabinClass : "ECONOMY";
+    const asked: CabinName = request.cabinClass === "PREMIUM" || request.cabinClass === "BUSINESS" ? request.cabinClass : "ECONOMY";
     const seatsNeeded = 1 + (request.additionalPassengers ?? []).filter((p) => p.type !== "INFANT").length;
     const timeFor = (leg: number) => (leg === 0 ? request.preferredDepartureTime : request.preferredReturnTime);
-    const plans = [];
-    for (let leg = 0; leg < legCount; leg++) {
-      plans.push((await selectCheapestFare(page, leg, cabin, timeFor(leg), logTag, seatsNeeded, true)).plan);
+    const plansFor = async (c: CabinName) => {
+      const out = [];
+      for (let leg = 0; leg < legCount; leg++) out.push((await selectCheapestFare(page, leg, c, timeFor(leg), logTag, seatsNeeded, true)).plan);
+      return out;
+    };
+    let cabin = asked;
+    let plans;
+    if (asked !== "ECONOMY" && config.premiumFirst) {
+      const premium = await plansFor("PREMIUM");
+      const business = premium.every((p) => p.kind !== "cabin") ? [] : await plansFor("BUSINESS");
+      cabin = chooseCabin(asked, true, premium, business);
+      plans = cabin === "PREMIUM" ? premium : business;
+      console.log(`[${logTag}] ${asked.toLowerCase()} asked: booking ${cabin.toLowerCase()}`);
+    } else {
+      plans = await plansFor(cabin);
     }
     combinePlans(plans, cabin);
     for (let leg = 0; leg < legCount; leg++) {

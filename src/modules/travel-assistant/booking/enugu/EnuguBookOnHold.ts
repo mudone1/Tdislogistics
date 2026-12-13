@@ -38,6 +38,7 @@ export async function bookEnuguAirOnHold(
       requirementsUrl: REQUIREMENTS_URL,
       mmbUrl: MMB_URL,
       airlineLabel: "Enugu Air",
+      premiumFirst: true,
     },
     onStage,
     forceFreshLogin,
