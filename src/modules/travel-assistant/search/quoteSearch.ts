@@ -263,16 +263,16 @@ export const RETRY_WINDOW_MS = 20000;
 export const SEARCH_ONLY_AIRLINE_TIMEOUT_MS = 38000;
 // How long each airline may take when the caller gives a deadline (the
 // WhatsApp bot: each direction of a round trip is its own request, so each
-// gets ~54s). Slow sites get the most: Air Peace / Ibom / Aero come from
-// FlyBro, which can need 30-40s on a route nobody searched recently, and
+// gets ~170s). Slow sites get the most: Air Peace / Ibom / Aero / Arik come from
+// FlyBro, which needed up to ~110s on a cold route (timed 2026-12-14), and
 // the VARS sites (Enugu, United, XeJet, Rano) drive a real browser. An
 // airline that still hasn't answered is reported as failed; the others'
 // fares are quoted regardless.
 export const AIRLINE_TIMEOUT_MS: Record<string, number> = {
-  AIRPEACE: 47000,
-  AERO: 47000,
-  IBOM: 47000,
-  ARIK: 47000, // FlyBro fares, like Air Peace / Ibom / Aero
+  AIRPEACE: 155000,
+  AERO: 155000,
+  IBOM: 155000,
+  ARIK: 155000, // FlyBro fares, like Air Peace / Ibom / Aero
   OVERLAND: 20000, // route check only (booking link)
   VALUEJET: 25000, // ValueJet's own API: usually 1-2s
   ENUGU: 45000,

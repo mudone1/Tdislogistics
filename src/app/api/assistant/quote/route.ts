@@ -5,7 +5,10 @@ import { formatLeg, formatRouteHeader } from "@/modules/travel-assistant/formatt
 import type { FlightSearchResult } from "@/modules/travel-assistant/core/types";
 import { replyText } from "@/modules/whatsapp-ops/templates/server";
 
-export const maxDuration = 60;
+// Was 60. Raised so the WhatsApp quote can wait for Air Peace / Ibom / Arik /
+// Aero fares (FlyBro, up to ~110s on a cold route) instead of sending links.
+// 120 was already running on this project (sales-reports routes).
+export const maxDuration = 180;
 
 const BASE_URL = process.env.CONNECTOR_SERVICE_URL;
 const API_KEY = process.env.CONNECTOR_SERVICE_API_KEY;
@@ -19,8 +22,8 @@ interface PendingRoundTrip {
 
 // WhatsApp search-only bot: airline searches must finish by this long after
 // the request arrived, leaving room to save and send the reply inside the
-// 60s limit above. Slow airlines get their own longer waits within it.
-const SEARCH_ONLY_DEADLINE_MS = 54_000;
+// 180s limit above. Slow airlines get their own longer waits within it.
+const SEARCH_ONLY_DEADLINE_MS = 170_000;
 
 export async function POST(req: Request) {
   const receivedAt = Date.now();

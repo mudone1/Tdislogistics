@@ -89,12 +89,14 @@ export const FLYBRO_CARRIERS: Record<FlyBroAirline, FlyBroCarrier> = {
 
 const ALL_CODES = Object.values(FLYBRO_CARRIERS).map((c) => c.code);
 
-// How long one search waits for a carrier to turn "ready". Kept under the
-// quote's 40s per-airline limit so a slow carrier fails cleanly (the quote
-// then shows that airline's booking link instead).
-// Air Peace / Ibom / Aero prices can take FlyBro 30s+ on a cold route;
-// the caller (quoteSearch FLYBRO_TIMEOUT_MS) waits a little longer than this.
-const WAIT_MS = 42_000;
+// How long one search waits for a carrier to turn "ready". Was 42s; timed
+// live on cold routes (2026-12-14) Aero took 4-23s, Arik ~43s, Air Peace
+// 36-82s and Ibom up to 111s, so the WhatsApp quote kept sending booking
+// links for airlines that do fly the route. The WhatsApp quote now waits
+// this long (quoteSearch AIRLINE_TIMEOUT_MS); the website page still gives
+// up at FLYBRO_TIMEOUT_MS, while this poll carries on so a repeat search
+// comes back ready.
+const WAIT_MS = 150_000;
 const POLL_EVERY_MS = 3_000;
 // After the search has been started, a carrier still "none" this long is
 // treated as not flying the route.
@@ -166,6 +168,9 @@ const isFinal = (s: CarrierStatus | undefined, watch: RouteWatch) =>
   !!s &&
   (s.status === "ready" ||
     s.status === "unavailable" ||
+    // FlyBro gave up on this carrier (seen live after 140-170s): waiting
+    // longer won't bring prices.
+    s.status === "failed" ||
     (s.status === "none" &&
       watch.startedSearchAt !== null &&
       watch.lastOkAt !== null &&
@@ -320,6 +325,9 @@ export function flyBroSearcher(airline: FlyBroAirline): (query: FlightSearchQuer
     // failure, never "doesn't fly".
     if (!status || !isFinal(status, watch)) {
       throw new Error(`${carrier.label} prices didn't load on FlyBro in time (status: ${status?.status ?? "no answer"})`);
+    }
+    if (status.status === "failed") {
+      throw new Error(`${carrier.label} prices couldn't be read on FlyBro (status: failed)`);
     }
     if (status.status !== "ready") {
       throw new Error(`${carrier.label} doesn't fly ${query.origin} to ${query.destination} on ${query.date} (no flight scheduled on FlyBro)`);
