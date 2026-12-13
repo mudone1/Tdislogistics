@@ -914,19 +914,6 @@ export class BookingDesk {
     this.finish(req);
   }
 
-  /** A quote the bot couldn't price online (international, connecting flights): the control room quotes it. */
-  async alertManualQuote(chatId: string, isGroup: boolean, q: { origin: string; destination: string; date: string; returnDate: string | null }): Promise<void> {
-    const group = isGroup ? await this.io.groupName(chatId).catch(() => "a group") : "a private chat";
-    const day = (iso: string) => newFlightLine(`${q.origin} - ${q.destination} ${iso}`).split(", ")[1] + " " + iso.slice(0, 4);
-    await this.toControlRoom(
-      [
-        `🔎 *Needs a manual quote* — ${group}`,
-        `${q.origin}-${q.destination}, ${day(q.date)}${q.returnDate ? `, returning ${day(q.returnDate)}` : ""}`,
-        "No prices online (connecting flights). Kindly send the options to the group.",
-      ].join("\n")
-    );
-  }
-
   private async toControlRoom(text: string): Promise<void> {
     const room = this.controlRoom.get();
     if (!room) {

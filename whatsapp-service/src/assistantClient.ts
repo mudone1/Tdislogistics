@@ -42,15 +42,6 @@ export interface QuoteResponse {
   followUp?: ReturnLegFollowUp;
   bookingJobId?: string;
   balanceUpdateTriggeredAt?: string;
-  manualQuote?: ManualQuote;
-}
-
-/** An international route with no prices online: staff quote it by hand. */
-export interface ManualQuote {
-  origin: string;
-  destination: string;
-  date: string; // YYYY-MM-DD
-  returnDate: string | null;
 }
 
 // Same endpoint the browser ChatBubble posts to — a WhatsApp chat is just
@@ -88,7 +79,6 @@ export async function askAssistant(
     followUp: data.followUp,
     bookingJobId: data.bookingJobId,
     balanceUpdateTriggeredAt: data.balanceUpdateTriggeredAt,
-    manualQuote: data.manualQuote,
   };
 }
 
