@@ -13,7 +13,9 @@ import { getFlightProvider, ProviderConfigError } from "@/flights/providers";
 // → application/x-ndjson, one SearchStreamEvent per line, as airlines answer.
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-export const maxDuration = 60;
+// Was 60. Raised with TdisSearchProvider's SEARCH_DEADLINE_MS (165s) so
+// FlyBro airlines (Air Peace / Ibom / Arik / Aero) have time to answer.
+export const maxDuration = 180;
 
 const limiter = new RateLimiter(Number(process.env.TDIS_FLIGHTS_SEARCH_RATE_LIMIT) || 20, 10 * 60 * 1000);
 

@@ -12,6 +12,9 @@ import type { AirlineResult, FlightProvider, LegQuery, SearchOptions } from "./F
 // when a customer asks for them; the Economy fares match the bot's default
 // quote for the same route and date.
 const ALL_CABINS: CabinBucket[] = ["Economy", "Premium Eco", "Business"];
+// Every airline must have answered by this long after the search started;
+// inside the search route's 180s maxDuration.
+const SEARCH_DEADLINE_MS = 165_000;
 
 export class TdisSearchProvider implements FlightProvider {
   readonly name = "connector";
@@ -29,7 +32,11 @@ export class TdisSearchProvider implements FlightProvider {
   ): Promise<void> {
     if (airlineKeys.length === 0) return;
     // retryFailures = true: the bot's search-only settings (longer timeout, one retry).
+    // deadlineAt: the same per-airline waits as the WhatsApp quote, so Air
+    // Peace / Ibom / Arik / Aero (FlyBro, up to ~110s on a cold route) show
+    // fares instead of a link. Fast airlines still appear as they answer.
     await searchAllAirlines(airlineKeys, leg.origin, leg.destination, leg.date, true, ALL_CABINS, {
+      deadlineAt: Date.now() + SEARCH_DEADLINE_MS,
       airlineHint: options.airlineHint,
       onAirline: (airlineKey, result) => {
         if (signal?.aborted) return;
