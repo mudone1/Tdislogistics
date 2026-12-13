@@ -567,7 +567,7 @@ async function runFlightQuote(
     );
     const linkAirlines = new Set<string>([...FLYBRO_AIRLINES, ...LINK_CHECK_AIRLINES]);
     const unreachable = leg.failedAirlines.filter(
-      (f) => !/doesn'?t fly|no flight scheduled/i.test(f.error) && !linkAirlines.has(f.airline)
+      (f) => !/doesn'?t fly|no flight scheduled/i.test(f.error) && !linkAirlines.has(f.airline) && f.airline !== "GOOGLEFLIGHTS" // never name the search service
     );
     if (unreachable.length > 0) {
       status.push(`Couldn't reach: ${unreachable.map((f) => AIRLINE_KEY_TO_DISPLAY_NAME[f.airline] ?? f.airline).join(", ")}`);
@@ -701,72 +701,29 @@ export function needsManualQuote(failedAirlines: FailedAirline[], queriedAirline
   return failedAirlines.every((f) => /doesn'?t fly/i.test(f.error));
 }
 
-function describeAllFailed(failedAirlines: FailedAirline[], queriedAirlines: readonly string[] = []): string {
-  // TravelAtal (international) doesn't "fail" the way a domestic connector
-  // does when a route isn't covered — it just returns zero offers cleanly
-  // (see TravelAtalSearch.ts). That means a genuinely successful-but-empty
-  // TravelAtal check never appears in failedAirlines at all, so callers
-  // naming only the failed domestic airlines would silently omit it.
-  // Surface that it was checked too, so staff don't assume international
-  // search wasn't attempted.
-  const travelatalQueried = queriedAirlines.includes("GOOGLEFLIGHTS");
-  const travelatalFailed = failedAirlines.some((f) => f.airline === "GOOGLEFLIGHTS");
-  const travelportNote =
-    travelatalQueried && !travelatalFailed
-      ? " I also checked international flights on Google Flights but didn't find anything for that route/date."
-      : "";
-  if (failedAirlines.length === 0) {
-    return `I couldn't find any flights for that search — try a different date or route?${travelportNote}`;
-  }
+// Customers never see where a search looked (airline sites, flight search
+// services) or why one failed — only whether there's a flight (2026-12-13).
+export const NO_FLIGHT_REPLY = "Sorry, there's no flight for this route on this date. Kindly search another date.";
+export const SEARCH_FAILED_REPLY = "Sorry, I couldn't complete that search just now. Kindly try again in a moment.";
 
-  // International route (2026-12-13: SAI-LOS): the Nigerian airlines never fly
-  // it, so listing them is noise. Google Flights' quick page often has no
-  // prices for long trips with connections (they load later, and Google
-  // refuses automated browsers), so "no flights" would be wrong: staff check it.
-  if (travelatalQueried) {
-    const google = failedAirlines.find((f) => f.airline === "GOOGLEFLIGHTS");
-    const domesticOnly = failedAirlines.filter((f) => f.airline !== "GOOGLEFLIGHTS").every((f) => /doesn'?t fly/i.test(f.error));
-    if (domesticOnly) {
-      return google
-        ? "I couldn't reach the international flight search just now — please try again in a moment."
-        : "I couldn't get prices for this route online — it needs connecting flights. Our team will check and send you the options shortly.";
-    }
+export function describeAllFailed(failedAirlines: FailedAirline[], queriedAirlines: readonly string[] = []): string {
+  if (failedAirlines.length > 0) {
+    console.warn(`[travel-assistant] no options: ${failedAirlines.map((f) => `${f.airline}: ${f.error}`).join("; ")}`);
   }
+  const answered = (f: FailedAirline) => /doesn'?t fly|no flight scheduled/i.test(f.error);
+  // International: the Nigerian airlines never fly it; only the international search counts.
+  const international = queriedAirlines.includes("GOOGLEFLIGHTS");
+  const counted = international ? failedAirlines.filter((f) => f.airline === "GOOGLEFLIGHTS") : failedAirlines;
+  // Every airline (or the international search) couldn't be reached: an outage, not an answer.
+  const queriedCount = international ? 1 : queriedAirlines.length || failedAirlines.length;
+  if (counted.length > 0 && counted.length >= queriedCount && !counted.some(answered)) return SEARCH_FAILED_REPLY;
 
-  // "doesn't fly from/to X" is a permanent routing fact, not a transient
-  // reachability problem — telling the user to "try again in a moment"
-  // for a route that will never exist is actively misleading. Distinguish
-  // it from real connector/network failures.
-  const routeIssues = failedAirlines.filter((f) => /doesn'?t fly/i.test(f.error));
-  // Every airline answered: it doesn't fly the route, or has no flight that
-  // day (often with its next date). That's an answer, not an outage — say
-  // so plainly instead of "couldn't reach" (2026-12-10: ABV-EKK on a day
-  // United has no flight read as "unable to reach the airline sites").
-  const noFlightThatDay = failedAirlines.filter((f) => !/doesn'?t fly/i.test(f.error) && /no flight scheduled/i.test(f.error));
-  if (noFlightThatDay.length > 0 && routeIssues.length + noFlightThatDay.length === failedAirlines.length) {
-    const name = (a: string) => AIRLINE_KEY_TO_DISPLAY_NAME[a] ?? a;
-    const lines = noFlightThatDay.map((f) => {
-      const next = f.error.match(/next available date is ([^;.)]+)/i)?.[1]?.trim();
-      return `${name(f.airline)}: no flight that day${next ? ` — next flight ${next}` : ""}.`;
-    });
-    if (routeIssues.length > 0) {
-      const names = routeIssues.map((f) => name(f.airline));
-      lines.push(`${joinNames(names)} ${names.length === 1 ? "doesn't" : "don't"} fly this route.`);
-    }
-    return `No flights on this date.\n${lines.join("\n")}${travelportNote}`;
-  }
-  if (routeIssues.length === failedAirlines.length) {
-    const names = failedAirlines.map((f) => f.airline).join(", ");
-    return `${names} ${failedAirlines.length === 1 ? "doesn't" : "don't"} fly that route — want me to try a different airline or route?${travelportNote}`;
-  }
-
-  const names = failedAirlines.map((f) => f.airline).join(", ");
-  const reasons = failedAirlines.map((f) => `${f.airline}: ${f.error}`).join("; ");
-  // Real connector/network failures, unlike a route an airline simply
-  // doesn't fly — per explicit product direction, TDIS staff using this
-  // chat should relay the actual reason to Muhammed (the developer) so
-  // he can fix it, not have it hidden the way it would from a customer.
-  return `I couldn't reach any airline for that search just now (tried ${names}) — mind trying again in a moment? Please tell Muhammed the reason for the error, and he'll fix it: "${reasons}"`;
+  // The earliest date an airline says it flies next, if any.
+  const nextDates = failedAirlines
+    .map((f) => f.error.match(/next available date is ([^;.)]+)/i)?.[1]?.trim())
+    .filter((d): d is string => !!d && !Number.isNaN(Date.parse(d)))
+    .sort((a, b) => Date.parse(a) - Date.parse(b));
+  return nextDates.length > 0 ? `${NO_FLIGHT_REPLY}\nThe next available flight is on ${nextDates[0]}.` : NO_FLIGHT_REPLY;
 }
 
 const FAILURE_CLAIM_PATTERNS = [/couldn'?t find/i, /couldn'?t reach/i, /no flights/i, /search failed/i, /didn'?t find/i];
