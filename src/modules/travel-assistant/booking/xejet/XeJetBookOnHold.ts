@@ -36,6 +36,7 @@ export async function bookXeJetOnHold(
       requirementsUrl: REQUIREMENTS_URL,
       mmbUrl: MMB_URL,
       airlineLabel: "XeJet",
+      businessBeforeFirst: true,
     },
     onStage,
     forceFreshLogin,

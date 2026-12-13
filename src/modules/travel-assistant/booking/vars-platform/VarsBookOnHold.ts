@@ -49,6 +49,10 @@ export interface VarsAirlineBookingConfig {
   // (TDIS, 2026-12-13: Enugu Air, United): take premium economy when the
   // flight has it, business only when it has no premium.
   premiumFirst?: boolean;
+  // XeJet (TDIS, 2026-12-13): business and first class are separate fares.
+  // Business asked: a business fare when the flight has one, first class
+  // only when it has no business.
+  businessBeforeFirst?: boolean;
 }
 
 /** The cabin to book: on a premiumFirst airline, premium when it has seats, else business. */
@@ -495,14 +499,26 @@ export async function bookVarsPlatformOnHold(
     const asked: CabinName = request.cabinClass === "PREMIUM" || request.cabinClass === "BUSINESS" ? request.cabinClass : "ECONOMY";
     const seatsNeeded = 1 + (request.additionalPassengers ?? []).filter((p) => p.type !== "INFANT").length;
     const timeFor = (leg: number) => (leg === 0 ? request.preferredDepartureTime : request.preferredReturnTime);
-    const plansFor = async (c: CabinName) => {
+    // Business asked on XeJet: business fares only, unless the flight has none.
+    let band: FareBand | undefined = asked === "BUSINESS" && config.businessBeforeFirst ? "BUSINESS_ONLY" : undefined;
+    const plansFor = async (c: CabinName, b = band) => {
       const out = [];
-      for (let leg = 0; leg < legCount; leg++) out.push((await selectCheapestFare(page, leg, c, timeFor(leg), logTag, seatsNeeded, true)).plan);
+      for (let leg = 0; leg < legCount; leg++) out.push((await selectCheapestFare(page, leg, c, timeFor(leg), logTag, seatsNeeded, true, b)).plan);
       return out;
     };
     let cabin = asked;
     let plans;
-    if (asked !== "ECONOMY" && config.premiumFirst) {
+    if (band) {
+      plans = await plansFor("BUSINESS");
+      if (plans.some((p) => p.kind === "cabin")) {
+        const first = await plansFor("BUSINESS", "FIRST_ONLY");
+        if (first.every((p) => p.kind !== "cabin")) {
+          band = "FIRST_ONLY";
+          plans = first;
+        }
+      }
+      console.log(`[${logTag}] business asked: booking ${band === "FIRST_ONLY" ? "first class" : "business"}`);
+    } else if (asked !== "ECONOMY" && config.premiumFirst) {
       const premium = await plansFor("PREMIUM");
       const business = premium.every((p) => p.kind !== "cabin") ? [] : await plansFor("BUSINESS");
       cabin = chooseCabin(asked, true, premium, business);
@@ -516,7 +532,7 @@ export async function bookVarsPlatformOnHold(
       // leg 0 is outbound, leg 1 (round trip only) is the return — each is
       // an independent search with its own possible ambiguity, so each
       // gets its own preferred time rather than reusing one value for both.
-      const selectedFare = await selectCheapestFare(page, leg, cabin, timeFor(leg), logTag, seatsNeeded);
+      const selectedFare = await selectCheapestFare(page, leg, cabin, timeFor(leg), logTag, seatsNeeded, false, band);
       fareAmountFallback += selectedFare.amount;
     }
 
@@ -1043,6 +1059,14 @@ export function fareCabin(name: string): CabinName {
   return "ECONOMY";
 }
 
+/** Within business: only true business fares, or only first class. */
+export type FareBand = "BUSINESS_ONLY" | "FIRST_ONLY";
+export function inBand(name: string, band: FareBand | undefined): boolean {
+  if (!band) return true;
+  const first = /first/i.test(name);
+  return band === "FIRST_ONLY" ? first : !first;
+}
+
 export async function selectCheapestFare(
   page: import("playwright").Page,
   legIndex: number,
@@ -1050,7 +1074,8 @@ export async function selectCheapestFare(
   preferredDepartureTime: string | undefined,
   logTag: string,
   seatsNeeded: number,
-  checkOnly = false
+  checkOnly = false,
+  band?: FareBand
 ): Promise<{ band: string; amount: number; plan: ReturnType<typeof seatPlan> }> {
   const panels = page.locator(".tab-pane.active .flt-panel");
   const panelCount = await panels.count();
@@ -1110,7 +1135,7 @@ export async function selectCheapestFare(
   );
   // The asked cabin only (economy unless premium/business was asked) — never
   // a fare from another cabin.
-  const matching = cards.filter((c) => fareCabin(c.name) === cabin);
+  const matching = cards.filter((c) => fareCabin(c.name) === cabin && inBand(c.name, band));
   if (matching.length === 0) {
     console.log(`DIAGNOSTIC [${logTag}] leg ${legIndex} classbands: ${JSON.stringify(cards)}`);
     if (cabin === "ECONOMY") throw new Error(`No economy fares on leg ${legIndex}. On-page classbands: ${cards.map((c) => c.name).join(", ")}`);

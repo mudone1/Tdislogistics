@@ -18,3 +18,16 @@ describe("business or premium on United / Enugu Air", () => {
     expect(chooseCabin("ECONOMY", true, [ok], [ok])).toBe("ECONOMY");
   });
 });
+
+import { inBand, fareCabin } from "../VarsBookOnHold";
+
+describe("XeJet business and first class", () => {
+  it("business asked looks at business fares first, first class separately", () => {
+    expect(fareCabin("First Class")).toBe("BUSINESS");
+    expect(inBand("Business Flex", "BUSINESS_ONLY")).toBe(true);
+    expect(inBand("First Class", "BUSINESS_ONLY")).toBe(false);
+    expect(inBand("First Class", "FIRST_ONLY")).toBe(true);
+    expect(inBand("Business", "FIRST_ONLY")).toBe(false);
+    expect(inBand("First Class", undefined)).toBe(true);
+  });
+});
