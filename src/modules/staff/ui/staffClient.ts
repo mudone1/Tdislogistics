@@ -105,7 +105,12 @@ export async function staffSignUp(firstName: string, lastName: string, email: st
     options: { data: { first_name: firstName.trim(), last_name: lastName.trim() } },
   });
   if (error) {
-    return { ok: false, error: /registered|exists/i.test(error.message) ? "An account with this email already exists — sign in instead." : error.message };
+    if (/registered|exists/i.test(error.message)) return { ok: false, error: "An account with this email already exists — sign in instead." };
+    // Supabase refuses a second sign-up for the same email within about a minute.
+    if (/after \d+ seconds|rate limit|too many/i.test(error.message)) {
+      return { ok: false, info: true, error: "Your request was already sent. Check your email (and the spam folder) to confirm your address, then sign in. If nothing arrives in a few minutes, try again." };
+    }
+    return { ok: false, error: error.message };
   }
   if (!data.session) {
     return { ok: false, info: true, error: "Check your email to confirm your address, then sign in. An admin will approve your account." };
