@@ -84,6 +84,8 @@ export interface DeskIO {
   sendText(chatId: string, text: string): Promise<void>;
   sendImage(chatId: string, buffer: Buffer, caption?: string): Promise<void>;
   groupName(chatId: string): Promise<string>;
+  /** For the Bot Performance page: how each reschedule or ticket opening ended. */
+  record?(e: { kind: "reschedule" | "open"; airline: string; result: string }): void;
 }
 
 export interface DeskMessage {
@@ -794,6 +796,7 @@ export class BookingDesk {
         confirmFree,
         ...(req.time ? { time: req.time } : {}),
       });
+      this.io.record?.({ kind: "reschedule", airline: req.details!.airline ?? "", result: done.status });
       if (done.status === "choose") {
         // No time given (or none at the time asked): the group picks from that day's flights.
         this.timeChoices.set(req.chatId, { req, login, times: done.times, at: Date.now() });
@@ -845,6 +848,7 @@ export class BookingDesk {
       if (done.screenshot) await this.io.sendImage(req.chatId, done.screenshot, caption);
       else await this.io.sendText(req.chatId, caption);
     } catch (err) {
+      this.io.record?.({ kind: "reschedule", airline: req.details!.airline ?? "", result: "failed" });
       await this.toControlRoom(`❌ Reschedule ${req.pnr} for ${req.group} failed (${login.name}'s login): ${errorText(err)}`);
     }
   }
@@ -852,10 +856,12 @@ export class BookingDesk {
   private async runOpen(req: DeskRequest, login: DeskLogin): Promise<void> {
     try {
       const done = await this.api.openTicket({ userId: login.userId, pnr: req.pnr! });
+      this.io.record?.({ kind: "open", airline: "VALUEJET", result: "done" });
       const caption = "Ticket opened as requested";
       if (done.screenshot) await this.io.sendImage(req.chatId, done.screenshot, caption);
       else await this.io.sendText(req.chatId, caption);
     } catch (err) {
+      this.io.record?.({ kind: "open", airline: "VALUEJET", result: "failed" });
       await this.toControlRoom(`❌ ValueJet open ticket ${req.pnr} for ${req.group} failed (${login.name}'s login): ${errorText(err)}`);
     }
   }

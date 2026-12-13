@@ -263,3 +263,25 @@
 .bb-pnr { font-family: ui-monospace, Menlo, Consolas, monospace; font-weight: 700; letter-spacing: 0.04em; }
 .bb-pill { display: inline-block; padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; background: #fff4e5; color: #a35a10; white-space: nowrap; }
 .bb-pill.issued { background: #e6f6ec; color: #1a7f45; }
+
+/* Bot Performance */
+.bp-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; margin-bottom: 22px; }
+.bp-card { background: #fff; border: 1px solid #e3e8f4; border-radius: 14px; padding: 14px 16px; }
+.bp-card-title { color: #4a5378; font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.03em; }
+.bp-card-value { color: #0d143c; font-size: 28px; font-weight: 700; margin: 4px 0 6px; }
+.bp-card-line { color: #4a5378; font-size: 13px; line-height: 1.5; }
+.bp-h { color: #0d143c; font-size: 16px; margin: 6px 0 10px; }
+.bp-legend { display: flex; align-items: center; gap: 6px; color: #4a5378; font-size: 13px; margin-bottom: 8px; }
+.bp-legend span { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-left: 10px; }
+.bp-legend span:first-child { margin-left: 0; }
+.bp-legend .q, .bp-bars .q { background: #8fa8e8; }
+.bp-legend .b, .bp-bars .b { background: #002a90; }
+.bp-legend .i, .bp-bars .i { background: #1a9f55; }
+.bp-chart { display: flex; gap: 3px; align-items: flex-end; background: #fff; border: 1px solid #e3e8f4; border-radius: 14px; padding: 14px 12px 8px; margin-bottom: 22px; overflow-x: auto; }
+.bp-day { flex: 1 0 16px; display: flex; flex-direction: column; align-items: center; }
+.bp-bars { height: 140px; width: 100%; display: flex; gap: 1px; align-items: flex-end; justify-content: center; }
+.bp-bars span { flex: 1; max-width: 9px; min-height: 1px; border-radius: 2px 2px 0 0; }
+.bp-day-label { color: #7a83a6; font-size: 10px; margin-top: 4px; white-space: nowrap; transform: rotate(-45deg); transform-origin: top center; height: 26px; }
+.bp-table { min-width: 640px; }
+.bp-routes { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 8px; margin-bottom: 22px; }
+.bp-route { display: flex; justify-content: space-between; background: #fff; border: 1px solid #e3e8f4; border-radius: 10px; padding: 9px 12px; color: #0d143c; font-size: 14px; }

@@ -35,6 +35,7 @@ const bookingDesk = new BookingDesk(
       await gateway.send(chatId, { kind: "image", buffer, caption }, { workflow: "BOOKING" });
     },
     groupName: (chatId) => (liveGroupName ? liveGroupName(chatId) : Promise.resolve("a group")),
+    record: (e) => opsEvent("DESK_RESULT", e.result === "failed" ? "WARN" : "INFO", { workflow: "BOOKING", detail: e }),
   },
   fileControlRoomStore(alertNumber)
 );
