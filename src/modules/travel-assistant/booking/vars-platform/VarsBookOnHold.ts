@@ -568,7 +568,7 @@ export async function bookVarsPlatformOnHold(
     for (let round = 0; round < 3; round++) {
       const left = await addOnsLeft();
       if (left === 0) break;
-      for (let i = 0; i < left; i++) {
+      for (let i = 0; i < left && (await addOnsLeft()) > 0; i++) {
         // Confirmed via a real run (United Nigeria): a loading spinner
         // ("#spinnerModal.in") can intercept the click here even though the
         // button itself is visible/enabled — wait for it to clear both
@@ -578,7 +578,7 @@ export async function bookVarsPlatformOnHold(
         await removeButtons
           .filter({ visible: true })
           .first()
-          .click({ timeout: 10000 })
+          .click({ timeout: 5000 })
           .catch((err) => console.warn(`[${logTag}] remove-product click failed (round ${round + 1}): ${err}`));
         await page.locator("#spinnerModal.in").waitFor({ state: "hidden", timeout: 10000 }).catch(() => {});
         // Small margin for the list DOM to re-render before the next click.
@@ -1242,10 +1242,15 @@ export async function clickNext(
   const next = page
     .locator('button, a, input[type="submit"], input[type="button"]')
     .filter({ hasText: /^next$/i })
+    .filter({ visible: true })
     .last();
 
   try {
-    await next.click({ timeout: 15000 });
+    // Was 15s: live logs (2026-12-13) showed the normal click timing out
+    // here on three pages of one booking, each time followed by the direct
+    // click below working at once — 45s of every booking spent waiting.
+    // A page that has no Next at all (confirmation-summary) is told sooner.
+    await next.click({ timeout: required ? 5000 : 3000 });
   } catch (err) {
     // Same custom-toggle-control pattern seen on the Return/OneWay,
     // payment-method, and fare-select controls in this flow — try a
