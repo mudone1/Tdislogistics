@@ -343,6 +343,15 @@ export async function connectWhatsApp(): Promise<void> {
           contextInfo?.quotedMessage?.imageMessage?.caption ||
           contextInfo?.quotedMessage?.documentMessage?.caption ||
           "";
+        // "R ..." sent on its own right after a ticket picture (not as a reply):
+        // it means that picture (TDIS, 2026-12-13).
+        const lastTicket = isRescheduleTrigger(deskText) && !contextInfo?.quotedMessage ? getLastImage(chatId) : null;
+        if (bookingDeskEnabled() && !isGroup && isRescheduleTrigger(deskText) && !contextInfo?.quotedMessage && !lastTicket) {
+          workflow = "BOOKING";
+          markInbound(inboundId, "ANSWERED", "reschedule_needs_ticket");
+          await sender.sendText(chatId, "To reschedule, reply R to the ticket picture, e.g. \"R Wednesday 4pm\".");
+          continue;
+        }
         if (bookingDeskEnabled() && deskText.trim()) {
           workflow = "BOOKING";
           const key = m.key as typeof m.key & { senderPn?: string; participantPn?: string };
@@ -354,7 +363,7 @@ export async function connectWhatsApp(): Promise<void> {
               senderIds: [m.key.remoteJid, m.key.participant, key.senderPn, key.participantPn],
               messageId: m.key.id ?? null,
               text: deskText,
-              quoted: contextInfo?.quotedMessage ? { messageId: contextInfo.stanzaId ?? null, text: quotedText } : null,
+              quoted: contextInfo?.quotedMessage ? { messageId: contextInfo.stanzaId ?? null, text: quotedText } : lastTicket ? { messageId: null, text: "" } : null,
               // The ticket picture/PDF an "open tkt" replies to.
               quotedMedia:
                 contextInfo?.quotedMessage?.imageMessage || contextInfo?.quotedMessage?.documentMessage
@@ -368,7 +377,9 @@ export async function connectWhatsApp(): Promise<void> {
                       const mimeType = q.imageMessage?.mimetype || q.documentMessage?.mimetype || "image/jpeg";
                       return buffer ? { buffer: buffer as Buffer, mimeType } : null;
                     }
-                  : null,
+                  : lastTicket
+                    ? async () => lastTicket
+                    : null,
             })
             .catch((err) => {
               console.error(`[booking-desk] failed for ${chatId}:`, err);
