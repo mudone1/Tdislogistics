@@ -314,10 +314,10 @@ export async function connectWhatsApp(): Promise<void> {
 
       const isGroup = chatId.endsWith("@g.us");
 
-      // Issued tickets: a picture or PDF in a group where the desk has an
-      // open hold is read quietly and, if it is that hold's issued ticket,
-      // recorded. Runs alongside whatever else handles the message.
-      if (bookingDeskEnabled() && isGroup) {
+      // Issued tickets: a picture or PDF in a group or private chat where the
+      // desk has an open hold is read quietly and, if it is that hold's issued
+      // ticket, recorded. Runs alongside whatever else handles the message.
+      if (bookingDeskEnabled()) {
         const media = normalizeMessageContent(m.message);
         const doc = media?.documentMessage;
         const kind = media?.imageMessage ? "image" : doc && /pdf/i.test(doc.mimetype ?? doc.fileName ?? "") ? "pdf" : null;
