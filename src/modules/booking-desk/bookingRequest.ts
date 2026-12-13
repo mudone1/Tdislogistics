@@ -13,6 +13,11 @@ export interface BookingPassenger {
   title: string | null;
   firstName: string;
   lastName: string;
+  // Children and infants only: worked out from the date of birth written after
+  // the name (age on the travel date: under 2 = infant, 2 to 11 = child).
+  type?: "CHILD" | "INFANT";
+  dateOfBirth?: string; // YYYY-MM-DD
+  dateOfBirthIssue?: string; // a date of birth that can't be right (in the future)
 }
 
 export interface BookingRequest {
@@ -109,7 +114,7 @@ const EXTRACT_PROMPT = `You read flight booking requests sent to a Nigerian trav
 Return ONLY JSON:
 {"airline": string|null, "origin": string|null, "destination": string|null, "date": "YYYY-MM-DD"|null,
  "time": string|null, "returnDate": "YYYY-MM-DD"|null, "returnTime": string|null,
- "cabin": "economy"|"premium"|"business"|null, "passengers": [{"title": string|null, "gender": "male"|"female"|null, "firstName": string, "lastName": string}],
+ "cabin": "economy"|"premium"|"business"|null, "passengers": [{"title": string|null, "gender": "male"|"female"|null, "firstName": string, "lastName": string, "dateOfBirth": "YYYY-MM-DD"|null}],
  "phone": string|null, "email": string|null}
 Rules:
 - airline: the airline named, as written (e.g. "United", "Enugu Air", "Rano", "XeJet", "ValueJet").
@@ -138,6 +143,8 @@ Rules:
   Pastor, Rev, ...) are part of the first name, written as given, and title stays null: "Honorable Sani Ibrahim" ->
   firstName "Honorable Sani", lastName "Ibrahim"; "Professor Ibrahim Abbas" -> firstName "Professor Ibrahim",
   lastName "Abbas". "Dr"/"Dr."/"Doctor" is the title "Dr" and NOT part of the name.
+  dateOfBirth: a date written after a passenger's name (children and infants, e.g. "Amina Bello 12/03/2024"), or null.
+  Dates are day first: 12/03/2024 and 12-03-24 mean 12 March 2024. Never use the travel date as a date of birth.
 - phone/email: the contact details, as written, or null.
 Never invent anything that isn't in the message.`;
 
@@ -159,7 +166,11 @@ export async function readBookingRequest(text: string): Promise<BookingRequest> 
   const airline = toStaffLoginAirline(airlineText) ?? airlineFromText(text);
   const passengers = (Array.isArray(ai.passengers) ? ai.passengers : [])
     .map((p) => p as Record<string, unknown>)
-    .map((p) => honorificIntoName({ title: normalizeTitle(p.title) ?? titleFromGender(p.gender), rawTitle: p.title, firstName: cleanName(p.firstName), lastName: cleanName(p.lastName) }))
+    .map((p) => ({
+      ...honorificIntoName({ title: normalizeTitle(p.title) ?? titleFromGender(p.gender), rawTitle: p.title, firstName: cleanName(p.firstName), lastName: cleanName(p.lastName) }),
+      gender: p.gender,
+      dob: typeof p.dateOfBirth === "string" && /^\d{4}-\d{2}-\d{2}$/.test(p.dateOfBirth) ? p.dateOfBirth : null,
+    }))
     .filter((p) => p.firstName || p.lastName);
   const code = (v: unknown) => (typeof v === "string" && /^[A-Za-z]{3}$/.test(v.trim()) ? v.trim().toUpperCase() : null);
   const date = typeof ai.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(ai.date) ? ai.date : plain.date;
@@ -180,10 +191,38 @@ export async function readBookingRequest(text: string): Promise<BookingRequest> 
     returnDate,
     returnTime: returnTimeParsed ? toHHMM(returnTimeParsed) : null,
     cabin: cabinFrom(ai.cabin, text),
-    passengers: passengers.map(fixRepeatedSurname),
+    passengers: adultsFirst(passengers.map(({ gender, dob, ...p }) => withAge(fixRepeatedSurname(p), gender, dob, date ?? today))),
     phone: phoneRaw ? (normalizePhone(phoneRaw) ?? phoneRaw.trim()) : null,
     email: emailRaw ? emailRaw.trim().toLowerCase() : null,
   };
+}
+
+/** Age in whole years on a date (both YYYY-MM-DD). */
+export function ageOn(dateOfBirth: string, onDate: string): number {
+  const [by, bm, bd] = dateOfBirth.split("-").map(Number);
+  const [y, m, d] = onDate.split("-").map(Number);
+  return y - by - (m < bm || (m === bm && d < bd) ? 1 : 0);
+}
+
+/**
+ * A date of birth after the name makes the passenger a child (2 to 11 on the
+ * travel date) or an infant (under 2); 12 and over stays an adult. Children
+ * and infants are Master (boys) or Miss (girls).
+ */
+export function withAge(p: BookingPassenger, gender: unknown, dateOfBirth: string | null, travelDate: string): BookingPassenger {
+  if (!dateOfBirth) return p;
+  if (dateOfBirth > travelDate) return { ...p, dateOfBirthIssue: `${dateOfBirth} is after the travel date` };
+  const age = ageOn(dateOfBirth, travelDate);
+  if (age >= 12) return p;
+  const girl = gender === "female" || p.title === "Miss" || p.title === "Ms" || p.title === "Mrs";
+  const boy = gender === "male" || p.title === "Master" || p.title === "Mr";
+  return { ...p, type: age < 2 ? "INFANT" : "CHILD", dateOfBirth, title: girl ? "Miss" : boy ? "Master" : null };
+}
+
+/** The lead passenger must be an adult: adults first, then children, then infants (order kept within each). */
+export function adultsFirst(passengers: BookingPassenger[]): BookingPassenger[] {
+  const rank = (p: BookingPassenger) => (p.type === "INFANT" ? 2 : p.type === "CHILD" ? 1 : 0);
+  return passengers.map((p, i) => ({ p, i })).sort((a, b) => rank(a.p) - rank(b.p) || a.i - b.i).map(({ p }) => p);
 }
 
 /**
@@ -249,8 +288,13 @@ export function missingDetails(req: BookingRequest, today = lagosToday()): strin
   for (const p of req.passengers) {
     const name = `${p.firstName} ${p.lastName}`.trim();
     if (!p.firstName || !p.lastName) missing.push(`full name (first and last) for ${name || "a passenger"}`);
-    if (!p.title) missing.push(`title (Mr/Mrs/Ms/Miss) for ${name}`);
+    if (!p.title) missing.push(p.type ? `Master or Miss for ${name}` : `title (Mr/Mrs/Ms/Miss) for ${name}`);
+    if (p.dateOfBirthIssue) missing.push(`date of birth for ${name} (${p.dateOfBirthIssue})`);
   }
+  const adults = req.passengers.filter((p) => !p.type).length;
+  const infants = req.passengers.filter((p) => p.type === "INFANT").length;
+  if (req.passengers.length > 0 && adults === 0) missing.push("an adult travelling with the child or infant");
+  else if (infants > adults) missing.push("one adult for each infant (an infant sits on an adult's lap)");
   if (!req.phone) missing.push("phone number");
   if (!req.email) missing.push("email address");
   return missing;

@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { BookingDesk, airlineInText, isOpenTicketTrigger, pnrIn, isBareTrigger, isBookingTrigger, stripTrigger, REMINDER_MS, type DeskApi, type DeskMessage, type ReadResult } from "./bookingDesk";
+import { BookingDesk, takeSeats, airlineInText, isOpenTicketTrigger, pnrIn, isBareTrigger, isBookingTrigger, stripTrigger, REMINDER_MS, type DeskApi, type DeskMessage, type ReadResult } from "./bookingDesk";
 
 const GROUP = "dons@g.us";
 const ROOM = "room@g.us";
@@ -401,6 +401,15 @@ describe("R: reschedule (United, Enugu Air, XeJet, Rano)", () => {
     await vi.advanceTimersByTimeAsync(10);
     expect(api.reschedule).toHaveBeenLastCalledWith(expect.objectContaining({ userId: "u-florence", pnr: "AGXPDV", time: "16:25" }));
     expect(sent.find((s) => s.image)).toEqual({ chatId: GROUP, text: "Kindly advise issuance", image: true });
+  });
+
+  it("a split keeps each infant with an adult and never gives an infant a seat", () => {
+    const p = [
+      { name: "A1" }, { name: "A2" }, { name: "C1", type: "CHILD" as const }, { name: "I1", type: "INFANT" as const }, { name: "I2", type: "INFANT" as const },
+    ];
+    const { group, left } = takeSeats(p, 1);
+    expect(group.map((x) => x.name)).toEqual(["A1", "I1"]);
+    expect(left.map((x) => x.name)).toEqual(["A2", "C1", "I2"]);
   });
 
   it("ValueJet: left to the staff; R without a reply: not a reschedule", async () => {

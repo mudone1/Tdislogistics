@@ -44,7 +44,13 @@ export async function POST(req: Request) {
     lastName: lead.lastName,
     phone: r.phone,
     email: r.email,
-    additionalPassengers: others.map((p) => ({ type: "ADULT" as const, title: p.title ?? "Mr", firstName: p.firstName, lastName: p.lastName })),
+    additionalPassengers: others.map((p) => ({
+      type: p.type ?? ("ADULT" as const),
+      title: portalTitle(p.title, p.type),
+      firstName: p.firstName,
+      lastName: p.lastName,
+      ...(p.type && p.dateOfBirth ? { dateOfBirth: p.dateOfBirth } : {}),
+    })),
     preferredDepartureTime: body.departureTime ?? null,
     createdBy: body.createdBy ?? `booking-desk:${login.name}`,
   }).catch((err: unknown) => ({ jobId: "", status: "FAILED" as const, error: err instanceof Error ? err.message : String(err) }));
@@ -53,4 +59,12 @@ export async function POST(req: Request) {
     await prisma.bookingJob.update({ where: { id: result.jobId }, data: { groupName: body.groupName.slice(0, 200) } }).catch(() => null);
   }
   return Response.json(result, { status: result.status === "FAILED" ? 502 : 202 });
+}
+
+// The airline sites' title lists: boys are "Mstr"; an infant boy is "Mr"
+// (VarsBookOnHold.ts); girls are "Miss".
+function portalTitle(title: string | null, type?: "CHILD" | "INFANT"): string {
+  if (type === "INFANT") return title === "Miss" ? "Miss" : "Mr";
+  if (title === "Master") return "Mstr";
+  return title ?? "Mr";
 }

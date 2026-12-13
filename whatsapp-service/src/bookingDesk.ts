@@ -28,7 +28,7 @@ export interface DeskRequestDetails {
   returnDate?: string | null;
   returnTime?: string | null;
   cabin?: "ECONOMY" | "PREMIUM" | "BUSINESS";
-  passengers: { title: string | null; firstName: string; lastName: string }[];
+  passengers: { title: string | null; firstName: string; lastName: string; type?: "CHILD" | "INFANT"; dateOfBirth?: string }[];
   phone: string | null;
   email: string | null;
 }
@@ -272,6 +272,20 @@ function formatDate(iso: string | null): string {
   if (!iso) return "";
   const d = new Date(`${iso}T12:00:00Z`);
   return d.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
+}
+
+/**
+ * The first `seats` passengers who need a seat, plus the infants that can go
+ * on their adults' laps (one per adult). Infants never take a seat.
+ */
+export function takeSeats<P extends { type?: "CHILD" | "INFANT" }>(passengers: P[], seats: number): { group: P[]; left: P[] } {
+  const seated = passengers.filter((p) => p.type !== "INFANT");
+  const infants = passengers.filter((p) => p.type === "INFANT");
+  const takenSeated = seated.slice(0, Math.max(0, seats));
+  const adults = takenSeated.filter((p) => !p.type).length;
+  const takenInfants = infants.slice(0, adults);
+  const taken = new Set<P>([...takenSeated, ...takenInfants]);
+  return { group: passengers.filter((p) => taken.has(p)), left: passengers.filter((p) => !taken.has(p)) };
 }
 
 function passengerLine(details: DeskRequestDetails): string {
@@ -600,14 +614,15 @@ export class BookingDesk {
         return;
       }
       // split: book the ones that fit on the cheapest fare, then go on with the rest.
-      const k = Math.min(outcome.count, rest.length);
+      const { group, left } = takeSeats(rest, outcome.count);
+      const k = group.filter((p) => p.type !== "INFANT").length;
       await this.io.sendText(req.chatId, `Only ${k} passenger${k === 1 ? "" : "s"} available on the cheapest fare, booking the ${k} first.`);
-      const first = await this.bookGroup(req, login, rest.slice(0, k));
+      const first = await this.bookGroup(req, login, group);
       if (first !== "done") {
         if (first !== "failed") await this.toControlRoom(`❌ Seats changed while booking for ${req.group} — please check and book the rest by hand.`);
         return;
       }
-      rest = rest.slice(k);
+      rest = left;
     }
   }
 
