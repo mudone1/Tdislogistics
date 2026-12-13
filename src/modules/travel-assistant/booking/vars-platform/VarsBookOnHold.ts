@@ -921,7 +921,7 @@ export async function bookVarsPlatformOnHold(
     const [screenshot, verified] = await Promise.all([
       // Best-effort — a screenshot failure must never turn a real
       // successful hold into a failed job, so swallow and fall back to null.
-      page.screenshot({ fullPage: true }).catch(() => null),
+      holdPicture(page).catch(() => page.screenshot({ fullPage: true }).catch(() => null)),
       pnr ? verifyBookingReference(context, mmbUrl, pnr, request.passenger.lastName, logTag) : Promise.resolve(false),
     ]);
     const result = parseConfirmation(raw, screenshot, fareAmountFallback);
@@ -1346,4 +1346,48 @@ function parseConfirmation(raw: string, screenshot: Buffer | null, fareAmountFal
     raw,
     screenshot,
   };
+}
+
+/**
+ * The hold picture cut to what matters (TDIS team, 2026-12-13): from the
+ * "TTL Payment Instructions" box (booking reference and hold time) down to
+ * the last passenger under the flight, dropping the "Pay Now" box and the
+ * long "Manage My Booking" paragraph. The whole page when either end can't
+ * be found.
+ */
+export async function holdPicture(page: import("playwright").Page): Promise<Buffer> {
+  const box = await page.evaluate(() => {
+    const leaves = Array.from(document.querySelectorAll<HTMLElement>("body *")).filter(
+      (el) => el.offsetParent !== null && el.children.length === 0 && (el.textContent ?? "").trim()
+    );
+    const ttl = leaves.find((el) => /ttl payment instructions/i.test(el.textContent ?? ""));
+    const mmb = leaves.find((el) => /^manage my booking$/i.test((el.textContent ?? "").trim()));
+    const startEl = ttl ?? mmb;
+    if (!startEl) return null;
+    // The start's own box: walk up while the parent adds nothing above it.
+    let topEl: HTMLElement = startEl;
+    while (topEl.parentElement && topEl.parentElement !== document.body) {
+      const p = topEl.parentElement;
+      if (p.getBoundingClientRect().top < topEl.getBoundingClientRect().top - 24) break;
+      topEl = p;
+    }
+    // Each passenger row ends in "No Ticket" / "Not Checked IN" (text
+    // nodes, since a row can be "Adult<br>Not Checked IN" in one element).
+    const bottoms: number[] = [];
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+      if (!/^(no ticket|not checked in|checked in|ticketed)$/i.test((n.textContent ?? "").trim())) continue;
+      const r = document.createRange();
+      r.selectNodeContents(n);
+      const rect = r.getBoundingClientRect();
+      if (rect.height) bottoms.push(rect.bottom);
+    }
+    if (!bottoms.length) return null;
+    const top = topEl.getBoundingClientRect().top;
+    const bottom = Math.max(...bottoms);
+    if (bottom - top < 120) return null;
+    return { y: Math.max(0, top + window.scrollY - 8), height: bottom - top + 24, width: document.documentElement.clientWidth };
+  });
+  if (!box) return page.screenshot({ fullPage: true });
+  return page.screenshot({ fullPage: true, clip: { x: 0, y: box.y, width: box.width, height: box.height } });
 }
