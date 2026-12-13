@@ -612,7 +612,9 @@ app.post("/internal/travel-assistant/book-hold", async (req, res) => {
   // login waits for the first (one portal session per account).
   const loginKey = `${job.userId ?? "admin"}:${airline}`;
   const before = personalLoginQueues.get(loginKey) ?? Promise.resolve();
-  const run = before.then(() => executeBookingAutomation(job, handler, credentials!, fareClassPreference)).catch((err) => {
+  // Every booking logs in from scratch — never a saved session (TDIS team,
+  // 2026-12-13: a stale session makes the booking fail).
+  const run = before.then(() => executeBookingAutomation(job, handler, credentials!, fareClassPreference, undefined, true)).catch((err) => {
     console.error(`[book-hold] job=${jobId} failed outside the automation:`, err);
   });
   personalLoginQueues.set(loginKey, run);

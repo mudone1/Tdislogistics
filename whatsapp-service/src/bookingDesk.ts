@@ -458,7 +458,7 @@ export class BookingDesk {
     try {
       result = await this.api.read(req.text, req.flight?.departureTime);
     } catch (err) {
-      await this.toControlRoom(`❌ Couldn't read the booking request from ${req.group}: ${errorText(err)}`);
+      await this.toControlRoom(say("desk.read_failed", { group: req.group, error: errorText(err) }));
       this.drop(req);
       return;
     }
@@ -484,7 +484,7 @@ export class BookingDesk {
       return;
     }
     if (result.status === "error") {
-      await this.toControlRoom(`❌ ${airline} search failed for the request from ${req.group}: ${result.message}`);
+      await this.toControlRoom(say("desk.search_failed", { airline, group: req.group, error: result.message }));
       this.drop(req);
       return;
     }
@@ -533,13 +533,13 @@ export class BookingDesk {
     try {
       req.logins = await this.api.logins(airline);
     } catch (err) {
-      await this.toControlRoom(`❌ Couldn't load staff logins for ${AIRLINE_NAMES[airline] ?? airline}: ${errorText(err)}`);
+      await this.toControlRoom(say("desk.logins_failed", { airline: AIRLINE_NAMES[airline] ?? airline, error: errorText(err) }));
       this.drop(req);
       return;
     }
     if (req.logins.length === 0) {
       await this.toControlRoom(
-        `${this.requestSummary(req)}\n\n❌ Nobody has a ${AIRLINE_NAMES[airline] ?? airline} login saved. Add one in Airline Connector, then reply B to the request in ${req.group}.`
+        say("desk.no_logins", { summary: this.requestSummary(req), airline: AIRLINE_NAMES[airline] ?? airline, group: req.group })
       );
       this.drop(req);
       return;
@@ -566,7 +566,7 @@ export class BookingDesk {
       this.scheduleReminder(req);
       return;
     }
-    await this.toControlRoom(`❌ Booking cancelled — no login picked.\n${this.requestSummary(req)}\n\nReply B to the request in ${req.group} to start it again.`);
+    await this.toControlRoom(say("desk.no_login_picked", { summary: this.requestSummary(req), group: req.group }));
     this.drop(req);
   }
 
@@ -632,7 +632,7 @@ export class BookingDesk {
       await this.io.sendText(req.chatId, say("desk.split", { count: k, passengers: k === 1 ? "passenger" : "passengers" }));
       const first = await this.bookGroup(req, login, group);
       if (first !== "done") {
-        if (first !== "failed") await this.toControlRoom(`❌ Seats changed while booking for ${req.group} — please check and book the rest by hand.`);
+        if (first !== "failed") await this.toControlRoom(say("desk.seats_changed", { group: req.group }));
         return;
       }
       rest = left;
@@ -845,7 +845,7 @@ export class BookingDesk {
       else await this.io.sendText(req.chatId, caption);
     } catch (err) {
       this.io.record?.({ kind: "reschedule", airline: req.details!.airline ?? "", result: "failed" });
-      await this.toControlRoom(`❌ Reschedule ${req.pnr} for ${req.group} failed (${login.name}'s login): ${errorText(err)}`);
+      await this.toControlRoom(say("desk.reschedule_failed", { pnr: req.pnr ?? "", group: req.group, login: login.name, error: errorText(err) }));
     }
   }
 
@@ -858,7 +858,7 @@ export class BookingDesk {
       else await this.io.sendText(req.chatId, caption);
     } catch (err) {
       this.io.record?.({ kind: "open", airline: "VALUEJET", result: "failed" });
-      await this.toControlRoom(`❌ ValueJet open ticket ${req.pnr} for ${req.group} failed (${login.name}'s login): ${errorText(err)}`);
+      await this.toControlRoom(say("desk.open_failed", { pnr: req.pnr ?? "", group: req.group, login: login.name, error: errorText(err) }));
     }
   }
 
@@ -884,7 +884,7 @@ export class BookingDesk {
       started = { jobId: "", status: "FAILED", error: errorText(err) };
     }
     if (started.status === "FAILED" || !started.jobId) {
-      await this.toControlRoom(`❌ ${airline} booking for ${req.group} didn't start: ${started.error ?? "unknown error"}`);
+      await this.toControlRoom(say("desk.booking_not_started", { airline, group: req.group, error: started.error ?? "unknown error" }));
       return "failed";
     }
     const jobId = started.jobId;
@@ -923,11 +923,15 @@ export class BookingDesk {
         const reason = job.error?.detail || job.error?.message || job.status.toLowerCase();
         const short = readSeatsShort(`${job.error?.message ?? ""} ${job.error?.detail ?? ""}`);
         if (short && job.status === "FAILED") return short;
-        await this.toControlRoom(`❌ ${airline} booking for ${req.group} failed (${login.name}'s login): ${reason}`);
+        await this.toControlRoom(
+          /could not be removed/i.test(reason)
+            ? say("desk.insurance_stuck", { airline, group: req.group, login: login.name })
+            : say("desk.booking_failed", { airline, group: req.group, login: login.name, reason })
+        );
         return "failed";
       }
     }
-    await this.toControlRoom(`⚠️ ${airline} booking for ${req.group} is taking too long — check job ${jobId}.`);
+    await this.toControlRoom(say("desk.booking_slow", { airline, group: req.group, job: jobId }));
     return "failed";
   }
 

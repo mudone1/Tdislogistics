@@ -1119,6 +1119,330 @@ export const TEMPLATES: TemplateDef[] = [
     placeholders: [],
     defaultText: "Sorry, only the admin number can turn alerts on.",
   },
+  {
+    "key": "desk.read_failed",
+    "group": "Booking desk (B, R, open tkt)",
+    "audience": "Staff",
+    "label": "Couldn't read request",
+    "description": "Control room: a B request couldn't be read.",
+    "placeholders": [
+      {
+        "name": "group",
+        "required": true,
+        "sample": "TDIS Abuja",
+        "description": "the group that asked"
+      },
+      {
+        "name": "error",
+        "required": true,
+        "sample": "portal not reachable",
+        "description": "what went wrong"
+      }
+    ],
+    "defaultText": "❌ Couldn't read the booking request from {group}: {error}"
+  },
+  {
+    "key": "desk.search_failed",
+    "group": "Booking desk (B, R, open tkt)",
+    "audience": "Staff",
+    "label": "Search failed",
+    "description": "Control room: the flight search for a B request failed.",
+    "placeholders": [
+      {
+        "name": "airline",
+        "required": true,
+        "sample": "United Nigeria",
+        "description": "the airline"
+      },
+      {
+        "name": "group",
+        "required": true,
+        "sample": "TDIS Abuja",
+        "description": "the group that asked"
+      },
+      {
+        "name": "error",
+        "required": true,
+        "sample": "portal not reachable",
+        "description": "what went wrong"
+      }
+    ],
+    "defaultText": "❌ {airline} search failed for the request from {group}: {error}"
+  },
+  {
+    "key": "desk.logins_failed",
+    "group": "Booking desk (B, R, open tkt)",
+    "audience": "Staff",
+    "label": "Couldn't load logins",
+    "description": "Control room: staff logins couldn't be loaded.",
+    "placeholders": [
+      {
+        "name": "airline",
+        "required": true,
+        "sample": "United Nigeria",
+        "description": "the airline"
+      },
+      {
+        "name": "error",
+        "required": true,
+        "sample": "portal not reachable",
+        "description": "what went wrong"
+      }
+    ],
+    "defaultText": "❌ Couldn't load staff logins for {airline}: {error}"
+  },
+  {
+    "key": "desk.no_logins",
+    "group": "Booking desk (B, R, open tkt)",
+    "audience": "Staff",
+    "label": "No login saved",
+    "description": "Control room: nobody has a login for this airline.",
+    "placeholders": [
+      {
+        "name": "summary",
+        "required": true,
+        "sample": "United, ABV-LOS 20 Dec, 1 adult",
+        "description": "the booking request"
+      },
+      {
+        "name": "airline",
+        "required": true,
+        "sample": "United Nigeria",
+        "description": "the airline"
+      },
+      {
+        "name": "group",
+        "required": true,
+        "sample": "TDIS Abuja",
+        "description": "the group that asked"
+      }
+    ],
+    "defaultText": "{summary}\n\n❌ Nobody has a {airline} login saved. Add one in Airline Connector, then reply B to the request in {group}."
+  },
+  {
+    "key": "desk.no_login_picked",
+    "group": "Booking desk (B, R, open tkt)",
+    "audience": "Staff",
+    "label": "No login picked",
+    "description": "Control room: cancelled after the reminders, no login picked.",
+    "placeholders": [
+      {
+        "name": "summary",
+        "required": true,
+        "sample": "United, ABV-LOS 20 Dec, 1 adult",
+        "description": "the booking request"
+      },
+      {
+        "name": "group",
+        "required": true,
+        "sample": "TDIS Abuja",
+        "description": "the group that asked"
+      }
+    ],
+    "defaultText": "❌ Booking cancelled — no login picked.\n{summary}\n\nReply B to the request in {group} to start it again."
+  },
+  {
+    "key": "desk.seats_changed",
+    "group": "Booking desk (B, R, open tkt)",
+    "audience": "Staff",
+    "label": "Seats changed",
+    "description": "Control room: seats changed between the two parts of a split booking.",
+    "placeholders": [
+      {
+        "name": "group",
+        "required": true,
+        "sample": "TDIS Abuja",
+        "description": "the group that asked"
+      }
+    ],
+    "defaultText": "❌ Seats changed while booking for {group} — please check and book the rest by hand."
+  },
+  {
+    "key": "desk.booking_not_started",
+    "group": "Booking desk (B, R, open tkt)",
+    "audience": "Staff",
+    "label": "Booking didn't start",
+    "description": "Control room: the booking couldn't be started.",
+    "placeholders": [
+      {
+        "name": "airline",
+        "required": true,
+        "sample": "United Nigeria",
+        "description": "the airline"
+      },
+      {
+        "name": "group",
+        "required": true,
+        "sample": "TDIS Abuja",
+        "description": "the group that asked"
+      },
+      {
+        "name": "error",
+        "required": true,
+        "sample": "portal not reachable",
+        "description": "what went wrong"
+      }
+    ],
+    "defaultText": "❌ {airline} booking for {group} didn't start: {error}"
+  },
+  {
+    "key": "desk.booking_failed",
+    "group": "Booking desk (B, R, open tkt)",
+    "audience": "Staff",
+    "label": "Booking failed",
+    "description": "Control room: the airline booking failed.",
+    "placeholders": [
+      {
+        "name": "airline",
+        "required": true,
+        "sample": "United Nigeria",
+        "description": "the airline"
+      },
+      {
+        "name": "group",
+        "required": true,
+        "sample": "TDIS Abuja",
+        "description": "the group that asked"
+      },
+      {
+        "name": "login",
+        "required": true,
+        "sample": "Muhammed",
+        "description": "whose airline login was used"
+      },
+      {
+        "name": "reason",
+        "required": true,
+        "sample": "seats sold out",
+        "description": "why it failed"
+      }
+    ],
+    "defaultText": "❌ {airline} booking for {group} failed ({login}'s login): {reason}"
+  },
+  {
+    "key": "desk.insurance_stuck",
+    "group": "Booking desk (B, R, open tkt)",
+    "audience": "Staff",
+    "label": "Insurance couldn't be removed",
+    "description": "Control room: the bot stopped because travel insurance stayed on the booking. Nothing was booked and the session was closed.",
+    "placeholders": [
+      {
+        "name": "airline",
+        "required": true,
+        "sample": "United Nigeria",
+        "description": "the airline"
+      },
+      {
+        "name": "group",
+        "required": true,
+        "sample": "TDIS Abuja",
+        "description": "the group that asked"
+      },
+      {
+        "name": "login",
+        "required": true,
+        "sample": "Muhammed",
+        "description": "whose airline login was used"
+      }
+    ],
+    "defaultText": "❌ {airline} booking for {group} stopped ({login}'s login): travel insurance could not be removed, so nothing was booked and the session was closed. Please send the B request again."
+  },
+  {
+    "key": "desk.booking_slow",
+    "group": "Booking desk (B, R, open tkt)",
+    "audience": "Staff",
+    "label": "Booking taking too long",
+    "description": "Control room: a booking is taking too long.",
+    "placeholders": [
+      {
+        "name": "airline",
+        "required": true,
+        "sample": "United Nigeria",
+        "description": "the airline"
+      },
+      {
+        "name": "group",
+        "required": true,
+        "sample": "TDIS Abuja",
+        "description": "the group that asked"
+      },
+      {
+        "name": "job",
+        "required": true,
+        "sample": "cmx123",
+        "description": "the job number"
+      }
+    ],
+    "defaultText": "⚠️ {airline} booking for {group} is taking too long — check job {job}."
+  },
+  {
+    "key": "desk.reschedule_failed",
+    "group": "Booking desk (B, R, open tkt)",
+    "audience": "Staff",
+    "label": "Reschedule failed",
+    "description": "Control room: an R reschedule failed.",
+    "placeholders": [
+      {
+        "name": "pnr",
+        "required": true,
+        "sample": "AGXVH9",
+        "description": "the booking reference"
+      },
+      {
+        "name": "group",
+        "required": true,
+        "sample": "TDIS Abuja",
+        "description": "the group that asked"
+      },
+      {
+        "name": "login",
+        "required": true,
+        "sample": "Muhammed",
+        "description": "whose airline login was used"
+      },
+      {
+        "name": "error",
+        "required": true,
+        "sample": "portal not reachable",
+        "description": "what went wrong"
+      }
+    ],
+    "defaultText": "❌ Reschedule {pnr} for {group} failed ({login}'s login): {error}"
+  },
+  {
+    "key": "desk.open_failed",
+    "group": "Booking desk (B, R, open tkt)",
+    "audience": "Staff",
+    "label": "Open ticket failed",
+    "description": "Control room: a ValueJet open ticket failed.",
+    "placeholders": [
+      {
+        "name": "pnr",
+        "required": true,
+        "sample": "AGXVH9",
+        "description": "the booking reference"
+      },
+      {
+        "name": "group",
+        "required": true,
+        "sample": "TDIS Abuja",
+        "description": "the group that asked"
+      },
+      {
+        "name": "login",
+        "required": true,
+        "sample": "Muhammed",
+        "description": "whose airline login was used"
+      },
+      {
+        "name": "error",
+        "required": true,
+        "sample": "portal not reachable",
+        "description": "what went wrong"
+      }
+    ],
+    "defaultText": "❌ ValueJet open ticket {pnr} for {group} failed ({login}'s login): {error}"
+  },
 ];
 
 export type TemplateKey = (typeof TEMPLATES)[number]["key"];
