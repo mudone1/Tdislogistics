@@ -146,11 +146,20 @@ export async function bookValueJetViaTerminal(
       priced = await terminal.run("WS");
     } else {
       // Premium/business (TDIS team): no itinerary; the picture is the
-      // terminal itself, from the ER display down to the WS fare.
+      // terminal itself, from the ER display down to the WS fare. Taken in two
+      // parts, since the terminal drops the ER display from view once WS has
+      // printed (2026-12-13: the picture showed only the price), then joined.
+      const shot = (command: string) =>
+        terminalPicture(page, command).catch((err) => {
+          console.warn(`[${LOG}] terminal picture after ${command} failed, using the visible terminal:`, err);
+          return page.screenshot().catch(() => null);
+        });
+      const afterEr = await shot("ER");
       priced = await terminal.run("WS");
-      screenshot = await terminalPicture(page).catch((err) => {
-        console.warn(`[${LOG}] terminal picture failed, using the whole page:`, err);
-        return page.screenshot().catch(() => null);
+      const afterWs = await shot("WS");
+      screenshot = await stackPictures(context, [afterEr, afterWs]).catch((err) => {
+        console.warn(`[${LOG}] joining the pictures failed, sending the price part:`, err);
+        return afterWs ?? afterEr;
       });
     }
 
@@ -351,6 +360,24 @@ export async function terminalPicture(page: Page, fromCommand = "ER"): Promise<B
       height: box.bottom - box.top + 10,
     },
   });
+}
+
+/** Pictures one under the other, as one image (drawn on a blank page). */
+export async function stackPictures(context: BrowserContext, pictures: (Buffer | null)[]): Promise<Buffer | null> {
+  const parts = pictures.filter((p): p is Buffer => !!p);
+  if (parts.length <= 1) return parts[0] ?? null;
+  const sheet = await context.newPage();
+  try {
+    await sheet.setViewportSize({ width: 1400, height: 800 });
+    const imgs = parts.map((p) => `<img src="data:image/png;base64,${p.toString("base64")}">`).join("");
+    await sheet.setContent(
+      `<html><body style="margin:0;background:#fff"><div id="s" style="display:inline-flex;flex-direction:column;align-items:flex-start;gap:6px">${imgs}</div></body></html>`
+    );
+    await sheet.waitForFunction(() => Array.from(document.images).every((i) => i.complete && i.naturalWidth > 0), undefined, { timeout: 10000 });
+    return await sheet.locator("#s").screenshot();
+  } finally {
+    await sheet.close().catch(() => {});
+  }
 }
 
 /** Clicks the red "ITINERARY * PNR" line and photographs the itinerary it opens. */
