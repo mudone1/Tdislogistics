@@ -212,8 +212,14 @@ export function flightsInText(text: string): TicketRead["flights"] {
 }
 
 /** The reschedule mail, the way TDIS staff write it. */
-// Where staff send a reschedule mail, per airline (TDIS to supply each).
-export const RESCHEDULE_EMAILS: Record<string, string> = {};
+// Where staff send a reschedule mail, per airline (from TDIS, 2026-12-13),
+// comma-separated so the whole line pastes into the mail's "To".
+export const RESCHEDULE_EMAILS: Record<string, string> = {
+  XEJET: "commercial@xejet.com, contactus@tdislogistics.com",
+  UNITED: "travelagencydesk@flyunitednigeria.com, Nnonyelum.ibemere@flyunitednigeria.com, contactus@tdislogistics.com",
+  RANO: "travelagency@ranoair.com, customercare@ranoair.com, contactus@tdislogistics.com",
+  ENUGU: "callcenter@enuguairlines.ng, contactus@tdislogistics.com",
+};
 
 export function rescheduleMail(m: { pnr: string; surnames: string[]; route: string | null; date: string | null; time: string | null }): string {
   return [

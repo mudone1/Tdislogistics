@@ -436,7 +436,7 @@ describe("R: reschedule (United, Enugu Air, XeJet, Rano)", () => {
     const room = sent.filter((s) => s.chatId === ROOM).map((s) => s.text);
     expect(room).toContain("📧 *Kindly send mail to reschedule* — United, Don's group");
     expect(room).toContain("Kindly reschedule tickets,\n\nAGXPDV\nABDULWAHAB\nIBRAHIM\n\nABV-LOS\n20 Dec 2026\n19:30\n\nBest regards");
-    expect(room[room.length - 1]).toBe("(United's reschedule email isn't saved yet)");
+    expect(room[room.length - 1]).toBe("travelagencydesk@flyunitednigeria.com, Nnonyelum.ibemere@flyunitednigeria.com, contactus@tdislogistics.com");
     expect(sent.filter((s) => s.chatId === GROUP).map((s) => s.text)).toEqual(["Copy", "Sending mail"]);
   });
 
