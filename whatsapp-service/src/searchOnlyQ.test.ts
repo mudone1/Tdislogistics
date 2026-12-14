@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { groupQuoteRequest, isBareQuoteTrigger, isQuoteTrigger } from "./searchOnly";
+import { groupQuoteRequest, isBareQuoteTrigger, isQuoteTrigger, noteBotQuestion, quoteRequestFor } from "./searchOnly";
 
 describe("group quotes need Q", () => {
   it("Q at the start asks for a quote", () => {
@@ -20,5 +20,43 @@ describe("group quotes need Q", () => {
   });
   it("tagging the bot still works", () => {
     expect(groupQuoteRequest("@tdisbot Abuja to Lagos tomorrow", undefined, true)).toBe("Abuja to Lagos tomorrow");
+  });
+});
+
+describe("replies only on Q, a tag or an answer to the bot's question", () => {
+  const priv = (text: string) => ({ chatId: "234800@s.whatsapp.net", isGroup: false, senderName: null, text, senderId: "234800@s.whatsapp.net" });
+  const grp = (text: string, senderId: string) => ({ chatId: "123@g.us", isGroup: true, senderName: null, text, senderId });
+
+  it("ignores a greeting in a private chat", () => {
+    expect(quoteRequestFor(priv("Hello"), false)).toBeNull();
+  });
+
+  it("answers Q in a private chat", () => {
+    expect(quoteRequestFor(priv("Q Lagos to Abuja tomorrow"), false)).toBe("Lagos to Abuja tomorrow");
+  });
+
+  it("takes the answer to the bot's question once, within 15 minutes", () => {
+    const now = 1_000_000;
+    noteBotQuestion(priv("Q Lagos to Abuja"), "Which date would you like to travel?", false, now);
+    expect(quoteRequestFor(priv("Friday"), false, now + 60_000)).toBe("Friday");
+    expect(quoteRequestFor(priv("thanks"), false, now + 120_000)).toBeNull();
+  });
+
+  it("does not wait for an answer after prices or a statement", () => {
+    noteBotQuestion(priv("Q Lagos to Abuja Friday"), "Air Peace ₦120,000. Want another date?", true, 0);
+    expect(quoteRequestFor(priv("ok"), false, 1000)).toBeNull();
+    noteBotQuestion(priv("Q Lagos to Abuja Friday"), "No flights found on that date.", false, 0);
+    expect(quoteRequestFor(priv("ok"), false, 1000)).toBeNull();
+  });
+
+  it("an answer after 15 minutes is ignored", () => {
+    noteBotQuestion(priv("Q Lagos"), "Where to?", false, 0);
+    expect(quoteRequestFor(priv("Abuja"), false, 16 * 60_000)).toBeNull();
+  });
+
+  it("in a group, only the person who was asked can answer without Q", () => {
+    noteBotQuestion(grp("Q Lagos to Abuja", "a@s.whatsapp.net"), "Which date?", false, 0);
+    expect(quoteRequestFor(grp("Monday", "b@s.whatsapp.net"), false, 1000)).toBeNull();
+    expect(quoteRequestFor(grp("Friday", "a@s.whatsapp.net"), false, 1000)).toBe("Friday");
   });
 });

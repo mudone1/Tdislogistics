@@ -618,7 +618,10 @@ export async function connectWhatsApp(): Promise<void> {
           : raw;
         const replyTo = content?.extendedTextMessage?.contextInfo?.quotedMessage;
         const quotedText = replyTo?.conversation || replyTo?.extendedTextMessage?.text || replyTo?.imageMessage?.caption || "";
-        await handleSearchOnlyMessage({ chatId, isGroup, senderName: m.pushName ?? null, text: searchText, quotedText }, sender).catch((err) =>
+        await handleSearchOnlyMessage(
+          { chatId, isGroup, senderName: m.pushName ?? null, text: searchText, quotedText, senderId: (isGroup ? m.key.participant : chatId) ?? chatId },
+          sender
+        ).catch((err) =>
           console.error(`[whatsapp] search-only handling failed for ${chatId}:`, err)
         );
         continue;

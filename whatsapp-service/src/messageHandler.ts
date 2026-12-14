@@ -16,6 +16,7 @@ export interface IncomingMessage {
   senderName: string | null;
   text: string;
   quotedText?: string; // text of the message this one replies to, if any
+  senderId?: string | null; // who sent it (the participant in a group)
 }
 
 // Split into text/image rather than one "send whatever" call so a

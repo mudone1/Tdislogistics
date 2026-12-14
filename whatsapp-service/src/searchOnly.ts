@@ -10,7 +10,8 @@ import { replyText } from "./monitoring";
 //     Lagos tomorrow"), a bare "Q" replying to a message (that message is
 //     searched), or a message tagging the bot. Everything else is ignored
 //     silently, route or not.
-//   - Private chats: every message goes to the assistant.
+//   - Private chats: the same rule as groups (Q, a tag, or the answer to
+//     a question the bot just asked); anything else gets no reply.
 //   - The assistant is called with searchOnly, so holds, balance syncs,
 //     sales reports, settings and small talk get a fixed "search only"
 //     reply instead of being acted on.
@@ -157,13 +158,47 @@ function keepTyping(setTyping: () => Promise<void>): () => void {
   return () => clearInterval(timer);
 }
 
+// The bot asked this person something about their request ("Which
+// date?"): their next message within FOLLOW_UP_WINDOW_MS is the answer and
+// needs no "Q". One answer per question; a further question opens it again.
+const FOLLOW_UP_WINDOW_MS = 15 * 60_000;
+const awaitingAnswer = new Map<string, number>();
+const followUpKey = (msg: IncomingMessage) => `${msg.chatId}|${msg.senderId ?? msg.chatId}`;
+
+function takeFollowUp(msg: IncomingMessage, now: number): boolean {
+  const key = followUpKey(msg);
+  const until = awaitingAnswer.get(key);
+  if (until === undefined) return false;
+  awaitingAnswer.delete(key);
+  return until > now;
+}
+
+/** After a reply: a question (no prices, ends asking something) waits for this person's answer. */
+export function noteBotQuestion(msg: IncomingMessage, reply: string, isFlightSearch: boolean, now = Date.now()): void {
+  const key = followUpKey(msg);
+  if (!isFlightSearch && reply.trim().slice(-300).includes("?")) awaitingAnswer.set(key, now + FOLLOW_UP_WINDOW_MS);
+  else awaitingAnswer.delete(key);
+}
+
+// Which text to search, or null to stay silent. Groups AND private chats
+// answer only on Q, a tag, or the answer to a question the bot just asked
+// this person (TDIS, 2026-12-14: no automatic replies to "Hello" etc.).
+export function quoteRequestFor(msg: IncomingMessage, tagged: boolean, now = Date.now()): string | null {
+  const asked = groupQuoteRequest(msg.text, msg.quotedText, tagged);
+  if (asked !== null) {
+    awaitingAnswer.delete(followUpKey(msg));
+    return asked;
+  }
+  return takeFollowUp(msg, now) ? msg.text.trim() : null;
+}
+
 export async function handleSearchOnlyMessage(msg: IncomingMessage, sender: MessageSender): Promise<void> {
-  const tagged = msg.isGroup && mentionsBot(msg.text);
-  const asked = msg.isGroup ? groupQuoteRequest(msg.text, msg.quotedText, tagged) : msg.text.trim();
+  const tagged = mentionsBot(msg.text);
+  const asked = quoteRequestFor(msg, tagged);
   if (asked === null) {
-    // Groups answer only on Q (or a tag), so ordinary chatter and booking
-    // details that mention a route are left alone.
-    sender.markInbound?.("IGNORED", "group_no_q");
+    // Only Q, a tag or an answer to the bot's question gets a reply, so
+    // greetings, chatter and booking details are left alone.
+    sender.markInbound?.("IGNORED", msg.isGroup ? "group_no_q" : "private_no_q");
     return;
   }
   const message = asked;
@@ -227,6 +262,7 @@ async function runSearchOnly(
     // the return quote from a second request (see askReturnLeg).
     const result = await askAssistant(sessionKey, msg.senderName, message, { searchOnly: true, splitRoundTrip: true });
     stopTyping();
+    noteBotQuestion(msg, result.reply, !!result.isFlightSearch);
     await reply(result.reply);
     followUp = result.followUp;
   } catch (err) {
