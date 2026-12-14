@@ -65,7 +65,25 @@ export class WaGateway {
       await this.withhold(chatJid, payload, ctx, pausedBy);
       return null;
     }
+    await this.humanPause(chatJid);
     return this.deliver(chatJid, payload, ctx);
+  }
+
+  // A short, varied pause before each message to a GROUP (2-6s), so a busy
+  // hour across 100+ groups doesn't look like a burst of instant robot
+  // replies (TDIS, 2026-12-14). Messages to the same group wait in turn, so
+  // they still arrive in order. Private chats and the outbox releaser
+  // (already paced) don't wait. Off in tests.
+  private chatTails = new Map<string, Promise<void>>();
+  private async humanPause(chatJid: string): Promise<void> {
+    if (!chatJid.endsWith("@g.us") || process.env.VITEST || process.env.NODE_ENV === "test") return;
+    const min = Number(process.env.GROUP_REPLY_PAUSE_MIN_MS ?? 2000);
+    const max = Number(process.env.GROUP_REPLY_PAUSE_MAX_MS ?? 6000);
+    const ms = min + Math.random() * Math.max(0, max - min);
+    const mine = (this.chatTails.get(chatJid) ?? Promise.resolve()).then(() => new Promise<void>((r) => setTimeout(r, ms)));
+    this.chatTails.set(chatJid, mine);
+    await mine;
+    if (this.chatTails.get(chatJid) === mine) this.chatTails.delete(chatJid);
   }
 
   // Sends without the pause check — only for the outbox releaser, which
