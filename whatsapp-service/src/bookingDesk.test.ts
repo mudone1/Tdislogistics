@@ -235,7 +235,7 @@ describe("booking desk: where requests come from", () => {
     const text = "United Abuja to Lagos 2 Jan 7am, Mr John Okafor, 08031234567, john@example.com";
     expect(await say("B", { quoted: { messageId: "orig", text } })).toBe(true);
     expect(sent[0]).toEqual({ chatId: GROUP, text: "Copy" });
-    expect(api.read).toHaveBeenCalledWith(text, undefined);
+    expect(api.read).toHaveBeenCalledWith(text, undefined, undefined);
     expect(sent.some((s) => s.chatId === ROOM && s.text.includes("Which login"))).toBe(true);
   });
 

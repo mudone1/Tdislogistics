@@ -69,7 +69,8 @@ export interface DeskJob {
 
 export interface DeskApi {
   /** departureTime: the outbound flight already picked (round trips: only the return is left). */
-  read(text: string, departureTime?: string): Promise<ReadResult>;
+  /** contactDefaults: the group's description (default phone/email for what the request leaves out). */
+  read(text: string, departureTime?: string, contactDefaults?: string): Promise<ReadResult>;
   logins(airline: string): Promise<DeskLogin[]>;
   book(input: { request: DeskRequestDetails; departureTime: string; returnTime?: string; userId: string; sessionKey: string; createdBy: string; groupName?: string }): Promise<{ jobId: string; status: string; error?: string }>;
   job(jobId: string): Promise<DeskJob>;
@@ -95,6 +96,8 @@ export interface DeskIO {
   sendText(chatId: string, text: string): Promise<void>;
   sendImage(chatId: string, buffer: Buffer, caption?: string): Promise<void>;
   groupName(chatId: string): Promise<string>;
+  /** The group's WhatsApp description ("" when none): partner groups write their default phone/email there. */
+  groupDescription?(chatId: string): Promise<string>;
   /** For the Bot Performance page: how each reschedule or ticket opening ended. */
   record?(e: { kind: "reschedule" | "open"; airline: string; result: string }): void;
 }
@@ -133,6 +136,7 @@ interface DeskRequest {
   logins: DeskLogin[];
   reminders: number;
   timer: ReturnType<typeof setTimeout> | null;
+  contactDefaults?: string; // book: the group's description, read when the B came in
 }
 
 export const REMINDER_MS = Number(process.env.BOOKING_DESK_REMINDER_MS) || 2 * 60_000;
@@ -432,6 +436,7 @@ export class BookingDesk {
       pnr: null,
       chatId: msg.chatId,
       group: msg.isGroup ? await this.io.groupName(msg.chatId).catch(() => "a group") : "a private chat",
+      contactDefaults: msg.isGroup && this.io.groupDescription ? await this.io.groupDescription(msg.chatId).catch(() => "") : "",
       senderId: msg.senderId,
       sourceMessageId: msg.messageId,
       text: stripTrigger(msg.text),
@@ -456,7 +461,7 @@ export class BookingDesk {
     req.stage = "reading";
     let result: ReadResult;
     try {
-      result = await this.api.read(req.text, req.flight?.departureTime);
+      result = await this.api.read(req.text, req.flight?.departureTime, req.contactDefaults || undefined);
     } catch (err) {
       await this.toControlRoom(say("desk.read_failed", { group: req.group, error: errorText(err) }));
       this.drop(req);

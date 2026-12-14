@@ -1,5 +1,5 @@
 import { callSearch, AIRLINE_TIMEOUT_MS } from "@/modules/travel-assistant/search/quoteSearch";
-import { matchFlightTime, missingDetails, readBookingRequest, to12h } from "@/modules/booking-desk/bookingRequest";
+import { fillContactDefaults, matchFlightTime, missingDetails, readBookingRequest, to12h } from "@/modules/booking-desk/bookingRequest";
 import { bookingDeskAuthorized, unauthorized } from "@/modules/booking-desk/internalAuth";
 
 export const maxDuration = 60;
@@ -22,14 +22,16 @@ async function flightsOn(airline: string, from: string, to: string, date: string
   return { flights: flights.filter((f, i) => flights.findIndex((g) => g.departureTime === f.departureTime) === i) };
 }
 
-// POST { text, departureTime? } — departureTime: the outbound flight already
-// picked, so only the return (round trips) is left to resolve.
+// POST { text, departureTime?, contactDefaults? } — departureTime: the outbound
+// flight already picked, so only the return (round trips) is left to resolve.
+// contactDefaults: the WhatsApp group's description, whose phone/email fill
+// in what the request left out (what's sent with the request always wins).
 export async function POST(req: Request) {
   if (!bookingDeskAuthorized(req)) return unauthorized();
-  const { text, departureTime } = (await req.json().catch(() => ({}))) as { text?: string; departureTime?: string };
+  const { text, departureTime, contactDefaults } = (await req.json().catch(() => ({}))) as { text?: string; departureTime?: string; contactDefaults?: string };
   if (!text?.trim()) return Response.json({ error: "text is required" }, { status: 400 });
 
-  const request = await readBookingRequest(text);
+  const request = fillContactDefaults(await readBookingRequest(text), typeof contactDefaults === "string" ? contactDefaults : null);
   const missing = missingDetails(request);
   if (missing.length > 0) return Response.json({ status: "missing", missing, request });
   const airline = request.airline!;

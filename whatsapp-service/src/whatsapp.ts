@@ -18,6 +18,8 @@ import { isAlertsOnCommand, registerAlertChat, saveAdminChatIfNew, startOpsAlert
 let liveSendText: ((chatId: string, text: string) => Promise<void>) | null = null;
 // Group subject lookup on the live connection (booking desk).
 let liveGroupName: ((chatId: string) => Promise<string>) | null = null;
+// Group description lookup (partner groups' default phone/email for B requests).
+let liveGroupDescription: ((chatId: string) => Promise<string>) | null = null;
 import { BookingDesk, bookingDeskEnabled, setDeskWording, fileControlRoomStore, isBareTrigger, isBookingTrigger, isOpenTicketTrigger, isRescheduleTrigger } from "./bookingDesk";
 import { bookingDeskApi } from "./bookingDeskApi";
 import { alertNumber } from "./opsAlerts";
@@ -35,6 +37,7 @@ const bookingDesk = new BookingDesk(
       await gateway.send(chatId, { kind: "image", buffer, caption }, { workflow: "BOOKING" });
     },
     groupName: (chatId) => (liveGroupName ? liveGroupName(chatId) : Promise.resolve("a group")),
+    groupDescription: (chatId) => (liveGroupDescription ? liveGroupDescription(chatId) : Promise.resolve("")),
     record: (e) => opsEvent("DESK_RESULT", e.result === "failed" ? "WARN" : "INFO", { workflow: "BOOKING", detail: e }),
   },
   fileControlRoomStore(alertNumber)
@@ -223,6 +226,7 @@ export async function connectWhatsApp(): Promise<void> {
         await sock.sendMessage(target, { text });
       };
       liveGroupName = (chatId) => sock.groupMetadata(chatId).then((g) => g.subject);
+      liveGroupDescription = (chatId) => sock.groupMetadata(chatId).then((g) => g.desc ?? "");
       startOpsAlerts((chatId, text) => (liveSendText ? liveSendText(chatId, text) : Promise.reject(new Error("WhatsApp not connected"))));
       if (!schedulerStarted && !SEARCH_ONLY_MODE) {
         schedulerStarted = true;

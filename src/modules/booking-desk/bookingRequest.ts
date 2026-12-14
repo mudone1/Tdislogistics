@@ -336,3 +336,34 @@ export function missingDetails(req: BookingRequest, today = lagosToday()): strin
   if (!req.email) missing.push("email address");
   return missing;
 }
+
+/**
+ * A partner group's default contact, written in its WhatsApp group
+ * description: fills ONLY what the request itself left out. A phone or email
+ * sent with the request always wins; with neither in the request nor the
+ * description, the customer is still asked.
+ */
+export function fillContactDefaults(req: BookingRequest, description: string | null | undefined): BookingRequest {
+  const desc = (description ?? "").trim();
+  if (!desc) return req;
+  const phoneRaw = req.phone ? null : nigerianPhoneIn(desc);
+  const emailRaw = req.email ? null : (EMAIL_SEARCH_RE.exec(desc)?.[0] ?? null);
+  return {
+    ...req,
+    phone: req.phone ?? (phoneRaw ? (normalizePhone(phoneRaw) ?? phoneRaw.trim()) : null),
+    email: req.email ?? (emailRaw ? emailRaw.replace(/[.,;:)]+$/, "").trim().toLowerCase() : null),
+  };
+}
+
+/**
+ * A Nigerian mobile number in free text (080..., 070..., 090..., 091..., or
+ * +234 / 234 forms), and nothing else: a group description can also hold a
+ * 10-digit bank account number, which must never be taken as the phone.
+ */
+export function nigerianPhoneIn(text: string): string | null {
+  for (const candidate of text.match(/\+?\d[\d -]{8,17}\d/g) ?? []) {
+    const digits = candidate.replace(/\D/g, "");
+    if (/^0[789][01]\d{8}$/.test(digits) || /^234[789][01]\d{8}$/.test(digits)) return candidate.trim();
+  }
+  return null;
+}
