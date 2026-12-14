@@ -58,7 +58,8 @@ describe("KIU terminal commands", () => {
     expect(availabilityCommand("2026-12-23", "abv", "los")).toBe("123DECABVLOS");
     expect(sellCommand(2, "L", 1)).toBe("02L1");
     expect(nameCommand("Abdulwahab", "Muhammed")).toBe("-ABDULWAHAB/MUHAMMED");
-    expect(nameCommand("Van Der-Berg", "Anna Marie")).toBe("-VANDERBERG/ANNA MARIE");
+    expect(nameCommand("Van Der-Berg", "Anna Marie")).toBe("-VAN DER BERG/ANNA MARIE");
+    expect(nameCommand("Okafor Nwosu", "Chinedu Emeka")).toBe("-OKAFOR NWOSU/CHINEDU EMEKA");
     expect(phoneCommand("+234 814 096 2303")).toBe("AP08140962303");
     expect(phoneCommand("8140962303")).toBe("AP08140962303");
     expect(emailCommand("muhammed@gmail.com")).toBe("APE-MUHAMMED@GMAIL.COM");

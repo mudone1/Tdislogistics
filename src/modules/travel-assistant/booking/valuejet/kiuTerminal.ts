@@ -130,7 +130,9 @@ function kiuText(s: string): string {
 }
 
 export function nameCommand(lastName: string, firstName: string): string {
-  return `-${kiuText(lastName).replace(/ /g, "")}/${kiuText(firstName)}`;
+  // A two-word surname keeps its space: ValueJet accepts "-OKAFOR NWOSU/CHINEDU EMEKA"
+  // (TDIS, 2026-12-14), so nothing is joined.
+  return `-${kiuText(lastName)}/${kiuText(firstName)}`;
 }
 
 /** "+234 803 123 4567", "2348031234567", "8031234567" → "08031234567". */
