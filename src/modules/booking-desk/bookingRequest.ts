@@ -1,6 +1,7 @@
 import { jsonCompletion } from "@/modules/travel-assistant/ai/llmClient";
 import { parseFlightQuery } from "@/modules/travel-assistant/parser/parseFlightQuery";
 import { EMAIL_SEARCH_RE, findPhoneInText, normalizePhone } from "@/modules/travel-assistant/contactFields";
+import { caseAsWritten, splitPassengerName } from "./passengerName";
 import { STAFF_LOGIN_AIRLINES, STAFF_LOGIN_AIRLINE_NAMES, toStaffLoginAirline, type StaffLoginAirline } from "@/modules/staff/airlineLogins";
 
 // Reads a WhatsApp booking request ("B United Abuja to Lagos tomorrow 7am,
@@ -114,7 +115,7 @@ const EXTRACT_PROMPT = `You read flight booking requests sent to a Nigerian trav
 Return ONLY JSON:
 {"airline": string|null, "origin": string|null, "destination": string|null, "date": "YYYY-MM-DD"|null,
  "time": string|null, "returnDate": "YYYY-MM-DD"|null, "returnTime": string|null,
- "cabin": "economy"|"premium"|"business"|"first"|null, "passengers": [{"title": string|null, "gender": "male"|"female"|null, "firstName": string, "lastName": string, "dateOfBirth": "YYYY-MM-DD"|null}],
+ "cabin": "economy"|"premium"|"business"|"first"|null, "passengers": [{"title": string|null, "gender": "male"|"female"|null, "fullName": string, "femaleNames": [string], "dateOfBirth": "YYYY-MM-DD"|null}],
  "phone": string|null, "email": string|null}
 Rules:
 - airline: the airline named, as written (e.g. "United", "Enugu Air", "Rano", "XeJet", "ValueJet").
@@ -130,19 +131,12 @@ Rules:
   male name (Nigerian — Yoruba, Igbo, Hausa — Muslim, Christian or English names, e.g. Muhammed, Chinedu, Tunde, John);
   "female" when a given name is widely known as a female name (e.g. Aisha, Ngozi, Funke, Mary); null when a name is
   unisex or you aren't sure (e.g. Tobi, Ayo, Chidi, Kelechi, Sam). Fill it whether or not a title is written.
-  firstName and lastName (TDIS rules, in this order):
-  1. The surname goes in lastName ONLY, never repeated in firstName; every other name goes in firstName.
-  2. A word written in CAPITALS among normal-case names is the surname, wherever it stands ("AFE Efemesan Theresa" ->
-     lastName "AFE", firstName "Efemesan Theresa"; "MUHAMMED Abdulwahab" -> lastName "MUHAMMED", firstName
-     "Abdulwahab"). "SURNAME, First" -> the part before the comma is the surname.
-  3. Otherwise, when one of the names is a female name and another is a male name, the female name is the first name
-     and the male name is the surname, whatever order they're written in ("Ibrahim Aisha" -> firstName "Aisha",
-     lastName "Ibrahim").
-  4. Otherwise the first word is the first name and the last word is the surname.
-  Honorifics that aren't Mr/Mrs/Ms/Miss/Master/Dr (Honourable/Hon, Professor/Prof, Chief, Alhaji, Alhaja, Engr, Barr,
-  Pastor, Rev, ...) are part of the first name, written as given, and title stays null: "Honorable Sani Ibrahim" ->
-  firstName "Honorable Sani", lastName "Ibrahim"; "Professor Ibrahim Abbas" -> firstName "Professor Ibrahim",
-  lastName "Abbas". "Dr"/"Dr."/"Doctor" is the title "Dr" and NOT part of the name.
+  fullName: EVERY name of the passenger, in the order written, each word spelled and capitalised EXACTLY as
+  written (keep a word in CAPITALS in capitals, keep a comma as in "OKAFOR, John"). Never drop, merge or reorder a
+  name — three names stay three, four stay four. Leave the title (Mr/Mrs/Ms/Miss/Master/Dr) out; keep honorifics such
+  as Chief, Alhaji, Honourable, Professor in it ("Chief Emeka Obi" -> "Chief Emeka Obi").
+  femaleNames: the words of fullName that are widely known as female given names (e.g. "Esther", "Ngozi", "Aisha",
+  "Ogechi"); [] when none.
   dateOfBirth: a date written after a passenger's name (children and infants, e.g. "Amina Bello 12/03/2024"), or null.
   Dates are day first: 12/03/2024 and 12-03-24 mean 12 March 2024. Never use the travel date as a date of birth.
 - phone/email: the contact details, as written, or null.
@@ -169,7 +163,7 @@ export async function readBookingRequest(text: string): Promise<BookingRequest> 
   const passengers = aiPassengers
     .map((p) => p as Record<string, unknown>)
     .map((p) => ({
-      ...honorificIntoName({ title: normalizeTitle(p.title) ?? titleFromGender(p.gender), rawTitle: p.title, firstName: cleanName(p.firstName), lastName: cleanName(p.lastName) }),
+      ...honorificIntoName({ title: normalizeTitle(p.title) ?? titleFromGender(p.gender), rawTitle: p.title, ...nameBoxes(p, airline, text) }),
       gender: p.gender,
       dob: typeof p.dateOfBirth === "string" && /^\d{4}-\d{2}-\d{2}$/.test(p.dateOfBirth) ? p.dateOfBirth : null,
     }))
@@ -200,6 +194,17 @@ export async function readBookingRequest(text: string): Promise<BookingRequest> 
 }
 
 /**
+ * The first-name and last-name boxes for one passenger, by the TDIS rules in
+ * passengerName.ts (the airline decides the order). Falls back to the AI's
+ * own firstName/lastName when it gave no fullName.
+ */
+function nameBoxes(p: Record<string, unknown>, airline: StaffLoginAirline | null, text: string): { firstName: string; lastName: string } {
+  const full = cleanName(p.fullName) || [cleanName(p.firstName), cleanName(p.lastName)].filter(Boolean).join(" ");
+  const femaleNames = Array.isArray(p.femaleNames) ? p.femaleNames.filter((w): w is string => typeof w === "string") : [];
+  return splitPassengerName({ fullName: caseAsWritten(full, text), airline, title: typeof p.title === "string" ? p.title : null, gender: p.gender, femaleNames });
+}
+
+/**
  * Backup when the AI gives no passengers: each line that starts with a title
  * ("Mr. Nicholas Achikasim", "Miss Amina BELLO 12/03/2025") is a passenger.
  * A CAPS word is the surname, otherwise the last word; a date at the end is
@@ -222,7 +227,7 @@ export function titledLines(text: string): Record<string, unknown>[] {
     if (words.length < 2) continue;
     const caps = words.find((w) => w.length > 1 && w === w.toUpperCase());
     const lastName = caps ?? words[words.length - 1];
-    out.push({ title: m[1], gender: null, firstName: words.filter((w) => w !== lastName).join(" "), lastName, dateOfBirth });
+    out.push({ title: m[1], gender: null, fullName: words.join(" "), firstName: words.filter((w) => w !== lastName).join(" "), lastName, dateOfBirth });
   }
   return out;
 }
