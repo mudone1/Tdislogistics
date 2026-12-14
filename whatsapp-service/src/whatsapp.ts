@@ -8,6 +8,8 @@ import makeWASocket, {
 } from "@whiskeysockets/baileys";
 import qrcode from "qrcode-terminal";
 import P from "pino";
+import { readdirSync, rmSync } from "fs";
+import { join } from "path";
 import { handleIncomingMessage, type IncomingMessage } from "./messageHandler";
 import { handleIncomingImage, isExtractCommand } from "./imageHandler";
 import { handleIncomingPdf } from "./pdfHandler";
@@ -133,7 +135,7 @@ let reconnectTimer: NodeJS.Timeout | null = null;
 function scheduleReconnect(): void {
   if (reconnectTimer) return;
   const delay = reconnectDelayMs;
-  reconnectDelayMs = Math.min(reconnectDelayMs * 2, 60_000);
+  reconnectDelayMs = Math.min(Math.max(reconnectDelayMs * 2, 2_000), 60_000);
   reconnectTimer = setTimeout(() => {
     reconnectTimer = null;
     connectWhatsApp().catch((err) => {
@@ -141,6 +143,20 @@ function scheduleReconnect(): void {
       scheduleReconnect();
     });
   }, delay);
+}
+
+// WhatsApp's own login files in AUTH_DIR. The bot's settings kept in the
+// same folder (control room, alert chat, switches) stay.
+const KEEP_IN_AUTH_DIR = new Set(["booking-control-room.txt", "ops-alert-chat.txt", "tdis-control-state.json"]);
+function clearLoginFiles(): void {
+  try {
+    for (const name of readdirSync(AUTH_DIR)) {
+      if (!KEEP_IN_AUTH_DIR.has(name) && name.endsWith(".json")) rmSync(join(AUTH_DIR, name), { force: true });
+    }
+    console.log("[whatsapp] login files cleared — a new QR will be shown");
+  } catch (err) {
+    console.error("[whatsapp] could not clear login files:", err);
+  }
 }
 
 export async function connectWhatsApp(): Promise<void> {
@@ -187,6 +203,9 @@ export async function connectWhatsApp(): Promise<void> {
     const { connection, lastDisconnect, qr } = update;
 
     if (qr) {
+      // Waiting for a scan isn't a fault: QR rounds that expire mustn't
+      // grow the reconnect wait.
+      reconnectDelayMs = 2_000;
       latestQR = qr;
       connectionStatus = "connecting";
       console.log("\nScan this QR code with WhatsApp (Settings -> Linked Devices -> Link a Device):\n");
@@ -200,10 +219,26 @@ export async function connectWhatsApp(): Promise<void> {
       connectionStatus = "closed";
       const statusCode = (lastDisconnect?.error as { output?: { statusCode?: number } } | undefined)?.output?.statusCode;
       const loggedOut = statusCode === DisconnectReason.loggedOut;
-      console.log(`[whatsapp] connection closed (statusCode=${statusCode}) — ${loggedOut ? "logged out, not reconnecting" : "reconnecting"}`);
+      console.log(`[whatsapp] connection closed (statusCode=${statusCode}) — ${loggedOut ? "logged out — clearing the login, new QR next" : "reconnecting"}`);
       opsEvent("CONNECTION_CLOSE", loggedOut ? "ERROR" : "WARN", { detail: { statusCode: statusCode ?? null, loggedOut } });
       setConnectionState("CLOSED");
-      if (!loggedOut) scheduleReconnect();
+      if (statusCode === DisconnectReason.restartRequired) {
+        // Right after a QR scan WhatsApp asks for a restart, and the phone
+        // only waits a few seconds: reconnect at once. (2026-12-14: after a
+        // long QR wait the backoff had grown to 60s, so the phone said
+        // "couldn't link device" and the link was cancelled with 401.)
+        reconnectDelayMs = 0;
+        scheduleReconnect();
+      } else if (loggedOut) {
+        // The login is gone for good (unlinked, or a failed link): drop
+        // WhatsApp's login files and show a fresh QR, instead of sitting
+        // logged out until someone redeploys.
+        clearLoginFiles();
+        reconnectDelayMs = 5_000;
+        scheduleReconnect();
+      } else {
+        scheduleReconnect();
+      }
     } else if (connection === "open") {
       latestQR = null;
       reconnectDelayMs = 2_000;
