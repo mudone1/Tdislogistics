@@ -30,7 +30,6 @@ import { getLastImage, setLastImage } from "./lastImageCache";
 // One booking desk per process: its requests and reminders outlive both a
 // single message and a reconnect.
 const controlRoom = fileControlRoomStore(alertNumber);
-gateway.setNoPause((chatJid) => chatJid === controlRoom.get());
 const bookingDesk = new BookingDesk(
   bookingDeskApi,
   {
@@ -175,6 +174,8 @@ export async function connectWhatsApp(): Promise<void> {
 
   // Every automated send goes through the monitoring gateway (see
   // monitoring/gateway.ts) — this is the only place the socket itself sends.
+  // Set here, not at load: "./monitoring" isn't ready while this file loads.
+  gateway.setNoPause((chatJid) => chatJid === controlRoom.get());
   bindSocketSend(async (jid, payload) => {
     const sent =
       payload.kind === "text"
