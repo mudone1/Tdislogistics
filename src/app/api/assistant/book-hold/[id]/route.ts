@@ -46,6 +46,9 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
       result: {
         pnr: job.pnr,
         holdExpiresAt: job.holdExpiresAt,
+        // ValueJet sets a hold expiry only for a flight leaving within the
+        // hour (plain 8X, about 10 minutes): the desk says so with the price.
+        shortHold: job.airline === "VALUEJET" && job.holdExpiresAt != null,
         totalPayable: job.totalPayable != null ? Number(job.totalPayable) : null,
         currency: job.currency,
         hasScreenshot: job.screenshot != null,

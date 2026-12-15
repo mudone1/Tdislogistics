@@ -54,6 +54,25 @@ export type ReadResult =
 export interface DeskFlight {
   departureTime: string;
   label: string;
+  /** The fare in the asked cabin ("₦95,000"); null when that cabin has no seats. */
+  price?: string | null;
+  /** When the asked cabin has no seats: the next cabin that has, with its fare. */
+  offer?: CabinOffer | null;
+}
+
+export interface CabinOffer {
+  cabin: "ECONOMY" | "PREMIUM" | "BUSINESS" | "FIRST";
+  name: string; // "Premium", "Business class"
+  price: string; // "₦140,000"
+}
+
+const CABIN_WORDS: Record<string, string> = { ECONOMY: "economy", PREMIUM: "premium", BUSINESS: "business class", FIRST: "first class" };
+
+/** "10:30am – ₦95,000", or "10:30am – no economy, Premium ₦140,000". */
+export function flightChoiceLine(f: DeskFlight, cabin: string | undefined): string {
+  if (f.price) return `${f.label} – ${f.price}`;
+  if (f.offer) return `${f.label} – no ${CABIN_WORDS[cabin ?? "ECONOMY"] ?? "economy"}, ${f.offer.name} ${f.offer.price}`;
+  return f.label;
 }
 
 export interface DeskLogin {
@@ -63,7 +82,15 @@ export interface DeskLogin {
 
 export interface DeskJob {
   status: string;
-  result?: { pnr: string | null; totalPayable: number | null; currency: string | null; hasScreenshot: boolean; screenshotUrl: string | null };
+  result?: {
+    pnr: string | null;
+    totalPayable: number | null;
+    currency: string | null;
+    hasScreenshot: boolean;
+    screenshotUrl: string | null;
+    /** ValueJet: the flight leaves within the hour, so it was held with plain 8X (about 10 minutes). */
+    shortHold?: boolean;
+  };
   error?: { message?: string; detail?: string | null };
 }
 
@@ -114,7 +141,7 @@ export interface DeskMessage {
   quotedMedia?: (() => Promise<{ buffer: Buffer; mimeType: string } | null>) | null;
 }
 
-type Stage = "reading" | "details" | "choose" | "login" | "booking" | "done";
+type Stage = "reading" | "details" | "choose" | "cabin" | "login" | "booking" | "done";
 
 interface DeskRequest {
   id: number;
@@ -137,6 +164,7 @@ interface DeskRequest {
   reminders: number;
   timer: ReturnType<typeof setTimeout> | null;
   contactDefaults?: string; // book: the group's description, read when the B came in
+  offer?: CabinOffer; // the other cabin offered to the group (stage "cabin")
 }
 
 export const REMINDER_MS = Number(process.env.BOOKING_DESK_REMINDER_MS) || 2 * 60_000;
@@ -401,6 +429,20 @@ export class BookingDesk {
       await this.read(open);
       return true;
     }
+    if (open.stage === "cabin" && open.offer) {
+      const answer = yesOrNo(msg.text);
+      if (!answer) return false;
+      if (answer === "no") {
+        await this.io.sendText(msg.chatId, say("desk.cabin_offer_declined"));
+        this.drop(open);
+        return true;
+      }
+      open.details!.cabin = open.offer.cabin;
+      open.offer = undefined;
+      await this.io.sendText(msg.chatId, say("desk.ack"));
+      await this.askControlRoom(open);
+      return true;
+    }
     if (open.stage === "choose") {
       const n = chosenNumber(msg.text, open.flights.length);
       if (n) {
@@ -408,13 +450,13 @@ export class BookingDesk {
         await this.io.sendText(msg.chatId, say("desk.ack"));
         if (open.chooseLeg === "return") {
           open.returnFlight = picked;
-          await this.askControlRoom(open);
+          await this.proceed(open);
         } else if (open.details?.returnDate) {
           open.flight = picked;
           await this.read(open); // now the return flight
         } else {
           open.flight = picked;
-          await this.askControlRoom(open);
+          await this.proceed(open);
         }
         return true;
       }
@@ -502,12 +544,32 @@ export class BookingDesk {
       const head = result.askedTime ? `${result.askedTime} ${which}isn't available on ${airline}.` : `${airline} ${which}times:`;
       await this.io.sendText(
         req.chatId,
-        `${head}\n\n${result.flights.map((f, i) => `${i + 1}. ${f.label}`).join("\n")}\n\n${say("desk.r_times_footer")}`
+        `${head}\n\n${result.flights.map((f, i) => `${i + 1}. ${flightChoiceLine(f, result.request.cabin)}`).join("\n")}\n\n${say("desk.r_times_footer")}`
       );
       return;
     }
-    req.flight = result.flight;
+    // Round trips come back here after the outbound pick: keep that pick (with its fare).
+    if (!req.flight || req.flight.departureTime !== result.flight.departureTime) req.flight = result.flight;
     req.returnFlight = result.returnFlight ?? null;
+    await this.proceed(req);
+  }
+
+  /**
+   * The flight is picked. When the asked cabin has no seats on it but another
+   * cabin has, the group is asked first ("No economy seats on the 7:10pm.
+   * Premium is available at ₦140,000, can I proceed?"); YES books that cabin.
+   */
+  private async proceed(req: DeskRequest): Promise<void> {
+    const f = req.flight;
+    if (f && f.price === null && f.offer) {
+      req.stage = "cabin";
+      req.offer = f.offer;
+      await this.io.sendText(
+        req.chatId,
+        say("desk.cabin_offer", { asked: CABIN_WORDS[req.details?.cabin ?? "ECONOMY"] ?? "economy", time: f.label, offer: f.offer.name, price: f.offer.price })
+      );
+      return;
+    }
     await this.askControlRoom(req);
   }
 
@@ -907,7 +969,7 @@ export class BookingDesk {
         // reminder in bold (the PNR is on the screenshot itself).
         const lines: string[] = [];
         if (job.result.totalPayable != null) lines.push(job.result.totalPayable.toLocaleString("en-US", { maximumFractionDigits: 2 }));
-        lines.push("*Kindly confirm the itinerary before advising issuance*");
+        lines.push(job.result.shortHold ? say("desk.expires_10_min") : "*Kindly confirm the itinerary before advising issuance*");
         const caption = lines.join("\n");
         // Text only when the screenshot can't be sent: the PNR goes in then.
         const textOnly = job.result.pnr ? `PNR: ${job.result.pnr}\n${caption}` : caption;
@@ -928,6 +990,13 @@ export class BookingDesk {
         const reason = job.error?.detail || job.error?.message || job.status.toLowerCase();
         const short = readSeatsShort(`${job.error?.message ?? ""} ${job.error?.detail ?? ""}`);
         if (short && job.status === "FAILED") return short;
+        // The airline won't hold this flight (too close to departure): the
+        // group is told, and the control room books it by hand.
+        if (isInstantPaymentOnly(`${job.error?.message ?? ""} ${job.error?.detail ?? ""}`)) {
+          await this.io.sendText(req.chatId, say("desk.instant_payment"));
+          await this.toControlRoom(say("desk.instant_payment_room", { summary: this.requestSummary(req), login: login.name }));
+          return "failed";
+        }
         await this.toControlRoom(
           /could not be removed/i.test(reason)
             ? say("desk.insurance_stuck", { airline, group: req.group, login: login.name })
@@ -968,6 +1037,19 @@ type SeatsShort = { kind: "split" | "cabin"; count: number; cabin: "ECONOMY" | "
 export function readSeatsShort(message: string): SeatsShort | null {
   const m = /SEATS_SHORT:(split|cabin):(\d+):(ECONOMY|PREMIUM|BUSINESS)/.exec(message);
   return m ? { kind: m[1] as SeatsShort["kind"], count: Number(m[2]), cabin: m[3] as SeatsShort["cabin"] } : null;
+}
+
+/** The marker a booking fails with when the airline only takes instant payment (see VarsBookOnHold.ts in the site). */
+export function isInstantPaymentOnly(message: string): boolean {
+  return /INSTANT_PAYMENT_ONLY/.test(message);
+}
+
+/** "yes", "Yes please", "ok", "proceed" -> yes; "no", "cancel" -> no; anything else -> null. */
+export function yesOrNo(text: string): "yes" | "no" | null {
+  const t = text.trim().toLowerCase();
+  if (/^(y|yes|yeah|yep|ok|okay|go ahead|proceed|sure|confirm(ed)?)\b/.test(t)) return "yes";
+  if (/^(n|no|nope|cancel|don'?t|do not|stop)\b/.test(t)) return "no";
+  return null;
 }
 
 function errorText(err: unknown): string {

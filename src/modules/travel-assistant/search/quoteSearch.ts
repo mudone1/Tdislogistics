@@ -5,7 +5,7 @@
 // search page (/flights) run the very same search code.
 import { ALL_AIRLINES, AIRLINE_NAME_MATCHERS } from "../core/airlines";
 import { flyBroAirlinesForRoute, FLYBRO_AIRLINES, LINK_CHECK_AIRLINES } from "./directBookingLinks";
-import { filterResultByCabins, type CabinBucket } from "../formatting/formatFlightResults";
+import { filterResultByCabins, filterResultByCabinsWithFallback, type CabinBucket } from "../formatting/formatFlightResults";
 import type { FlightOption, FlightSearchResult } from "../core/types";
 import { airlineChoice, offerMatchesAny } from "@/flights/lib/airlines";
 import { airlinesForDomesticRoute, noteRouteSeen } from "../routes/domesticRoutes";
@@ -215,8 +215,9 @@ export async function searchAllAirlines(
     if (outcome.value.options.length > 0 && !looksInternational(origin, destination)) noteRouteSeen(airline, origin, destination);
   });
 
-  // Quotes show only the requested cabins (Economy unless asked).
-  return filterResultByCabins(
+  // Quotes show only the requested cabins (Economy unless asked); an airline
+  // with none of them shows its other cabins under "No economy".
+  return filterResultByCabinsWithFallback(
     { query: { origin, destination, date }, options, searchedAt: new Date().toISOString(), failedAirlines },
     cabins
   );

@@ -33,6 +33,9 @@ export interface FlightOption {
   seatStatus: string | null;
   fareClasses: FareClassOption[];
   raw: string;
+  // Quotes: set when the asked cabin (e.g. "Economy") has no seats on this
+  // airline, so its other cabins are shown instead under "No economy".
+  cabinFallback?: string;
 }
 
 export interface FlightSearchResult {

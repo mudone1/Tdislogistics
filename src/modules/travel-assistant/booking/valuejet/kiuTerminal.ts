@@ -165,6 +165,18 @@ export function timeLimitCommand(flightIsoDate: string, now: Date = new Date()):
   return `8X${hourFromNow}`;
 }
 
+/**
+ * A flight leaving within the hour can't take an hour's time limit: plain
+ * "8X" holds it for about 10 minutes instead (TDIS, 2026-12-15).
+ * departureTime: "HH:MM" Lagos time on flightIsoDate.
+ */
+export function leavesWithinAnHour(flightIsoDate: string, departureTime: string | null | undefined, now: Date = new Date()): boolean {
+  const m = /^(\d{1,2}):(\d{2})/.exec(departureTime ?? "");
+  if (!m) return false;
+  const departs = Date.parse(`${flightIsoDate}T${m[1].padStart(2, "0")}:${m[2]}:00+01:00`);
+  return Number.isFinite(departs) && departs - now.getTime() < 60 * 60_000;
+}
+
 export function receivedFromCommand(staffFirstName: string): string {
   return `RF${kiuText(staffFirstName).split(" ")[0] || "TDIS"}`;
 }

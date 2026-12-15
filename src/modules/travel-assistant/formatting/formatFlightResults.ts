@@ -38,6 +38,12 @@ export function formatLeg(result: FlightSearchResult, options: FormatLegOptions 
       // nothing to show, say so explicitly instead of an empty section.
       const lines = [...new Set(sorted.flatMap((o) => formatCabinLines(o, isLongerSameTime(o, sorted))))]; // same time and price twice (airline lists the flight twice): once
       const body = lines.length > 0 ? lines.join("\n") : "No flights available for this route.";
+      // The asked cabin has no seats on this airline: say so, then its other cabins.
+      const fallback = opts.every((o) => o.cabinFallback) ? opts[0].cabinFallback : undefined;
+      if (fallback && lines.length > 0) {
+        const heading = options.boldAirlineNames ? `*${airline.toUpperCase()}*` : airline;
+        return `${heading}\n\nNo ${fallback.toLowerCase()}. Other classes available:\n${body}`;
+      }
 
       const heading = options.boldAirlineNames ? `*${airline.toUpperCase()}*` : airline;
       return `${heading}\n\n${body}`;
@@ -249,6 +255,21 @@ export function filterResultByCabins<T extends FlightSearchResult>(result: T, ca
     })
     .filter((o) => o.fare != null);
   return { ...result, options };
+}
+
+/**
+ * Like filterResultByCabins, but an airline with no seats in any asked cabin
+ * keeps its other cabins, marked with cabinFallback, so the quote can say
+ * "No economy" and list what is available (TDIS, 2026-12-15).
+ */
+export function filterResultByCabinsWithFallback<T extends FlightSearchResult>(result: T, cabins: CabinBucket[]): T {
+  const filtered = filterResultByCabins(result, cabins);
+  const kept = new Set(filtered.options.map((o) => o.airline));
+  const label = describeCabins(cabins);
+  const fallback = result.options
+    .filter((o) => !kept.has(o.airline) && cabinBucketsForFlight(o).length > 0)
+    .map((o) => ({ ...o, cabinFallback: label }));
+  return { ...filtered, options: [...filtered.options, ...fallback] };
 }
 
 export function describeCabins(cabins: CabinBucket[]): string {

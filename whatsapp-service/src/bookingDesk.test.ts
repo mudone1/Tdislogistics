@@ -452,3 +452,84 @@ describe("R: reschedule (United, Enugu Air, XeJet, Rano)", () => {
     expect(sent.find((s) => s.chatId === ROOM && s.text.startsWith("❌"))!.text).toContain("No flight on 2026-12-20");
   });
 });
+
+describe("booking desk: prices, sold-out class, instant payment, short hold (TDIS 2026-12-15)", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it("lists the other times with their prices", async () => {
+    const { sent, say } = setup([
+      {
+        status: "choose",
+        request: details,
+        askedTime: "07:00 AM",
+        flights: [
+          { departureTime: "10:30", label: "10:30 AM", price: "₦95,000", offer: null },
+          { departureTime: "14:15", label: "2:15 PM", price: null, offer: { cabin: "PREMIUM", name: "Premium", price: "₦140,000" } },
+        ],
+      },
+    ]);
+    await say("B United ABV LOS 2 Jan 7am Mr John Okafor 08031234567 john@example.com");
+    const list = sent.find((s) => s.chatId === GROUP && /isn't available/.test(s.text))!;
+    expect(list.text).toContain("1. 10:30 AM – ₦95,000");
+    expect(list.text).toContain("2. 2:15 PM – no economy, Premium ₦140,000");
+  });
+
+  it("economy sold out: asks the group, YES books premium", async () => {
+    const { sent, say, roomSay, api } = setup([
+      { status: "ready", request: details, flight: { departureTime: "19:10", label: "7:10 PM", price: null, offer: { cabin: "PREMIUM", name: "Premium", price: "₦140,000" } } },
+    ]);
+    await say("B United ABV LOS 2 Jan 7:10pm Mr John Okafor 08031234567 john@example.com");
+    expect(sent.at(-1)).toEqual({
+      chatId: GROUP,
+      text: "No economy seats on the 7:10 PM flight. Premium is available at ₦140,000.\nCan I proceed with Premium? Reply YES or NO.",
+    });
+    expect(sent.some((s) => s.chatId === ROOM)).toBe(false);
+    expect(await say("Yes please")).toBe(true);
+    const ask = sent.find((s) => s.chatId === ROOM)!;
+    expect(ask.text).toContain("Premium");
+    await roomSay("1");
+    expect(api.book).toHaveBeenCalledWith(expect.objectContaining({ request: expect.objectContaining({ cabin: "PREMIUM" }) }));
+  });
+
+  it("economy sold out: NO stops it", async () => {
+    const { sent, say } = setup([
+      { status: "ready", request: details, flight: { departureTime: "19:10", label: "7:10 PM", price: null, offer: { cabin: "BUSINESS", name: "Business class", price: "₦210,000" } } },
+    ]);
+    await say("B United ABV LOS 2 Jan 7:10pm Mr John Okafor 08031234567 john@example.com");
+    expect(await say("no")).toBe(true);
+    expect(sent.at(-1)!.text).toBe("Okay, not booked.");
+    expect(sent.some((s) => s.chatId === ROOM)).toBe(false);
+  });
+
+  it("instant payment only: the group is told, the control room books it by hand", async () => {
+    const { sent, say, roomSay, api } = setup([{ status: "ready", request: details, flight: { departureTime: "07:10", label: "07:10 AM", price: "₦150,000" } }]);
+    (api.job as ReturnType<typeof vi.fn>).mockResolvedValue({
+      status: "FAILED",
+      error: { message: "Booking failed", detail: "INSTANT_PAYMENT_ONLY: the airline offers no book-on-hold for this flight" },
+    });
+    await say("B United ABV LOS 2 Jan 7am Mr John Okafor 08031234567 john@example.com");
+    await roomSay("1");
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(sent.filter((s) => s.chatId === GROUP).at(-1)!.text).toBe("Only instant payment is available for this flight.");
+    const room = sent.filter((s) => s.chatId === ROOM).at(-1)!.text;
+    expect(room).toContain("United booking request — Don's group");
+    expect(room).toContain("Login: Florence");
+    expect(room).toContain("Only instant payment available, kindly book manually.");
+  });
+
+  it("ValueJet within the hour: the price, then the 10-minute note", async () => {
+    const { sent, say, roomSay, api } = setup([{ status: "ready", request: { ...details, airline: "VALUEJET" }, flight: { departureTime: "13:45", label: "1:45 PM", price: "₦98,000" } }]);
+    (api.job as ReturnType<typeof vi.fn>).mockResolvedValue({
+      status: "SUCCESS",
+      result: { pnr: "MIIBMR", totalPayable: 98000, currency: "NGN", hasScreenshot: true, screenshotUrl: "/s", shortHold: true },
+    });
+    await say("B ValueJet ABV LOS today 1:45pm Mr John Okafor 08031234567 john@example.com");
+    await roomSay("1");
+    await vi.advanceTimersByTimeAsync(6000);
+    const done = sent.find((s) => s.image)!;
+    expect(done.chatId).toBe(GROUP);
+    expect(done.text).toBe("98,000\n*Kindly confirm availability and advise issuance. Ticket expires in 10 minutes.*");
+    expect(sent.filter((s) => s.chatId === ROOM).some((s) => /10 minutes/.test(s.text))).toBe(false);
+  });
+});

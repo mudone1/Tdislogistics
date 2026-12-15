@@ -23,6 +23,7 @@ import {
   sellCommand,
   sellConfirmed,
   timeLimitCommand,
+  leavesWithinAnHour,
 } from "./kiuTerminal";
 import { bookValueJetOnHold } from "./ValueJetBookOnHold";
 import { combinePlans, seatPlan } from "../SeatsShortError";
@@ -95,8 +96,10 @@ export async function bookValueJetViaTerminal(
     // Seats first, on every leg, before anything is sold: the cheapest class
     // in the cabin must take everyone, or the desk splits / asks to readjust.
     const plans = [];
+    let firstDeparture: string | null = null; // the outbound flight's time, for the time limit
     for (const leg of legs) {
       const option = await findFlight(leg);
+      firstDeparture ??= option.departure;
       const fares = cabinFares(option.classes, cabin);
       console.log(`[${LOG}] ${option.flight} ${option.departure} ${cabin.toLowerCase()} seats: ${fares.map((f) => `${f.code}${f.seats}`).join(" ")}`);
       plans.push(seatPlan(fares, seats));
@@ -123,7 +126,9 @@ export async function bookValueJetViaTerminal(
     }
     await terminal.run(phoneCommand(request.passenger.mobileNumber));
     if (request.passenger.email?.trim()) await terminal.run(emailCommand(request.passenger.email));
-    await terminal.run(timeLimitCommand(request.departureDate));
+    // Leaving within the hour: plain 8X (about 10 minutes) instead of a time limit.
+    const shortHold = leavesWithinAnHour(request.departureDate, firstDeparture);
+    await terminal.run(shortHold ? "8X" : timeLimitCommand(request.departureDate));
     await terminal.expectOk(receivedFromCommand(request.receivedFrom ?? "TDIS"));
 
     // --- Save ---
@@ -170,7 +175,7 @@ export async function bookValueJetViaTerminal(
 
     return {
       pnr,
-      holdExpiresAt: null,
+      holdExpiresAt: shortHold ? new Date(Date.now() + 10 * 60_000).toISOString() : null,
       totalPayable: perPassenger,
       currency: perPassenger != null ? "NGN" : null,
       raw: `${record}\n${priced}`,

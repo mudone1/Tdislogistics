@@ -1,6 +1,7 @@
 import { callSearch, AIRLINE_TIMEOUT_MS } from "@/modules/travel-assistant/search/quoteSearch";
 import { fillContactDefaults, matchFlightTime, missingDetails, readBookingRequest, to12h } from "@/modules/booking-desk/bookingRequest";
 import { bookingDeskAuthorized, unauthorized } from "@/modules/booking-desk/internalAuth";
+import { fareForCabin, type DeskCabin, type CabinOffer } from "@/modules/booking-desk/cabinFare";
 
 export const maxDuration = 60;
 export const dynamic = "force-dynamic";
@@ -10,16 +11,24 @@ export const dynamic = "force-dynamic";
 //   choose:  the asked time isn't there (or none given) — flights to pick from
 //   ready:   everything is in place, with the matching flight
 //   error:   the search itself failed
-type Flight = { departureTime: string; label: string; seatStatus?: string | null };
+// price: the cheapest fare in the asked cabin ("₦95,000"), null when that
+// cabin has no seats; offer: then the next cabin that has seats, with its fare.
+type Flight = { departureTime: string; label: string; seatStatus?: string | null; price?: string | null; offer?: CabinOffer | null };
 
-async function flightsOn(airline: string, from: string, to: string, date: string): Promise<{ flights: Flight[]; error?: string }> {
+async function flightsOn(airline: string, from: string, to: string, date: string, cabin: DeskCabin): Promise<{ flights: Flight[]; error?: string }> {
   const result = await callSearch(airline as never, from, to, date, AIRLINE_TIMEOUT_MS[airline] ?? 45000);
   if (result.error && result.options.length === 0) return { flights: [], error: result.error };
   const flights = result.options
     .filter((o) => o.departureTime)
     .sort((a, b) => a.departureTime.localeCompare(b.departureTime))
-    .map((o) => ({ departureTime: o.departureTime, label: to12h(o.departureTime), seatStatus: o.seatStatus }));
-  return { flights: flights.filter((f, i) => flights.findIndex((g) => g.departureTime === f.departureTime) === i) };
+    .map((o) => ({ departureTime: o.departureTime, label: to12h(o.departureTime), seatStatus: o.seatStatus, ...fareForCabin(o, cabin) }));
+  // Same time listed twice: keep the one with a price in the asked cabin.
+  const best = new Map<string, Flight>();
+  for (const f of flights) {
+    const seen = best.get(f.departureTime);
+    if (!seen || (!seen.price && f.price)) best.set(f.departureTime, f);
+  }
+  return { flights: [...best.values()] };
 }
 
 // POST { text, departureTime?, contactDefaults? } — departureTime: the outbound
@@ -37,12 +46,12 @@ export async function POST(req: Request) {
   const airline = request.airline!;
 
   // Both legs searched at once, to stay inside the time limit.
-  const backSearch = request.returnDate ? flightsOn(airline, request.destination!, request.origin!, request.returnDate) : null;
+  const backSearch = request.returnDate ? flightsOn(airline, request.destination!, request.origin!, request.returnDate, request.cabin) : null;
   let flight: Flight | null = null;
   if (departureTime) {
     flight = { departureTime, label: to12h(departureTime) };
   } else {
-    const out = await flightsOn(airline, request.origin!, request.destination!, request.date!);
+    const out = await flightsOn(airline, request.origin!, request.destination!, request.date!, request.cabin);
     if (out.error) return Response.json({ status: "error", message: `Couldn't search ${airline}: ${out.error}`, request });
     if (out.flights.length === 0) return Response.json({ status: "none", request });
     flight = request.time ? matchFlightTime(request.time, out.flights) : out.flights.length === 1 ? out.flights[0] : null;

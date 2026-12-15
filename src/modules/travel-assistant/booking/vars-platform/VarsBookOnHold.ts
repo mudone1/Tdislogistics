@@ -676,6 +676,13 @@ export async function bookVarsPlatformOnHold(
         bodyText: document.body.innerText.replace(/\s+/g, " ").trim().slice(0, 1200),
       }));
       console.error(`[${logTag}] "BuyNowPayLater" payment option missing. DIAGNOSTIC: ${JSON.stringify(diagnostic)}`);
+      // Other payment options but no hold (United, Enugu, XeJet, Rano do
+      // this for a flight close to departure: "Invoice" only, live
+      // 2026-12-15): the booking desk tells the group "only instant
+      // payment" and asks the control room to book it by hand.
+      if (diagnostic.paymentRadios.length > 0) {
+        throw new Error(`INSTANT_PAYMENT_ONLY: the airline offers no book-on-hold for this flight, only immediate payment (${diagnostic.paymentRadios.map((r) => r.value).join(", ")}).`);
+      }
       throw new Error(
         `No "BuyNowPayLater" payment option found on this page — refusing to guess at a different one. Page state: ${JSON.stringify(diagnostic).slice(0, 1200)}`
       );

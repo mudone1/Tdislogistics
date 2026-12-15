@@ -772,6 +772,89 @@ export const TEMPLATES: TemplateDef[] = [
     "defaultText": "{head}{not_booked}\nKindly readjust the booking: resend it with how many passengers to book on economy and how many on premium or business."
   },
   {
+    "key": "desk.cabin_offer",
+    "group": "Booking desk (B, R, open tkt)",
+    "audience": "Customers & staff",
+    "label": "Asked class sold out: offer the next",
+    "description": "The asked class has no seats on the picked flight; asks the group whether to book the next class.",
+    "placeholders": [
+      {
+        "name": "asked",
+        "required": true,
+        "sample": "economy",
+        "description": "the class asked for"
+      },
+      {
+        "name": "time",
+        "required": true,
+        "sample": "7:10pm",
+        "description": "the flight time"
+      },
+      {
+        "name": "offer",
+        "required": true,
+        "sample": "Premium",
+        "description": "the class that has seats"
+      },
+      {
+        "name": "price",
+        "required": true,
+        "sample": "₦140,000",
+        "description": "its fare"
+      }
+    ],
+    "defaultText": "No {asked} seats on the {time} flight. {offer} is available at {price}.\nCan I proceed with {offer}? Reply YES or NO."
+  },
+  {
+    "key": "desk.cabin_offer_declined",
+    "group": "Booking desk (B, R, open tkt)",
+    "audience": "Customers & staff",
+    "label": "Class offer declined",
+    "description": "The group said no to the other class; nothing booked.",
+    "placeholders": [],
+    "defaultText": "Okay, not booked."
+  },
+  {
+    "key": "desk.instant_payment",
+    "group": "Booking desk (B, R, open tkt)",
+    "audience": "Customers & staff",
+    "label": "Instant payment only (group)",
+    "description": "The airline won't hold this flight (too close to departure); told to the group.",
+    "placeholders": [],
+    "defaultText": "Only instant payment is available for this flight."
+  },
+  {
+    "key": "desk.instant_payment_room",
+    "group": "Booking desk (B, R, open tkt)",
+    "audience": "Staff",
+    "label": "Instant payment only (control room)",
+    "description": "The airline won't hold this flight; the control room books it by hand.",
+    "placeholders": [
+      {
+        "name": "summary",
+        "required": true,
+        "sample": "📋 United booking request — Partners\nABV → LOS · Tue 16 Dec · 7:10pm\nMr John Okafor",
+        "description": "the booking details"
+      },
+      {
+        "name": "login",
+        "required": true,
+        "sample": "Florence",
+        "description": "whose login was used"
+      }
+    ],
+    "defaultText": "{summary}\nLogin: {login}\n\n⚠️ Only instant payment available, kindly book manually."
+  },
+  {
+    "key": "desk.expires_10_min",
+    "group": "Booking desk (B, R, open tkt)",
+    "audience": "Customers & staff",
+    "label": "ValueJet: ticket expires in 10 minutes",
+    "description": "Added under the price when the flight leaves within an hour (held with plain 8X).",
+    "placeholders": [],
+    "defaultText": "*Kindly confirm availability and advise issuance. Ticket expires in 10 minutes.*"
+  },
+  {
     "key": "desk.split",
     "group": "Booking desk (B, R, open tkt)",
     "audience": "Customers & staff",
