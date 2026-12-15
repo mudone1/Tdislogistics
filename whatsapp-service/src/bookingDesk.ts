@@ -594,6 +594,7 @@ export class BookingDesk {
     const previous = this.byChat.get(msg.chatId);
     if (previous && previous.stage !== "booking" && previous.stage !== "done") this.drop(previous);
 
+    console.log(`[booking-desk] B in ${msg.chatId}${changes ? " (reply with changes)" : ""}`);
     const req: DeskRequest = {
       id: this.nextId++,
       kind: "book",
@@ -633,11 +634,16 @@ export class BookingDesk {
         ? await this.api.read(req.text, req.flight?.departureTime, req.contactDefaults || undefined, req.changes)
         : await this.api.read(req.text, req.flight?.departureTime, req.contactDefaults || undefined);
     } catch (err) {
+      console.error(`[booking-desk] #${req.id} ${req.group}: read failed:`, err);
       await this.toControlRoom(say("desk.read_failed", { group: req.group, error: errorText(err) }));
       this.drop(req);
       return;
     }
-    if (this.byChat.get(req.chatId) !== req) return; // replaced meanwhile
+    if (this.byChat.get(req.chatId) !== req) {
+      console.log(`[booking-desk] #${req.id} ${req.group}: replaced by a newer request while reading, dropped`);
+      return;
+    }
+    console.log(`[booking-desk] #${req.id} ${req.group}: read -> ${result.status}${"missing" in result && Array.isArray(result.missing) ? " (" + result.missing.join(", ") + ")" : ""}`);
     req.details = result.request;
     const airline = AIRLINE_NAMES[result.request.airline ?? ""] ?? result.request.airline ?? "";
 
@@ -763,6 +769,7 @@ export class BookingDesk {
     req.reminders = 0;
     this.waitingForLogin.push(req);
     await this.toControlRoom(`${this.requestSummary(req)}\n\n${this.loginList(req)}`);
+    console.log(`[booking-desk] #${req.id} ${req.group}: sent to the control room (${req.logins.length} logins)`);
     this.scheduleReminder(req);
   }
 
@@ -924,7 +931,10 @@ export class BookingDesk {
     let pnr = pnrIn(quotedText);
     let surnames: string[] = [];
     let flights: TicketRead["flights"] = flightsInText(quotedText);
-    if (airline === "VALUEJET") return; // ValueJet changes are done by the staff
+    if (airline === "VALUEJET") {
+      console.log(`[booking-desk] R in ${msg.chatId}: ValueJet ticket, left to the staff`);
+      return; // ValueJet changes are done by the staff
+    }
     // "Copy" straight away: reading the ticket picture takes a while. Later
     // messages to this chat still go out after it, in order.
     const ack = this.io.sendText(msg.chatId, say("desk.ack"));
@@ -945,7 +955,10 @@ export class BookingDesk {
       return;
     }
     if (!airline) airline = await this.api.airlineOf(pnr).catch(() => null);
-    if (airline === "VALUEJET") return; // ValueJet changes are done by the staff
+    if (airline === "VALUEJET") {
+      console.log(`[booking-desk] R in ${msg.chatId}: ValueJet ticket, left to the staff`);
+      return; // ValueJet changes are done by the staff
+    }
     if (!airline || !RESCHEDULE_AIRLINES.includes(airline)) {
       await this.io.sendText(msg.chatId, say("desk.r_which_airline", { pnr }));
       return;
