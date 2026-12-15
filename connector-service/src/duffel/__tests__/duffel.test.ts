@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from "@jest/globals";
-import { isoMinutes, offerToOption, searchDuffel, type DuffelOffer } from "../DuffelSearch";
+import { duffelConfigured, isoMinutes, offerToOption, searchDuffel, type DuffelOffer } from "../DuffelSearch";
 
 const query = { origin: "LOS", destination: "CAN", date: "2026-12-28", cabins: ["Economy"] };
 
@@ -62,7 +62,7 @@ describe("Duffel offer -> quote option", () => {
 describe("Duffel search", () => {
   const env = { ...process.env };
   beforeEach(() => {
-    process.env.DUFFEL_ACCESS_TOKEN = "duffel_test_x";
+    process.env.DUFFEL_ACCESS_TOKEN = "duffel_live_x";
     process.env.FX_RATE_USD_NGN = "1500";
     process.env.INTERNATIONAL_MARKUP_PERCENT = "3";
   });
@@ -92,5 +92,30 @@ describe("Duffel search", () => {
     const fakeFetch = (async () =>
       new Response(JSON.stringify({ errors: [{ title: "Unauthorized", message: "The access token is invalid" }] }), { status: 401 })) as unknown as typeof fetch;
     await expect(searchDuffel(query, fakeFetch)).rejects.toThrow("The access token is invalid");
+  });
+});
+
+describe("Duffel only with a live token", () => {
+  const env = { ...process.env };
+  afterEach(() => {
+    process.env = { ...env };
+  });
+  it("live token: on", () => {
+    process.env.DUFFEL_ACCESS_TOKEN = "duffel_live_abc";
+    expect(duffelConfigured()).toBe(true);
+  });
+  it("test token: off, so no made-up flights reach customers", () => {
+    process.env.DUFFEL_ACCESS_TOKEN = "duffel_test_abc";
+    delete process.env.DUFFEL_ALLOW_TEST;
+    expect(duffelConfigured()).toBe(false);
+  });
+  it("test token with DUFFEL_ALLOW_TEST=true: on (for trying it)", () => {
+    process.env.DUFFEL_ACCESS_TOKEN = "duffel_test_abc";
+    process.env.DUFFEL_ALLOW_TEST = "true";
+    expect(duffelConfigured()).toBe(true);
+  });
+  it("no token: off", () => {
+    delete process.env.DUFFEL_ACCESS_TOKEN;
+    expect(duffelConfigured()).toBe(false);
   });
 });

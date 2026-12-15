@@ -20,8 +20,17 @@ import { markupPercent, shortlist } from "../googleflights/GoogleFlightsSearch";
 const API = "https://api.duffel.com/air/offer_requests?return_offers=true&supplier_timeout=30000";
 const FETCH_TIMEOUT_MS = 38_000;
 
+/**
+ * Customer searches use Duffel only with a LIVE token: a test token
+ * (duffel_test_...) returns made-up flights such as "Duffel Airways", which
+ * must never reach a quote. DUFFEL_ALLOW_TEST=true lets a test token through
+ * for trying the connection.
+ */
 export function duffelConfigured(): boolean {
-  return !!process.env.DUFFEL_ACCESS_TOKEN?.trim();
+  const token = process.env.DUFFEL_ACCESS_TOKEN?.trim() ?? "";
+  if (!token) return false;
+  if (token.startsWith("duffel_live_")) return true;
+  return (process.env.DUFFEL_ALLOW_TEST ?? "").trim().toLowerCase() === "true";
 }
 
 // Quote cabin -> Duffel cabin_class, and the fare-class name the quote's cabin filter reads.
