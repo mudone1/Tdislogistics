@@ -29,6 +29,8 @@ import { getLastImage, setLastImage } from "./lastImageCache";
 
 // One booking desk per process: its requests and reminders outlive both a
 // single message and a reconnect.
+const controlRoom = fileControlRoomStore(alertNumber);
+gateway.setNoPause((chatJid) => chatJid === controlRoom.get());
 const bookingDesk = new BookingDesk(
   bookingDeskApi,
   {
@@ -42,7 +44,7 @@ const bookingDesk = new BookingDesk(
     groupDescription: (chatId) => (liveGroupDescription ? liveGroupDescription(chatId) : Promise.resolve("")),
     record: (e) => opsEvent("DESK_RESULT", e.result === "failed" ? "WARN" : "INFO", { workflow: "BOOKING", detail: e }),
   },
-  fileControlRoomStore(alertNumber)
+  controlRoom
 );
 import { isPaymentTagReply, handlePaymentTagReply } from "./depositTracking";
 import { isBalanceUpdateMessage, handleBalanceUpdateMessage } from "./balanceUpdateTracking";

@@ -457,8 +457,7 @@ export class BookingDesk {
         }
         open.returnFlight = null;
       }
-      await this.io.sendText(msg.chatId, say("desk.ack"));
-      await this.askControlRoom(open);
+      await Promise.all([this.io.sendText(msg.chatId, say("desk.ack")), this.askControlRoom(open)]);
       return true;
     }
     if (open.stage === "choose") {
@@ -513,8 +512,11 @@ export class BookingDesk {
     if (msg.messageId) this.bySource.set(msg.messageId, msg.text);
     if (this.bySource.size > 500) this.bySource.delete(this.bySource.keys().next().value!);
     this.byChat.set(msg.chatId, req);
-    await this.io.sendText(msg.chatId, say("desk.ack"));
+    // "Copy" goes out while the request is read: the group's pause doesn't
+    // hold up the control room (messages to one chat still keep their order).
+    const ack = this.io.sendText(msg.chatId, say("desk.ack"));
     await this.read(req);
+    await ack;
   }
 
   private async read(req: DeskRequest): Promise<void> {

@@ -269,11 +269,13 @@ export const SEARCH_ONLY_AIRLINE_TIMEOUT_MS = 38000;
 // the VARS sites (Enugu, United, XeJet, Rano) drive a real browser. An
 // airline that still hasn't answered is reported as failed; the others'
 // fares are quoted regardless.
+// Since 2026-12-15 the WhatsApp quote has 85s in all (TDIS: about a minute
+// and a half), so the FlyBro airlines get up to 80s.
 export const AIRLINE_TIMEOUT_MS: Record<string, number> = {
-  AIRPEACE: 155000,
-  AERO: 155000,
-  IBOM: 155000,
-  ARIK: 155000, // FlyBro fares, like Air Peace / Ibom / Aero
+  AIRPEACE: 80000,
+  AERO: 80000,
+  IBOM: 80000,
+  ARIK: 80000, // FlyBro fares, like Air Peace / Ibom / Aero
   OVERLAND: 20000, // route check only (booking link)
   VALUEJET: 25000, // ValueJet's own API: usually 1-2s
   ENUGU: 45000,

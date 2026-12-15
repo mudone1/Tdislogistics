@@ -74,9 +74,17 @@ export class WaGateway {
   // replies (TDIS, 2026-12-14). Messages to the same group wait in turn, so
   // they still arrive in order. Private chats and the outbox releaser
   // (already paced) don't wait. Off in tests.
+  // The staff control room needs no pause: it's TDIS's own group, and every
+  // second there holds up a booking (TDIS, 2026-12-15).
+  private noPause: (chatJid: string) => boolean = () => false;
+  setNoPause(test: (chatJid: string) => boolean): void {
+    this.noPause = test;
+  }
+
   private chatTails = new Map<string, Promise<void>>();
   private async humanPause(chatJid: string): Promise<void> {
     if (!chatJid.endsWith("@g.us") || process.env.VITEST || process.env.NODE_ENV === "test") return;
+    if (this.noPause(chatJid)) return;
     const min = Number(process.env.GROUP_REPLY_PAUSE_MIN_MS ?? 2000);
     const max = Number(process.env.GROUP_REPLY_PAUSE_MAX_MS ?? 6000);
     const ms = min + Math.random() * Math.max(0, max - min);

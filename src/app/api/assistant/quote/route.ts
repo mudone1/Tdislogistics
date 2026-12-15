@@ -23,7 +23,9 @@ interface PendingRoundTrip {
 // WhatsApp search-only bot: airline searches must finish by this long after
 // the request arrived, leaving room to save and send the reply inside the
 // 180s limit above. Slow airlines get their own longer waits within it.
-const SEARCH_ONLY_DEADLINE_MS = 170_000;
+// 85s (TDIS, 2026-12-15: quotes in about a minute and a half, every airline
+// searched); was 170s.
+const SEARCH_ONLY_DEADLINE_MS = 85_000;
 
 export async function POST(req: Request) {
   const receivedAt = Date.now();
