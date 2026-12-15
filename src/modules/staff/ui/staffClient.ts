@@ -102,7 +102,10 @@ export async function staffSignUp(firstName: string, lastName: string, email: st
   const { data, error } = await getSupabase().auth.signUp({
     email: email.trim().toLowerCase(),
     password,
-    options: { data: { first_name: firstName.trim(), last_name: lastName.trim() } },
+    // The confirm link in the email opens the back office (the site's main
+    // page is the public flight search). Supabase uses this only when the
+    // address is in its Redirect URLs list, else its Site URL.
+    options: { data: { first_name: firstName.trim(), last_name: lastName.trim() }, emailRedirectTo: `${window.location.origin}/back-office` },
   });
   if (error) {
     if (/registered|exists/i.test(error.message)) return { ok: false, error: "An account with this email already exists — sign in instead." };
