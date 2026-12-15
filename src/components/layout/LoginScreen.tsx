@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { useApp } from "@/lib/store";
 import {
+  sendPasswordReset,
   staffCompleteProfile,
   staffSignupOpen,
 } from "@/modules/staff/ui/staffClient";
@@ -95,6 +96,18 @@ export default function LoginScreen() {
       setMessage({ text: result.error, info: !!result.info });
       if (result.info) setPassword("");
     }
+  }
+
+  async function forgot() {
+    setMessage(null);
+    setLoading(true);
+    const sent = await sendPasswordReset(email, "/back-office");
+    setLoading(false);
+    setMessage(
+      sent.ok
+        ? { text: `If ${email.trim()} has a TDIS account, a reset link is on its way. Check the inbox (and spam).`, info: true }
+        : { text: sent.error ?? "Couldn't send the link.", info: false }
+    );
   }
 
   return (
@@ -219,6 +232,13 @@ export default function LoginScreen() {
               </button>
             </form>
 
+            {mode === "login" && (
+              <p className="sl-switch">
+                <button type="button" onClick={forgot} disabled={loading}>
+                  Forgot password?
+                </button>
+              </p>
+            )}
             {mode === "login" ? (
               signupAllowed && (
                 <p className="sl-switch">

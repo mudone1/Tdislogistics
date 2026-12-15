@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Session } from "@supabase/supabase-js";
 import { getSupabase, supabaseConfigured } from "./supabaseBrowser";
+import { sendPasswordReset } from "@/modules/staff/ui/staffClient";
 import { NAV, hrefFor, BASE_PATH } from "./nav";
 import { lagosTime, relative } from "./format";
 import type { OpsMe, OpsStatus } from "./types";
@@ -126,6 +127,17 @@ function SignIn({ theme, toggleTheme }: { theme: string; toggleTheme: () => void
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  async function forgot() {
+    setError(null);
+    setNotice(null);
+    setBusy(true);
+    const sent = await sendPasswordReset(email, "/whatsapp-control");
+    setBusy(false);
+    if (sent.ok) setNotice(`If ${email.trim()} has an account, a reset link is on its way. Check the inbox (and spam).`);
+    else setError(sent.error ?? "Couldn't send the link.");
+  }
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -150,7 +162,9 @@ function SignIn({ theme, toggleTheme }: { theme: string; toggleTheme: () => void
           <input type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required />
         </label>
         {error && <p className="error-text" role="alert">{error}</p>}
-        <button className="btn btn-primary" type="submit" disabled={busy}>{busy ? "Signing in…" : "Sign in"}</button>
+        {notice && <p className="muted" role="status">{notice}</p>}
+        <button className="btn btn-primary" type="submit" disabled={busy}>{busy ? "Please wait…" : "Sign in"}</button>
+        <button className="btn btn-ghost btn-small" type="button" onClick={forgot} disabled={busy}>Forgot password?</button>
       </form>
     </CenteredCard>
   );

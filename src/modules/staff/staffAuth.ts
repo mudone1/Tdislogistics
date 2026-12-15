@@ -59,10 +59,25 @@ export function staffView(account: StaffAccount): StaffView {
   };
 }
 
+/**
+ * The signed-in person's staff row. A Supabase login that was deleted and
+ * made again under the same email gets a new user id: the staff row with that
+ * email is moved to the new id, keeping its approval (Supabase only signs in
+ * confirmed emails, so the person owns the address).
+ */
+export async function findStaffFor(user: SignedInUser): Promise<StaffAccount | null> {
+  const byId = await prisma.staffAccount.findUnique({ where: { id: user.userId } });
+  if (byId || !user.email) return byId;
+  const byEmail = await prisma.staffAccount.findUnique({ where: { email: user.email.toLowerCase() } });
+  if (!byEmail) return null;
+  console.warn(`[staff] ${byEmail.email}: login re-created, staff row moved from ${byEmail.id} to ${user.userId}`);
+  return prisma.staffAccount.update({ where: { id: byEmail.id }, data: { id: user.userId } });
+}
+
 /** An approved staff member (owner admins count as approved). */
 export async function requireStaff(req: Request, opts: { admin?: boolean } = {}): Promise<StaffView> {
   const user = await requireSignedIn(req);
-  const account = await prisma.staffAccount.findUnique({ where: { id: user.userId } });
+  const account = await findStaffFor(user);
   if (!account) throw new StaffAuthError(404, "No staff account yet — finish signing up");
   const view = staffView(account);
   const approved = view.status === "APPROVED" || isOwnerAdmin(view.id);

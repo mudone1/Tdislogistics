@@ -1,5 +1,5 @@
 import { prisma } from "@/lib/prisma";
-import { cleanNamePart, isOwnerAdmin, requireSignedIn, signupOpen, staffErrorResponse, staffView } from "@/modules/staff/staffAuth";
+import { cleanNamePart, findStaffFor, isOwnerAdmin, requireSignedIn, signupOpen, staffErrorResponse, staffView } from "@/modules/staff/staffAuth";
 
 export const dynamic = "force-dynamic";
 
@@ -7,7 +7,7 @@ export const dynamic = "force-dynamic";
 export async function GET(req: Request) {
   try {
     const user = await requireSignedIn(req);
-    const account = await prisma.staffAccount.findUnique({ where: { id: user.userId } });
+    const account = await findStaffFor(user);
     if (!account) return Response.json({ error: "No staff account yet", signupOpen: signupOpen() }, { status: 404 });
     return Response.json({ staff: staffView(account) });
   } catch (err) {
@@ -20,7 +20,7 @@ export async function GET(req: Request) {
 export async function POST(req: Request) {
   try {
     const user = await requireSignedIn(req);
-    const existing = await prisma.staffAccount.findUnique({ where: { id: user.userId } });
+    const existing = await findStaffFor(user);
     if (existing) return Response.json({ staff: staffView(existing) });
     if (!signupOpen() && !isOwnerAdmin(user.userId)) {
       return Response.json({ error: "Sign-up is closed. Ask an admin to add you." }, { status: 403 });

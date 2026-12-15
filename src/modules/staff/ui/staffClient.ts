@@ -142,3 +142,19 @@ export async function staffSignupOpen(): Promise<boolean> {
   const status = (await fetch("/api/staff/signup-status").then((r) => r.json()).catch(() => ({ signupOpen: true }))) as { signupOpen: boolean };
   return status.signupOpen;
 }
+
+/**
+ * Emails a reset link (Supabase, sent through Resend with the TDIS template).
+ * The link opens /reset-password, then returns to `back`. Always reports
+ * success, so the form doesn't tell anyone which emails have accounts.
+ */
+export async function sendPasswordReset(email: string, back: "/back-office" | "/whatsapp-control"): Promise<{ ok: boolean; error?: string }> {
+  if (!supabaseConfigured()) return { ok: false, error: "Sign-in isn't set up on this site yet." };
+  const address = email.trim().toLowerCase();
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(address)) return { ok: false, error: "Type your email address first, then tap Forgot password." };
+  const { error } = await getSupabase().auth.resetPasswordForEmail(address, {
+    redirectTo: `${window.location.origin}/reset-password?next=${encodeURIComponent(back)}`,
+  });
+  if (error && /rate|seconds|too many/i.test(error.message)) return { ok: false, error: "Please wait a minute before asking for another link." };
+  return { ok: true };
+}
