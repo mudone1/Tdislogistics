@@ -475,31 +475,72 @@ describe("booking desk: prices, sold-out class, instant payment, short hold (TDI
     expect(list.text).toContain("2. 2:15 PM – no economy, Premium ₦140,000");
   });
 
-  it("economy sold out: asks the group, YES books premium", async () => {
+  it("economy sold out: 1 books premium", async () => {
     const { sent, say, roomSay, api } = setup([
       { status: "ready", request: details, flight: { departureTime: "19:10", label: "7:10 PM", price: null, offer: { cabin: "PREMIUM", name: "Premium", price: "₦140,000" } } },
     ]);
     await say("B United ABV LOS 2 Jan 7:10pm Mr John Okafor 08031234567 john@example.com");
-    expect(sent.at(-1)).toEqual({
-      chatId: GROUP,
-      text: "No economy seats on the 7:10 PM flight. Premium is available at ₦140,000.\nCan I proceed with Premium? Reply YES or NO.",
-    });
+    expect(sent.at(-1)).toEqual({ chatId: GROUP, text: "No economy seats on the 7:10 PM flight.\n1. Book Premium at ₦140,000\n2. Disregard" });
     expect(sent.some((s) => s.chatId === ROOM)).toBe(false);
-    expect(await say("Yes please")).toBe(true);
-    const ask = sent.find((s) => s.chatId === ROOM)!;
-    expect(ask.text).toContain("Premium");
+    expect(await say("thanks")).toBe(false);
+    expect(await say("1")).toBe(true);
+    expect(sent.find((s) => s.chatId === ROOM)!.text).toContain("Premium");
     await roomSay("1");
     expect(api.book).toHaveBeenCalledWith(expect.objectContaining({ request: expect.objectContaining({ cabin: "PREMIUM" }) }));
   });
 
-  it("economy sold out: NO stops it", async () => {
-    const { sent, say } = setup([
-      { status: "ready", request: details, flight: { departureTime: "19:10", label: "7:10 PM", price: null, offer: { cabin: "BUSINESS", name: "Business class", price: "₦210,000" } } },
+  it("2 disregards silently; no answer in 5 minutes drops it", async () => {
+    const offerFlight = { departureTime: "19:10", label: "7:10 PM", price: null, offer: { cabin: "BUSINESS" as const, name: "Business class", price: "₦210,000" } };
+    const a = setup([{ status: "ready", request: details, flight: offerFlight }]);
+    await a.say("B United ABV LOS 2 Jan 7:10pm Mr John Okafor 08031234567 john@example.com");
+    const before = a.sent.length;
+    expect(await a.say("2")).toBe(true);
+    expect(a.sent.length).toBe(before);
+    expect(a.sent.some((s) => s.chatId === ROOM)).toBe(false);
+
+    const b = setup([{ status: "ready", request: details, flight: offerFlight }]);
+    await b.say("B United ABV LOS 2 Jan 7:10pm Mr John Okafor 08031234567 john@example.com");
+    await vi.advanceTimersByTimeAsync(5 * 60_000 + 1000);
+    expect(await b.say("1")).toBe(false);
+    expect(b.sent.some((s) => s.chatId === ROOM)).toBe(false);
+  });
+
+  it("round trip, return sold out: 1 books only the outbound", async () => {
+    const trip = { ...details, returnDate: "2099-01-05", returnTime: "18:00" };
+    const { sent, say, roomSay, api } = setup([
+      {
+        status: "ready",
+        request: trip,
+        flight: { departureTime: "19:10", label: "7:10 PM", price: "₦95,000" },
+        returnFlight: { departureTime: "18:00", label: "6:00 PM", price: null, offer: null },
+      },
     ]);
-    await say("B United ABV LOS 2 Jan 7:10pm Mr John Okafor 08031234567 john@example.com");
-    expect(await say("no")).toBe(true);
-    expect(sent.at(-1)!.text).toBe("Okay, not booked.");
-    expect(sent.some((s) => s.chatId === ROOM)).toBe(false);
+    await say("B United ABV LOS 2 Jan 7:10pm return 5 Jan 6pm Mr John Okafor 08031234567 john@example.com");
+    const ask = sent.at(-1)!;
+    expect(ask.chatId).toBe(GROUP);
+    expect(ask.text).toBe("The return LOS → ABV on Mon 5 Jan is sold out in economy.\n1. Book only the outbound: ABV → LOS, Fri 2 Jan, 7:10 PM\n2. Disregard");
+    await say("1");
+    await roomSay("1");
+    expect(api.book).toHaveBeenCalledWith(expect.objectContaining({ departureTime: "19:10", returnTime: undefined, request: expect.objectContaining({ returnDate: null }) }));
+  });
+
+  it("round trip, outbound sold out: 1 books only the return, as a one-way", async () => {
+    const trip = { ...details, returnDate: "2099-01-05", returnTime: "18:00" };
+    const { sent, say, roomSay, api } = setup([
+      {
+        status: "ready",
+        request: trip,
+        flight: { departureTime: "19:10", label: "7:10 PM", price: null, offer: null },
+        returnFlight: { departureTime: "18:00", label: "6:00 PM", price: "₦99,000" },
+      },
+    ]);
+    await say("B United ABV LOS 2 Jan 7:10pm return 5 Jan 6pm Mr John Okafor 08031234567 john@example.com");
+    expect(sent.at(-1)!.text).toBe("The outbound ABV → LOS on Fri 2 Jan is sold out in economy.\n1. Book only the return: LOS → ABV, Mon 5 Jan, 6:00 PM\n2. Disregard");
+    await say("1");
+    await roomSay("1");
+    expect(api.book).toHaveBeenCalledWith(
+      expect.objectContaining({ departureTime: "18:00", request: expect.objectContaining({ origin: "LOS", destination: "ABV", date: "2099-01-05", returnDate: null }) })
+    );
   });
 
   it("instant payment only: the group is told, the control room books it by hand", async () => {

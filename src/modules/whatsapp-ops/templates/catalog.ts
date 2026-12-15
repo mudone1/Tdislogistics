@@ -803,16 +803,35 @@ export const TEMPLATES: TemplateDef[] = [
         "description": "its fare"
       }
     ],
-    "defaultText": "No {asked} seats on the {time} flight. {offer} is available at {price}.\nCan I proceed with {offer}? Reply YES or NO."
+    "defaultText": "No {asked} seats on the {time} flight.\n1. Book {offer} at {price}\n2. Disregard"
   },
   {
-    "key": "desk.cabin_offer_declined",
+    "key": "desk.leg_offer",
     "group": "Booking desk (B, R, open tkt)",
     "audience": "Customers & staff",
-    "label": "Class offer declined",
-    "description": "The group said no to the other class; nothing booked.",
-    "placeholders": [],
-    "defaultText": "Okay, not booked."
+    "label": "Round trip: one leg sold out",
+    "description": "One leg of a round trip has no seats in the asked class; offers to book only the other leg.",
+    "placeholders": [
+      {
+        "name": "sold_leg",
+        "required": true,
+        "sample": "The return LOS → ABV on Fri 19 Dec",
+        "description": "the leg with no seats"
+      },
+      {
+        "name": "asked",
+        "required": true,
+        "sample": "economy",
+        "description": "the class asked for"
+      },
+      {
+        "name": "keep",
+        "required": true,
+        "sample": "the outbound: ABV → LOS, Tue 16 Dec, 7:10 PM",
+        "description": "the leg that has seats"
+      }
+    ],
+    "defaultText": "{sold_leg} is sold out in {asked}.\n1. Book only {keep}\n2. Disregard"
   },
   {
     "key": "desk.instant_payment",

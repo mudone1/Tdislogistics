@@ -164,11 +164,14 @@ interface DeskRequest {
   reminders: number;
   timer: ReturnType<typeof setTimeout> | null;
   contactDefaults?: string; // book: the group's description, read when the B came in
-  offer?: CabinOffer; // the other cabin offered to the group (stage "cabin")
+  // Stage "cabin": what the group was offered: another class (one-way), or
+  // only the leg that has seats (round trip). 1 books it, 2 disregards.
+  offer?: { kind: "class"; cabin: CabinOffer } | { kind: "leg"; keep: "outbound" | "return" };
 }
 
 export const REMINDER_MS = Number(process.env.BOOKING_DESK_REMINDER_MS) || 2 * 60_000;
 const POLL_MS = 5000;
+const OFFER_TIMEOUT_MS = 5 * 60_000; // a class or leg offer nobody answers is dropped quietly
 const POLL_LIMIT_MS = 25 * 60_000; // a booking queued behind a busy login can wait a while
 
 const AIRLINE_NAMES: Record<string, string> = {
@@ -430,15 +433,30 @@ export class BookingDesk {
       return true;
     }
     if (open.stage === "cabin" && open.offer) {
-      const answer = yesOrNo(msg.text);
-      if (!answer) return false;
-      if (answer === "no") {
-        await this.io.sendText(msg.chatId, say("desk.cabin_offer_declined"));
+      const n = chosenNumber(msg.text, 2);
+      if (!n) return false;
+      if (n === 2) {
+        // Disregard: nothing more is said or booked.
         this.drop(open);
         return true;
       }
-      open.details!.cabin = open.offer.cabin;
+      const offer = open.offer;
       open.offer = undefined;
+      if (open.timer) clearTimeout(open.timer);
+      open.timer = null;
+      if (offer.kind === "class") {
+        open.details = { ...open.details!, cabin: offer.cabin.cabin };
+      } else {
+        // Book only the leg with seats, as a one-way booking.
+        const d = open.details!;
+        if (offer.keep === "return") {
+          open.details = { ...d, origin: d.destination, destination: d.origin, date: d.returnDate ?? d.date, time: d.returnTime ?? null, returnDate: null, returnTime: null };
+          open.flight = open.returnFlight;
+        } else {
+          open.details = { ...d, returnDate: null, returnTime: null };
+        }
+        open.returnFlight = null;
+      }
       await this.io.sendText(msg.chatId, say("desk.ack"));
       await this.askControlRoom(open);
       return true;
@@ -561,16 +579,36 @@ export class BookingDesk {
    */
   private async proceed(req: DeskRequest): Promise<void> {
     const f = req.flight;
-    if (f && f.price === null && f.offer) {
-      req.stage = "cabin";
-      req.offer = f.offer;
-      await this.io.sendText(
-        req.chatId,
-        say("desk.cabin_offer", { asked: CABIN_WORDS[req.details?.cabin ?? "ECONOMY"] ?? "economy", time: f.label, offer: f.offer.name, price: f.offer.price })
-      );
+    const back = req.returnFlight;
+    const d = req.details!;
+    const asked = CABIN_WORDS[d.cabin ?? "ECONOMY"] ?? "economy";
+    // Round trip with one leg sold out in the asked class: offer the other leg alone.
+    if (f && back && d.returnDate && (f.price === null) !== (back.price === null)) {
+      const keep = f.price === null ? "return" : "outbound";
+      const out = { route: `${d.origin} → ${d.destination}`, date: formatDate(d.date), time: f.label };
+      const ret = { route: `${d.destination} → ${d.origin}`, date: formatDate(d.returnDate), time: back.label };
+      const sold = keep === "outbound" ? `The return ${ret.route} on ${ret.date}` : `The outbound ${out.route} on ${out.date}`;
+      const kept = keep === "outbound" ? `the outbound: ${out.route}, ${out.date}, ${out.time}` : `the return: ${ret.route}, ${ret.date}, ${ret.time}`;
+      await this.offer(req, { kind: "leg", keep }, say("desk.leg_offer", { sold_leg: sold, asked, keep: kept }));
+      return;
+    }
+    // One way, asked class sold out: offer the next class.
+    if (f && !d.returnDate && f.price === null && f.offer) {
+      await this.offer(req, { kind: "class", cabin: f.offer }, say("desk.cabin_offer", { asked, time: f.label, offer: f.offer.name, price: f.offer.price }));
       return;
     }
     await this.askControlRoom(req);
+  }
+
+  /** Asks the group (1 book, 2 disregard); no answer in OFFER_TIMEOUT_MS drops it quietly. */
+  private async offer(req: DeskRequest, offer: NonNullable<DeskRequest["offer"]>, text: string): Promise<void> {
+    req.stage = "cabin";
+    req.offer = offer;
+    await this.io.sendText(req.chatId, text);
+    if (req.timer) clearTimeout(req.timer);
+    req.timer = setTimeout(() => {
+      if (req.stage === "cabin") this.drop(req);
+    }, OFFER_TIMEOUT_MS);
   }
 
   private requestSummary(req: DeskRequest): string {
@@ -1042,14 +1080,6 @@ export function readSeatsShort(message: string): SeatsShort | null {
 /** The marker a booking fails with when the airline only takes instant payment (see VarsBookOnHold.ts in the site). */
 export function isInstantPaymentOnly(message: string): boolean {
   return /INSTANT_PAYMENT_ONLY/.test(message);
-}
-
-/** "yes", "Yes please", "ok", "proceed" -> yes; "no", "cancel" -> no; anything else -> null. */
-export function yesOrNo(text: string): "yes" | "no" | null {
-  const t = text.trim().toLowerCase();
-  if (/^(y|yes|yeah|yep|ok|okay|go ahead|proceed|sure|confirm(ed)?)\b/.test(t)) return "yes";
-  if (/^(n|no|nope|cancel|don'?t|do not|stop)\b/.test(t)) return "no";
-  return null;
 }
 
 function errorText(err: unknown): string {
