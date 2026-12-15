@@ -367,3 +367,30 @@ export function nigerianPhoneIn(text: string): string | null {
   }
   return null;
 }
+
+// ─── changes replying to an earlier request ─────────────────────────────
+
+/**
+ * A request sent again with changes (TDIS, 2026-12-15): "B 20 Dec 4pm"
+ * replying to an earlier B request, ticket or ID card. Everything the reply
+ * gives replaces the earlier detail; the rest is kept.
+ * changesText: the reply's own words, to tell whether it names a cabin
+ * (the reader returns Economy when none is named).
+ */
+export function mergeBookingRequest(base: BookingRequest, changes: BookingRequest, changesText: string): BookingRequest {
+  const routeChanged = !!(changes.origin || changes.destination);
+  const airline = changes.airline || changes.airlineText ? { airline: changes.airline, airlineText: changes.airline ? null : changes.airlineText } : { airline: base.airline, airlineText: base.airlineText };
+  return {
+    ...airline,
+    origin: routeChanged ? (changes.origin ?? base.origin) : base.origin,
+    destination: routeChanged ? (changes.destination ?? base.destination) : base.destination,
+    date: changes.date ?? base.date,
+    time: changes.time ?? base.time,
+    returnDate: changes.returnDate ?? base.returnDate,
+    returnTime: changes.returnTime ?? (changes.returnDate ? null : base.returnTime),
+    cabin: /\b(economy|premium|business|first\s*class)\b/i.test(changesText) ? changes.cabin : base.cabin,
+    passengers: changes.passengers.length > 0 ? changes.passengers : base.passengers,
+    phone: changes.phone ?? base.phone,
+    email: changes.email ?? base.email,
+  };
+}

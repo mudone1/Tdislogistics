@@ -586,3 +586,68 @@ describe("booking desk: prices, sold-out class, instant payment, short hold (TDI
     expect(sent.filter((s) => s.chatId === ROOM).some((s) => /10 minutes/.test(s.text))).toBe(false);
   });
 });
+
+describe("replying with only what changed (TDIS, 2026-12-15)", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+  const ready: ReadResult = { status: "ready", request: details, flight: { departureTime: "07:00", label: "07:00 AM" } };
+  const earlier = { messageId: "b1", text: "B United ABV to LOS 2 Jan 7am, Mr John Okafor, 08031234567" };
+  const readCalls = (api: DeskApi) => (api.read as ReturnType<typeof vi.fn>).mock.calls;
+
+  it("B + changes replying to an earlier B: the earlier request, the changes on top", async () => {
+    const { say, api, sent } = setup([ready]);
+    expect(await say("B 20 Dec 4pm", { quoted: earlier })).toBe(true);
+    expect(readCalls(api)[0][0]).toBe("United ABV to LOS 2 Jan 7am, Mr John Okafor, 08031234567");
+    expect(readCalls(api)[0][3]).toBe("20 Dec 4pm");
+    expect(sent[0].text).toBe("Copy");
+  });
+
+  it("no B needed when replying to a B request; chatter is left alone", async () => {
+    const { say, api } = setup([ready]);
+    expect(await say("thanks", { quoted: earlier })).toBe(false);
+    expect(await say("ok noted", { quoted: earlier })).toBe(false);
+    expect(await say("Lagos to Abuja 21 Dec", { quoted: earlier })).toBe(true);
+    expect(readCalls(api)[0][3]).toBe("Lagos to Abuja 21 Dec");
+  });
+
+  it("a reply to the reply keeps the first request and both changes, latest last", async () => {
+    const { say, api } = setup([ready, ready]);
+    await say("B 20 Dec", { quoted: earlier, messageId: "r1" });
+    await say("4pm", { quoted: { messageId: "r1", text: "B 20 Dec" } });
+    expect(readCalls(api)[1][0]).toBe("United ABV to LOS 2 Jan 7am, Mr John Okafor, 08031234567");
+    expect(readCalls(api)[1][3]).toBe("20 Dec\n---\n4pm");
+  });
+
+  it("B + new trip replying to a ticket or ID picture: the names on it", async () => {
+    const { say, api } = setup([ready]);
+    api.readNames = vi.fn(async () => ["Mr John Chukwuemeka OKAFOR"]);
+    const picture = { messageId: "p1", text: "" };
+    expect(await say("B United Abuja to Lagos 20 Dec 7am", { quoted: picture, quotedMedia: async () => ({ buffer: Buffer.from("x"), mimeType: "image/jpeg" }) })).toBe(true);
+    expect(readCalls(api)[0][0]).toBe("Mr John Chukwuemeka OKAFOR");
+    expect(readCalls(api)[0][3]).toBe("United Abuja to Lagos 20 Dec 7am");
+  });
+
+  it("a bare B still books the message it replies to as written", async () => {
+    const { say, api } = setup([ready]);
+    await say("B", { quoted: earlier });
+    expect(readCalls(api)[0][0]).toBe("United ABV to LOS 2 Jan 7am, Mr John Okafor, 08031234567");
+    expect(readCalls(api)[0].length).toBe(3);
+  });
+
+  it("R correction replying to an earlier R: same ticket, the whole change written out", async () => {
+    const { sent, say, roomSay, api } = setup([]);
+    const ticket = { messageId: "t1", text: "United Nigeria ticket\nPNR: AGXPDV\nUN0595 ABV-LOS 15 Dec 19:30" };
+    await say("R JOS-ABV 20th Dec 12:20pm", { quoted: ticket, messageId: "r-1" });
+    await roomSay("1");
+    await vi.advanceTimersByTimeAsync(10);
+    api.readReschedule = vi.fn(async (_t: string, before?: unknown) => ({ ...(before as object), date: "2026-12-22" }) as never);
+    sent.length = 0;
+    expect(await say("22 Dec", { quoted: { messageId: "r-1", text: "R JOS-ABV 20th Dec 12:20pm" } })).toBe(true);
+    expect((api.readReschedule as ReturnType<typeof vi.fn>).mock.calls[0][1]).toMatchObject({ origin: "JOS", destination: "ABV", time: "12:20" });
+    expect(sent[0].text).toBe("Copy");
+    await roomSay("1");
+    await vi.advanceTimersByTimeAsync(10);
+    expect(api.reschedule).toHaveBeenLastCalledWith(expect.objectContaining({ pnr: "AGXPDV", text: "R JOS-ABV 22 Dec 2026 12:20" }));
+    expect(await say("thank you", { quoted: { messageId: "r-1", text: "R JOS-ABV 20th Dec 12:20pm" } })).toBe(false);
+  });
+});

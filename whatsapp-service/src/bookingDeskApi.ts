@@ -27,11 +27,11 @@ async function json<T>(res: Response, what: string): Promise<T> {
 }
 
 export const bookingDeskApi: DeskApi = {
-  async read(text, departureTime, contactDefaults) {
+  async read(text, departureTime, contactDefaults, changes) {
     const res = await fetch(`${MAIN_APP_URL}/api/assistant/booking-desk/request`, {
       method: "POST",
       headers: headers(),
-      body: JSON.stringify({ text, departureTime, contactDefaults }),
+      body: JSON.stringify({ text, departureTime, contactDefaults, changes }),
       signal: AbortSignal.timeout(90_000),
     });
     return json<ReadResult>(res, "Booking request reader");
@@ -89,11 +89,28 @@ export const bookingDeskApi: DeskApi = {
     } | null;
     return body?.pnr ? { pnr: body.pnr, airline: body.airline ?? null, surnames: body.surnames ?? [], flights: body.flights ?? [] } : null;
   },
-  async readReschedule(text) {
+  async readNames(media) {
+    let png = media.buffer;
+    let mime = media.mimeType;
+    if (/pdf/i.test(mime)) {
+      png = (await pdfToPngPages(media.buffer, 1))[0];
+      mime = "image/png";
+    }
+    if (!png) return [];
+    const res = await fetch(`${MAIN_APP_URL}/api/assistant/booking-desk/names`, {
+      method: "POST",
+      headers: headers(),
+      body: JSON.stringify({ image: `data:${mime};base64,${png.toString("base64")}` }),
+      signal: AbortSignal.timeout(60_000),
+    });
+    const body = (await res.json().catch(() => null)) as { names?: string[] } | null;
+    return Array.isArray(body?.names) ? body!.names.filter((n) => typeof n === "string" && n.trim()) : [];
+  },
+  async readReschedule(text, earlier) {
     const res = await fetch(`${MAIN_APP_URL}/api/assistant/booking-desk/reschedule`, {
       method: "POST",
       headers: headers(),
-      body: JSON.stringify({ text }),
+      body: JSON.stringify({ text, earlier: earlier ?? undefined }),
       signal: AbortSignal.timeout(20_000),
     });
     const body = (await res.json().catch(() => null)) as (RescheduleAsk & { error?: string }) | null;

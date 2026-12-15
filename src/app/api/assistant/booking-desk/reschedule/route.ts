@@ -8,10 +8,11 @@ export const dynamic = "force-dynamic";
 // the reason when there's no date.
 export async function POST(req: Request) {
   if (!bookingDeskAuthorized(req)) return unauthorized();
-  const body = (await req.json().catch(() => ({}))) as { text?: string };
+  // earlier: the ask of the "R ..." this one corrects (its details are kept unless replaced)
+  const body = (await req.json().catch(() => ({}))) as { text?: string; earlier?: Parameters<typeof parseRescheduleText>[1] };
   if (!body.text?.trim()) return Response.json({ error: "text is required" }, { status: 400 });
   try {
-    return Response.json(parseRescheduleText(body.text));
+    return Response.json(parseRescheduleText(body.text, body.earlier ?? null));
   } catch (err) {
     return Response.json({ error: err instanceof Error ? err.message : String(err) }, { status: 422 });
   }

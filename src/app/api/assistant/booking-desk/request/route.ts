@@ -1,5 +1,5 @@
 import { callSearch, AIRLINE_TIMEOUT_MS } from "@/modules/travel-assistant/search/quoteSearch";
-import { fillContactDefaults, matchFlightTime, missingDetails, readBookingRequest, to12h } from "@/modules/booking-desk/bookingRequest";
+import { fillContactDefaults, matchFlightTime, mergeBookingRequest, missingDetails, readBookingRequest, to12h } from "@/modules/booking-desk/bookingRequest";
 import { bookingDeskAuthorized, unauthorized } from "@/modules/booking-desk/internalAuth";
 import { fareForCabin, type DeskCabin, type CabinOffer } from "@/modules/booking-desk/cabinFare";
 
@@ -35,12 +35,29 @@ async function flightsOn(airline: string, from: string, to: string, date: string
 // flight already picked, so only the return (round trips) is left to resolve.
 // contactDefaults: the WhatsApp group's description, whose phone/email fill
 // in what the request left out (what's sent with the request always wins).
+/** The changes of a request replied to more than once, separated by a "---" line. */
+function changeList(changes: string): string[] {
+  return changes.split(/\n-{3}\n/).map((c) => c.trim()).filter(Boolean);
+}
+
 export async function POST(req: Request) {
   if (!bookingDeskAuthorized(req)) return unauthorized();
-  const { text, departureTime, contactDefaults } = (await req.json().catch(() => ({}))) as { text?: string; departureTime?: string; contactDefaults?: string };
+  const { text, departureTime, contactDefaults, changes } = (await req.json().catch(() => ({}))) as {
+    text?: string;
+    departureTime?: string;
+    contactDefaults?: string;
+    changes?: string; // a reply's new details: they replace the earlier request's
+  };
   if (!text?.trim()) return Response.json({ error: "text is required" }, { status: 400 });
 
-  const request = fillContactDefaults(await readBookingRequest(text), typeof contactDefaults === "string" ? contactDefaults : null);
+  const read =
+    typeof changes === "string" && changes.trim()
+      ? await Promise.all([readBookingRequest(text), ...changeList(changes).map((c) => readBookingRequest(c))]).then(([base, ...chs]) =>
+          // Replied to more than once: each reply's changes in order, the latest last.
+          chs.reduce((acc, ch, i) => mergeBookingRequest(acc, ch, changeList(changes)[i]), base)
+        )
+      : await readBookingRequest(text);
+  const request = fillContactDefaults(read, typeof contactDefaults === "string" ? contactDefaults : null);
   const missing = missingDetails(request);
   if (missing.length > 0) return Response.json({ status: "missing", missing, request });
   const airline = request.airline!;

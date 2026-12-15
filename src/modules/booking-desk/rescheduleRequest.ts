@@ -37,7 +37,7 @@ export function writtenTime(text: string): { time: string; words: string } | nul
 }
 
 /** Reads the text after "R". Throws with a message for the control room when there's no date. */
-export function parseRescheduleText(raw: string): RescheduleRequest {
+export function parseRescheduleText(raw: string, earlier?: RescheduleRequest | null): RescheduleRequest {
   const text = stripRescheduleTrigger(raw).trim();
   const written = writtenTime(text);
   const time = written?.time ?? null;
@@ -45,6 +45,25 @@ export function parseRescheduleText(raw: string): RescheduleRequest {
   // The leg words too, so "return 22 Dec" isn't read as a round trip.
   const dateText = (written ? text.replace(written.words, " ") : text).replace(/\b(return|returning|back|coming back|outbound|going|departure|(?:1st|2nd|first|second) leg)\b/gi, " ");
   const plain = parseFlightQuery(dateText);
+  // A correction replying to an earlier "R ..." (TDIS, 2026-12-15): what it
+  // gives replaces the earlier ask, the rest is kept.
+  if (earlier) {
+    const leg0 = /\b(return|returning|back|coming back|2nd leg|second leg)\b/i.test(text)
+      ? "return"
+      : /\b(outbound|going|departure|1st leg|first leg)\b/i.test(text)
+        ? "outbound"
+        : null;
+    const route = plain.origin && plain.destination;
+    const sameTime = !time && /\bsame\s+time\b/i.test(text);
+    return {
+      sameTime: sameTime || (!time && !!earlier.sameTime),
+      origin: route ? plain.origin! : earlier.origin,
+      destination: route ? plain.destination! : earlier.destination,
+      date: plain.date ?? earlier.date,
+      time: time ?? (sameTime ? null : earlier.time),
+      leg: leg0 ?? earlier.leg,
+    };
+  }
   if (!plain.date) throw new Error(`No new date in "${text}". Send it like "R ABV-LOS 20th Dec 2pm" or "R 20 Dec".`);
   const leg = /\b(return|returning|back|coming back|2nd leg|second leg)\b/i.test(text)
     ? "return"

@@ -60,3 +60,15 @@ describe("replies only on Q, a tag or an answer to the bot's question", () => {
     expect(quoteRequestFor(grp("Friday", "a@s.whatsapp.net"), false, 1000)).toBe("Friday");
   });
 });
+
+describe("Q with changes replying to an earlier request", () => {
+  it("the earlier request with the changes on top", () => {
+    const asked = groupQuoteRequest("Q 22 Dec", "Q Abuja to Lagos tomorrow", false)!;
+    expect(asked).toContain("Abuja to Lagos tomorrow");
+    expect(asked).toContain("22 Dec");
+    expect(asked.indexOf("22 Dec")).toBeGreaterThan(asked.indexOf("Abuja to Lagos tomorrow"));
+  });
+  it("a Q replying to chatter is just the Q", () => {
+    expect(groupQuoteRequest("Q Abuja to Lagos 22 Dec", "Good morning all", false)).toBe("Abuja to Lagos 22 Dec");
+  });
+});

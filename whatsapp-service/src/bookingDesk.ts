@@ -97,7 +97,9 @@ export interface DeskJob {
 export interface DeskApi {
   /** departureTime: the outbound flight already picked (round trips: only the return is left). */
   /** contactDefaults: the group's description (default phone/email for what the request leaves out). */
-  read(text: string, departureTime?: string, contactDefaults?: string): Promise<ReadResult>;
+  read(text: string, departureTime?: string, contactDefaults?: string, changes?: string): Promise<ReadResult>;
+  /** The passengers on a ticket / itinerary / ID card picture, one line each ("Mr John OKAFOR"). */
+  readNames?(media: { buffer: Buffer; mimeType: string }): Promise<string[]>;
   logins(airline: string): Promise<DeskLogin[]>;
   book(input: { request: DeskRequestDetails; departureTime: string; returnTime?: string; userId: string; sessionKey: string; createdBy: string; groupName?: string }): Promise<{ jobId: string; status: string; error?: string }>;
   job(jobId: string): Promise<DeskJob>;
@@ -105,7 +107,7 @@ export interface DeskApi {
   /** The PNR (and airline, when it shows) on a ticket picture/PDF, or null. */
   readPnr(media: { buffer: Buffer; mimeType: string }): Promise<TicketRead | null>;
   /** The "R ..." text read into a real date (and time/route when written). Throws with the reason when there's no date. */
-  readReschedule(text: string): Promise<RescheduleAsk>;
+  readReschedule(text: string, earlier?: RescheduleAsk | null): Promise<RescheduleAsk>;
   /** The airline the bot booked this PNR on, or null when it didn't book it. */
   airlineOf(pnr: string): Promise<string | null>;
   /** Opens an issued ValueJet ticket with this staff member's login (throws with the reason when it can't). */
@@ -164,6 +166,7 @@ interface DeskRequest {
   reminders: number;
   timer: ReturnType<typeof setTimeout> | null;
   contactDefaults?: string; // book: the group's description, read when the B came in
+  changes?: string; // book: a reply's new details, which replace the earlier request's
   // Stage "cabin": what the group was offered: another class (one-way), or
   // only the leg that has seats (round trip). 1 books it, 2 disregards.
   offer?: { kind: "class"; cabin: CabinOffer } | { kind: "leg"; keep: "outbound" | "return" };
@@ -213,6 +216,52 @@ export interface TicketRead {
   airline: string | null;
   surnames?: string[];
   flights: { from: string; to: string; date: string | null; time: string | null }[];
+}
+
+/** Between the changes of a request replied to more than once; the site applies them in order. */
+export const CHANGE_SEPARATOR = "\n---\n";
+
+/** A reply that carries booking details: a date, time, route, airline or a titled name. Not "thanks", "ok", "1". */
+export function hasBookingDetails(text: string): boolean {
+  const t = text.trim();
+  if (!t || /^\d{1,2}$/.test(t)) return false;
+  const month = "jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?";
+  const dayMonth = new RegExp(`\\b\\d{1,2}(?:st|nd|rd|th)?\\s*(?:of\\s+)?(?:${month})\\b|\\b(?:${month})\\s+\\d{1,2}(?:st|nd|rd|th)?\\b`, "i");
+  const numericDate = /\b\d{1,2}[/.-]\d{1,2}(?:[/.-]\d{2,4})?\b/;
+  const dayWord = /\b(?:today|tomorrow|tmr|tmrw|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/i;
+  const time = /\b\d{1,2}(?:[:.]\d{2})?\s*(?:am|pm)\b|\b\d{1,2}:\d{2}\b|\bsame\s+time\b/i;
+  const codes = /\b[A-Z]{3}\s*[-–>\/]\s*[A-Z]{3}\b/i;
+  const cities =
+    "abuja|lagos|port\\s*harcourt|phc|kano|enugu|owerri|asaba|benin|calabar|uyo|kaduna|sokoto|maiduguri|yola|jos|ilorin|akure|gombe|bauchi|katsina|minna|makurdi|warri|ibadan|accra|abv|los|qow|abb|bni|cbq|quo|kad|sko|miu|yol|ilr|akr|qrw|enu|kan";
+  const cityTo = new RegExp(`\\b(?:${cities})\\s+to\\s+(?:${cities})\\b`, "i");
+  const name = /\b(?:mr|mrs|ms|miss|master|mstr|dr)\.?\s+[A-Za-z]/i;
+  return (
+    dayMonth.test(t) || numericDate.test(t) || dayWord.test(t) || time.test(t) || codes.test(t) || cityTo.test(t) || name.test(t) ||
+    airlineInText(t) !== null || /\b(economy|premium|business|first\s*class)\b/i.test(t)
+  );
+}
+
+/** A reschedule ask written out in full ("R JOS-ABV 20 Dec 2026 12:20 return"), for a correction. */
+export function rescheduleText(ask: RescheduleAsk): string {
+  const [y, m, d] = ask.date.split("-").map(Number);
+  const month = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][m - 1];
+  return [
+    "R",
+    ask.origin && ask.destination ? `${ask.origin}-${ask.destination}` : null,
+    `${d} ${month} ${y}`,
+    ask.time ?? (ask.sameTime ? "same time" : null),
+    ask.leg === "return" ? "return" : ask.leg === "outbound" ? "outbound" : null,
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
+export interface EarlierReschedule {
+  pnr: string;
+  airline: string;
+  surnames: string[];
+  flights: { from: string; to: string; date: string | null; time: string | null }[];
+  ask: RescheduleAsk;
 }
 
 export interface RescheduleAsk {
@@ -347,6 +396,11 @@ export class BookingDesk {
   private nextId = 1;
   private byChat = new Map<string, DeskRequest>();
   private bySource = new Map<string, string>(); // source message id -> its text, for "reply B"
+  // A "B <changes>" reply's own message id -> the request it made (the
+  // earlier details and every change since), so a reply to it builds on all.
+  private replyChain = new Map<string, { base: string; changes: string[] }>();
+  // An "R ..." message id -> the ticket it changed and what it asked, for a correction replying to it.
+  private rescheduleBySource = new Map<string, EarlierReschedule>();
   private waitingForLogin: DeskRequest[] = [];
   private busyLogins = new Map<string, number>(); // `${userId}:${airline}` -> bookings in progress
   // Free reschedules waiting for the control room's Y (go ahead) or N (cancel), newest last.
@@ -376,23 +430,30 @@ export class BookingDesk {
       return true;
     }
 
+    // A correction replying to an earlier "R ...": same ticket, the reply's
+    // details replace the earlier ones ("R" optional: "22 Dec", "R 3pm").
+    const earlierR = msg.quoted?.messageId ? this.rescheduleBySource.get(msg.quoted.messageId) : undefined;
+    if (earlierR && (isRescheduleTrigger(msg.text) || hasBookingDetails(msg.text))) {
+      await this.startReschedule(msg, earlierR);
+      return true;
+    }
+
     // "R <route> <date> <time>" replying to a ticket: reschedule it (United, Enugu Air, XeJet, Rano).
     if (isRescheduleTrigger(msg.text) && msg.quoted) {
       await this.startReschedule(msg);
       return true;
     }
 
-    // A request: "B ..." or a bare "B" replying to the message with the
-    // details (whether or not that message started with B). Works in any
-    // group, the control room included.
-    if (isBareTrigger(msg.text) && msg.quoted) {
-      const original = (msg.quoted.messageId && this.bySource.get(msg.quoted.messageId)) || msg.quoted.text;
-      if (original && original.trim() && !isBareTrigger(original)) {
-        const text = isBookingTrigger(original) ? original : `B ${original}`;
-        await this.start({ ...msg, text, messageId: msg.quoted.messageId ?? msg.messageId });
-        return true;
-      }
-      return false;
+    // A request replying to another message (TDIS, 2026-12-14/15):
+    //  - a bare "B" replying to the details: book those;
+    //  - "B <changes>" replying to an earlier request, a ticket or an ID card,
+    //    or just the changes replying to an earlier "B ...": the earlier
+    //    details (names as written on the ticket/ID) with the reply's
+    //    details replacing them.
+    // Works in any group, the control room included.
+    if (msg.quoted && (isBareTrigger(msg.text) || isBookingTrigger(msg.text) || this.isChangesToRequest(msg))) {
+      if (await this.startFromReply(msg)) return true;
+      if (isBareTrigger(msg.text)) return false;
     }
     if (isBookingTrigger(msg.text)) {
       await this.start(msg);
@@ -427,7 +488,8 @@ export class BookingDesk {
     const open = this.byChat.get(msg.chatId);
     if (!open) return false;
     if (open.stage === "details" && msg.senderId === open.senderId && msg.text.trim()) {
-      open.text = `${open.text}\n${msg.text.trim()}`;
+      if (open.changes) open.changes = `${open.changes}\n${msg.text.trim()}`;
+      else open.text = `${open.text}\n${msg.text.trim()}`;
       await this.io.sendText(msg.chatId, say("desk.ack"));
       await this.read(open);
       return true;
@@ -481,7 +543,50 @@ export class BookingDesk {
     return false;
   }
 
-  private async start(msg: DeskMessage): Promise<void> {
+  /** Just new details (a date, time, route, airline or name) replying to an earlier "B ..." request. */
+  private isChangesToRequest(msg: DeskMessage): boolean {
+    if (!msg.quoted || isBookingTrigger(msg.text) || isBareTrigger(msg.text)) return false;
+    if (msg.quoted.messageId && this.replyChain.has(msg.quoted.messageId)) return hasBookingDetails(msg.text);
+    const original = (msg.quoted.messageId && this.bySource.get(msg.quoted.messageId)) || msg.quoted.text;
+    return !!original && isBookingTrigger(original) && hasBookingDetails(msg.text);
+  }
+
+  /** A B built from the message replied to (text, or a ticket/ID picture's names) plus the reply's changes. */
+  private async startFromReply(msg: DeskMessage): Promise<boolean> {
+    const quoted = msg.quoted!;
+    const chain = quoted.messageId ? this.replyChain.get(quoted.messageId) : undefined;
+    const newChanges = isBareTrigger(msg.text) ? "" : isBookingTrigger(msg.text) ? stripTrigger(msg.text).trim() : msg.text.trim();
+    if (chain) {
+      // Replying to an earlier reply: its request, with this reply's changes last.
+      const changes = newChanges ? [...chain.changes, newChanges] : chain.changes;
+      await this.start({ ...msg, text: `B ${chain.base}`, messageId: quoted.messageId }, changes.join(CHANGE_SEPARATOR) || undefined);
+      this.remember(msg.messageId, { base: chain.base, changes });
+      return true;
+    }
+    const stored = quoted.messageId ? this.bySource.get(quoted.messageId) : undefined;
+    const original = (stored ?? quoted.text ?? "").trim();
+    const changes = newChanges;
+    const parts = original && !isBareTrigger(original) ? [isBookingTrigger(original) ? stripTrigger(original).trim() : original] : [];
+    // A ticket, itinerary or ID card picture: its passengers, exactly as written.
+    if (msg.quotedMedia && this.api.readNames) {
+      const media = await msg.quotedMedia().catch(() => null);
+      const names = media ? await this.api.readNames(media).catch(() => [] as string[]) : [];
+      if (names.length > 0) parts.push(names.join("\n"));
+    }
+    const base = parts.filter(Boolean).join("\n");
+    if (!base) return false;
+    await this.start({ ...msg, text: `B ${base}`, messageId: quoted.messageId ?? msg.messageId }, changes || undefined);
+    if (changes) this.remember(msg.messageId, { base, changes: [changes] });
+    return true;
+  }
+
+  private remember(messageId: string | null, entry: { base: string; changes: string[] }): void {
+    if (!messageId) return;
+    this.replyChain.set(messageId, entry);
+    if (this.replyChain.size > 500) this.replyChain.delete(this.replyChain.keys().next().value!);
+  }
+
+  private async start(msg: DeskMessage, changes?: string): Promise<void> {
     if (!this.controlRoom.get()) {
       await this.io.sendText(msg.chatId, say("desk.not_set_up"));
       return;
@@ -496,6 +601,7 @@ export class BookingDesk {
       chatId: msg.chatId,
       group: msg.isGroup ? await this.io.groupName(msg.chatId).catch(() => "a group") : "a private chat",
       contactDefaults: msg.isGroup && this.io.groupDescription ? await this.io.groupDescription(msg.chatId).catch(() => "") : "",
+      changes,
       senderId: msg.senderId,
       sourceMessageId: msg.messageId,
       text: stripTrigger(msg.text),
@@ -523,7 +629,9 @@ export class BookingDesk {
     req.stage = "reading";
     let result: ReadResult;
     try {
-      result = await this.api.read(req.text, req.flight?.departureTime, req.contactDefaults || undefined);
+      result = req.changes
+        ? await this.api.read(req.text, req.flight?.departureTime, req.contactDefaults || undefined, req.changes)
+        : await this.api.read(req.text, req.flight?.departureTime, req.contactDefaults || undefined);
     } catch (err) {
       await this.toControlRoom(say("desk.read_failed", { group: req.group, error: errorText(err) }));
       this.drop(req);
@@ -800,9 +908,13 @@ export class BookingDesk {
     await this.askControlRoom(req);
   }
 
-  private async startReschedule(msg: DeskMessage): Promise<void> {
+  private async startReschedule(msg: DeskMessage, earlier?: EarlierReschedule): Promise<void> {
     if (!this.controlRoom.get()) {
       await this.io.sendText(msg.chatId, say("desk.not_set_up"));
+      return;
+    }
+    if (earlier) {
+      await this.reschedule(msg, earlier.pnr, earlier.airline, earlier.surnames, earlier.flights, earlier.ask);
       return;
     }
     const quotedText = msg.quoted?.text ?? "";
@@ -836,12 +948,28 @@ export class BookingDesk {
       await this.io.sendText(msg.chatId, say("desk.r_which_airline", { pnr }));
       return;
     }
+    await this.reschedule(msg, pnr, airline, surnames, flights, null);
+  }
+
+  /** Reads the change asked (on top of an earlier "R ..." when correcting one) and sends it to the control room. */
+  private async reschedule(
+    msg: DeskMessage,
+    pnr: string,
+    airline: string,
+    surnames: string[],
+    flights: TicketRead["flights"],
+    earlierAsk: RescheduleAsk | null
+  ): Promise<void> {
     let ask: RescheduleAsk;
     try {
-      ask = await this.api.readReschedule(msg.text);
+      ask = await this.api.readReschedule(msg.text, earlierAsk);
     } catch (err) {
       await this.io.sendText(msg.chatId, errorText(err));
       return;
+    }
+    if (msg.messageId) {
+      this.rescheduleBySource.set(msg.messageId, { pnr, airline, surnames, flights, ask });
+      if (this.rescheduleBySource.size > 500) this.rescheduleBySource.delete(this.rescheduleBySource.keys().next().value!);
     }
     // "Same route, same time": the ticket's own, for the flight being changed.
     const flight = flights.length > 1 && ask.leg === "return" ? flights[flights.length - 1] : flights[0];
@@ -863,7 +991,8 @@ export class BookingDesk {
       group: msg.isGroup ? await this.io.groupName(msg.chatId).catch(() => "a group") : "a private chat",
       senderId: msg.senderId,
       sourceMessageId: msg.messageId,
-      text: msg.text,
+      // A correction: the whole change written out, as the airline step reads it again.
+      text: earlierAsk ? rescheduleText(ask) : msg.text,
       stage: "reading",
       details: { airline, origin: null, destination: null, date: null, time: null, passengers: [], phone: null, email: null },
       flights: [],

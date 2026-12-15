@@ -144,10 +144,23 @@ export function stripQuoteTrigger(text: string): string {
   return text.replace(/^\s*q(?:\s*[:,.\-]\s*|\s+)/i, "").trim();
 }
 
+/** An earlier request (or quote) to search again, with a reply's changes replacing its details. */
+export function withChanges(earlier: string, changes: string): string {
+  return `Earlier request:\n${earlier}\n\nSearch it again with these changes (they replace the earlier details; keep everything else as it was):\n${changes}`;
+}
+
 /** What a group message asks to be quoted, or null when it doesn't ask. */
 export function groupQuoteRequest(text: string, quotedText: string | undefined, tagged: boolean): string | null {
   if (isBareQuoteTrigger(text)) return quotedText?.trim() ? stripQuoteTrigger(quotedText) || quotedText.trim() : null;
-  if (isQuoteTrigger(text)) return stripQuoteTrigger(text);
+  if (isQuoteTrigger(text)) {
+    // "Q 22 Dec" replying to an earlier request or quote (TDIS, 2026-12-15):
+    // that request again, with the reply's details replacing its own.
+    const changes = stripQuoteTrigger(text);
+    const quoted = quotedText?.trim() ?? "";
+    const earlier = isQuoteTrigger(quoted) ? stripQuoteTrigger(quoted) : quoted;
+    if (earlier && (isQuoteTrigger(quoted) || looksLikeFlightSearch(earlier))) return withChanges(earlier, changes);
+    return changes;
+  }
   if (tagged) return stripTrigger(text);
   return null;
 }
