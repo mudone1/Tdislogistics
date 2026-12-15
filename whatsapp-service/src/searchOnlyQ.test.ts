@@ -72,3 +72,18 @@ describe("Q with changes replying to an earlier request", () => {
     expect(groupQuoteRequest("Q Abuja to Lagos 22 Dec", "Good morning all", false)).toBe("Abuja to Lagos 22 Dec");
   });
 });
+
+describe("changes replying to a Q request, without Q", () => {
+  it("a new route and date: the earlier request with the changes", () => {
+    const asked = groupQuoteRequest("Los- Guangzhou China 28/12/26", "Q Los can on 29th", false)!;
+    expect(asked).toContain("Los can on 29th");
+    expect(asked).toContain("Los- Guangzhou China 28/12/26");
+  });
+  it("chatter replying to a Q request stays quiet", () => {
+    expect(groupQuoteRequest("thanks", "Q Los can on 29th", false)).toBeNull();
+    expect(groupQuoteRequest("ok", "Q Los can on 29th", false)).toBeNull();
+  });
+  it("a reply to a message that wasn't a Q request stays quiet", () => {
+    expect(groupQuoteRequest("Lagos to Abuja 28/12/26", "Good morning", false)).toBeNull();
+  });
+});

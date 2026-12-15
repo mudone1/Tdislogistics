@@ -161,8 +161,17 @@ export function groupQuoteRequest(text: string, quotedText: string | undefined, 
     if (earlier && (isQuoteTrigger(quoted) || looksLikeFlightSearch(earlier))) return withChanges(earlier, changes);
     return changes;
   }
+  // Just the changes replying to an earlier "Q ..." (no Q needed, as for B):
+  // only when they carry a date, time or route, so "thanks" stays quiet.
+  const quoted = quotedText?.trim() ?? "";
+  if (!tagged && isQuoteTrigger(quoted) && hasChangeDetails(text)) return withChanges(stripQuoteTrigger(quoted), text.trim());
   if (tagged) return stripTrigger(text);
   return null;
+}
+
+/** A date, a time or a place: a reply that changes a request, not chatter. */
+export function hasChangeDetails(text: string): boolean {
+  return hasDate(text) || placesIn(text).size > 0 || hasOpenRoute(text) || /\b\d{1,2}(?:[:.]\d{2})?\s*(?:am|pm)\b/i.test(text);
 }
 
 function keepTyping(setTyping: () => Promise<void>): () => void {
