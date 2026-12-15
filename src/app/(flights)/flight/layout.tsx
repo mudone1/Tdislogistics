@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { Inter } from "next/font/google";
 import "./globals.css";
+import Snowfall from "@/components/layout/Snowfall";
 
 const inter = Inter({ subsets: ["latin"], variable: "--font-inter", display: "swap" });
 
@@ -15,7 +16,10 @@ export const viewport: Viewport = { themeColor: "#FFFFFF", width: "device-width"
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en-NG" className={inter.variable}>
-      <body>{children}</body>
+      <body>
+        {children}
+        <Snowfall />
+      </body>
     </html>
   );
 }

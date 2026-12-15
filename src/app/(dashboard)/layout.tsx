@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { Inter, Inter_Tight } from "next/font/google";
 import "./globals.css";
+import Snowfall from "@/components/layout/Snowfall";
 import { AppProvider } from "@/lib/store";
 import { NotificationProvider } from "@/lib/notifications";
 import ServiceWorkerRegister from "@/components/layout/ServiceWorkerRegister";
@@ -56,6 +57,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <NotificationProvider>
           <AppProvider>{children}</AppProvider>
         </NotificationProvider>
+        <Snowfall />
       </body>
     </html>
   );

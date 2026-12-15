@@ -3,7 +3,6 @@
 import { useEffect, useState } from "react";
 import { getSupabase, supabaseConfigured } from "@/modules/whatsapp-ops/ui/supabaseBrowser";
 import "@/components/layout/staffLogin.css";
-import Snowfall from "@/components/layout/Snowfall";
 
 // Opened from the "Reset your password" email. The link carries a one-time
 // recovery session (Supabase puts it in the address); with it the person sets
@@ -52,7 +51,6 @@ export default function ResetPasswordPage() {
 
   return (
     <div className="sl-page">
-      <Snowfall />
       <div className="sl-top">
         <div className="sl-pattern" aria-hidden="true" />
         <img className="sl-logo" src="/images/Tdis_logo.jpeg" alt="TDIS" />

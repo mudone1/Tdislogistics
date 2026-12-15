@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { Inter, Inter_Tight } from "next/font/google";
 import "./ops.css";
+import Snowfall from "@/components/layout/Snowfall";
 import OpsShell from "@/modules/whatsapp-ops/ui/OpsShell";
 
 const inter = Inter({ subsets: ["latin"], weight: ["400", "500", "600"], variable: "--font-inter", display: "swap" });
@@ -20,6 +21,7 @@ export default function OpsLayout({ children }: { children: React.ReactNode }) {
     <html lang="en-NG" className={`${inter.variable} ${interTight.variable}`} suppressHydrationWarning>
       <body>
         <OpsShell>{children}</OpsShell>
+        <Snowfall />
       </body>
     </html>
   );

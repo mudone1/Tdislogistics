@@ -22,7 +22,7 @@ interface Flake {
  * never takes clicks; off when the device asks for reduced motion. Flakes are
  * white with a soft blue edge, so they show on light and dark parts alike.
  */
-export default function Snowfall({ count = 70, zIndex = 1001 }: { count?: number; zIndex?: number }) {
+export default function Snowfall({ count = 70, zIndex = 2147483000 }: { count?: number; zIndex?: number }) {
   const ref = useRef<HTMLCanvasElement>(null);
 
   useEffect(() => {

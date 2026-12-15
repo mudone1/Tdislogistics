@@ -6,7 +6,6 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import type { Session } from "@supabase/supabase-js";
 import { getSupabase, supabaseConfigured } from "./supabaseBrowser";
 import { sendPasswordReset } from "@/modules/staff/ui/staffClient";
-import Snowfall from "@/components/layout/Snowfall";
 import { NAV, hrefFor, BASE_PATH } from "./nav";
 import { lagosTime, relative } from "./format";
 import type { OpsMe, OpsStatus } from "./types";
@@ -189,7 +188,6 @@ function NotConfigured({ theme, toggleTheme }: { theme: string; toggleTheme: () 
 function CenteredCard({ children, theme, toggleTheme }: { children: ReactNode; theme: string; toggleTheme: () => void }) {
   return (
     <div className="centered">
-      <Snowfall zIndex={50} />
       <div className="brand-row">
         <span className="brand-mark">TDIS</span>
         <ThemeButton theme={theme} toggleTheme={toggleTheme} />
