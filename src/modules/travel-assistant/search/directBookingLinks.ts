@@ -105,7 +105,7 @@ export function directBookingUrl(airline: DirectLinkAirline, origin: string, des
 function appBaseUrl(): string {
   const configured = process.env.PUBLIC_APP_URL?.trim();
   if (configured) return configured.replace(/\/+$/, "");
-  return "https://tdislogistics-sand.vercel.app";
+  return "https://www.tdislogistics.agency";
 }
 
 export function directBookingShortLink(airline: DirectLinkAirline, origin: string, destination: string, dateISO: string): string {

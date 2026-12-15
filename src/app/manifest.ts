@@ -6,7 +6,7 @@ export default function manifest(): MetadataRoute.Manifest {
     short_name: "TDIS",
     description:
       "TDIS Logistics agent operations dashboard — manage airline balances, client bookings, staff performance and payments.",
-    start_url: "/",
+    start_url: "/back-office",
     // "browser" (not "standalone") is deliberate — see layout.tsx's
     // appleWebApp comment. A standalone-mode installed PWA hands off any
     // link to a different origin (every airline portal) to a full-screen

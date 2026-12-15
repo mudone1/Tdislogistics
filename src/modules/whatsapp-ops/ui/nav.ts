@@ -22,5 +22,5 @@ export const NAV: NavItem[] = [
   { slug: "settings", label: "Settings", phase: 3, summary: "Editable reply templates now; thresholds, recovery conditions and data retention later." },
 ];
 
-export const BASE_PATH = "/ops/whatsapp";
+export const BASE_PATH = "/whatsapp-control";
 export const hrefFor = (slug: string) => (slug ? `${BASE_PATH}/${slug}` : BASE_PATH);

@@ -25,6 +25,22 @@ const nextConfig: NextConfig = {
   // can fail to build or throw at runtime ("PrismaClient is unable to run
   // in this browser environment" or native binary resolution errors).
   serverExternalPackages: ["@prisma/client", "@prisma/engines"],
+  // Site layout on www.tdislogistics.agency (TDIS, 2026-12-15): the flight
+  // search is the main page, the airline connector dashboard is
+  // /back-office and the WhatsApp dashboard is /whatsapp-control. The
+  // flight page's files stay under /flight and "/" shows it; old addresses
+  // forward so links already shared keep working.
+  async rewrites() {
+    return { beforeFiles: [{ source: "/", destination: "/flight" }], afterFiles: [], fallback: [] };
+  },
+  async redirects() {
+    return [
+      { source: "/flight", destination: "/", permanent: true },
+      { source: "/sync-history", destination: "/back-office/sync-history", permanent: true },
+      { source: "/ops/whatsapp", destination: "/whatsapp-control", permanent: true },
+      { source: "/ops/whatsapp/:path*", destination: "/whatsapp-control/:path*", permanent: true },
+    ];
+  },
 };
 
 export default nextConfig;
