@@ -914,7 +914,9 @@ export class BookingDesk {
       return;
     }
     if (earlier) {
-      await this.reschedule(msg, earlier.pnr, earlier.airline, earlier.surnames, earlier.flights, earlier.ask);
+      const ack = this.io.sendText(msg.chatId, say("desk.ack"));
+      ack.catch(() => {});
+      await this.reschedule(msg, earlier.pnr, earlier.airline, earlier.surnames, earlier.flights, earlier.ask, ack);
       return;
     }
     const quotedText = msg.quoted?.text ?? "";
@@ -948,7 +950,7 @@ export class BookingDesk {
       await this.io.sendText(msg.chatId, say("desk.r_which_airline", { pnr }));
       return;
     }
-    await this.reschedule(msg, pnr, airline, surnames, flights, null);
+    await this.reschedule(msg, pnr, airline, surnames, flights, null, ack);
   }
 
   /** Reads the change asked (on top of an earlier "R ..." when correcting one) and sends it to the control room. */
@@ -958,7 +960,8 @@ export class BookingDesk {
     airline: string,
     surnames: string[],
     flights: TicketRead["flights"],
-    earlierAsk: RescheduleAsk | null
+    earlierAsk: RescheduleAsk | null,
+    ack: Promise<void> // "Copy", already on its way
   ): Promise<void> {
     let ask: RescheduleAsk;
     try {
