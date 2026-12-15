@@ -24,12 +24,40 @@
   overflow: hidden;
 }
 
+/* Dot grid behind the logo: drifts slowly, with a soft light passing over it. */
 .sl-pattern {
   position: absolute;
-  inset: 0;
-  background-image: radial-gradient(circle at 1px 1px, rgba(49, 91, 181, 0.18) 1px, transparent 0);
+  inset: -44px;
+  background-image: radial-gradient(circle at 1.5px 1.5px, rgba(49, 91, 181, 0.38) 1.5px, transparent 0);
   background-size: 22px 22px;
-  mask-image: linear-gradient(to bottom, #000 30%, transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 35%, transparent 100%);
+  animation: sl-dots-drift 14s linear infinite;
+}
+
+.sl-pattern::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(circle at center, rgba(143, 176, 240, 0.35) 0, transparent 38%);
+  background-size: 200% 200%;
+  animation: sl-dots-glow 9s ease-in-out infinite alternate;
+}
+
+@keyframes sl-dots-drift {
+  from { transform: translate(0, 0); }
+  to { transform: translate(22px, 22px); }
+}
+
+@keyframes sl-dots-glow {
+  from { background-position: 0% 30%; opacity: 0.5; }
+  to { background-position: 100% 70%; opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sl-pattern,
+  .sl-pattern::after {
+    animation: none;
+  }
 }
 
 .sl-logo {

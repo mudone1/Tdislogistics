@@ -9,6 +9,7 @@ import {
   staffSignupOpen,
 } from "@/modules/staff/ui/staffClient";
 import "./staffLogin.css";
+import Snowfall from "./Snowfall";
 
 // Staff sign-in for the back office. Sign-up asks for first and last name
 // (the first name labels the staff member's airline logins in the bot's
@@ -112,6 +113,7 @@ export default function LoginScreen() {
 
   return (
     <div className="sl-page">
+      <Snowfall />
       <div className="sl-top">
         <div className="sl-pattern" aria-hidden="true" />
         <img className="sl-logo" src="/images/Tdis_logo.jpeg" alt="TDIS" />
