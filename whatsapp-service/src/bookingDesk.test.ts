@@ -412,6 +412,18 @@ describe("R: reschedule (United, Enugu Air, XeJet, Rano)", () => {
     expect(left.map((x) => x.name)).toEqual(["A2", "C1", "I2"]);
   });
 
+  it("Copy goes out before the ticket picture is read", async () => {
+    const { sent, say, api } = setup([]);
+    let finish!: () => void;
+    api.readPnr = vi.fn(() => new Promise((r) => { finish = () => r({ pnr: "AB4M57", airline: "ENUGU", surnames: [], flights: [{ from: "ABV", to: "QRW", date: "2026-12-20", time: "07:00" }, { from: "QRW", to: "ABV", date: "2026-12-22", time: "09:00" }] }); })) as never;
+    const done = say("R Abv-Qrw 18th December 11am", { quoted: { messageId: "pic", text: "" }, quotedMedia: async () => ({ buffer: Buffer.from("jpg"), mimeType: "image/jpeg" }) });
+    await vi.advanceTimersByTimeAsync(10);
+    expect(sent.filter((s) => s.chatId === GROUP).map((s) => s.text)).toEqual(["Copy"]);
+    finish();
+    await done;
+    expect(sent.filter((s) => s.chatId === GROUP).map((s) => s.text)).toEqual(["Copy"]);
+  });
+
   it("ValueJet: left to the staff; R without a reply: not a reschedule", async () => {
     const { sent, say } = setup([]);
     await say("R 20 Dec", { quoted: { messageId: "v", text: "ValueJet VK321 PNR SJZYUR" } });

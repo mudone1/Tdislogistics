@@ -15,6 +15,14 @@ describe("R: reading the change", () => {
     expect(writtenTime("20 Dec 7.30am")?.time).toBe("07:30");
     expect(writtenTime("20th Dec")).toBeNull();
   });
+  it("airport codes as staff write them, on a round-trip ticket", () => {
+    const r = parseRescheduleText("R\nAbv-Qrw\n\n18th December\n\n11am");
+    expect(r).toMatchObject({ origin: "ABV", destination: "QRW", time: "11:00", leg: null });
+    const legs = [{ route: "ABV - QRW" }, { route: "QRW - ABV" }];
+    expect(pickLegToChange(legs, r)).toBe(0);
+    expect(pickLegToChange(legs, parseRescheduleText("R Qrw-Abv 22 Dec"))).toBe(1);
+    expect(parseRescheduleText("R Cbq to Qow 20 Dec")).toMatchObject({ origin: "CBQ", destination: "QOW" });
+  });
   it("route, date and time", () => {
     const r = parseRescheduleText("R Jos to Abuja 20th Dec 12:20pm");
     expect(r).toMatchObject({ origin: "JOS", destination: "ABV", time: "12:20", leg: null });

@@ -810,6 +810,11 @@ export class BookingDesk {
     let pnr = pnrIn(quotedText);
     let surnames: string[] = [];
     let flights: TicketRead["flights"] = flightsInText(quotedText);
+    if (airline === "VALUEJET") return; // ValueJet changes are done by the staff
+    // "Copy" straight away: reading the ticket picture takes a while. Later
+    // messages to this chat still go out after it, in order.
+    const ack = this.io.sendText(msg.chatId, say("desk.ack"));
+    ack.catch(() => {});
     if (msg.quotedMedia) {
       const media = await msg.quotedMedia().catch(() => null);
       const read = media ? await this.api.readPnr(media).catch(() => null) : null;
@@ -870,7 +875,7 @@ export class BookingDesk {
       timer: null,
     };
     this.byChat.set(msg.chatId, req);
-    await this.io.sendText(msg.chatId, say("desk.ack"));
+    await ack.catch(() => {});
     await this.askControlRoom(req);
   }
 

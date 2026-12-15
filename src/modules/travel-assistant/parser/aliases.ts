@@ -47,6 +47,13 @@ export const AIRPORT_ALIASES: Record<string, string> = {
   accra: "ACC",
   ibadan: "IBA",
 
+  // Airport codes as staff write them ("R Abv-Qrw 18 Dec"). Codes that are
+  // also everyday words or names (ANA) are left out.
+  qow: "QOW", bni: "BNI", cbq: "CBQ", quo: "QUO", akr: "AKR", yol: "YOL",
+  miu: "MIU", sko: "SKO", kad: "KAD", mxj: "MXJ", qrw: "QRW", abb: "ABB",
+  bcu: "BCU", gmo: "GMO", dka: "DKA", bia: "BIA", ekk: "EKK", iba: "IBA",
+  acc: "ACC",
+
   // International (searched via Google Flights). Recognising these here keeps
   // "Lagos to Dubai 20th Dec" on the fast no-AI path — the AI step can take
   // most of the 60s request budget when Gemini is slow, leaving no time to
