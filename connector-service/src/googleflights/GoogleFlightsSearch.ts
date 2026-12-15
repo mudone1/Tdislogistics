@@ -20,7 +20,7 @@ const FETCH_TIMEOUT_MS = 20_000;
 const MAX_PER_AIRLINE = 3;
 const MAX_AIRLINES = 8;
 
-function markupPercent(): number {
+export function markupPercent(): number {
   const raw = process.env.GOOGLE_FLIGHTS_MARKUP_PERCENT;
   const n = raw != null && raw.trim() !== "" ? Number(raw) : 3;
   return Number.isFinite(n) && n >= 0 ? n : 3;
@@ -119,7 +119,7 @@ function namedInMessage(airline: string, hint: string | undefined): boolean {
 
 // Cheapest few per airline, cheapest airlines first. Air Peace, and any
 // airline the customer named, are always kept when they're in the results.
-function shortlist(options: FlightOption[], hint?: string): FlightOption[] {
+export function shortlist(options: FlightOption[], hint?: string): FlightOption[] {
   const byKey = new Map<string, FlightOption>();
   for (const o of options) {
     const key = `${o.airline}|${o.departureTime}`;

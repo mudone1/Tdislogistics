@@ -14,6 +14,7 @@ import { searchValueJetFlights } from "../../src/modules/travel-assistant/search
 import { searchTravelportForAssistant } from "./travelport/travelportAdapter";
 import { searchTravelAtalForAssistant } from "./travelatal/travelatalAdapter";
 import { searchGoogleFlights } from "./googleflights/GoogleFlightsSearch";
+import { duffelConfigured, searchDuffel } from "./duffel/DuffelSearch";
 import { flyBroSearcher, flyBroRouteCheck } from "./flybro/FlyBroSearch";
 import { bookEnuguAirOnHold } from "../../src/modules/travel-assistant/booking/enugu/EnuguBookOnHold";
 import { bookUnitedNigeriaOnHold } from "../../src/modules/travel-assistant/booking/united/UnitedBookOnHold";
@@ -47,8 +48,9 @@ const TRAVEL_ASSISTANT_SEARCHERS: Record<string, (query: FlightSearchQuery) => P
   OVERLAND: flyBroRouteCheck("OVERLAND"),
   TRAVELPORT: searchTravelportForAssistant, // kept registered but no longer selected for international routes — see looksInternational() in ConversationOrchestrator.ts
   TRAVELATAL: searchTravelAtalForAssistant,
-  // International quotes: Google Flights, +3%, Air Peace included.
-  GOOGLEFLIGHTS: searchGoogleFlights,
+  // International quotes: Duffel once DUFFEL_ACCESS_TOKEN is set, else
+  // Google Flights; +3%, Air Peace included. (The key keeps its old name.)
+  GOOGLEFLIGHTS: (query) => (duffelConfigured() ? searchDuffel(query) : searchGoogleFlights(query)),
   // Air Peace, Aero, Arik, Ibom: fares via FlyBro, with a markup per airline.
   AIRPEACE: flyBroSearcher("AIRPEACE"),
   AERO: flyBroSearcher("AERO"),
