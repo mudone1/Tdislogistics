@@ -1,4 +1,5 @@
 import type { EventRecorder } from "./recorder";
+import { groupPacerFromEnv } from "./groupPacer";
 import { bufferHash, conversationKindOf, normalisedTextHash } from "./identity";
 import type { Workflow } from "./types";
 
@@ -69,11 +70,9 @@ export class WaGateway {
     return this.deliver(chatJid, payload, ctx);
   }
 
-  // A short, varied pause before each message to a GROUP (2-6s), so a busy
-  // hour across 100+ groups doesn't look like a burst of instant robot
-  // replies (TDIS, 2026-12-14). Messages to the same group wait in turn, so
-  // they still arrive in order. Private chats and the outbox releaser
-  // (already paced) don't wait. Off in tests.
+  // Messages to groups go out one at a time, 5-10s apart, after a short 2-6s
+  // pause when the number has been quiet (see groupPacer.ts). Private chats
+  // and the outbox releaser (already paced) don't wait. Off in tests.
   // The staff control room needs no pause: it's TDIS's own group, and every
   // second there holds up a booking (TDIS, 2026-12-15).
   private noPause: (chatJid: string) => boolean = () => false;
@@ -81,17 +80,14 @@ export class WaGateway {
     this.noPause = test;
   }
 
-  private chatTails = new Map<string, Promise<void>>();
+  private pacer = groupPacerFromEnv();
   private async humanPause(chatJid: string): Promise<void> {
     if (!chatJid.endsWith("@g.us") || process.env.VITEST || process.env.NODE_ENV === "test") return;
     if (this.noPause(chatJid)) return;
-    const min = Number(process.env.GROUP_REPLY_PAUSE_MIN_MS ?? 2000);
-    const max = Number(process.env.GROUP_REPLY_PAUSE_MAX_MS ?? 6000);
-    const ms = min + Math.random() * Math.max(0, max - min);
-    const mine = (this.chatTails.get(chatJid) ?? Promise.resolve()).then(() => new Promise<void>((r) => setTimeout(r, ms)));
-    this.chatTails.set(chatJid, mine);
-    await mine;
-    if (this.chatTails.get(chatJid) === mine) this.chatTails.delete(chatJid);
+    const startedAt = Date.now();
+    await this.pacer.wait();
+    const waited = Date.now() - startedAt;
+    if (waited > 30_000) console.log(`[gateway] group reply waited ${Math.round(waited / 1000)}s in the queue (${this.pacer.queued} still waiting)`);
   }
 
   // Sends without the pause check — only for the outbox releaser, which
