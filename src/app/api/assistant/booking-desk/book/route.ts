@@ -37,6 +37,7 @@ export async function POST(req: Request) {
     destination: r.destination,
     departureDate: r.date,
     cabinClass: r.cabin ?? "ECONOMY",
+    returnCabinClass: r.returnDate && r.returnCabin && r.returnCabin !== r.cabin ? r.returnCabin : null,
     returnDate: r.returnDate ?? null,
     preferredReturnTime: r.returnDate ? (body.returnTime ?? null) : null,
     title: lead.title ?? undefined,

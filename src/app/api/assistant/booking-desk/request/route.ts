@@ -81,7 +81,7 @@ async function readRequest(req: Request): Promise<Response> {
   const airline = request.airline!;
 
   // Both legs searched at once, to stay inside the time limit.
-  const backSearch = request.returnDate ? flightsOn(airline, request.destination!, request.origin!, request.returnDate, request.cabin) : null;
+  const backSearch = request.returnDate ? flightsOn(airline, request.destination!, request.origin!, request.returnDate, request.returnCabin ?? request.cabin) : null;
   let flight: Flight | null = null;
   if (departureTime) {
     flight = { departureTime, label: to12h(departureTime) };

@@ -724,6 +724,9 @@ model BookingJob {
   // Null/empty for a single-passenger hold (unchanged default).
   additionalPassengers Json?
   cabinClass           CabinClass @default(ECONOMY)
+  // The return flight's cabin when it differs from the outbound (TDIS,
+  // 2026-12-17: "ABV-LOS business, return economy"). Null: same as cabinClass.
+  returnCabinClass     CabinClass?
 
   // Ticket-issuing lifecycle columns — the automation that wrote these was
   // removed (see VarsIssueTicket.ts's deletion), but the columns and their

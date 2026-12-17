@@ -41,6 +41,7 @@ export interface CreateBookingJobInput {
   preferredDepartureTime?: string | null;
   preferredReturnTime?: string | null;
   cabinClass?: CabinClass | null;
+  returnCabinClass?: CabinClass | null;
   createdBy?: string | null;
   // Staff member whose own airline login books this hold (staff_accounts id).
   userId?: string | null;
@@ -91,6 +92,7 @@ export const BookingJobRepository = {
         preferredDepartureTime: input.preferredDepartureTime ?? null,
         preferredReturnTime: input.preferredReturnTime ?? null,
         cabinClass: input.cabinClass ?? "ECONOMY",
+        ...(input.returnCabinClass ? { returnCabinClass: input.returnCabinClass } : {}),
         createdBy: input.createdBy ?? null,
         userId: input.userId ?? null,
       },

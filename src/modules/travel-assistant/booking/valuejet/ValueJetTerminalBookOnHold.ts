@@ -61,8 +61,11 @@ export async function bookValueJetViaTerminal(
 
   const passengers = [request.passenger, ...others];
   const seats = passengers.length;
-  const cabin: KiuCabin =
-    request.cabinClass === "PREMIUM" || request.cabinClass === "BUSINESS" ? request.cabinClass : request.cabinClass === "FIRST" ? "BUSINESS" : "ECONOMY";
+  const kiuCabin = (c: typeof request.cabinClass): KiuCabin =>
+    c === "PREMIUM" || c === "BUSINESS" ? c : c === "FIRST" ? "BUSINESS" : "ECONOMY";
+  const cabin: KiuCabin = kiuCabin(request.cabinClass);
+  // The return's own cabin when it differs (TDIS, 2026-12-17).
+  const returnCabin: KiuCabin = request.returnCabinClass ? kiuCabin(request.returnCabinClass) : cabin;
 
   const browser = await chromium.launch({ headless: true, args: ["--no-sandbox", "--disable-setuid-sandbox"] });
   let terminal: KiuTerminal | null = null;
@@ -76,9 +79,9 @@ export async function bookValueJetViaTerminal(
     // --- Flights ---
     await stage("SEARCHING");
     const legs = [
-      { date: request.departureDate, from: request.origin, to: request.destination, time: request.preferredDepartureTime },
+      { date: request.departureDate, from: request.origin, to: request.destination, time: request.preferredDepartureTime, cabin },
       ...(request.returnDate
-        ? [{ date: request.returnDate, from: request.destination, to: request.origin, time: request.preferredReturnTime }]
+        ? [{ date: request.returnDate, from: request.destination, to: request.origin, time: request.preferredReturnTime, cabin: returnCabin }]
         : []),
     ];
     const findFlight = async (leg: (typeof legs)[number]) => {
@@ -100,16 +103,18 @@ export async function bookValueJetViaTerminal(
     for (const leg of legs) {
       const option = await findFlight(leg);
       firstDeparture ??= option.departure;
-      const fares = cabinFares(option.classes, cabin);
-      console.log(`[${LOG}] ${option.flight} ${option.departure} ${cabin.toLowerCase()} seats: ${fares.map((f) => `${f.code}${f.seats}`).join(" ")}`);
-      plans.push(seatPlan(fares, seats));
+      const fares = cabinFares(option.classes, leg.cabin);
+      console.log(`[${LOG}] ${option.flight} ${option.departure} ${leg.cabin.toLowerCase()} seats: ${fares.map((f) => `${f.code}${f.seats}`).join(" ")}`);
+      const plan = seatPlan(fares, seats);
+      if (plan.kind === "cabin") combinePlans([plan], leg.cabin);
+      plans.push(plan);
     }
     combinePlans(plans, cabin);
 
     for (const leg of legs) {
       // Sell from a fresh display: a sell line number refers to the last one shown.
       const option = await findFlight(leg);
-      const classCode = cheapestClass(option.classes, seats, cabin);
+      const classCode = cheapestClass(option.classes, seats, leg.cabin);
       if (!classCode) throw new Error(`${option.flight} ${option.departure} has no open class with ${seats} seat(s): ${option.classes}`);
       const sold = await terminal.run(sellCommand(seats, classCode, option.line));
       if (!sellConfirmed(sold, seats)) throw new Error(`Couldn't take ${seats} seat(s) in class ${classCode} on ${option.flight}: ${tidy(sold)}`);
@@ -149,7 +154,7 @@ export async function bookValueJetViaTerminal(
     await stage("REVIEWING_ITINERARY");
     let screenshot: Buffer | null = null;
     let priced: string;
-    if (cabin === "ECONOMY") {
+    if (legs.every((l) => l.cabin === "ECONOMY")) {
       // --- Itinerary picture: IE, then the red ITINERARY link ---
       await terminal.run("IE");
       screenshot = await itineraryPicture(page, context).catch((err) => {

@@ -41,6 +41,7 @@ export interface DeskRequestDetails {
   returnDate?: string | null;
   returnTime?: string | null;
   cabin?: "ECONOMY" | "PREMIUM" | "BUSINESS" | "FIRST";
+  returnCabin?: "ECONOMY" | "PREMIUM" | "BUSINESS" | "FIRST" | null; // the return's own cabin, when it differs
   passengers: { title: string | null; firstName: string; lastName: string; type?: "CHILD" | "INFANT"; dateOfBirth?: string }[];
   phone: string | null;
   email: string | null;
@@ -79,6 +80,11 @@ export function isChatter(text: string): boolean {
 }
 
 const sameItems = (a: string[], b: string[]) => a.length === b.length && a.every((x) => b.includes(x));
+
+/** "Business class" / "Premium" / "Economy" for the control room. */
+export function cabinLabel(c: string | undefined | null): string {
+  return c === "FIRST" ? "First class" : c === "BUSINESS" ? "Business class" : c === "PREMIUM" ? "Premium" : "Economy";
+}
 
 export function flightChoiceLine(f: DeskFlight, cabin: string | undefined): string {
   if (f.price) return `${f.label} – ${f.price}`;
@@ -843,7 +849,7 @@ export class BookingDesk {
           : `${airline} ${which}times:`;
       await this.io.sendText(
         req.chatId,
-        `${head}\n\n${result.flights.map((f, i) => `${i + 1}. ${flightChoiceLine(f, result.request.cabin)}`).join("\n")}\n\n${say("desk.r_times_footer")}`
+        `${head}\n\n${result.flights.map((f, i) => `${i + 1}. ${flightChoiceLine(f, req.chooseLeg === "return" ? (result.request.returnCabin ?? result.request.cabin) : result.request.cabin)}`).join("\n")}\n\n${say("desk.r_times_footer")}`
       );
       return;
     }
@@ -905,7 +911,11 @@ export class BookingDesk {
       `📋 ${airline} booking request — ${req.group}`,
       `${d.origin} → ${d.destination} · ${formatDate(d.date)} · ${req.flight?.label ?? ""}`,
       ...(d.returnDate ? [`${d.destination} → ${d.origin} · ${formatDate(d.returnDate)} · ${req.returnFlight?.label ?? ""} (return)`] : []),
-      ...(d.cabin && d.cabin !== "ECONOMY" ? [d.cabin === "FIRST" ? "First class" : d.cabin === "BUSINESS" ? "Business class" : "Premium"] : []),
+      ...(d.returnDate && d.returnCabin && d.returnCabin !== d.cabin
+        ? [`Outbound ${cabinLabel(d.cabin)}, return ${cabinLabel(d.returnCabin)}`]
+        : d.cabin && d.cabin !== "ECONOMY"
+          ? [cabinLabel(d.cabin)]
+          : []),
       passengerLine(d),
     ].join("\n");
   }

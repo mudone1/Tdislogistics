@@ -934,3 +934,20 @@ describe("Please send: only a real answer counts (TDIS, 2026-12-18)", () => {
     for (const t of ["Aero 9pm", "United", "08031234567", "Mr John Okafor"]) expect(isChatter(t)).toBe(false);
   });
 });
+
+describe("a cabin for each way (TDIS, 2026-12-17)", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it("the control room sees both cabins, and the booking carries them", async () => {
+    const request = { ...details, airline: "VALUEJET", returnDate: "2099-01-09", cabin: "BUSINESS" as const, returnCabin: "ECONOMY" as const };
+    const { sent, say, roomSay, api } = setup([
+      { status: "ready", request, flight: { departureTime: "07:00", label: "07:00 AM" }, returnFlight: { departureTime: "18:00", label: "06:00 PM" } } as never,
+    ]);
+    await say("B ValueJet ABV-LOS 2 Jan business, return 9 Jan economy, Mr John Okafor 0803 j@x.com");
+    const ask = sent.find((s) => s.chatId === ROOM)!.text;
+    expect(ask).toContain("Outbound Business class, return Economy");
+    await roomSay("1");
+    expect(api.book).toHaveBeenCalledWith(expect.objectContaining({ request: expect.objectContaining({ cabin: "BUSINESS", returnCabin: "ECONOMY" }) }));
+  });
+});

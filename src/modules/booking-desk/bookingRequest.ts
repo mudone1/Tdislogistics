@@ -33,6 +33,9 @@ export interface BookingRequest {
   returnDate: string | null; // YYYY-MM-DD, round trips only
   returnTime: string | null; // "HH:MM" 24h, as asked for the return
   cabin: "ECONOMY" | "PREMIUM" | "BUSINESS" | "FIRST"; // economy unless another cabin is asked
+  // The return's own cabin, when the message gives it one that differs (TDIS,
+  // 2026-12-17: "ABV-LOS business class, return 27 Dec economy"). Null: same.
+  returnCabin?: "ECONOMY" | "PREMIUM" | "BUSINESS" | "FIRST" | null;
   passengers: BookingPassenger[];
   phone: string | null;
   email: string | null;
@@ -196,7 +199,7 @@ export async function readBookingRequest(text: string): Promise<BookingRequest> 
     time: timeParsed ? toHHMM(timeParsed) : null,
     returnDate,
     returnTime: returnTimeParsed ? toHHMM(returnTimeParsed) : null,
-    cabin: cabinFrom(ai.cabin, text),
+    ...legCabins(cabinFrom(ai.cabin, text), text, returnDate),
     passengers: adultsFirst(passengers.map(({ gender, dob, ...p }) => withAge(fixRepeatedSurname(p), gender, dob, date ?? today))),
     phone: phoneRaw ? (normalizePhone(phoneRaw) ?? phoneRaw.trim()) : null,
     email: emailRaw ? emailRaw.trim().toLowerCase() : null,
@@ -280,6 +283,31 @@ export function honorificIntoName(p: { title: string | null; rawTitle: unknown; 
   const out = { title: p.title, firstName: p.firstName, lastName: p.lastName };
   if (raw && !known && !p.firstName.toLowerCase().startsWith(raw.toLowerCase())) out.firstName = `${raw} ${p.firstName}`.trim();
   return out;
+}
+
+const CABIN_WORD = /\b(economy|premium|business|first\s*class)\b/gi;
+const cabinOfWord = (w: string): BookingRequest["cabin"] =>
+  /first/i.test(w) ? "FIRST" : /business/i.test(w) ? "BUSINESS" : /premium/i.test(w) ? "PREMIUM" : "ECONOMY";
+
+/**
+ * A cabin for each way (TDIS, 2026-12-17): when the words before "return"
+ * name one cabin and the words after it name another, the return gets its
+ * own. A cabin written only once is for the whole trip.
+ */
+export function legCabins(
+  cabin: BookingRequest["cabin"],
+  text: string,
+  returnDate: string | null
+): { cabin: BookingRequest["cabin"]; returnCabin: BookingRequest["cabin"] | null } {
+  if (!returnDate) return { cabin, returnCabin: null };
+  const m = /\b(return(?:ing)?|coming back|back)\b/i.exec(text);
+  if (!m) return { cabin, returnCabin: null };
+  const before = [...text.slice(0, m.index).matchAll(CABIN_WORD)].map((x) => cabinOfWord(x[1]!));
+  const after = [...text.slice(m.index).matchAll(CABIN_WORD)].map((x) => cabinOfWord(x[1]!));
+  if (!before.length || !after.length) return { cabin, returnCabin: null };
+  const out = before.at(-1)!;
+  const back = after[0]!;
+  return back === out ? { cabin: out, returnCabin: null } : { cabin: out, returnCabin: back };
 }
 
 /** Economy unless premium or business is asked. */
@@ -401,6 +429,9 @@ export function mergeBookingRequest(base: BookingRequest, changes: BookingReques
     returnDate: changes.returnDate ?? base.returnDate,
     returnTime: changes.returnTime ?? (changes.returnDate ? null : base.returnTime),
     cabin: /\b(economy|premium|business|first\s*class)\b/i.test(changesText) ? changes.cabin : base.cabin,
+    ...(base.returnCabin || changes.returnCabin
+      ? { returnCabin: /\b(economy|premium|business|first\s*class)\b/i.test(changesText) ? (changes.returnCabin ?? null) : (base.returnCabin ?? null) }
+      : {}),
     passengers: changes.passengers.length > 0 ? changes.passengers : base.passengers,
     phone: changes.phone ?? base.phone,
     email: changes.email ?? base.email,

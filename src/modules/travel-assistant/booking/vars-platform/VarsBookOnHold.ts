@@ -137,6 +137,8 @@ export interface BookOnHoldRequest {
   // cheapest available one, ignoring fareClassPreference entirely. Omit or
   // "ECONOMY" keeps today's default behavior unchanged.
   cabinClass?: "ECONOMY" | "PREMIUM" | "BUSINESS" | "FIRST";
+  // The return's cabin when it differs from the outbound (TDIS, 2026-12-17).
+  returnCabinClass?: "ECONOMY" | "PREMIUM" | "BUSINESS" | "FIRST";
   // When a leg's route/date has more than one flight, the caller must
   // resolve that ambiguity (see searchVarsPlatformFlights in
   // VarsFlightSearch.ts to discover the options, and prompt the user)
@@ -517,48 +519,63 @@ export async function bookVarsPlatformOnHold(
     // another cabin instead (a sold-out economy is the customer's call — see
     // SeatsShortError). Every leg is checked for seats before any fare is
     // picked, so a short return stops the booking before the outbound is held.
-    // First class is a business-cabin fare (fareCabin); only XeJet tells them apart.
-    const asked: CabinName =
-      request.cabinClass === "PREMIUM" || request.cabinClass === "BUSINESS" ? request.cabinClass : request.cabinClass === "FIRST" ? "BUSINESS" : "ECONOMY";
     const seatsNeeded = 1 + (request.additionalPassengers ?? []).filter((p) => p.type !== "INFANT").length;
     const timeFor = (leg: number) => (leg === 0 ? request.preferredDepartureTime : request.preferredReturnTime);
-    // XeJet: business asked takes business fares, first class only when the
-    // flight has no business; first asked takes first class, business when
-    // the flight has no first class.
-    const preferred: FareBand = request.cabinClass === "FIRST" ? "FIRST_ONLY" : "BUSINESS_ONLY";
-    const fallback: FareBand = preferred === "FIRST_ONLY" ? "BUSINESS_ONLY" : "FIRST_ONLY";
-    let band: FareBand | undefined = asked === "BUSINESS" && config.businessBeforeFirst ? preferred : undefined;
-    const plansFor = async (c: CabinName, b = band) => {
-      const out = [];
-      for (let leg = 0; leg < legCount; leg++) out.push((await selectCheapestFare(page, leg, c, timeFor(leg), logTag, seatsNeeded, true, b)).plan);
-      return out;
-    };
-    let cabin = asked;
-    let plans;
-    if (band) {
-      plans = await plansFor("BUSINESS");
-      if (plans.some((p) => p.kind === "cabin")) {
-        const other = await plansFor("BUSINESS", fallback);
-        if (other.every((p) => p.kind !== "cabin")) {
-          band = fallback;
-          plans = other;
+    // The cabin to book for these legs, and its seat plans. Each way has its
+    // own when the return's cabin differs (TDIS, 2026-12-17).
+    const resolveCabin = async (cabinClass: BookOnHoldRequest["cabinClass"], legs: number[]) => {
+      // First class is a business-cabin fare (fareCabin); only XeJet tells them apart.
+      const asked: CabinName =
+        cabinClass === "PREMIUM" || cabinClass === "BUSINESS" ? cabinClass : cabinClass === "FIRST" ? "BUSINESS" : "ECONOMY";
+      // XeJet: business asked takes business fares, first class only when the
+      // flight has no business; first asked takes first class, business when
+      // the flight has no first class.
+      const preferred: FareBand = cabinClass === "FIRST" ? "FIRST_ONLY" : "BUSINESS_ONLY";
+      const fallback: FareBand = preferred === "FIRST_ONLY" ? "BUSINESS_ONLY" : "FIRST_ONLY";
+      let band: FareBand | undefined = asked === "BUSINESS" && config.businessBeforeFirst ? preferred : undefined;
+      const plansFor = async (c: CabinName, b = band) => {
+        const out = [];
+        for (const leg of legs) out.push((await selectCheapestFare(page, leg, c, timeFor(leg), logTag, seatsNeeded, true, b)).plan);
+        return out;
+      };
+      let cabin = asked;
+      let plans;
+      if (band) {
+        plans = await plansFor("BUSINESS");
+        if (plans.some((p) => p.kind === "cabin")) {
+          const other = await plansFor("BUSINESS", fallback);
+          if (other.every((p) => p.kind !== "cabin")) {
+            band = fallback;
+            plans = other;
+          }
         }
+        console.log(`[${logTag}] ${cabinClass === "FIRST" ? "first class" : "business"} asked: booking ${band === "FIRST_ONLY" ? "first class" : "business"}`);
+      } else if (asked !== "ECONOMY" && config.premiumFirst) {
+        const premium = await plansFor("PREMIUM");
+        const business = premium.every((p) => p.kind !== "cabin") ? [] : await plansFor("BUSINESS");
+        cabin = chooseCabin(asked, true, premium, business);
+        plans = cabin === "PREMIUM" ? premium : business;
+        console.log(`[${logTag}] ${asked.toLowerCase()} asked: booking ${cabin.toLowerCase()}`);
+      } else {
+        plans = await plansFor(cabin);
       }
-      console.log(`[${logTag}] ${request.cabinClass === "FIRST" ? "first class" : "business"} asked: booking ${band === "FIRST_ONLY" ? "first class" : "business"}`);
-    } else if (asked !== "ECONOMY" && config.premiumFirst) {
-      const premium = await plansFor("PREMIUM");
-      const business = premium.every((p) => p.kind !== "cabin") ? [] : await plansFor("BUSINESS");
-      cabin = chooseCabin(asked, true, premium, business);
-      plans = cabin === "PREMIUM" ? premium : business;
-      console.log(`[${logTag}] ${asked.toLowerCase()} asked: booking ${cabin.toLowerCase()}`);
-    } else {
-      plans = await plansFor(cabin);
-    }
-    combinePlans(plans, cabin);
+      return { cabin, band, plans };
+    };
+    const allLegs = Array.from({ length: legCount }, (_, i) => i);
+    const ownReturnCabin = legCount === 2 && request.returnCabinClass && request.returnCabinClass !== request.cabinClass ? request.returnCabinClass : null;
+    const resolved = ownReturnCabin
+      ? [await resolveCabin(request.cabinClass, [0]), await resolveCabin(ownReturnCabin, [1])]
+      : [await resolveCabin(request.cabinClass, allLegs)];
+    if (ownReturnCabin) console.log(`[${logTag}] outbound ${resolved[0]!.cabin.toLowerCase()}, return ${resolved[1]!.cabin.toLowerCase()}`);
+    const forLeg = (leg: number) => (ownReturnCabin ? resolved[leg]! : resolved[0]!);
+    // A cabin short on either way stops it; splits use the fewest seats of all.
+    for (const r of resolved) if (r.plans.some((p) => p.kind === "cabin")) combinePlans(r.plans, r.cabin);
+    combinePlans(resolved.flatMap((r) => r.plans), resolved[0]!.cabin);
     for (let leg = 0; leg < legCount; leg++) {
       // leg 0 is outbound, leg 1 (round trip only) is the return — each is
       // an independent search with its own possible ambiguity, so each
       // gets its own preferred time rather than reusing one value for both.
+      const { cabin, band } = forLeg(leg);
       const selectedFare = await selectCheapestFare(page, leg, cabin, timeFor(leg), logTag, seatsNeeded, false, band);
       fareAmountFallback += selectedFare.amount;
     }
