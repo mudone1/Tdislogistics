@@ -118,7 +118,7 @@ export interface DeskApi {
   /** "reset": the login's saved airline sessions are dropped (a fresh login next time). */
   forgetSessions?(input: { userId: string; airline: string }): Promise<void>;
   /** "Q USF ...": fares on the United USF login, one line per flight. */
-  usfQuote?(input: { text: string; quoted?: string }): Promise<{ route: string; date: string; lines: string[] }>;
+  usfQuote?(input: { text: string; quoted?: string }): Promise<{ legs: { route: string; date: string; lines: string[]; noPromo: boolean }[] }>;
   reschedule(input: { userId: string; airline: string; pnr: string; text: string; confirmFree?: boolean; time?: string }): Promise<
     | { status: "quote" | "done"; amount: number; screenshot: Buffer | null }
     | { status: "mail"; lastName: string | null; lastNames?: string[]; flights: string[]; route: string | null; time: string | null }
@@ -1399,9 +1399,22 @@ export class BookingDesk {
     if (!this.api.usfQuote) return;
     try {
       const q = await this.api.usfQuote({ text, ...(msg.quoted?.text ? { quoted: msg.quoted.text } : {}) });
+      // The prices: control room only, one block per leg.
       await this.toControlRoom(
-        [say("desk.usf_quote_head", { group, route: q.route.replace("-", " → "), date: shortDate(q.date) }), ...q.lines].join("\n")
+        q.legs
+          .map((leg) => [say("desk.usf_quote_head", { group, route: leg.route.replace("-", " → "), date: shortDate(leg.date) }), ...leg.lines].join("\n"))
+          .join("\n\n")
       );
+      // Sold out on USF (TDIS, 2026-12-17): the group is told there's no promo.
+      const gone = q.legs.filter((leg) => leg.noPromo);
+      if (gone.length > 0) {
+        await this.io.sendText(
+          msg.chatId,
+          gone.length === q.legs.length
+            ? say("desk.usf_no_promo")
+            : say("desk.usf_no_promo_leg", { route: gone.map((leg) => `${leg.route.replace("-", " → ")} ${shortDate(leg.date)}`).join(", ") })
+        );
+      }
     } catch (err) {
       await this.toControlRoom(say("desk.usf_quote_failed", { group, text: text || msg.quoted?.text || "", error: errorText(err) }));
     }

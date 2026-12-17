@@ -792,13 +792,13 @@ describe("Q USF: United USF fares, control room only (TDIS, 2026-12-17)", () => 
 
   it("the fares go to the control room, nothing to the group", async () => {
     const { sent, say, api } = setup([]);
-    api.usfQuote = vi.fn(async () => ({ route: "ABV-LOS", date: "2026-12-20", lines: ["07:30: Economy ₦98,000 · Business sold out", "13:00: SOLD OUT"] }));
+    api.usfQuote = vi.fn(async () => ({ legs: [{ route: "ABV-LOS", date: "2026-12-20", lines: ["07:30 USF ₦98,000 · normal portal ₦120,000", "13:00 at sold out"], noPromo: false }] }));
     expect(await say("Q USF ABV-LOS 20 Dec")).toBe(true);
     await vi.advanceTimersByTimeAsync(10);
     expect(api.usfQuote).toHaveBeenCalledWith({ text: "ABV-LOS 20 Dec" });
     expect(sent.filter((s) => s.chatId === GROUP)).toEqual([]);
     expect(sent.at(-1)!.chatId).toBe(ROOM);
-    expect(sent.at(-1)!.text).toContain("13:00: SOLD OUT");
+    expect(sent.at(-1)!.text).toContain("13:00 at sold out");
     expect(sent.at(-1)!.text).toContain("Don's group");
   });
 
@@ -812,6 +812,31 @@ describe("Q USF: United USF fares, control room only (TDIS, 2026-12-17)", () => 
     expect(api.usfQuote).toHaveBeenCalledWith({ text: "", quoted: "ABV to Lagos 20 Dec" });
     expect(sent.filter((s) => s.chatId === GROUP)).toEqual([]);
     expect(sent.at(-1)!.text).toContain("No United USF login is saved yet");
+  });
+
+  it("sold out on USF: the group is told there's no promo; prices still to the control room", async () => {
+    const { sent, say, api } = setup([]);
+    api.usfQuote = vi.fn(async () => ({ legs: [{ route: "ABV-LOS", date: "2026-12-20", lines: ["07:20 at sold out"], noPromo: true }] }));
+    await say("Q USF ABV-LOS 20 Dec");
+    await vi.advanceTimersByTimeAsync(10);
+    expect(sent.filter((s) => s.chatId === GROUP).map((s) => s.text)).toEqual(["No promo on this route."]);
+    expect(sent.find((s) => s.chatId === ROOM)!.text).toContain("07:20 at sold out");
+  });
+
+  it("return: only the sold-out leg is named to the group", async () => {
+    const { sent, say, api } = setup([]);
+    api.usfQuote = vi.fn(async () => ({
+      legs: [
+        { route: "ABV-LOS", date: "2026-12-20", lines: ["07:30 USF ₦98,000 · normal portal ₦120,000"], noPromo: false },
+        { route: "LOS-ABV", date: "2026-12-27", lines: ["09:00 at sold out"], noPromo: true },
+      ],
+    }));
+    await say("Q USF ABV-LOS 20 Dec return 27 Dec");
+    await vi.advanceTimersByTimeAsync(10);
+    expect(sent.filter((s) => s.chatId === GROUP).map((s) => s.text)).toEqual(["No promo on LOS → ABV 27 Dec 2026."]);
+    const room = sent.find((s) => s.chatId === ROOM)!.text;
+    expect(room).toContain("ABV → LOS");
+    expect(room).toContain("LOS → ABV");
   });
 
   it("Q without USF is not taken", () => {

@@ -117,6 +117,11 @@ function cheapest(fares: { amount: number | null; soldOut: boolean }[]): number 
   return open.length ? Math.min(...open) : null;
 }
 
+/** True when no USF flight that day has a fare on sale ("No promo on this route"). */
+export function noPromo(quote: VarsQuote): boolean {
+  return quote.flights.every((f) => cheapest(f.fares) == null);
+}
+
 /**
  * One line per USF flight (TDIS, 2026-12-17), no flight number:
  * "07:20 at sold out" or "07:20 USF ₦98,000 · normal portal ₦120,000".

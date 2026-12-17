@@ -823,6 +823,24 @@ export const TEMPLATES: TemplateDef[] = [
     "defaultText": "Nothing to reset: no booking failed in the last 6 hours."
   },
   {
+    "key": "desk.usf_no_promo",
+    "group": "Booking desk (B, R, open tkt)",
+    "audience": "Customers & staff",
+    "label": "Q USF: no promo",
+    "description": "Group, after Q USF when every flight asked is sold out on USF (the prices still go to the control room).",
+    "placeholders": [],
+    "defaultText": "No promo on this route."
+  },
+  {
+    "key": "desk.usf_no_promo_leg",
+    "group": "Booking desk (B, R, open tkt)",
+    "audience": "Customers & staff",
+    "label": "Q USF: no promo on one leg",
+    "description": "Group, after a return Q USF when only one way is sold out on USF.",
+    "placeholders": [{"name":"route","required":true,"sample":"LOS → ABV Sat 27 Dec","description":"the sold-out leg"}],
+    "defaultText": "No promo on {route}."
+  },
+  {
     "key": "desk.login_group_set",
     "group": "Booking desk (B, R, open tkt)",
     "audience": "Staff",

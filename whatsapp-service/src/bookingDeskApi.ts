@@ -138,9 +138,9 @@ export const bookingDeskApi: DeskApi = {
       body: JSON.stringify(input),
       signal: AbortSignal.timeout(5 * 60_000),
     });
-    const body = (await res.json().catch(() => null)) as { error?: string; route?: string; date?: string; lines?: string[] } | null;
-    if (!res.ok || !body?.lines) throw new Error(body?.error || `USF quote returned HTTP ${res.status}`);
-    return { route: body.route ?? "", date: body.date ?? "", lines: body.lines };
+    const body = (await res.json().catch(() => null)) as { error?: string; legs?: { route: string; date: string; lines: string[]; noPromo: boolean }[] } | null;
+    if (!res.ok || !body?.legs?.length) throw new Error(body?.error || `USF quote returned HTTP ${res.status}`);
+    return { legs: body.legs };
   },
 
   async reschedule(input) {
