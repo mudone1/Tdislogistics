@@ -99,14 +99,37 @@ export async function quoteVarsWithLogin(
 
 const naira = (n: number) => `₦${Math.round(n).toLocaleString("en-US")}`;
 
-/** "07:30  Economy ₦98,000 · Business sold out" lines, one per flight. */
-export function quoteLines(quote: VarsQuote): string[] {
+/** The normal portal's flights, for comparison (the public United search). */
+export interface NormalFlight {
+  departureTime: string;
+  fareClasses: { fare: number | null; soldOut: boolean }[];
+  fare?: number | null;
+}
+
+const hhmm = (t: string) => {
+  const m = t.match(/(\d{1,2})[:.](\d{2})/);
+  return m ? `${m[1]!.padStart(2, "0")}:${m[2]}` : t.trim();
+};
+
+/** The cheapest fare still on sale, or null when everything is sold out. */
+function cheapest(fares: { amount: number | null; soldOut: boolean }[]): number | null {
+  const open = fares.filter((f) => !f.soldOut && f.amount != null).map((f) => f.amount!);
+  return open.length ? Math.min(...open) : null;
+}
+
+/**
+ * One line per USF flight (TDIS, 2026-12-17), no flight number:
+ * "07:20 at sold out" or "07:20 USF ₦98,000 · normal portal ₦120,000".
+ */
+export function quoteLines(quote: VarsQuote, normal: NormalFlight[] | null = null): string[] {
   if (!quote.flights.length) return ["No USF flight that day."];
   return quote.flights.map((f) => {
-    const fares = f.fares.length
-      ? f.fares.map((x) => `${x.name} ${x.soldOut || x.amount == null ? "sold out" : naira(x.amount)}`).join(" · ")
-      : "sold out";
-    const allGone = f.fares.length > 0 && f.fares.every((x) => x.soldOut || x.amount == null);
-    return `${f.time}${f.flightNumber ? ` ${f.flightNumber}` : ""}: ${allGone ? "SOLD OUT" : fares}`;
+    const time = hhmm(f.time);
+    const usf = cheapest(f.fares);
+    if (usf == null) return `${time} at sold out`;
+    const n = normal?.find((x) => hhmm(x.departureTime) === time);
+    const normalFare = n ? cheapest(n.fareClasses.length ? n.fareClasses.map((c) => ({ amount: c.fare, soldOut: c.soldOut })) : [{ amount: n.fare ?? null, soldOut: false }]) : null;
+    const normalText = normal == null ? "not checked" : !n ? "not listed" : normalFare == null ? "sold out" : naira(normalFare);
+    return `${time} USF ${naira(usf)} · normal portal ${normalText}`;
   });
 }

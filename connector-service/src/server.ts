@@ -705,8 +705,15 @@ app.post("/internal/vars/usf-quote", async (req, res) => {
   let outcome: { ok: true; lines: string[] } | { ok: false; error: string } = { ok: false, error: "not run" };
   const run = before.then(async () => {
     try {
+      // The normal portal's fares alongside, so staff needn't check it (TDIS, 2026-12-17).
+      const normalSearch = searchUnitedNigeriaFlights({ origin: ask.origin!, destination: ask.destination!, date: ask.date })
+        .then((r) => r.options)
+        .catch((err) => {
+          console.warn(`[usf-quote] normal United search failed: ${err instanceof Error ? err.message : String(err)}`);
+          return null;
+        });
       const quote = await quoteVarsWithLogin(VARS_PORTALS.UNITED, usf.credentials, { origin: ask.origin!, destination: ask.destination!, date: ask.date });
-      outcome = { ok: true, lines: quoteLines(quote) };
+      outcome = { ok: true, lines: quoteLines(quote, await normalSearch) };
     } catch (err) {
       outcome = { ok: false, error: err instanceof Error ? err.message : String(err) };
     }
