@@ -778,6 +778,24 @@ export const TEMPLATES: TemplateDef[] = [
     "defaultText": "All {airline} flights {route} on {date} are sold out."
   },
   {
+    "key": "desk.usf_quote_head",
+    "group": "Booking desk (B, R, open tkt)",
+    "audience": "Staff",
+    "label": "USF quote heading",
+    "description": "Control room: the first line of a Q USF quote, above one line per flight.",
+    "placeholders": [{"name":"group","required":true,"sample":"Mike Travels","description":"the group the Q USF came from"},{"name":"route","required":true,"sample":"ABV → LOS","description":"the route"},{"name":"date","required":true,"sample":"Sat 20 Dec","description":"the date"}],
+    "defaultText": "💼 USF quote for {group}: {route}, {date}"
+  },
+  {
+    "key": "desk.usf_quote_failed",
+    "group": "Booking desk (B, R, open tkt)",
+    "audience": "Staff",
+    "label": "USF quote failed",
+    "description": "Control room: a Q USF quote couldn't be done.",
+    "placeholders": [{"name":"group","required":true,"sample":"Mike Travels","description":"the group the Q USF came from"},{"name":"text","required":true,"sample":"ABV-LOS 20 Dec","description":"what was asked"},{"name":"error","required":true,"sample":"No United USF login is saved yet","description":"why it failed"}],
+    "defaultText": "⚠️ USF quote for {group} failed ({text}): {error}"
+  },
+  {
     "key": "desk.login_group_set",
     "group": "Booking desk (B, R, open tkt)",
     "audience": "Staff",

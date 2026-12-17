@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { BookingDesk, takeSeats, airlineInText, isOpenTicketTrigger, pnrIn, isBareTrigger, isBookingTrigger, stripTrigger, REMINDER_MS, type DeskApi, type DeskMessage, type ReadResult } from "./bookingDesk";
+import { BookingDesk, takeSeats, airlineInText, isOpenTicketTrigger, isUsfQuote, pnrIn, isBareTrigger, isBookingTrigger, stripTrigger, REMINDER_MS, type DeskApi, type DeskMessage, type ReadResult } from "./bookingDesk";
 
 const GROUP = "dons@g.us";
 const ROOM = "room@g.us";
@@ -783,5 +783,41 @@ describe("ValueJet seat gone while saving (TDIS, 2026-12-17)", () => {
     await say("1");
     await vi.advanceTimersByTimeAsync(6000);
     expect(api.book).toHaveBeenLastCalledWith(expect.objectContaining({ departureTime: "11:10" }));
+  });
+});
+
+describe("Q USF: United USF fares, control room only (TDIS, 2026-12-17)", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it("the fares go to the control room, nothing to the group", async () => {
+    const { sent, say, api } = setup([]);
+    api.usfQuote = vi.fn(async () => ({ route: "ABV-LOS", date: "2026-12-20", lines: ["07:30: Economy ₦98,000 · Business sold out", "13:00: SOLD OUT"] }));
+    expect(await say("Q USF ABV-LOS 20 Dec")).toBe(true);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(api.usfQuote).toHaveBeenCalledWith({ text: "ABV-LOS 20 Dec" });
+    expect(sent.filter((s) => s.chatId === GROUP)).toEqual([]);
+    expect(sent.at(-1)!.chatId).toBe(ROOM);
+    expect(sent.at(-1)!.text).toContain("13:00: SOLD OUT");
+    expect(sent.at(-1)!.text).toContain("Don's group");
+  });
+
+  it("replying to a message passes it along; a failure goes to the control room", async () => {
+    const { sent, say, api } = setup([]);
+    api.usfQuote = vi.fn(async () => {
+      throw new Error("No United USF login is saved yet");
+    });
+    await say("quote usf", { quoted: { messageId: "x", text: "ABV to Lagos 20 Dec" } });
+    await vi.advanceTimersByTimeAsync(10);
+    expect(api.usfQuote).toHaveBeenCalledWith({ text: "", quoted: "ABV to Lagos 20 Dec" });
+    expect(sent.filter((s) => s.chatId === GROUP)).toEqual([]);
+    expect(sent.at(-1)!.text).toContain("No United USF login is saved yet");
+  });
+
+  it("Q without USF is not taken", () => {
+    expect(isUsfQuote("Q ABV-LOS 20 Dec")).toBe(false);
+    expect(isUsfQuote("Q USF ABV-LOS")).toBe(true);
+    expect(isUsfQuote("q: usf abv los")).toBe(true);
+    expect(isUsfQuote("Q usfabv")).toBe(false);
   });
 });

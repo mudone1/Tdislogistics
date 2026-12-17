@@ -22,6 +22,7 @@ import { bookRanoAirOnHold } from "../../src/modules/travel-assistant/booking/ra
 import { bookXeJetOnHold } from "../../src/modules/travel-assistant/booking/xejet/XeJetBookOnHold";
 import { rescheduleVarsTicket, VARS_PORTALS } from "../../src/modules/travel-assistant/booking/vars-platform/VarsReschedule";
 import { parseRescheduleText } from "../../src/modules/booking-desk/rescheduleRequest";
+import { quoteVarsWithLogin, quoteLines } from "../../src/modules/travel-assistant/booking/vars-platform/VarsQuote";
 import { openValueJetTicket } from "../../src/modules/travel-assistant/booking/valuejet/ValueJetOpenTicket";
 import { bookValueJetViaTerminal } from "../../src/modules/travel-assistant/booking/valuejet/ValueJetTerminalBookOnHold";
 import { BookingJobRepository } from "../../src/modules/travel-assistant/storage/BookingJobRepository";
@@ -651,6 +652,56 @@ async function unitedUsfLogin(userId: string): Promise<{ userId: string; credent
     return null;
   }
 }
+
+// POST { text } — "Q USF ABV-LOS 20 Dec": fares on the United USF login, for
+// the control room (TDIS, 2026-12-17). { route, date, lines } or 422.
+app.post("/internal/vars/usf-quote", async (req, res) => {
+  const text = typeof req.body?.text === "string" ? req.body.text : "";
+  const quoted = typeof req.body?.quoted === "string" ? req.body.quoted : "";
+  let ask: ReturnType<typeof parseRescheduleText>;
+  try {
+    let earlier: ReturnType<typeof parseRescheduleText> | null = null;
+    try {
+      earlier = quoted.trim() ? parseRescheduleText(quoted) : null;
+    } catch {
+      earlier = null;
+    }
+    ask = parseRescheduleText(text, earlier);
+  } catch (err) {
+    res.status(422).json({ error: err instanceof Error ? err.message : String(err) });
+    return;
+  }
+  if (!ask.origin || !ask.destination) {
+    res.status(422).json({ error: "No route (e.g. Q USF ABV-LOS 20 Dec)" });
+    return;
+  }
+  const usf = await unitedUsfLogin("");
+  if (!usf) {
+    res.status(422).json({ error: "No United USF login is saved yet (Airline Connector)" });
+    return;
+  }
+  const key = `${usf.userId}:UNITED_USF`;
+  const before = personalLoginQueues.get(key) ?? Promise.resolve();
+  let outcome: { ok: true; lines: string[] } | { ok: false; error: string } = { ok: false, error: "not run" };
+  const run = before.then(async () => {
+    try {
+      const quote = await quoteVarsWithLogin(VARS_PORTALS.UNITED, usf.credentials, { origin: ask.origin!, destination: ask.destination!, date: ask.date });
+      outcome = { ok: true, lines: quoteLines(quote) };
+    } catch (err) {
+      outcome = { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  });
+  personalLoginQueues.set(key, run);
+  await run;
+  if (personalLoginQueues.get(key) === run) personalLoginQueues.delete(key);
+  const done = outcome as { ok: true; lines: string[] } | { ok: false; error: string };
+  if (!done.ok) {
+    console.warn(`[usf-quote] ${ask.origin}-${ask.destination} ${ask.date} failed: ${done.error}`);
+    res.status(422).json({ error: done.error });
+    return;
+  }
+  res.json({ route: `${ask.origin}-${ask.destination}`, date: ask.date, time: ask.time, lines: done.lines });
+});
 
 app.post("/internal/vars/reschedule", async (req, res) => {
   const { userId, airline, pnr, text, confirmFree } = (req.body ?? {}) as {

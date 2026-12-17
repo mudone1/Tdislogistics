@@ -122,6 +122,18 @@ export const bookingDeskApi: DeskApi = {
     const body = (await res.json().catch(() => null)) as { airline?: string | null } | null;
     return body?.airline ?? null;
   },
+  async usfQuote(input) {
+    const res = await fetch(`${connectorBase()}/internal/vars/usf-quote`, {
+      method: "POST",
+      headers: headers(),
+      body: JSON.stringify(input),
+      signal: AbortSignal.timeout(5 * 60_000),
+    });
+    const body = (await res.json().catch(() => null)) as { error?: string; route?: string; date?: string; lines?: string[] } | null;
+    if (!res.ok || !body?.lines) throw new Error(body?.error || `USF quote returned HTTP ${res.status}`);
+    return { route: body.route ?? "", date: body.date ?? "", lines: body.lines };
+  },
+
   async reschedule(input) {
     const res = await fetch(`${connectorBase()}/internal/vars/reschedule`, {
       method: "POST",

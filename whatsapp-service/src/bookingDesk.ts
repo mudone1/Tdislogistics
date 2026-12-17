@@ -115,6 +115,8 @@ export interface DeskApi {
   /** Opens an issued ValueJet ticket with this staff member's login (throws with the reason when it can't). */
   openTicket(input: { userId: string; pnr: string }): Promise<{ pnr: string; flights: string[]; screenshot: Buffer | null }>;
   /** Reschedules a United/Enugu/XeJet/Rano ticket: "quote" stops at the amount to pay; "done" went through (nothing to pay). */
+  /** "Q USF ...": fares on the United USF login, one line per flight. */
+  usfQuote?(input: { text: string; quoted?: string }): Promise<{ route: string; date: string; lines: string[] }>;
   reschedule(input: { userId: string; airline: string; pnr: string; text: string; confirmFree?: boolean; time?: string }): Promise<
     | { status: "quote" | "done"; amount: number; screenshot: Buffer | null }
     | { status: "mail"; lastName: string | null; lastNames?: string[]; flights: string[]; route: string | null; time: string | null }
@@ -335,6 +337,12 @@ const FREE_CHANGE_TTL_MS = 6 * 60 * 60_000; // an unanswered free change is forg
 const TIME_CHOICE_TTL_MS = 2 * 60 * 60_000; // an unanswered time pick is forgotten after 2 hours
 
 /** "R ABV-LOS 20th Dec 2pm" replying to a ticket. */
+const USF_QUOTE = /^\s*(?:q|quote)\s*[:,.\-]?\s*usf\b[\s:,.\-]*/i;
+/** "Q USF ABV-LOS 20 Dec" / "quote USF ...": fares on United's USF login, for the control room only. */
+export function isUsfQuote(text: string): boolean {
+  return USF_QUOTE.test(text);
+}
+
 export function isRescheduleTrigger(text: string): boolean {
   return /^\s*R\s+\S/i.test(text);
 }
@@ -497,6 +505,13 @@ export class BookingDesk {
     if (msg.isGroup && /^\s*set\s+control\s+room\s*$/i.test(msg.text)) {
       const ok = this.controlRoom.set(msg.chatId, msg.senderIds);
       await this.io.sendText(msg.chatId, ok ? say("desk.control_room_set") : say("desk.control_room_not_admin"));
+      return true;
+    }
+
+    // "Q USF ..." (TDIS, 2026-12-17): the USF fares go to the control room
+    // only, never to the group it was asked in.
+    if (isUsfQuote(msg.text)) {
+      void this.usfQuote(msg);
       return true;
     }
 
@@ -1333,6 +1348,21 @@ export class BookingDesk {
     this.waitingForLogin = this.waitingForLogin.filter((r) => r !== req);
     this.poolQueue = this.poolQueue.filter((r) => r !== req);
     this.finish(req);
+  }
+
+  private async usfQuote(msg: DeskMessage): Promise<void> {
+    const group = msg.isGroup ? await this.io.groupName(msg.chatId).catch(() => "a group") : "a private chat";
+    const text = msg.text.replace(USF_QUOTE, "").trim();
+    console.log(`[booking-desk] Q USF in ${group}: ${text}`);
+    if (!this.api.usfQuote) return;
+    try {
+      const q = await this.api.usfQuote({ text, ...(msg.quoted?.text ? { quoted: msg.quoted.text } : {}) });
+      await this.toControlRoom(
+        [say("desk.usf_quote_head", { group, route: q.route.replace("-", " → "), date: shortDate(q.date) }), ...q.lines].join("\n")
+      );
+    } catch (err) {
+      await this.toControlRoom(say("desk.usf_quote_failed", { group, text: text || msg.quoted?.text || "", error: errorText(err) }));
+    }
   }
 
   private async toControlRoom(text: string): Promise<void> {

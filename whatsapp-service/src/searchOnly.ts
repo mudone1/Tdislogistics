@@ -235,6 +235,8 @@ export function noteBotQuestion(msg: IncomingMessage, reply: string, isFlightSea
 // answer only on Q, a tag, or the answer to a question the bot just asked
 // this person (TDIS, 2026-12-14: no automatic replies to "Hello" etc.).
 export function quoteRequestFor(msg: IncomingMessage, tagged: boolean, now = Date.now()): string | null {
+  // "Q USF ..." goes to the control room only (booking desk), never answered here.
+  if (/^\s*(?:q|quote)\s*[:,.\-]?\s*usf\b/i.test(msg.text)) return null;
   const asked = groupQuoteRequest(msg.text, msg.quotedText, tagged);
   if (asked !== null) {
     awaitingAnswer.delete(followUpKey(msg));
