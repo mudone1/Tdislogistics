@@ -122,6 +122,15 @@ export const bookingDeskApi: DeskApi = {
     const body = (await res.json().catch(() => null)) as { airline?: string | null } | null;
     return body?.airline ?? null;
   },
+  async forgetSessions(input) {
+    await fetch(`${connectorBase()}/internal/sessions/forget`, {
+      method: "POST",
+      headers: headers(),
+      body: JSON.stringify(input),
+      signal: AbortSignal.timeout(20_000),
+    });
+  },
+
   async usfQuote(input) {
     const res = await fetch(`${connectorBase()}/internal/vars/usf-quote`, {
       method: "POST",

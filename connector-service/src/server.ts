@@ -23,6 +23,7 @@ import { bookXeJetOnHold } from "../../src/modules/travel-assistant/booking/xeje
 import { rescheduleVarsTicket, VARS_PORTALS } from "../../src/modules/travel-assistant/booking/vars-platform/VarsReschedule";
 import { parseRescheduleText } from "../../src/modules/booking-desk/rescheduleRequest";
 import { quoteVarsWithLogin, quoteLines } from "../../src/modules/travel-assistant/booking/vars-platform/VarsQuote";
+import { forgetSessionsOf } from "../../src/modules/travel-assistant/booking/vars-platform/VarsBookOnHold";
 import { openValueJetTicket } from "../../src/modules/travel-assistant/booking/valuejet/ValueJetOpenTicket";
 import { bookValueJetViaTerminal } from "../../src/modules/travel-assistant/booking/valuejet/ValueJetTerminalBookOnHold";
 import { BookingJobRepository } from "../../src/modules/travel-assistant/storage/BookingJobRepository";
@@ -654,6 +655,23 @@ async function unitedUsfLogin(userId: string): Promise<{ userId: string; credent
     return null;
   }
 }
+
+// POST { userId, airline } — "reset" in the control room: this staff
+// member's saved airline sessions are dropped, so the next try logs in afresh.
+app.post("/internal/sessions/forget", async (req, res) => {
+  const { userId, airline } = (req.body ?? {}) as { userId?: string; airline?: string };
+  if (!userId || !airline) {
+    res.status(400).json({ error: "userId and airline are required" });
+    return;
+  }
+  try {
+    const cred = await UserCredentialRepository.findByUserAndAirline(userId, airline as never);
+    const forgotten = cred?.encryptedUsername ? forgetSessionsOf(decryptSecret(cred.encryptedUsername)) : 0;
+    res.json({ forgotten });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
 
 // POST { text } — "Q USF ABV-LOS 20 Dec": fares on the United USF login, for
 // the control room (TDIS, 2026-12-17). { route, date, lines } or 422.

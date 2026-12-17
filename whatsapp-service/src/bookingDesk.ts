@@ -115,6 +115,8 @@ export interface DeskApi {
   /** Opens an issued ValueJet ticket with this staff member's login (throws with the reason when it can't). */
   openTicket(input: { userId: string; pnr: string }): Promise<{ pnr: string; flights: string[]; screenshot: Buffer | null }>;
   /** Reschedules a United/Enugu/XeJet/Rano ticket: "quote" stops at the amount to pay; "done" went through (nothing to pay). */
+  /** "reset": the login's saved airline sessions are dropped (a fresh login next time). */
+  forgetSessions?(input: { userId: string; airline: string }): Promise<void>;
   /** "Q USF ...": fares on the United USF login, one line per flight. */
   usfQuote?(input: { text: string; quoted?: string }): Promise<{ route: string; date: string; lines: string[] }>;
   reschedule(input: { userId: string; airline: string; pnr: string; text: string; confirmFree?: boolean; time?: string }): Promise<
@@ -349,6 +351,14 @@ export function isUsfQuote(text: string): boolean {
   return USF_QUOTE.test(text);
 }
 
+/** How long a failed booking can still be started again with "reset". */
+export const RESET_WINDOW_MS = 6 * 60 * 60 * 1000;
+
+/** "reset" / "retry" in the control room. */
+export function isResetCommand(text: string): boolean {
+  return /^\s*(?:reset|retry|try again)\s*[.!]?\s*$/i.test(text);
+}
+
 export function isRescheduleTrigger(text: string): boolean {
   return /^\s*R\s+\S/i.test(text);
 }
@@ -420,6 +430,7 @@ export class BookingDesk {
   private replyChain = new Map<string, { base: string; changes: string[] }>();
   // An "R ..." message id -> the ticket it changed and what it asked, for a correction replying to it.
   private rescheduleBySource = new Map<string, EarlierReschedule>();
+  private failures: { req: DeskRequest; login: DeskLogin; at: number }[] = [];
   private waitingForLogin: DeskRequest[] = [];
   private busyLogins = new Map<string, number>(); // `${userId}:${airline}` -> bookings in progress
   // Free reschedules waiting for the control room's Y (go ahead) or N (cancel), newest last.
@@ -507,6 +518,13 @@ export class BookingDesk {
   async handle(msg: DeskMessage): Promise<boolean> {
     if (await this.handlePool(msg)) return true;
     const room = this.controlRoom.get();
+
+    // "reset" in the control room (TDIS, 2026-12-17): the failed booking is
+    // started again from the beginning, with a fresh airline login.
+    if (room && msg.chatId === room && isResetCommand(msg.text)) {
+      await this.reset(msg);
+      return true;
+    }
 
     if (msg.isGroup && /^\s*set\s+control\s+room\s*$/i.test(msg.text)) {
       const ok = this.controlRoom.set(msg.chatId, msg.senderIds);
@@ -1279,6 +1297,7 @@ export class BookingDesk {
       started = { jobId: "", status: "FAILED", error: errorText(err) };
     }
     if (started.status === "FAILED" || !started.jobId) {
+      this.rememberFailure(req, login);
       await this.toControlRoom(say("desk.booking_not_started", { airline, group: req.group, error: started.error ?? "unknown error" }));
       return "failed";
     }
@@ -1344,6 +1363,7 @@ export class BookingDesk {
           await this.toControlRoom(say("desk.instant_payment_room", { summary: this.requestSummary(req), login: login.name }));
           return "failed";
         }
+        this.rememberFailure(req, login);
         await this.toControlRoom(
           /could not be removed/i.test(reason)
             ? say("desk.insurance_stuck", { airline, group: req.group, login: login.name })
@@ -1352,6 +1372,7 @@ export class BookingDesk {
         return "failed";
       }
     }
+    this.rememberFailure(req, login);
     await this.toControlRoom(say("desk.booking_slow", { airline, group: req.group, job: jobId }));
     return "failed";
   }
@@ -1384,6 +1405,35 @@ export class BookingDesk {
     } catch (err) {
       await this.toControlRoom(say("desk.usf_quote_failed", { group, text: text || msg.quoted?.text || "", error: errorText(err) }));
     }
+  }
+
+  /** A booking that failed, kept for "reset" (newest last). */
+  private rememberFailure(req: DeskRequest, login: DeskLogin): void {
+    this.failures = this.failures.filter((f) => f.req.id !== req.id && Date.now() - f.at < RESET_WINDOW_MS);
+    this.failures.push({ req, login, at: Date.now() });
+    if (this.failures.length > 20) this.failures.shift();
+  }
+
+  private async reset(msg: DeskMessage): Promise<void> {
+    const fresh = this.failures.filter((f) => Date.now() - f.at < RESET_WINDOW_MS);
+    // Replying to the failure message picks that one; otherwise the latest.
+    const quoted = msg.quoted?.text ?? "";
+    const pick = (quoted && [...fresh].reverse().find((f) => quoted.includes(f.req.group))) || fresh.at(-1);
+    if (!pick) {
+      await this.toControlRoom(say("desk.reset_nothing"));
+      return;
+    }
+    this.failures = this.failures.filter((f) => f !== pick);
+    const old = pick.req;
+    const airline = old.details?.airline ?? "";
+    const loginAirline = old.usf ? "UNITED_USF" : airline;
+    await this.api.forgetSessions?.({ userId: pick.login.userId, airline: loginAirline }).catch((err) => console.warn("[booking-desk] forget sessions failed:", err));
+    const req: DeskRequest = { ...old, id: this.nextId++, timer: null, reminders: 0, stage: "booking" };
+    const current = this.byChat.get(req.chatId);
+    if (!current || current.stage === "done") this.byChat.set(req.chatId, req);
+    console.log(`[booking-desk] reset: #${old.id} ${old.group} again as #${req.id} with ${pick.login.name}'s login`);
+    await this.toControlRoom(say("desk.reset_again", { airline: AIRLINE_NAMES[airline] ?? airline, group: req.group, login: pick.login.name }));
+    await this.runWith(req, pick.login, false);
   }
 
   private async toControlRoom(text: string): Promise<void> {

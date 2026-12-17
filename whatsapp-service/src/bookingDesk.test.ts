@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { BookingDesk, takeSeats, airlineInText, isOpenTicketTrigger, isUsfQuote, pnrIn, isBareTrigger, isBookingTrigger, stripTrigger, REMINDER_MS, type DeskApi, type DeskMessage, type ReadResult } from "./bookingDesk";
+import { BookingDesk, takeSeats, airlineInText, isOpenTicketTrigger, isUsfQuote, isResetCommand, pnrIn, isBareTrigger, isBookingTrigger, stripTrigger, REMINDER_MS, type DeskApi, type DeskMessage, type ReadResult } from "./bookingDesk";
 
 const GROUP = "dons@g.us";
 const ROOM = "room@g.us";
@@ -842,5 +842,38 @@ describe("B USF: United on the USF login (TDIS, 2026-12-17)", () => {
     expect(note).toContain("USF book on hold — Don's group");
     expect(note).toContain("Selling at ₦95,000 per adult on the normal portal, booked at ₦150,000 on USF.");
     expect(note).toContain("Kindly advise pax.");
+  });
+});
+
+describe("reset in the control room (TDIS, 2026-12-17)", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it("a failed booking is started again with the same login and a fresh sign-in", async () => {
+    const { sent, say, roomSay, api } = setup([{ status: "ready", request: details, flight: { departureTime: "07:00", label: "07:00 AM" } }]);
+    api.forgetSessions = vi.fn(async () => {});
+    (api.job as ReturnType<typeof vi.fn>).mockResolvedValueOnce({ status: "FAILED", error: { message: "locator.waitFor: Timeout 15000ms exceeded." } });
+    await say("B United ABV LOS 2 Jan 7am Mr John Okafor 0803 j@x.com");
+    await roomSay("1");
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(sent.at(-1)!.text).toContain("failed");
+
+    expect(await roomSay("reset")).toBe(true);
+    expect(api.forgetSessions).toHaveBeenCalledWith({ userId: "u-florence", airline: "UNITED" });
+    expect(sent.filter((s) => s.chatId === ROOM).at(-1)!.text).toContain("again from the start");
+    expect(api.book).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(sent.find((s) => s.image)!.chatId).toBe(GROUP);
+
+    await roomSay("reset");
+    expect(sent.at(-1)!.text).toBe("Nothing to reset: no booking failed in the last 6 hours.");
+  });
+
+  it("reset outside the control room is not taken", async () => {
+    const { say } = setup([]);
+    expect(isResetCommand("reset")).toBe(true);
+    expect(isResetCommand("Retry")).toBe(true);
+    expect(isResetCommand("reset my password")).toBe(false);
+    expect(await say("reset")).toBe(false);
   });
 });

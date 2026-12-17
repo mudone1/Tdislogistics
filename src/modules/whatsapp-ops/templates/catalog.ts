@@ -805,6 +805,24 @@ export const TEMPLATES: TemplateDef[] = [
     "defaultText": "💼 USF book on hold — {group}\nPNR {pnr} ({pax})\nSelling at {normal} on the normal portal, booked at {usf} on USF.\nKindly advise pax."
   },
   {
+    "key": "desk.reset_again",
+    "group": "Booking desk (B, R, open tkt)",
+    "audience": "Staff",
+    "label": "Reset: trying again",
+    "description": "Control room, after \"reset\": the failed booking is being done again from the start.",
+    "placeholders": [{"name":"airline","required":true,"sample":"Enugu Air","description":"the airline"},{"name":"group","required":true,"sample":"Ms.Olabisi & TDIS","description":"the group"},{"name":"login","required":true,"sample":"Muhammed","description":"whose login"}],
+    "defaultText": "🔄 Trying the {airline} booking for {group} again from the start ({login}'s login, fresh sign-in)."
+  },
+  {
+    "key": "desk.reset_nothing",
+    "group": "Booking desk (B, R, open tkt)",
+    "audience": "Staff",
+    "label": "Reset: nothing to retry",
+    "description": "Control room, after \"reset\" when no booking failed in the last 6 hours.",
+    "placeholders": [],
+    "defaultText": "Nothing to reset: no booking failed in the last 6 hours."
+  },
+  {
     "key": "desk.login_group_set",
     "group": "Booking desk (B, R, open tkt)",
     "audience": "Staff",

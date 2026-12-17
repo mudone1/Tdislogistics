@@ -200,6 +200,18 @@ const SESSION_MAX_AGE_MS = 25 * 60 * 1000;
 
 // Drops the saved login for one account, so its next booking logs in from
 // scratch instead of reusing this session's cookies.
+/** Every saved session of this account, on every airline ("reset" in the control room). */
+export function forgetSessionsOf(username: string): number {
+  let n = 0;
+  for (const key of Array.from(sessionCache.keys())) {
+    if (key.endsWith(`:${username}`)) {
+      sessionCache.delete(key);
+      n++;
+    }
+  }
+  return n;
+}
+
 export function forgetSession(logTag: string, username: string): void {
   sessionCache.delete(`${logTag}:${username}`);
 }
@@ -604,7 +616,19 @@ export async function bookVarsPlatformOnHold(
     // --- Passenger details ---
     await reportStage("FILLING_PASSENGER_DETAILS");
     console.log(`[${logTag}] filling passenger details`);
-    await page.locator("#passenger1firstname").waitFor({ state: "visible", timeout: 15000 });
+    // The passenger page can be slow, or the Next click lost (TDIS,
+    // 2026-12-17: Enugu Air round trip timed out here twice): Next again,
+    // then a longer wait; a fresh login next time if it still doesn't come.
+    if (!(await page.locator("#passenger1firstname").waitFor({ state: "visible", timeout: 15000 }).then(() => true).catch(() => false))) {
+      console.log(`[${logTag}] passenger page not shown after 15s, clicking Next again (${page.url()})`);
+      await page.locator("#spinnerModal.in").waitFor({ state: "hidden", timeout: 10000 }).catch(() => {});
+      await clickNext(page, "products-retry", logTag).catch(() => {});
+      await page.locator("#passenger1firstname").waitFor({ state: "visible", timeout: 30000 }).catch(async (err) => {
+        forgetSession(logTag, credentials.username);
+        const body = (await page.locator("body").innerText().catch(() => "")).replace(/\s+/g, " ").slice(0, 300);
+        throw new Error(`The passenger page never opened (${page.url()}): ${body || String(err)}`);
+      });
+    }
     await page.locator("#passenger1title").selectOption({ label: request.passenger.title });
     await page.locator("#passenger1firstname").fill(request.passenger.firstName);
     await page.locator("#passenger1lastname").fill(request.passenger.lastName);
