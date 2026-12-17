@@ -9,6 +9,7 @@ RUN cd whatsapp-service && npm install
 RUN ln -s /app/whatsapp-service/node_modules /app/node_modules
 COPY whatsapp-service ./whatsapp-service
 COPY src/modules ./src/modules
+COPY src/flights/lib ./src/flights/lib
 COPY prisma ./prisma
 RUN cd whatsapp-service && npx prisma generate --schema=../prisma/schema.prisma
 RUN cd whatsapp-service && npm run build
