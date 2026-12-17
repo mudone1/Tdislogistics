@@ -821,3 +821,26 @@ describe("Q USF: United USF fares, control room only (TDIS, 2026-12-17)", () => 
     expect(isUsfQuote("Q usfabv")).toBe(false);
   });
 });
+
+describe("B USF: United on the USF login (TDIS, 2026-12-17)", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it("USF logins, no price for the group, both prices to the control room", async () => {
+    const { sent, say, roomSay, api } = setup([{ status: "ready", request: details, flight: { departureTime: "07:10", label: "07:10 AM", price: "₦95,000" } }]);
+    await say("B USF ABV to LOS 2 Jan 7am, Mr John Okafor, 08031234567, john@example.com");
+    expect((api.read as ReturnType<typeof vi.fn>).mock.calls[0]![0]).toMatch(/^United ABV to LOS/);
+    expect(api.logins).toHaveBeenCalledWith("UNITED_USF");
+    expect(sent.find((s) => s.chatId === ROOM)!.text).toContain("United USF booking request");
+    await roomSay("1");
+    expect(api.book).toHaveBeenCalledWith(expect.objectContaining({ request: expect.objectContaining({ airline: "UNITED_USF" }) }));
+    await vi.advanceTimersByTimeAsync(6000);
+    const pic = sent.find((s) => s.image)!;
+    expect(pic.chatId).toBe(GROUP);
+    expect(pic.text).toBe("*Kindly confirm the itinerary before advising issuance*");
+    const note = sent.filter((s) => s.chatId === ROOM).at(-1)!.text;
+    expect(note).toContain("USF book on hold — Don's group");
+    expect(note).toContain("Selling at ₦95,000 per adult on the normal portal, booked at ₦150,000 on USF.");
+    expect(note).toContain("Kindly advise pax.");
+  });
+});

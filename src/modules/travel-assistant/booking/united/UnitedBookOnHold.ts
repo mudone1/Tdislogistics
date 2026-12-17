@@ -50,3 +50,29 @@ export async function bookUnitedNigeriaOnHold(
     isCancelled
   );
 }
+
+/** United on the USF login (TDIS, 2026-12-17): same portal, the hold picture without the price. */
+export async function bookUnitedUsfOnHold(
+  credentials: BookOnHoldCredentials,
+  request: BookOnHoldRequest,
+  onStage?: OnBookingStage,
+  forceFreshLogin?: boolean,
+  isCancelled?: () => Promise<boolean>
+): Promise<BookOnHoldResult> {
+  return bookVarsPlatformOnHold(
+    credentials,
+    request,
+    {
+      logTag: "united-usf-booking",
+      loginUrl: LOGIN_URL,
+      requirementsUrl: REQUIREMENTS_URL,
+      mmbUrl: MMB_URL,
+      airlineLabel: "United Nigeria (USF)",
+      premiumFirst: true,
+      hidePrice: true,
+    },
+    onStage,
+    forceFreshLogin,
+    isCancelled
+  );
+}

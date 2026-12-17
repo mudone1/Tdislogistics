@@ -53,6 +53,9 @@ export interface VarsAirlineBookingConfig {
   // Business asked: a business fare when the flight has one, first class
   // only when it has no business.
   businessBeforeFirst?: boolean;
+  // United USF (TDIS, 2026-12-17): the customer group's hold picture shows
+  // no amounts; the price goes to the control room instead.
+  hidePrice?: boolean;
 }
 
 /** The cabin to book: on a premiumFirst airline, premium when it has seats, else business. */
@@ -928,7 +931,7 @@ export async function bookVarsPlatformOnHold(
     const [screenshot, verified] = await Promise.all([
       // Best-effort — a screenshot failure must never turn a real
       // successful hold into a failed job, so swallow and fall back to null.
-      holdPicture(page).catch(() => page.screenshot({ fullPage: true }).catch(() => null)),
+      holdPicture(page, config.hidePrice === true).catch(() => page.screenshot({ fullPage: true }).catch(() => null)),
       pnr ? verifyBookingReference(context, mmbUrl, pnr, request.passenger.lastName, logTag) : Promise.resolve(false),
     ]);
     const result = parseConfirmation(raw, screenshot, fareAmountFallback);
@@ -1366,7 +1369,25 @@ function parseConfirmation(raw: string, screenshot: Buffer | null, fareAmountFal
  * long "Manage My Booking" paragraph. The whole page when either end can't
  * be found.
  */
-export async function holdPicture(page: import("playwright").Page): Promise<Buffer> {
+/** Blanks every amount on the page ("NGN 98,000.00", "₦98,000", "98,000.00") before a picture. */
+export async function hideAmounts(page: import("playwright").Page): Promise<void> {
+  await page.evaluate(() => {
+    const money = /(?:NGN|₦)\s?\d[\d,]*(?:\.\d+)?|\b\d{1,3}(?:,\d{3})+(?:\.\d+)?\b|\b\d{4,}\.\d{2}\b/g;
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+      const t = n.textContent ?? "";
+      if (money.test(t)) n.textContent = t.replace(money, "");
+      money.lastIndex = 0;
+    }
+    for (const el of Array.from(document.querySelectorAll<HTMLInputElement>("input"))) {
+      if (money.test(el.value)) el.value = "";
+      money.lastIndex = 0;
+    }
+  }).catch(() => {});
+}
+
+export async function holdPicture(page: import("playwright").Page, hidePrice = false): Promise<Buffer> {
+  if (hidePrice) await hideAmounts(page);
   const box = await page.evaluate(() => {
     const leaves = Array.from(document.querySelectorAll<HTMLElement>("body *")).filter(
       (el) => el.offsetParent !== null && el.children.length === 0 && (el.textContent ?? "").trim()

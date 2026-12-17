@@ -152,6 +152,7 @@ type Stage = "reading" | "details" | "choose" | "cabin" | "login" | "booking" | 
 interface DeskRequest {
   id: number;
   kind: "book" | "open" | "reschedule"; // open: "open tkt" on a ValueJet ticket; reschedule: "R ..." on the others
+  usf?: boolean; // "B USF ...": United on the USF login (TDIS, 2026-12-17)
   pnr: string | null; // open and reschedule
   change?: RescheduleChange; // reschedule only
   time?: string; // reschedule: the flight time the group picked
@@ -198,6 +199,11 @@ export function isBookingTrigger(text: string): boolean {
 /** Bare "B" (a reply to an earlier request, to start it again). */
 export function isBareTrigger(text: string): boolean {
   return /^\s*b\s*[.!]?\s*$/i.test(text);
+}
+
+/** "B USF ..." (TDIS, 2026-12-17): a United booking on the USF login. */
+export function isUsfBooking(text: string): boolean {
+  return /^\s*b\s*[:,.\-]?\s*usf\b/i.test(text);
 }
 
 export function stripTrigger(text: string): string {
@@ -696,7 +702,9 @@ export class BookingDesk {
       changes,
       senderId: msg.senderId,
       sourceMessageId: msg.messageId,
-      text: stripTrigger(msg.text),
+      // USF is read as United (the flights and fares are United's).
+      text: isUsfBooking(msg.text) ? stripTrigger(msg.text).replace(/^usf\b/i, "United") : stripTrigger(msg.text),
+      ...(isUsfBooking(msg.text) ? { usf: true } : {}),
       stage: "reading",
       details: null,
       flights: [],
@@ -839,7 +847,7 @@ export class BookingDesk {
       return `🔁 ${AIRLINE_NAMES[req.details!.airline ?? ""] ?? req.details!.airline} rescheduling — ${req.group}\nChange to: ${to}`;
     }
     const d = req.details!;
-    const airline = AIRLINE_NAMES[d.airline ?? ""] ?? d.airline;
+    const airline = req.usf ? "United USF" : AIRLINE_NAMES[d.airline ?? ""] ?? d.airline;
     return [
       `📋 ${airline} booking request — ${req.group}`,
       `${d.origin} → ${d.destination} · ${formatDate(d.date)} · ${req.flight?.label ?? ""}`,
@@ -856,7 +864,7 @@ export class BookingDesk {
   private async askControlRoom(req: DeskRequest): Promise<void> {
     const airline = req.details!.airline!;
     try {
-      req.logins = await this.api.logins(airline);
+      req.logins = await this.api.logins(req.usf ? "UNITED_USF" : airline);
     } catch (err) {
       await this.toControlRoom(say("desk.logins_failed", { airline: AIRLINE_NAMES[airline] ?? airline, error: errorText(err) }));
       this.drop(req);
@@ -1259,7 +1267,7 @@ export class BookingDesk {
     let started: { jobId: string; status: string; error?: string };
     try {
       started = await this.api.book({
-        request: { ...req.details!, passengers },
+        request: { ...req.details!, passengers, ...(req.usf ? { airline: "UNITED_USF" } : {}) },
         departureTime: req.flight!.departureTime,
         returnTime: req.returnFlight?.departureTime,
         userId: login.userId,
@@ -1288,7 +1296,20 @@ export class BookingDesk {
         // Screenshot caption: the price alone ("153,000"), then the
         // reminder in bold (the PNR is on the screenshot itself).
         const lines: string[] = [];
-        if (job.result.totalPayable != null) lines.push(job.result.totalPayable.toLocaleString("en-US", { maximumFractionDigits: 2 }));
+        // USF: no price for the group; the control room compares it with the normal fare.
+        if (job.result.totalPayable != null && !req.usf) lines.push(job.result.totalPayable.toLocaleString("en-US", { maximumFractionDigits: 2 }));
+        if (req.usf) {
+          const seats = passengers.filter((p) => p.type !== "INFANT").length;
+          await this.toControlRoom(
+            say("desk.usf_booked", {
+              group: req.group,
+              normal: req.flight?.price ? `${req.flight.price} per adult` : "(no normal fare found)",
+              usf: job.result.totalPayable != null ? `₦${job.result.totalPayable.toLocaleString("en-US", { maximumFractionDigits: 2 })}` : "(no amount shown)",
+              pax: `${seats} passenger${seats === 1 ? "" : "s"}`,
+              pnr: job.result.pnr ?? "",
+            })
+          );
+        }
         lines.push(job.result.shortHold ? say("desk.expires_10_min") : "*Kindly confirm the itinerary before advising issuance*");
         const caption = lines.join("\n");
         // Text only when the screenshot can't be sent: the PNR goes in then.

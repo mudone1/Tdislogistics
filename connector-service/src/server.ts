@@ -17,7 +17,7 @@ import { searchGoogleFlights } from "./googleflights/GoogleFlightsSearch";
 import { duffelConfigured, searchDuffel } from "./duffel/DuffelSearch";
 import { flyBroSearcher, flyBroRouteCheck } from "./flybro/FlyBroSearch";
 import { bookEnuguAirOnHold } from "../../src/modules/travel-assistant/booking/enugu/EnuguBookOnHold";
-import { bookUnitedNigeriaOnHold } from "../../src/modules/travel-assistant/booking/united/UnitedBookOnHold";
+import { bookUnitedNigeriaOnHold, bookUnitedUsfOnHold } from "../../src/modules/travel-assistant/booking/united/UnitedBookOnHold";
 import { bookRanoAirOnHold } from "../../src/modules/travel-assistant/booking/rano/RanoBookOnHold";
 import { bookXeJetOnHold } from "../../src/modules/travel-assistant/booking/xejet/XeJetBookOnHold";
 import { rescheduleVarsTicket, VARS_PORTALS } from "../../src/modules/travel-assistant/booking/vars-platform/VarsReschedule";
@@ -263,6 +263,7 @@ app.get("/internal/travel-assistant/accounts/:airline", (req, res) => {
 const BOOK_ON_HOLD_HANDLERS: Record<string, typeof bookEnuguAirOnHold> = {
   ENUGU: bookEnuguAirOnHold,
   UNITED: bookUnitedNigeriaOnHold,
+  UNITED_USF: bookUnitedUsfOnHold,
   RANO: bookRanoAirOnHold,
   XEJET: bookXeJetOnHold,
   VALUEJET: bookValueJetViaTerminal,
@@ -285,6 +286,7 @@ const BOOK_ON_HOLD_HANDLERS: Record<string, typeof bookEnuguAirOnHold> = {
 const FARE_CLASS_PREFERENCE: Partial<Record<string, [string, string]>> = {
   ENUGU: ["Economy Promo", "Economy Saver"],
   UNITED: ["Economy Promo", "Economy Saver"],
+  UNITED_USF: ["Economy Promo", "Economy Saver"],
   // Not independently confirmed for XeJet's own deployment specifically —
   // reusing the pair verified live for Enugu/United since all three share
   // the exact same white-label VARS platform and, so far, identical

@@ -796,6 +796,15 @@ export const TEMPLATES: TemplateDef[] = [
     "defaultText": "⚠️ USF quote for {group} failed ({text}): {error}"
   },
   {
+    "key": "desk.usf_booked",
+    "group": "Booking desk (B, R, open tkt)",
+    "audience": "Staff",
+    "label": "USF booked on hold",
+    "description": "Control room, after a B USF hold: the normal fare and the USF amount (the group's picture has no price).",
+    "placeholders": [{"name":"group","required":true,"sample":"Testing group","description":"the group"},{"name":"normal","required":true,"sample":"₦95,000 per adult","description":"the fare on the normal United portal"},{"name":"usf","required":true,"sample":"₦180,000","description":"the amount on the USF hold"},{"name":"pax","required":true,"sample":"2 passengers","description":"passengers on the hold"},{"name":"pnr","required":true,"sample":"ABC123","description":"the booking reference"}],
+    "defaultText": "💼 USF book on hold — {group}\nPNR {pnr} ({pax})\nSelling at {normal} on the normal portal, booked at {usf} on USF.\nKindly advise pax."
+  },
+  {
     "key": "desk.login_group_set",
     "group": "Booking desk (B, R, open tkt)",
     "audience": "Staff",
