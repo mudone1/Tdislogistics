@@ -152,7 +152,7 @@ export function ComparisonSheet({ comparison, onClose }: { comparison: Compariso
       <div className="q-grid">
         <div className="q-form">
           <div className="muted" style={{ fontSize: 14, lineHeight: 1.5 }}>
-            Every airline on this search in one image: each airline&apos;s cheapest fare{r.tripType === "ROUND_TRIP" ? " for both legs" : r.tripType === "MULTI_CITY" ? " for every flight of the journey" : ""}, per adult and for your whole party.
+            Every flight in the list in one image, in the same order: its fare{r.tripType === "ROUND_TRIP" ? " for both legs" : r.tripType === "MULTI_CITY" ? " for every flight of the journey" : ""}, per adult and for your whole party.
             Pick a single flight from the list to get a full quotation instead.
           </div>
           <div className="note fare-change"><b>{FARE_CHANGE_NOTE}</b></div>

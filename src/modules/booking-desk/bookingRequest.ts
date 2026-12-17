@@ -1,4 +1,5 @@
 import { jsonCompletion } from "@/modules/travel-assistant/ai/llmClient";
+import { correctAirportsFromText } from "@/modules/travel-assistant/parser/airportCheck";
 import { findAirlineNames } from "@/flights/lib/airlines";
 import { parseFlightQuery } from "@/modules/travel-assistant/parser/parseFlightQuery";
 import { EMAIL_SEARCH_RE, findPhoneInText, normalizePhone } from "@/modules/travel-assistant/contactFields";
@@ -180,8 +181,10 @@ export async function readBookingRequest(text: string): Promise<BookingRequest> 
   const phoneRaw = typeof ai.phone === "string" && ai.phone.trim() ? ai.phone : findPhoneInText(text);
   const emailRaw = typeof ai.email === "string" && EMAIL_SEARCH_RE.test(ai.email) ? ai.email : (EMAIL_SEARCH_RE.exec(text)?.[0] ?? null);
 
-  const origin = code(ai.origin) ?? plain.origin;
-  const destination = code(ai.destination) ?? plain.destination;
+  // The airport actually named wins over the AI's (Asaba read as Abuja).
+  const airports = { origin: code(ai.origin) ?? plain.origin, destination: code(ai.destination) ?? plain.destination };
+  correctAirportsFromText(airports, text);
+  const { origin, destination } = airports;
   // "Enugu" alone, when the route doesn't go to or from Enugu: Enugu Air.
   const enuguAir = !airline && /\benugu\b/i.test(text) && origin !== "ENU" && destination !== "ENU" ? ("ENUGU" as const) : null;
   return {

@@ -24,6 +24,7 @@ import {
 } from "../nameFormat";
 import { EMAIL_RE, EMAIL_SEARCH_RE, findPhoneInText, normalizePhone } from "../contactFields";
 import { parseFlightQuery } from "../parser/parseFlightQuery";
+import { correctAirportsFromText } from "../parser/airportCheck";
 import { directBookingLinksBlock, airlinesServingRoute, DIRECT_LINK_AIRLINES, FLYBRO_AIRLINES, LINK_CHECK_AIRLINES } from "../search/directBookingLinks";
 import { airlinesForChosen, airlinesToQuery, chosenWithoutFares, keepChosenAirlines, searchAllAirlines, callSearchWithRetry, type FailedAirline } from "../search/quoteSearch";
 import { airlineChoice, airlinesNamedIn } from "@/flights/lib/airlines";
@@ -1128,6 +1129,7 @@ function mergeEntitiesIntoSlots(slots: ConversationSlots, turn: AssistantTurn, r
   const priorOrigin = slots.origin;
   const priorDestination = slots.destination;
   const priorDate = slots.date;
+  correctAirportsFromText(e, rawMessage);
   if (e.origin) slots.origin = e.origin.toUpperCase();
   if (e.destination) slots.destination = e.destination.toUpperCase();
   if (e.date) slots.date = e.date;

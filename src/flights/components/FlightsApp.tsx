@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { CONTACT } from "@/flights/lib/config";
 import { addDays, fromISODate, startOfToday, toISODate } from "@/flights/lib/dates";
 import { formatNaira } from "@/flights/lib/money";
-import type { FlightOffer, LegKey, SortKey } from "@/flights/features/results/model";
+import { sortOffers, type FlightOffer, type LegKey, type SortKey } from "@/flights/features/results/model";
 import { paxSummary } from "@/flights/features/search/format";
 import { emptyRequest, requestFromQuery, requestToQuery, validateRequest, type SearchRequest } from "@/flights/features/search/model";
 import { useFlightSearch } from "@/flights/features/search/useFlightSearch";
@@ -112,11 +112,20 @@ export function FlightsApp() {
     return search.legs.map((l, i) => ({ label: l.label, offer: selected[i]! }));
   }, [search, selected]);
 
+  // The options image holds exactly what the list shows: every flight, with
+  // the same airline filter and order (TDIS, 2026-12-17).
   const comparison: Comparison | null = useMemo(() => {
     if (!search) return null;
-    const legs = search.legs.map((l) => ({ label: l.label, origin: l.origin, destination: l.destination, date: l.date, offers: l.offers, onRequest: l.onRequest }));
+    const legs = search.legs.map((l, i) => ({
+      label: l.label,
+      origin: l.origin,
+      destination: l.destination,
+      date: l.date,
+      offers: sortOffers(l.offers.filter((o) => i !== leg || !airlineFilter || o.airline === airlineFilter), sort),
+      onRequest: l.onRequest,
+    }));
     return { request: search.request, legs, generatedAt: new Date(), contact: CONTACT };
-  }, [search]);
+  }, [search, leg, airlineFilter, sort]);
 
   const pricing = chosen && search ? priceTrip(chosen, search.request.passengers) : null;
   const picked = selected.filter(Boolean).length;

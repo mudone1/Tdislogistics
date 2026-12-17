@@ -268,11 +268,19 @@ export function SearchCard({ request, onChange, onSearch }: {
       )}
       {pop && pop.kind !== "pax" && pop.kind !== "cabin" && pop.kind !== "airlines" && (
         <AirportPicker style={pop.style}
-          exclude={pop.kind === "origin" ? r.destination : pop.kind === "destination" ? r.origin : nextLegOrigin(r, Number(pop.kind.slice(8)))}
+          // Every airport is listed on both sides (TDIS, 2026-12-17: Lagos was
+          // missing from "From" while it was the destination). Picking the
+          // other side's airport swaps the two.
+          exclude={pop.kind === "origin" || pop.kind === "destination" ? null : nextLegOrigin(r, Number(pop.kind.slice(8)))}
           onClose={() => setPop(null)}
           onPick={(code) => {
             const kind = pop.kind as RequiredField;
             setPop(null);
+            const other = kind === "origin" ? "destination" : kind === "destination" ? "origin" : null;
+            if (other && r[other] === code) {
+              apply(withField(withField(r, kind, code), other, (kind === "origin" ? r.origin : r.destination) ?? null), [kind, other]);
+              return;
+            }
             if (ask.includes(kind)) answer(kind, code); else apply(withField(r, kind, code), [kind]);
           }} />
       )}

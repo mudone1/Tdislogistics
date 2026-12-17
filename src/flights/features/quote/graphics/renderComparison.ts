@@ -3,7 +3,7 @@ import { PUBLISHED_PAX_FARE_RULES } from "@/flights/lib/fareRules";
 import { cityOf } from "@/flights/lib/airports";
 import { formatDuration, formatLongDate, MON } from "@/flights/lib/dates";
 import { formatNaira } from "@/flights/lib/money";
-import { cheapestPerAirline, type FlightOffer } from "@/flights/features/results/model";
+import { type FlightOffer } from "@/flights/features/results/model";
 import { paxSummary } from "@/flights/features/search/format";
 import { journeyCities, totalPassengers } from "@/flights/features/search/model";
 import { priceTrip } from "../pricing";
@@ -21,9 +21,9 @@ export interface ComparisonRender {
   pages: ComparisonPage[];
 }
 
-/** Rows per leg: one per airline, cheapest first. */
+/** Rows per leg: every flight listed on the page, in its order (TDIS, 2026-12-17). */
 function rowsPerLeg(cmp: Comparison): FlightOffer[][] {
-  return cmp.legs.map((l) => cheapestPerAirline(l.offers));
+  return cmp.legs.map((l) => l.offers);
 }
 
 function notesText(cmp: Comparison): string {
@@ -122,8 +122,8 @@ function drawRow(pen: Pen, o: FlightOffer, y: number, h: number, mark: HTMLImage
   pen.airlineMark(mark, airlineInitials(o.airline), 104, mid, big ? 26 : 21);
   const nameSize = big ? 22 : 19;
   pen.fit(o.airline, 142, mid - (big ? 6 : 3), 250, nameSize, pen.t.ink, 800);
-  const more = new Set(legOffers.filter((x) => x.airline === o.airline).map((x) => x.departure)).size - 1;
-  const sub = [o.flightNumber, o.cabin, more > 0 ? `+${more} more time${more > 1 ? "s" : ""}` : ""].filter(Boolean).join(" · ");
+  void legOffers;
+  const sub = [o.flightNumber, o.fareClass ?? o.cabin].filter(Boolean).join(" · ");
   pen.fit(sub, 142, mid + (big ? 20 : 17), 250, big ? 14 : 13, pen.t.grey, 500);
 
   pen.text(o.departure, 440, mid + 8, big ? 30 : 25, pen.t.ink, 800, "center");
