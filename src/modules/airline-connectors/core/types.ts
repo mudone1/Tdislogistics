@@ -10,6 +10,7 @@ export type AirlineKey =
   | "NGEAGLE"
   | "ENUGU"
   | "UNITED"
+  | "UNITED_USF" // United's second agent login; reschedules only
   | "RANO"
   | "XEJET"
   | "VALUEJET";

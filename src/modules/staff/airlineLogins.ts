@@ -4,11 +4,12 @@ import { prisma } from "@/lib/prisma";
 // The airlines staff keep their own agent-portal logins for, used by the
 // WhatsApp booking desk to book on hold. Each has a book-on-hold automation
 // on connector-service (BOOK_ON_HOLD_HANDLERS).
-export const STAFF_LOGIN_AIRLINES = ["UNITED", "ENUGU", "RANO", "XEJET", "VALUEJET"] as const satisfies readonly AirlineKey[];
+export const STAFF_LOGIN_AIRLINES = ["UNITED", "UNITED_USF", "ENUGU", "RANO", "XEJET", "VALUEJET"] as const satisfies readonly AirlineKey[];
 export type StaffLoginAirline = (typeof STAFF_LOGIN_AIRLINES)[number];
 
 export const STAFF_LOGIN_AIRLINE_NAMES: Record<StaffLoginAirline, string> = {
   UNITED: "United Nigeria",
+  UNITED_USF: "United Nigeria (USF)",
   ENUGU: "Enugu Air",
   RANO: "Rano Air",
   XEJET: "XeJet",

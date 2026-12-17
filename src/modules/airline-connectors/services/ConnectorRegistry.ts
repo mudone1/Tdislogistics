@@ -1,3 +1,4 @@
+import { airlineKeyToDisplayName } from "../core/airlineNameMap";
 import type { IAirlineConnector } from "../interfaces/IAirlineConnector";
 import type { AirlineKey } from "../core/types";
 import { AirPeaceConnector } from "../connectors/airpeace/AirPeaceConnector";
@@ -22,7 +23,8 @@ export interface ConnectorMeta {
  * connector class directly. That's what makes adding Category B airlines
  * later a registry-only change (see connectors/README.md).
  */
-const factories: Record<AirlineKey, () => IAirlineConnector> = {
+// UNITED_USF is a second United login for reschedules only: no connector of its own.
+const factories: Partial<Record<AirlineKey, () => IAirlineConnector>> = {
   AIRPEACE: () => new AirPeaceConnector(),
   AERO: () => new AeroConnector(),
   ARIK: () => new ArikConnector(),
@@ -49,7 +51,7 @@ export const ConnectorRegistry = {
 
   listAll(): ConnectorMeta[] {
     return (Object.keys(factories) as AirlineKey[]).map((airline) => {
-      const instance = factories[airline]();
+      const instance = factories[airline]!();
       return { airline, displayName: instance.displayName };
     });
   },
@@ -59,7 +61,9 @@ export const ConnectorRegistry = {
   },
 
   getDisplayName(airline: AirlineKey): string {
-    const instance = factories[airline]();
+    const factory = factories[airline];
+    if (!factory) return airlineKeyToDisplayName(airline);
+    const instance = factory();
     return instance.displayName;
   },
 };

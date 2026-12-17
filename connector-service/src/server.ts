@@ -634,6 +634,24 @@ const personalLoginQueues = new Map<string, Promise<void>>();
 // group) with the picked staff member's login — see VarsReschedule.ts.
 // Returns { status: "quote", amount } with the payment page picture, or
 // { status: "done" } when the change cost nothing and went through.
+/** The new flight is full on USF ("sold out", no seats, no flight that day). */
+const USF_SOLD_OUT = /sold out|seats? left|no flight on|no flight at|no fare/i;
+
+/** A United USF login: this staff member's, else any saved one. Null when none is saved. */
+async function unitedUsfLogin(userId: string): Promise<{ userId: string; credentials: { username: string; password: string } } | null> {
+  try {
+    const own = await UserCredentialRepository.findByUserAndAirline(userId, "UNITED_USF");
+    const cred = own?.encryptedUsername && own.encryptedPassword
+      ? own
+      : (await UserCredentialRepository.listByAirline("UNITED_USF")).find((c) => c.encryptedUsername && c.encryptedPassword);
+    if (!cred) return null;
+    return { userId: cred.userId, credentials: { username: decryptSecret(cred.encryptedUsername), password: decryptSecret(cred.encryptedPassword) } };
+  } catch (err) {
+    console.warn(`[reschedule] no USF login: ${err instanceof Error ? err.message : String(err)}`);
+    return null;
+  }
+}
+
 app.post("/internal/vars/reschedule", async (req, res) => {
   const { userId, airline, pnr, text, confirmFree } = (req.body ?? {}) as {
     userId?: string;
@@ -682,7 +700,36 @@ app.post("/internal/vars/reschedule", async (req, res) => {
   personalLoginQueues.set(loginKey, run);
   await run;
   if (personalLoginQueues.get(loginKey) === run) personalLoginQueues.delete(loginKey);
-  const done = outcome as Outcome;
+  let done = outcome as Outcome;
+  // United tickets booked on the USF login aren't found with the normal one:
+  // try USF, and when USF has no seat on the new flight, staff mail United
+  // (TDIS, 2026-12-17).
+  if (!done.ok && airline === "UNITED" && /couldn't open booking/i.test(done.error)) {
+    const usf = await unitedUsfLogin(userId);
+    if (usf) {
+      console.log(`[reschedule] UNITED ${pnr} not found on the United login, trying USF`);
+      const usfKey = `${usf.userId}:UNITED_USF`;
+      const prior = personalLoginQueues.get(usfKey) ?? Promise.resolve();
+      let usfOutcome = { ok: false, error: "not run" } as Outcome;
+      const usfRun = prior.then(async () => {
+        try {
+          usfOutcome = { ok: true, result: await rescheduleVarsTicket(portal, usf.credentials, pnr, change, confirmFree === true) };
+        } catch (err) {
+          usfOutcome = { ok: false, error: err instanceof Error ? err.message : String(err) };
+        }
+      });
+      personalLoginQueues.set(usfKey, usfRun);
+      await usfRun;
+      if (personalLoginQueues.get(usfKey) === usfRun) personalLoginQueues.delete(usfKey);
+      done = usfOutcome as Outcome;
+      if (!done.ok && USF_SOLD_OUT.test(done.error)) {
+        console.log(`[reschedule] UNITED ${pnr} sold out on USF (${done.error}): mail United`);
+        const route = change.origin && change.destination ? `${change.origin}-${change.destination}` : null;
+        res.json({ status: "mail", lastName: null, lastNames: [], flights: [], route, time: change.time, label: "United Nigeria (USF)" });
+        return;
+      }
+    }
+  }
   if (!done.ok) {
     console.warn(`[reschedule] ${airline} ${pnr} failed: ${done.error}`);
     res.status(422).json({ error: done.error });

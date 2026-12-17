@@ -325,7 +325,7 @@ export function missingDetails(req: BookingRequest, today = lagosToday()): strin
   if (!req.airline) {
     missing.push(
       req.airlineText
-        ? `airline — we book on hold for ${STAFF_LOGIN_AIRLINES.map((a) => STAFF_LOGIN_AIRLINE_NAMES[a]).join(", ")} (not ${req.airlineText})`
+        ? `airline — we book on hold for ${STAFF_LOGIN_AIRLINES.filter((a) => a !== "UNITED_USF").map((a) => STAFF_LOGIN_AIRLINE_NAMES[a]).join(", ")} (not ${req.airlineText})`
         : "airline"
     );
   }

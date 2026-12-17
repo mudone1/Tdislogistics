@@ -32,6 +32,9 @@ enum AirlineKey {
   // Category B — all four now implemented on the shared VARS/Videcom
   // connector base (see connectors/vars/BaseVarsConnector.ts).
   UNITED
+  // United's second agent login (same portal, other account): tickets booked
+  // there aren't found with the normal United login (TDIS, 2026-12-17).
+  UNITED_USF
   RANO
   ENUGU
   XEJET

@@ -16,6 +16,7 @@ export const AIRLINE_KEY_TO_DISPLAY_NAME: Record<AirlineKey, string> = {
   NGEAGLE: "NG Eagle",
   ENUGU: "Enugu Air",
   UNITED: "United Nigeria",
+  UNITED_USF: "United Nigeria (USF)",
   RANO: "Rano Air",
   XEJET: "XeJet",
   VALUEJET: "ValueJet",
