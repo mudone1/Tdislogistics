@@ -7,6 +7,7 @@ import makeWASocket, {
   normalizeMessageContent,
 } from "@whiskeysockets/baileys";
 import qrcode from "qrcode-terminal";
+import { LoginPool, filePoolStore } from "./loginPool";
 import P from "pino";
 import { readdirSync, rmSync } from "fs";
 import { join } from "path";
@@ -43,7 +44,8 @@ const bookingDesk = new BookingDesk(
     groupDescription: (chatId) => (liveGroupDescription ? liveGroupDescription(chatId) : Promise.resolve("")),
     record: (e) => opsEvent("DESK_RESULT", e.result === "failed" ? "WARN" : "INFO", { workflow: "BOOKING", detail: e }),
   },
-  controlRoom
+  controlRoom,
+  new LoginPool(filePoolStore(), alertNumber)
 );
 import { isPaymentTagReply, handlePaymentTagReply } from "./depositTracking";
 import { isBalanceUpdateMessage, handleBalanceUpdateMessage } from "./balanceUpdateTracking";

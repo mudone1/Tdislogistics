@@ -38,8 +38,11 @@ function cheapestByBucket(option: FlightOption): Map<string, { fare: number; nam
  * offer (only then): the next cabin up that has seats, else the nearest one
  * below, with its cheapest fare.
  */
-export function fareForCabin(option: FlightOption, cabin: DeskCabin): { price: string | null; offer: CabinOffer | null } {
+export function fareForCabin(option: FlightOption, cabin: DeskCabin): { price: string | null; offer: CabinOffer | null; soldOut?: boolean } {
   const byBucket = cheapestByBucket(option);
+  // Fares listed, none bookable: the flight is sold out (no fares at all is
+  // left alone: some searches don't give them).
+  if (byBucket.size === 0 && option.fareClasses.length > 0) return { price: null, offer: null, soldOut: true };
   const asked = BUCKET_OF[cabin];
   const own = byBucket.get(asked);
   if (own) return { price: naira(own.fare), offer: null };

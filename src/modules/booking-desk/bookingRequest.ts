@@ -1,4 +1,5 @@
 import { jsonCompletion } from "@/modules/travel-assistant/ai/llmClient";
+import { findAirlineNames } from "@/flights/lib/airlines";
 import { parseFlightQuery } from "@/modules/travel-assistant/parser/parseFlightQuery";
 import { EMAIL_SEARCH_RE, findPhoneInText, normalizePhone } from "@/modules/travel-assistant/contactFields";
 import { caseAsWritten, splitPassengerName } from "./passengerName";
@@ -118,7 +119,9 @@ Return ONLY JSON:
  "cabin": "economy"|"premium"|"business"|"first"|null, "passengers": [{"title": string|null, "gender": "male"|"female"|null, "fullName": string, "femaleNames": [string], "dateOfBirth": "YYYY-MM-DD"|null}],
  "phone": string|null, "email": string|null}
 Rules:
-- airline: the airline named, as written (e.g. "United", "Enugu Air", "Rano", "XeJet", "ValueJet").
+- airline: the airline named (e.g. "United", "Enugu Air", "Rano", "XeJet", "ValueJet"). VK means ValueJet, UN means United,
+  "Enugu" on its own (not a city in the route) means Enugu Air. Read a misspelt name as the airline it is closest to
+  ("valujet", "vaue jet" -> "ValueJet"; "unitd" -> "United"; "xjet" -> "XeJet"; "ranno" -> "Rano").
 - origin/destination: 3-letter IATA codes (Abuja=ABV, Lagos=LOS, Port Harcourt=PHC, Kano=KAN, Enugu=ENU, Owerri=QOW, Asaba=ABB, Benin=BNI, Calabar=CBQ, Uyo=QUO, Kaduna=KAD, Sokoto=SKO, Maiduguri=MIU, Yola=YOL, Jos=JOS, Ilorin=ILR, Akure=AKR, Gombe=GMO, Bauchi=BCU, Katsina=DKA, Minna=MXJ, Makurdi=MDI, Warri=QRW, Ibadan=IBA).
 - date: resolve words like "tomorrow" or "Friday" against today's date, given below.
 - time: the departure time asked for, exactly as written ("7am", "13:00", "1 pm"), or null.
@@ -157,7 +160,7 @@ export async function readBookingRequest(text: string): Promise<BookingRequest> 
 
   const plain = parseFlightQuery(text);
   const airlineText = typeof ai.airline === "string" && ai.airline.trim() ? ai.airline.trim() : null;
-  const airline = toStaffLoginAirline(airlineText) ?? airlineFromText(text);
+  const airline = toStaffLoginAirline(airlineText) ?? airlineFromText(airlineText ?? "") ?? airlineFromText(text);
   const aiPassengers = Array.isArray(ai.passengers) && ai.passengers.length > 0 ? ai.passengers : titledLines(text);
   if (aiPassengers !== ai.passengers && aiPassengers.length > 0) console.warn(`[booking-desk] AI gave no passengers; read ${aiPassengers.length} from titled lines`);
   const passengers = aiPassengers
@@ -177,11 +180,15 @@ export async function readBookingRequest(text: string): Promise<BookingRequest> 
   const phoneRaw = typeof ai.phone === "string" && ai.phone.trim() ? ai.phone : findPhoneInText(text);
   const emailRaw = typeof ai.email === "string" && EMAIL_SEARCH_RE.test(ai.email) ? ai.email : (EMAIL_SEARCH_RE.exec(text)?.[0] ?? null);
 
+  const origin = code(ai.origin) ?? plain.origin;
+  const destination = code(ai.destination) ?? plain.destination;
+  // "Enugu" alone, when the route doesn't go to or from Enugu: Enugu Air.
+  const enuguAir = !airline && /\benugu\b/i.test(text) && origin !== "ENU" && destination !== "ENU" ? ("ENUGU" as const) : null;
   return {
-    airline,
-    airlineText: airline ? null : airlineText,
-    origin: code(ai.origin) ?? plain.origin,
-    destination: code(ai.destination) ?? plain.destination,
+    airline: airline ?? enuguAir,
+    airlineText: airline ?? enuguAir ? null : airlineText,
+    origin,
+    destination,
     date,
     time: timeParsed ? toHHMM(timeParsed) : null,
     returnDate,
@@ -299,6 +306,8 @@ export function fixRepeatedSurname<T extends { firstName: string; lastName: stri
 
 function airlineFromText(text: string): StaffLoginAirline | null {
   const t = text.toLowerCase();
+  const named = findAirlineNames(t).ids.map((id) => toStaffLoginAirline(id)).find(Boolean);
+  if (named) return named;
   if (/\bunited\b/.test(t)) return "UNITED";
   if (/\benugu\s*air\b/.test(t)) return "ENUGU";
   if (/\brano\b/.test(t)) return "RANO";

@@ -1,4 +1,5 @@
 import { SEARCH_ONLY_MODE } from "./config";
+import { airlinesNamedIn, findAirlineNames } from "../../src/flights/lib/airlines";
 import { askAssistant, askReturnLeg } from "./assistantClient";
 import { mentionsBot, stripTrigger } from "./messageHandler";
 import type { IncomingMessage, MessageSender } from "./messageHandler";
@@ -144,6 +145,28 @@ export function stripQuoteTrigger(text: string): string {
   return text.replace(/^\s*q(?:\s*[:,.\-]\s*|\s+)/i, "").trim();
 }
 
+function isBookingRequest(text: string): boolean {
+  return /^\s*b(?:\s*[:,.\-]\s*|\s+)\S/i.test(text);
+}
+
+/**
+ * The quote for a booking request: its route, date and time, without the
+ * airline (unless the Q names one), names or contacts.
+ */
+export function quoteOfBooking(booking: string, q: string): string {
+  const trip = findAirlineNames(booking.replace(/^\s*b(?:\s*[:,.\-]\s*|\s+)/i, ""))
+    .rest.replace(/[\w.+-]+@[\w-]+\.[\w.]+/g, " ")
+    .replace(/\+?\d[\d\s-]{8,}\d/g, " ")
+    .replace(/[ \t]+/g, " ")
+    .trim();
+  const airline = q && airlinesNamedIn(q).length > 0;
+  return [
+    `Quote this trip${airline ? "" : " on every airline"} (route, date and time only; ignore any names and contacts):`,
+    trip,
+    ...(q ? ["", `With these changes (they replace the trip's details):`, q] : []),
+  ].join("\n");
+}
+
 /** An earlier request (or quote) to search again, with a reply's changes replacing its details. */
 export function withChanges(earlier: string, changes: string): string {
   return `Earlier request:\n${earlier}\n\nSearch it again with these changes (they replace the earlier details; keep everything else as it was):\n${changes}`;
@@ -151,6 +174,12 @@ export function withChanges(earlier: string, changes: string): string {
 
 /** What a group message asks to be quoted, or null when it doesn't ask. */
 export function groupQuoteRequest(text: string, quotedText: string | undefined, tagged: boolean): string | null {
+  // Q replying to a "B ..." booking request (TDIS, 2026-12-17): its route
+  // and date only, for every airline unless the Q names one.
+  const quotedB = quotedText?.trim() ?? "";
+  if (isBookingRequest(quotedB) && (isBareQuoteTrigger(text) || isQuoteTrigger(text))) {
+    return quoteOfBooking(quotedB, isBareQuoteTrigger(text) ? "" : stripQuoteTrigger(text));
+  }
   if (isBareQuoteTrigger(text)) return quotedText?.trim() ? stripQuoteTrigger(quotedText) || quotedText.trim() : null;
   if (isQuoteTrigger(text)) {
     // "Q 22 Dec" replying to an earlier request or quote (TDIS, 2026-12-15):

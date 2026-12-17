@@ -135,6 +135,13 @@ export async function bookValueJetViaTerminal(
     await stage("CREATING_HOLD");
     const record = await terminal.run("ER", 30000);
     const pnr = readPnr(record);
+    // "CHECK ITIN/PAX": the seat taken is gone by the time it's saved (TDIS,
+    // 2026-12-17). Remove it (X1); the booking desk then offers what is
+    // still available.
+    if (!pnr && /CHECK\s+ITIN/i.test(record)) {
+      await terminal.run("X1", 10000).catch(() => {});
+      throw new Error(`SEAT_GONE: the seat on the ${firstDeparture ?? ""} flight is no longer available (${tidy(record)})`);
+    }
     if (!pnr) throw new Error(`The booking didn't save: ${tidy(record)}`);
     saved = true;
     console.log(`[${LOG}] saved, PNR ${pnr}`);

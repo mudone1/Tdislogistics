@@ -231,6 +231,9 @@ export type CabinBucket = "Economy" | "Premium Eco" | "Business";
 
 export function requestedCabins(text: string): CabinBucket[] {
   const t = text.toLowerCase();
+  // "Q all" / "Q ABV LOS all ValueJet": every cabin (TDIS, 2026-12-17).
+  // Not "all airlines" / "all of" / "all the".
+  if (/\ball\b(?!\s+(?:airlines?|of|the|flights?)\b)/.test(t)) return ["Economy", "Premium Eco", "Business"];
   const premium = /\bpremium\b/.test(t);
   // "premium economy" asks for premium, not plain economy.
   const withoutPremiumEco = t.replace(/\bpremium\s+eco(?:nomy)?\b/g, " ");

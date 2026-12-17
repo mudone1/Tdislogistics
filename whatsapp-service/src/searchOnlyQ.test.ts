@@ -87,3 +87,20 @@ describe("changes replying to a Q request, without Q", () => {
     expect(groupQuoteRequest("Lagos to Abuja 28/12/26", "Good morning", false)).toBeNull();
   });
 });
+
+describe("Q replying to a B request (TDIS, 2026-12-17)", () => {
+  const b = "B United ABV to LOS 20 Dec 7am\nMr John Okafor\n08031234567 john@example.com";
+  it("bare Q: route, date and time on every airline, no names' contacts or airline", () => {
+    const q = groupQuoteRequest("Q", b, false)!;
+    expect(q).toContain("on every airline");
+    expect(q).toContain("abv to los 20 dec 7am");
+    expect(q).not.toMatch(/united/i);
+    expect(q).not.toContain("08031234567");
+    expect(q).not.toContain("john@example.com");
+  });
+  it("Q with an airline: that airline", () => {
+    const q = groupQuoteRequest("Q ValueJet", b, false)!;
+    expect(q).not.toContain("on every airline");
+    expect(q).toContain("ValueJet");
+  });
+});

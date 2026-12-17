@@ -13,7 +13,11 @@ export const dynamic = "force-dynamic";
 //   error:   the search itself failed
 // price: the cheapest fare in the asked cabin ("₦95,000"), null when that
 // cabin has no seats; offer: then the next cabin that has seats, with its fare.
-type Flight = { departureTime: string; label: string; seatStatus?: string | null; price?: string | null; offer?: CabinOffer | null };
+type Flight = { departureTime: string; label: string; seatStatus?: string | null; price?: string | null; offer?: CabinOffer | null; soldOut?: boolean };
+
+// Flights that can still be booked (TDIS, 2026-12-17: a sold-out flight is
+// said so, and only what's available is listed, with prices).
+const bookable = (flights: Flight[]) => flights.filter((f) => !f.soldOut);
 
 async function flightsOn(airline: string, from: string, to: string, date: string, cabin: DeskCabin): Promise<{ flights: Flight[]; error?: string }> {
   const result = await callSearch(airline as never, from, to, date, AIRLINE_TIMEOUT_MS[airline] ?? 45000);
@@ -42,12 +46,14 @@ function changeList(changes: string): string[] {
 
 export async function POST(req: Request) {
   if (!bookingDeskAuthorized(req)) return unauthorized();
-  const { text, departureTime, contactDefaults, changes } = (await req.json().catch(() => ({}))) as {
+  const { text, departureTime, contactDefaults, changes, soldOutTimes } = (await req.json().catch(() => ({}))) as {
     text?: string;
     departureTime?: string;
     contactDefaults?: string;
     changes?: string; // a reply's new details: they replace the earlier request's
+    soldOutTimes?: string[]; // outbound times found sold out while booking ("07:10")
   };
+  const gone = new Set(Array.isArray(soldOutTimes) ? soldOutTimes : []);
   if (!text?.trim()) return Response.json({ error: "text is required" }, { status: 400 });
 
   const read =
@@ -70,10 +76,15 @@ export async function POST(req: Request) {
   } else {
     const out = await flightsOn(airline, request.origin!, request.destination!, request.date!, request.cabin);
     if (out.error) return Response.json({ status: "error", message: `Couldn't search ${airline}: ${out.error}`, request });
+    out.flights = out.flights.map((f) => (gone.has(f.departureTime) ? { ...f, price: null, offer: null, soldOut: true } : f));
     if (out.flights.length === 0) return Response.json({ status: "none", request });
     flight = request.time ? matchFlightTime(request.time, out.flights) : out.flights.length === 1 ? out.flights[0] : null;
+    const soldOut = flight?.soldOut ? flight.label : null;
+    if (soldOut) flight = null;
     if (!flight) {
-      return Response.json({ status: "choose", leg: "outbound", request, flights: out.flights, askedTime: request.time ? to12h(request.time) : null });
+      const open = bookable(out.flights);
+      if (open.length === 0) return Response.json({ status: "none", request, soldOut: true });
+      return Response.json({ status: "choose", leg: "outbound", request, flights: open, askedTime: request.time ? to12h(request.time) : null, soldOut });
     }
   }
   if (!request.returnDate) return Response.json({ status: "ready", request, flight });
@@ -81,15 +92,20 @@ export async function POST(req: Request) {
   const back = await backSearch!;
   if (back.error) return Response.json({ status: "error", message: `Couldn't search ${airline} for the return: ${back.error}`, request });
   if (back.flights.length === 0) return Response.json({ status: "none", leg: "return", request });
-  const returnFlight = request.returnTime ? matchFlightTime(request.returnTime, back.flights) : back.flights.length === 1 ? back.flights[0] : null;
+  let returnFlight = request.returnTime ? matchFlightTime(request.returnTime, back.flights) : back.flights.length === 1 ? back.flights[0] : null;
+  const backSoldOut = returnFlight?.soldOut ? returnFlight.label : null;
+  if (backSoldOut) returnFlight = null;
   if (!returnFlight) {
+    const open = bookable(back.flights);
+    if (open.length === 0) return Response.json({ status: "none", leg: "return", request, soldOut: true });
     return Response.json({
       status: "choose",
       leg: "return",
       request,
       flight,
-      flights: back.flights,
+      flights: open,
       askedTime: request.returnTime ? to12h(request.returnTime) : null,
+      soldOut: backSoldOut,
     });
   }
   return Response.json({ status: "ready", request, flight, returnFlight });

@@ -26,7 +26,7 @@ describe("booking desk fare in the asked cabin", () => {
   it("first class is offered as first class", () => {
     expect(fareForCabin(flight([fare("FIRST CLASS", 260000)]), "ECONOMY").offer?.cabin).toBe("FIRST");
   });
-  it("nothing with seats: no price, no offer", () => {
-    expect(fareForCabin(flight([fare("Economy", 90000, true)]), "ECONOMY")).toEqual({ price: null, offer: null });
+  it("nothing with seats: no price, no offer, sold out", () => {
+    expect(fareForCabin(flight([fare("Economy", 90000, true)]), "ECONOMY")).toEqual({ price: null, offer: null, soldOut: true });
   });
 });

@@ -136,6 +136,7 @@ export type SectionId =
   | "clientDebt"
   | "debtDashboard"
   | "salesReports"
+  | "dailyReports"
   | "salesAnalytics"
   | "airlineConnector"
   | "staffApprovals"

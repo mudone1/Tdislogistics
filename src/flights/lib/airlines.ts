@@ -1,4 +1,4 @@
-import { DIRECT_LINK_AIRLINES, LINK_CHECK_AIRLINES, type DirectLinkAirline } from "@/modules/travel-assistant/search/directBookingLinks";
+import { DIRECT_LINK_AIRLINES, LINK_CHECK_AIRLINES, type DirectLinkAirline } from "../../modules/travel-assistant/search/directBookingLinks";
 
 // Which airlines are searched live for a route is decided by the bot's own
 // quote search (airlinesToQuery in travel-assistant/search/quoteSearch.ts).
@@ -155,6 +155,9 @@ const AIRLINE_TERMS: { term: string; id: string; re: RegExp }[] = AIRLINE_CHOICE
     // Also written as one word: "airpeace", "ibomair", "xejet".
     const terms = new Set([...names, ...names.filter((n) => n.includes(" ")).map((n) => n.replace(/ /g, ""))]);
     if (c.id === "UNITED") terms.add("united");
+    // Short names staff use (TDIS, 2026-12-17): VK = ValueJet, UN = United.
+    if (c.id === "UNITED") terms.add("un");
+    if (c.id === "VALUEJET") terms.add("vk");
     return [...terms].map((term) => ({ term, id: c.id }));
   })
   .sort((a, b) => b.term.length - a.term.length)
@@ -181,7 +184,61 @@ export function findAirlineNames(text: string): { ids: string[]; rest: string } 
     if (!found.some((f) => f.id === id)) found.push({ id, at: m.index });
     rest = rest.replace(re, (x) => " ".repeat(x.length));
   }
+  // Misspelt Nigerian airline names ("valujet", "unitd", "airpeac"): the
+  // nearest one, when nothing was named exactly.
+  if (found.length === 0) {
+    const words = [...rest.matchAll(/[a-z]+/g)];
+    for (let i = 0; i < words.length && found.length === 0; i++) {
+      for (const span of [words[i][0], i + 1 < words.length ? words[i][0] + words[i + 1][0] : ""]) {
+        const id = span ? misspeltAirline(span) : null;
+        if (id) {
+          found.push({ id, at: words[i].index ?? 0 });
+          break;
+        }
+      }
+    }
+  }
   return { ids: found.sort((a, b) => a.at - b.at).map((f) => f.id), rest };
+}
+
+// One-word spellings of the Nigerian airlines, for misspellings.
+const FUZZY_NAMES: [string, string][] = [
+  ["valuejet", "VALUEJET"],
+  ["united", "UNITED"],
+  ["enuguair", "ENUGU"],
+  ["xejet", "XEJET"],
+  ["airpeace", "AIRPEACE"],
+  ["ibomair", "IBOM"],
+  ["overland", "OVERLAND"],
+  ["ranoair", "RANO"],
+];
+// Real words that sit one letter from an airline name.
+const NOT_AIRLINES = new Set(["unite", "unites", "untied", "unitedly", "overlaid"]);
+
+function editDistance(a: string, b: string): number {
+  const row = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    let prev = row[0]++;
+    for (let j = 1; j <= b.length; j++) {
+      const cur = row[j];
+      row[j] = Math.min(row[j] + 1, row[j - 1] + 1, prev + (a[i - 1] === b[j - 1] ? 0 : 1));
+      prev = cur;
+    }
+  }
+  return row[b.length];
+}
+
+/** The airline a misspelt word means: one letter off (two for long names), five letters or more. */
+export function misspeltAirline(word: string): string | null {
+  const w = word.toLowerCase();
+  if (w.length < 5 || NOT_AIRLINES.has(w)) return null;
+  for (const [name, id] of FUZZY_NAMES) {
+    if (Math.abs(name.length - w.length) > 2) continue;
+    // Spelled right but not taken as the airline ("United Kingdom"): left alone.
+    const d = editDistance(w, name);
+    if (d > 0 && d <= (name.length >= 8 ? 2 : 1)) return id;
+  }
+  return null;
 }
 
 /** Ids of the airlines named in the text (empty = none named). */

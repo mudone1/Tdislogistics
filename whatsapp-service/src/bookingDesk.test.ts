@@ -121,7 +121,7 @@ describe("booking desk", () => {
       },
     ]);
     await say("B United ABV LOS 2 Jan 7am Mr John Okafor 0803 j@x.com");
-    expect(sent[1].text).toBe("07:00 AM isn't available on United.\n\n1. 08:15 AM\n2. 11:10 AM\n\nReply with the number.");
+    expect(sent[1].text).toBe("No seats left on the 07:00 AM United flight. Available:\n\n1. 08:15 AM\n2. 11:10 AM\n\nReply with the number.");
     expect(await say("2")).toBe(true);
     expect(sent.find((s) => s.chatId === ROOM)!.text).toContain("11:10 AM");
   });
@@ -482,7 +482,7 @@ describe("booking desk: prices, sold-out class, instant payment, short hold (TDI
       },
     ]);
     await say("B United ABV LOS 2 Jan 7am Mr John Okafor 08031234567 john@example.com");
-    const list = sent.find((s) => s.chatId === GROUP && /isn't available/.test(s.text))!;
+    const list = sent.find((s) => s.chatId === GROUP && /No seats left/.test(s.text))!;
     expect(list.text).toContain("1. 10:30 AM – ₦95,000");
     expect(list.text).toContain("2. 2:15 PM – no economy, Premium ₦140,000");
   });
@@ -649,5 +649,139 @@ describe("replying with only what changed (TDIS, 2026-12-15)", () => {
     await vi.advanceTimersByTimeAsync(10);
     expect(api.reschedule).toHaveBeenLastCalledWith(expect.objectContaining({ pnr: "AGXPDV", text: "R JOS-ABV 22 Dec 2026 12:20" }));
     expect(await say("thank you", { quoted: { messageId: "r-1", text: "R JOS-ABV 20th Dec 12:20pm" } })).toBe(false);
+  });
+});
+
+describe("sold out (TDIS, 2026-12-17)", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it("the asked flight sold out: said so, then the available ones with prices", async () => {
+    const { sent, say } = setup([
+      {
+        status: "choose",
+        request: details,
+        askedTime: "07:00 AM",
+        soldOut: "07:00 AM",
+        flights: [{ departureTime: "11:10", label: "11:10 AM", price: "₦95,000" }],
+      } as ReadResult,
+    ]);
+    await say("B United ABV LOS 2 Jan 7am Mr John Okafor 08031234567 john@example.com");
+    expect(sent[1].text).toBe("The 07:00 AM United flight is sold out. Available:\n\n1. 11:10 AM – ₦95,000\n\nReply with the number.");
+  });
+
+  it("every flight sold out", async () => {
+    const { sent, say } = setup([{ status: "none", request: details, soldOut: true } as ReadResult]);
+    await say("B United ABV LOS 2 Jan 7am Mr John Okafor 08031234567 john@example.com");
+    expect(sent[1].text).toBe("All United flights ABV → LOS on Fri 2 Jan are sold out.");
+  });
+});
+
+describe("only one login (TDIS, 2026-12-17)", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it("books straight away: nothing asked in the control room", async () => {
+    const { sent, say, api } = setup([{ status: "ready", request: details, flight: { departureTime: "07:10", label: "07:10 AM" } }]);
+    api.logins = vi.fn(async () => [{ userId: "u-mohammed", name: "Mohammed" }]);
+    await say("B United ABV to LOS 2 Jan 7am, Mr John Okafor, 08031234567, john@example.com");
+    expect(api.book).toHaveBeenCalledWith(expect.objectContaining({ userId: "u-mohammed" }));
+    expect(sent.filter((s) => s.chatId === ROOM)).toEqual([]);
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(sent.find((s) => s.image)!.chatId).toBe(GROUP);
+  });
+});
+
+import { LoginPool, memoryPoolStore, parseStaffList, normalizeNumber } from "./loginPool";
+
+describe("login pool: sign out frees logins (TDIS, 2026-12-17)", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+  const POOLGROUP = "innovation@g.us";
+  const AKIB = "2348031111111@s.whatsapp.net";
+
+  function poolSetup(readResults: ReadResult[]) {
+    const s = setup(readResults);
+    const pool = new LoginPool(memoryPoolStore({ group: POOLGROUP, staff: { "2348031111111": "Florence" } }), () => "2348140962303");
+    const desk = new BookingDesk(
+      s.api,
+      {
+        sendText: async (chatId, text) => void s.sent.push({ chatId, text }),
+        sendImage: async (chatId, _b, caption) => void s.sent.push({ chatId, text: caption ?? "", image: true }),
+        groupName: async () => "Don's group",
+      },
+      { get: () => ROOM, set: () => false },
+      pool
+    );
+    const say = (text: string, over: Partial<DeskMessage> = {}) =>
+      desk.handle({ chatId: GROUP, isGroup: true, senderId: "don@lid", senderIds: ["don@lid"], messageId: `m${Math.random()}`, text, quoted: null, ...over });
+    const staffSays = (text: string, ids = [AKIB]) => say(text, { chatId: POOLGROUP, senderId: "akib@lid", senderIds: ids });
+    return { ...s, pool, say, staffSays };
+  }
+  const ready: ReadResult = { status: "ready", request: details, flight: { departureTime: "07:10", label: "07:10 AM" } };
+
+  it("nobody signed out: queued, then booked with the login of whoever signs out", async () => {
+    const { sent, say, staffSays, api } = poolSetup([ready]);
+    await say("B United ABV to LOS 2 Jan 7am, Mr John Okafor, 08031234567, john@example.com");
+    expect(api.book).not.toHaveBeenCalled();
+    expect(sent.find((s) => s.chatId === ROOM)!.text).toContain("⏳ Queued: nobody signed out has a United login");
+    expect(await staffSays("Sign out")).toBe(true);
+    expect(api.book).toHaveBeenCalledWith(expect.objectContaining({ userId: "u-florence" }));
+  });
+
+  it("someone signed out: books straight away with their login; signing in takes it back", async () => {
+    const { say, staffSays, api, sent } = poolSetup([ready, ready]);
+    await staffSays("signing out");
+    await say("B United ABV to LOS 2 Jan 7am, Mr John Okafor, 08031234567, john@example.com");
+    expect(api.book).toHaveBeenCalledWith(expect.objectContaining({ userId: "u-florence" }));
+    expect(sent.filter((s) => s.chatId === ROOM && /Which login/.test(s.text))).toEqual([]);
+    await vi.advanceTimersByTimeAsync(6000);
+    await staffSays("Sign in");
+    (api.book as ReturnType<typeof vi.fn>).mockClear();
+    await say("B United ABV to LOS 2 Jan 7am, Mr John Okafor, 08031234567, john@example.com", { chatId: "other@g.us" });
+    expect(api.book).not.toHaveBeenCalled();
+  });
+
+  it("an unknown number signing out is reported to the control room", async () => {
+    const { staffSays, sent } = poolSetup([]);
+    await staffSays("sign out", ["2348099999999@s.whatsapp.net"]);
+    expect(sent.find((s) => s.chatId === ROOM)!.text).toContain("2348099999999 signed out, but that number isn't on the staff list");
+  });
+
+  it("staff list and numbers", () => {
+    expect(parseStaffList("staff\n08031234567 Akib\n+234 812 345 6789 Musa")).toEqual([
+      { number: "2348031234567", name: "Akib" },
+      { number: "2348123456789", name: "Musa" },
+    ]);
+    expect(parseStaffList("thanks")).toBeNull();
+    expect(normalizeNumber("2348031234567@s.whatsapp.net")).toBe("2348031234567");
+  });
+});
+
+describe("ValueJet seat gone while saving (TDIS, 2026-12-17)", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it("the group is told it's sold out, sees what's available, and the pick is booked", async () => {
+    const vj = { ...details, airline: "VALUEJET" };
+    const { sent, say, api } = setup([
+      { status: "ready", request: vj, flight: { departureTime: "07:10", label: "07:10 AM" } },
+      { status: "choose", request: vj, askedTime: "07:00 AM", soldOut: "07:10 AM", flights: [{ departureTime: "11:10", label: "11:10 AM", price: "₦98,000" }] } as ReadResult,
+      { status: "ready", request: vj, flight: { departureTime: "11:10", label: "11:10 AM" } },
+    ]);
+    api.logins = vi.fn(async () => [{ userId: "u-mohammed", name: "Mohammed" }]);
+    api.job = vi.fn(async () => ({ status: "FAILED", error: { message: "SEAT_GONE: the seat on the 07:10 flight is no longer available (CHECK ITIN/PAX)" } })) as never;
+    await say("B ValueJet ABV to LOS 2 Jan 7am, Mr John Okafor, 08031234567, john@example.com");
+    await vi.advanceTimersByTimeAsync(6000);
+    const readCalls = (api.read as ReturnType<typeof vi.fn>).mock.calls;
+    expect(readCalls[1][4]).toEqual(["07:10"]);
+    expect(sent.find((s) => s.chatId === GROUP && /sold out/.test(s.text))!.text).toBe(
+      "The 07:10 AM ValueJet flight is sold out. Available:\n\n1. 11:10 AM – ₦98,000\n\nReply with the number."
+    );
+    expect(sent.filter((s) => s.chatId === ROOM)).toEqual([]);
+    api.job = vi.fn(async () => ({ status: "SUCCESS", result: { pnr: "ABC123", totalPayable: 98000, currency: "NGN", hasScreenshot: true, screenshotUrl: "/s" } })) as never;
+    await say("1");
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(api.book).toHaveBeenLastCalledWith(expect.objectContaining({ departureTime: "11:10" }));
   });
 });

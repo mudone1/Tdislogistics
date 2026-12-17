@@ -167,6 +167,9 @@ export const SIDEBAR_SECTIONS: {
     items: [
       { id: "airlines", icon: "building-2", label: "Airlines" },
       { id: "balances", icon: "wallet", label: "Airline Deposits" },
+      // Every staff member's daily airline report (TDIS, 2026-12-17): moved
+      // out of the Admin Dashboard so all staff can use it.
+      { id: "dailyReports", icon: "file-bar-chart", label: "Daily Reports" },
       { id: "availableTkt", icon: "ticket", label: "Available TKT to Issue", permission: "update_bookings", hidden: true },
       { id: "clients", icon: "users", label: "Clients", permission: "view_clients", hidden: true },
       { id: "airlineConnector", icon: "key-round", label: "Airline Connector" },

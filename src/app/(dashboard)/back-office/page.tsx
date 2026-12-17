@@ -22,6 +22,7 @@ import AdminSection from "@/components/sections/admin/AdminSection";
 import ClientDebtSection from "@/components/sections/ClientDebtSection";
 import DebtDashboardSection from "@/components/sections/DebtDashboardSection";
 import SalesReportsSection from "@/components/sections/SalesReportsSection";
+import SalesReportsTab from "@/components/sections/admin/SalesReportsTab";
 import SalesAnalyticsSection from "@/components/sections/SalesAnalyticsSection";
 import AirlineConnectorSection from "@/components/sections/AirlineConnectorSection";
 import StaffAccountsSection from "@/components/sections/StaffAccountsSection";
@@ -65,6 +66,8 @@ export default function Home() {
         return <ClientDebtSection />;
       case "debtDashboard":
         return <DebtDashboardSection />;
+      case "dailyReports":
+        return <SalesReportsTab />;
       case "salesReports":
         return isAdmin ? <SalesReportsSection /> : <NoAccess />;
       case "salesAnalytics":

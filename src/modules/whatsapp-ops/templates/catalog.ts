@@ -706,6 +706,87 @@ export const TEMPLATES: TemplateDef[] = [
     "defaultText": "No {airline} flights {route} on {date}."
   },
   {
+    "key": "desk.time_sold_out",
+    "group": "Booking desk (B, R, open tkt)",
+    "audience": "Customers & staff",
+    "label": "Asked flight sold out",
+    "description": "The flight at the asked time has no seats left; the available flights follow, with prices.",
+    "placeholders": [
+      {
+        "name": "time",
+        "required": false,
+        "sample": "7:00 AM",
+        "description": "the asked time"
+      },
+      {
+        "name": "airline",
+        "required": false,
+        "sample": "United Nigeria",
+        "description": "the airline"
+      }
+    ],
+    "defaultText": "The {time} {airline} flight is sold out. Available:"
+  },
+  {
+    "key": "desk.time_not_available",
+    "group": "Booking desk (B, R, open tkt)",
+    "audience": "Customers & staff",
+    "label": "Asked time not available",
+    "description": "No seats on a flight at the asked time; the available flights follow, with prices.",
+    "placeholders": [
+      {
+        "name": "time",
+        "required": false,
+        "sample": "7:00 AM",
+        "description": "the asked time"
+      },
+      {
+        "name": "airline",
+        "required": false,
+        "sample": "United Nigeria",
+        "description": "the airline"
+      }
+    ],
+    "defaultText": "No seats left on the {time} {airline} flight. Available:"
+  },
+  {
+    "key": "desk.all_sold_out",
+    "group": "Booking desk (B, R, open tkt)",
+    "audience": "Customers & staff",
+    "label": "Every flight sold out",
+    "description": "Every flight that day is sold out.",
+    "placeholders": [
+      {
+        "name": "airline",
+        "required": false,
+        "sample": "United Nigeria",
+        "description": "the airline"
+      },
+      {
+        "name": "route",
+        "required": false,
+        "sample": "ABV → LOS",
+        "description": "the route"
+      },
+      {
+        "name": "date",
+        "required": false,
+        "sample": "16 Dec 2026",
+        "description": "the date"
+      }
+    ],
+    "defaultText": "All {airline} flights {route} on {date} are sold out."
+  },
+  {
+    "key": "desk.login_group_set",
+    "group": "Booking desk (B, R, open tkt)",
+    "audience": "Staff",
+    "label": "Login group set",
+    "description": "Reply in the group after \"set login group\": staff sign in and out here, and signed-out staff's logins are used for bookings.",
+    "placeholders": [],
+    "defaultText": "✅ Login group set. Staff \"sign out\" here to free their airline logins for bookings, and \"sign in\" to take them back."
+  },
+  {
     "key": "desk.no_return_flights",
     "group": "Booking desk (B, R, open tkt)",
     "audience": "Customers & staff",

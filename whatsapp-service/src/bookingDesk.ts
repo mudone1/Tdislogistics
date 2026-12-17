@@ -1,4 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { isSignIn, isSignOut, parseStaffList, senderNumbers, type LoginPool } from "./loginPool";
+import { findAirlineNames } from "../../src/flights/lib/airlines";
 import { dirname, join } from "node:path";
 import { resolveTemplate } from "../../src/modules/whatsapp-ops/templates/catalog";
 
@@ -46,9 +48,9 @@ export interface DeskRequestDetails {
 
 export type ReadResult =
   | { status: "missing"; missing: string[]; request: DeskRequestDetails }
-  | { status: "choose"; request: DeskRequestDetails; flights: DeskFlight[]; askedTime: string | null; leg?: "outbound" | "return"; flight?: DeskFlight }
+  | { status: "choose"; request: DeskRequestDetails; flights: DeskFlight[]; askedTime: string | null; leg?: "outbound" | "return"; flight?: DeskFlight; soldOut?: string | null }
   | { status: "ready"; request: DeskRequestDetails; flight: DeskFlight; returnFlight?: DeskFlight }
-  | { status: "none"; request: DeskRequestDetails; leg?: "outbound" | "return" }
+  | { status: "none"; request: DeskRequestDetails; leg?: "outbound" | "return"; soldOut?: boolean }
   | { status: "error"; message: string; request: DeskRequestDetails };
 
 export interface DeskFlight {
@@ -97,7 +99,7 @@ export interface DeskJob {
 export interface DeskApi {
   /** departureTime: the outbound flight already picked (round trips: only the return is left). */
   /** contactDefaults: the group's description (default phone/email for what the request leaves out). */
-  read(text: string, departureTime?: string, contactDefaults?: string, changes?: string): Promise<ReadResult>;
+  read(text: string, departureTime?: string, contactDefaults?: string, changes?: string, soldOutTimes?: string[]): Promise<ReadResult>;
   /** The passengers on a ticket / itinerary / ID card picture, one line each ("Mr John OKAFOR"). */
   readNames?(media: { buffer: Buffer; mimeType: string }): Promise<string[]>;
   logins(airline: string): Promise<DeskLogin[]>;
@@ -167,6 +169,7 @@ interface DeskRequest {
   timer: ReturnType<typeof setTimeout> | null;
   contactDefaults?: string; // book: the group's description, read when the B came in
   changes?: string; // book: a reply's new details, which replace the earlier request's
+  soldOutTimes?: string[]; // book: times found sold out while booking (ValueJet "CHECK ITIN/PAX")
   // Stage "cabin": what the group was offered: another class (one-way), or
   // only the leg that has seats (round trip). 1 books it, 2 disregards.
   offer?: { kind: "class"; cabin: CabinOffer } | { kind: "leg"; keep: "outbound" | "return" };
@@ -206,7 +209,9 @@ export function airlineInText(text: string): "VALUEJET" | "UNITED" | "ENUGU" | "
   if (/\benugu\s*air\b/i.test(text)) return "ENUGU";
   if (/\bxe\s*jet\b/i.test(text)) return "XEJET";
   if (/\brano\b/i.test(text)) return "RANO";
-  return null;
+  // Nicknames and misspellings ("VK", "UN", "valujet").
+  const named = findAirlineNames(text.toLowerCase()).ids.find((id) => ["VALUEJET", "UNITED", "ENUGU", "XEJET", "RANO"].includes(id));
+  return (named as "VALUEJET" | "UNITED" | "ENUGU" | "XEJET" | "RANO" | undefined) ?? null;
 }
 
 const RESCHEDULE_AIRLINES = ["UNITED", "ENUGU", "XEJET", "RANO"];
@@ -411,11 +416,82 @@ export class BookingDesk {
   constructor(
     private readonly api: DeskApi,
     private readonly io: DeskIO,
-    private readonly controlRoom: ControlRoomStore
+    private readonly controlRoom: ControlRoomStore,
+    private readonly pool: LoginPool | null = null
   ) {}
+
+  // Requests waiting for a free login from the pool.
+  private poolQueue: DeskRequest[] = [];
+
+  /** "set login group", the staff list, and "sign in" / "sign out" in the login group. */
+  private async handlePool(msg: DeskMessage): Promise<boolean> {
+    const pool = this.pool;
+    if (!pool) return false;
+    if (msg.isGroup && /^\s*set\s+login\s+group\s*$/i.test(msg.text)) {
+      const ok = pool.setGroup(msg.chatId, msg.senderIds);
+      await this.io.sendText(msg.chatId, ok ? say("desk.login_group_set") : say("desk.control_room_not_admin"));
+      return true;
+    }
+    if (msg.chatId === this.controlRoom.get()) {
+      const list = parseStaffList(msg.text);
+      if (list) {
+        pool.addStaff(list);
+        await this.io.sendText(msg.chatId, `Saved ${list.length} staff number${list.length === 1 ? "" : "s"}: ${list.map((s) => s.name).join(", ")}.`);
+        return true;
+      }
+    }
+    if (msg.chatId !== pool.group() || !(isSignOut(msg.text) || isSignIn(msg.text))) return false;
+    const who = pool.staffName(msg.senderIds);
+    const out = isSignOut(msg.text);
+    if (!who) {
+      const number = senderNumbers(msg.senderIds)[0] ?? msg.senderId;
+      await this.toControlRoom(`🔑 ${number} signed ${out ? "out" : "in"}, but that number isn't on the staff list. Send:\nstaff\n${number} Name`);
+      return true;
+    }
+    pool.mark(who.number, out);
+    console.log(`[login-pool] ${who.name} signed ${out ? "out: logins free" : "in: logins taken back"}`);
+    if (out) await this.drainPool();
+    return true;
+  }
+
+  /** Reads the request again with the gone flight marked sold out, so the group picks another. */
+  private async seatGone(req: DeskRequest): Promise<void> {
+    console.log(`[booking-desk] #${req.id} ${req.group}: seat gone on the ${req.flight!.label} flight, offering the others`);
+    const next: DeskRequest = {
+      ...req,
+      id: this.nextId++,
+      stage: "reading",
+      flight: null,
+      returnFlight: null,
+      flights: [],
+      timer: null,
+      reminders: 0,
+      offer: undefined,
+      soldOutTimes: [...(req.soldOutTimes ?? []), req.flight!.departureTime],
+    };
+    this.byChat.set(req.chatId, next);
+    await this.read(next);
+  }
+
+  /** Starts waiting requests that now have a free login. */
+  private async drainPool(): Promise<void> {
+    for (const req of [...this.poolQueue]) {
+      const login = this.freeLogin(req);
+      if (!login) continue;
+      this.poolQueue = this.poolQueue.filter((r) => r !== req);
+      await this.runWith(req, login, false);
+    }
+  }
+
+  /** A signed-out staff member's login for this request, one not already booking. */
+  private freeLogin(req: DeskRequest): DeskLogin | null {
+    const airline = req.details!.airline!;
+    return this.pool!.free(req.logins).find((l) => !(this.busyLogins.get(`${l.userId}:${airline}`) ?? 0)) ?? null;
+  }
 
   /** Handles a message if it belongs to the booking desk. Returns true when it did. */
   async handle(msg: DeskMessage): Promise<boolean> {
+    if (await this.handlePool(msg)) return true;
     const room = this.controlRoom.get();
 
     if (msg.isGroup && /^\s*set\s+control\s+room\s*$/i.test(msg.text)) {
@@ -630,9 +706,11 @@ export class BookingDesk {
     req.stage = "reading";
     let result: ReadResult;
     try {
-      result = req.changes
-        ? await this.api.read(req.text, req.flight?.departureTime, req.contactDefaults || undefined, req.changes)
-        : await this.api.read(req.text, req.flight?.departureTime, req.contactDefaults || undefined);
+      result = req.soldOutTimes?.length
+        ? await this.api.read(req.text, req.flight?.departureTime, req.contactDefaults || undefined, req.changes, req.soldOutTimes)
+        : req.changes
+          ? await this.api.read(req.text, req.flight?.departureTime, req.contactDefaults || undefined, req.changes)
+          : await this.api.read(req.text, req.flight?.departureTime, req.contactDefaults || undefined);
     } catch (err) {
       console.error(`[booking-desk] #${req.id} ${req.group}: read failed:`, err);
       await this.toControlRoom(say("desk.read_failed", { group: req.group, error: errorText(err) }));
@@ -657,7 +735,13 @@ export class BookingDesk {
       const r = result.request;
       await this.io.sendText(
         req.chatId,
-        back
+        result.soldOut
+          ? say("desk.all_sold_out", {
+              airline,
+              route: back ? `${r.destination} → ${r.origin}` : `${r.origin} → ${r.destination}`,
+              date: formatDate((back ? r.returnDate : r.date) ?? null),
+            })
+          : back
           ? say("desk.no_return_flights", { airline, route: `${r.destination} → ${r.origin}`, date: formatDate(r.returnDate ?? null) })
           : say("desk.no_flights", { airline, route: `${r.origin} → ${r.destination}`, date: formatDate(r.date) })
       );
@@ -675,7 +759,12 @@ export class BookingDesk {
       req.chooseLeg = result.leg ?? "outbound";
       if (result.flight) req.flight = result.flight;
       const which = req.chooseLeg === "return" ? `return (${result.request.destination} → ${result.request.origin}, ${formatDate(result.request.returnDate ?? null)}) ` : "";
-      const head = result.askedTime ? `${result.askedTime} ${which}isn't available on ${airline}.` : `${airline} ${which}times:`;
+      // Sold out / no seats at the asked time: said so, then what's available with prices (TDIS, 2026-12-17).
+      const head = result.soldOut
+        ? say("desk.time_sold_out", { time: `${result.soldOut}${which ? " " + which.trim() : ""}`, airline })
+        : result.askedTime
+          ? say("desk.time_not_available", { time: `${result.askedTime}${which ? " " + which.trim() : ""}`, airline })
+          : `${airline} ${which}times:`;
       await this.io.sendText(
         req.chatId,
         `${head}\n\n${result.flights.map((f, i) => `${i + 1}. ${flightChoiceLine(f, result.request.cabin)}`).join("\n")}\n\n${say("desk.r_times_footer")}`
@@ -765,6 +854,29 @@ export class BookingDesk {
       this.drop(req);
       return;
     }
+    // Login pool on: any free login, no approval asked; none free -> wait.
+    if (this.pool?.isOn()) {
+      const login = this.freeLogin(req);
+      if (login) {
+        await this.runWith(req, login, false);
+        return;
+      }
+      req.stage = "login";
+      this.poolQueue.push(req);
+      const out = this.pool.free(req.logins).length > 0;
+      await this.toControlRoom(
+        out
+          ? `⏳ Queued: every signed-out ${AIRLINE_NAMES[airline] ?? airline} login is on another booking. It starts when one is free.\n${this.requestSummary(req)}`
+          : `⏳ Queued: nobody signed out has a ${AIRLINE_NAMES[airline] ?? airline} login. It starts when someone who has one signs out.\n${this.requestSummary(req)}`
+      );
+      return;
+    }
+    // Only one login for this airline (TDIS, 2026-12-17): no approval asked,
+    // it books straight away; problems still go to the control room.
+    if (req.logins.length === 1) {
+      await this.runWith(req, req.logins[0], false);
+      return;
+    }
     req.stage = "login";
     req.reminders = 0;
     this.waitingForLogin.push(req);
@@ -802,16 +914,20 @@ export class BookingDesk {
     this.waitingForLogin.shift();
     if (req.timer) clearTimeout(req.timer);
     req.timer = null;
-    req.stage = "booking";
+    await this.runWith(req, login, true);
+    return true;
+  }
 
+  /** Books (or changes) with this login; announce: say "On it" in the control room. */
+  private async runWith(req: DeskRequest, login: DeskLogin, announce: boolean): Promise<void> {
+    req.stage = "booking";
     const airline = req.details!.airline!;
     const busyKey = `${login.userId}:${airline}`;
     const busy = this.busyLogins.get(busyKey) ?? 0;
-    await this.toControlRoom(
-      busy > 0
-        ? `On it — ${login.name}'s login is on another booking, this one is next.`
-        : "On it"
-    );
+    if (announce) {
+      await this.toControlRoom(busy > 0 ? `On it — ${login.name}'s login is on another booking, this one is next.` : "On it");
+    }
+    console.log(`[booking-desk] #${req.id} ${req.group}: ${req.kind} with ${login.name}'s login${announce ? "" : " (the only one, no approval asked)"}`);
 
     this.busyLogins.set(busyKey, busy + 1);
     void (req.kind === "open" ? this.runOpen(req, login) : req.kind === "reschedule" ? this.runReschedule(req, login) : this.bookAll(req, login)).finally(() => {
@@ -820,7 +936,6 @@ export class BookingDesk {
       else this.busyLogins.delete(busyKey);
       this.finish(req);
     });
-    return true;
   }
 
   /**
@@ -1182,6 +1297,12 @@ export class BookingDesk {
         if (short && job.status === "FAILED") return short;
         // The airline won't hold this flight (too close to departure): the
         // group is told, and the control room books it by hand.
+        // The seat went while saving (one-way): the group is told it's sold
+        // out and shown what's still available; their pick is booked.
+        if (/SEAT_GONE/.test(`${job.error?.message ?? ""} ${job.error?.detail ?? ""}`) && req.flight && !req.returnFlight && req.kind === "book") {
+          await this.seatGone(req);
+          return "failed";
+        }
         if (isInstantPaymentOnly(`${job.error?.message ?? ""} ${job.error?.detail ?? ""}`)) {
           await this.io.sendText(req.chatId, say("desk.instant_payment"));
           await this.toControlRoom(say("desk.instant_payment_room", { summary: this.requestSummary(req), login: login.name }));
@@ -1202,12 +1323,15 @@ export class BookingDesk {
   private finish(req: DeskRequest): void {
     req.stage = "done";
     if (this.byChat.get(req.chatId) === req) this.byChat.delete(req.chatId);
+    // A login may have come free for a waiting request.
+    if (this.poolQueue.length > 0) void this.drainPool().catch((err) => console.error("[login-pool] drain failed:", err));
   }
 
   private drop(req: DeskRequest): void {
     if (req.timer) clearTimeout(req.timer);
     req.timer = null;
     this.waitingForLogin = this.waitingForLogin.filter((r) => r !== req);
+    this.poolQueue = this.poolQueue.filter((r) => r !== req);
     this.finish(req);
   }
 
