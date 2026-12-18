@@ -951,3 +951,43 @@ describe("a cabin for each way (TDIS, 2026-12-17)", () => {
     expect(api.book).toHaveBeenCalledWith(expect.objectContaining({ request: expect.objectContaining({ cabin: "BUSINESS", returnCabin: "ECONOMY" }) }));
   });
 });
+
+describe("a picked login lasts the shift (TDIS, 2026-12-18)", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-21T06:30:00Z")); // Monday 7:30 AM Lagos, shift ends 9 AM
+  });
+  afterEach(() => vi.useRealTimers());
+  const ready = { status: "ready", request: details, flight: { departureTime: "07:00", label: "07:00 AM" } } as ReadResult;
+  const B = "B United ABV LOS 2 Jan 7am Mr John Okafor 0803 j@x.com";
+
+  it("the next booking in the shift uses the same login without asking", async () => {
+    const { sent, say, roomSay, api } = setup([ready, ready]);
+    await say(B);
+    await roomSay("2");
+    expect(sent.some((s) => s.chatId === ROOM && /Mohammed's login is used for United bookings until 9:00 AM/.test(s.text))).toBe(true);
+    const asked = sent.filter((s) => s.chatId === ROOM && /Which login/i.test(s.text)).length;
+    await say(B);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(sent.filter((s) => s.chatId === ROOM && /Which login/i.test(s.text)).length).toBe(asked);
+    expect(sent.some((s) => s.chatId === ROOM && /On it with Mohammed's login \(picked for this shift, until 9:00 AM\)/.test(s.text))).toBe(true);
+    expect((api.book as ReturnType<typeof vi.fn>).mock.calls.map((c) => (c[0] as { userId: string }).userId)).toEqual(["u-mohammed", "u-mohammed"]);
+  });
+
+  it("after the shift ends, or after \"change login\", the control room is asked again", async () => {
+    const { sent, say, roomSay } = setup([ready, ready, ready]);
+    const asks = () => sent.filter((s) => s.chatId === ROOM && /Which login/i.test(s.text)).length;
+    await say(B);
+    await roomSay("1");
+    await roomSay("change login");
+    expect(sent.some((s) => /next United booking asks for a login again/.test(s.text))).toBe(true);
+    await say(B);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(asks()).toBe(2);
+    await roomSay("2");
+    vi.setSystemTime(new Date("2026-12-21T08:01:00Z")); // 9:01 AM: new shift
+    await say(B);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(asks()).toBe(3);
+  });
+});

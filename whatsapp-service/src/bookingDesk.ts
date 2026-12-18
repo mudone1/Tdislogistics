@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { isSignIn, isSignOut, parseStaffList, senderNumbers, type LoginPool } from "./loginPool";
 import { findAirlineNames } from "../../src/flights/lib/airlines";
+import { shiftEnd, lagosTime } from "./shifts";
 import { dirname, join } from "node:path";
 import { resolveTemplate } from "../../src/modules/whatsapp-ops/templates/catalog";
 
@@ -233,6 +234,9 @@ export function stripTrigger(text: string): string {
 }
 
 /** The airline a message names: ValueJet / a VK flight, United / UN flight, Enugu Air, XeJet, Rano. */
+/** "change login", "new login United", "switch login": drop this shift's pick. */
+export const isChangeLogin = (text: string) => /^\s*(?:change|new|switch|another)\s+login\b/i.test(text);
+
 export function airlineInText(text: string): "VALUEJET" | "UNITED" | "ENUGU" | "XEJET" | "RANO" | null {
   if (/value\s*jet|\bVK\s?\d{2,4}\b/i.test(text)) return "VALUEJET";
   if (/\bunited\b|\bUN\s?0?\d{3}\b/i.test(text)) return "UNITED";
@@ -453,6 +457,10 @@ export class BookingDesk {
   private failures: { req: DeskRequest; login: DeskLogin; at: number }[] = [];
   private waitingForLogin: DeskRequest[] = [];
   private busyLogins = new Map<string, number>(); // `${userId}:${airline}` -> bookings in progress
+  // The login picked in the control room for each airline, kept until the
+  // shift it was picked in ends (TDIS, 2026-12-18). In memory: a restart
+  // asks again.
+  private picked = new Map<string, { login: DeskLogin; until: number }>();
   // Free reschedules waiting for the control room's Y (go ahead) or N (cancel), newest last.
   private freeChanges: { req: DeskRequest; login: DeskLogin; at: number }[] = [];
   // Reschedules waiting for the group to pick a flight time, by chat.
@@ -541,6 +549,10 @@ export class BookingDesk {
 
     // "reset" in the control room (TDIS, 2026-12-17): the failed booking is
     // started again from the beginning, with a fresh airline login.
+    if (room && msg.chatId === room && isChangeLogin(msg.text)) {
+      await this.changeLogin(msg.text);
+      return true;
+    }
     if (room && msg.chatId === room && isResetCommand(msg.text)) {
       await this.reset(msg);
       return true;
@@ -963,6 +975,15 @@ export class BookingDesk {
       await this.runWith(req, req.logins[0], false);
       return;
     }
+    const held = this.heldLogin(req);
+    if (held) {
+      const busy = (this.busyLogins.get(`${held.login.userId}:${airline}`) ?? 0) > 0;
+      await this.toControlRoom(
+        `${this.requestSummary(req)}\n\nOn it with ${held.login.name}'s login (picked for this shift, until ${lagosTime(held.until)}).${busy ? " It's on another booking; this one is next." : ""}`
+      );
+      await this.runWith(req, held.login, false);
+      return;
+    }
     req.stage = "login";
     req.reminders = 0;
     this.waitingForLogin.push(req);
@@ -1000,8 +1021,56 @@ export class BookingDesk {
     this.waitingForLogin.shift();
     if (req.timer) clearTimeout(req.timer);
     req.timer = null;
+    // Kept for every booking on this airline until the shift ends.
+    const until = shiftEnd().getTime();
+    const key = this.loginKey(req);
+    this.picked.set(key, { login, until });
+    const airlineName = req.usf ? "United USF" : (AIRLINE_NAMES[key] ?? key);
+    console.log(`[booking-desk] ${login.name}'s login picked for ${airlineName} until ${lagosTime(until)}`);
     await this.runWith(req, login, true);
+    await this.toControlRoom(`${login.name}'s login is used for ${airlineName} bookings until ${lagosTime(until)} (end of shift). Send "change login" to pick another.`);
+    // Others already waiting for this airline go ahead on it too.
+    for (const other of [...this.waitingForLogin]) {
+      if (this.loginKey(other) !== key) continue;
+      const same = other.logins.find((l) => l.userId === login.userId);
+      if (!same) continue;
+      this.waitingForLogin = this.waitingForLogin.filter((r) => r !== other);
+      if (other.timer) clearTimeout(other.timer);
+      other.timer = null;
+      await this.runWith(other, same, false);
+    }
     return true;
+  }
+
+  /** Which airline login a request needs (USF has its own). */
+  private loginKey(req: DeskRequest): string {
+    return req.usf ? "UNITED_USF" : req.details!.airline!;
+  }
+
+  /** This shift's pick for the request's airline, when it is still one of its logins. */
+  private heldLogin(req: DeskRequest): { login: DeskLogin; until: number } | null {
+    const key = this.loginKey(req);
+    const held = this.picked.get(key);
+    if (!held) return null;
+    if (held.until <= Date.now()) {
+      this.picked.delete(key);
+      return null;
+    }
+    const login = req.logins.find((l) => l.userId === held.login.userId);
+    return login ? { login, until: held.until } : null;
+  }
+
+  /** "change login" (all airlines) or "change login United": the next booking asks again. */
+  private async changeLogin(text: string): Promise<void> {
+    const named = /usf/i.test(text) ? "UNITED_USF" : airlineInText(text);
+    const keys = named ? [named] : [...this.picked.keys()];
+    const dropped = keys.filter((k) => this.picked.delete(k));
+    const names = dropped.map((k) => (k === "UNITED_USF" ? "United USF" : (AIRLINE_NAMES[k] ?? k)));
+    await this.toControlRoom(
+      names.length
+        ? `OK — the next ${names.join(" / ")} booking asks for a login again. Bookings already running finish on the old login.`
+        : "No login is picked right now; the next booking asks for one."
+    );
   }
 
   /** Books (or changes) with this login; announce: say "On it" in the control room. */
