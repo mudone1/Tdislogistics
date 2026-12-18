@@ -89,6 +89,13 @@ export function parseStaffList(text: string): { number: string; name: string }[]
 
 const firstName = (name: string) => name.trim().split(/\s+/)[0].replace(/\.$/, "").toLowerCase();
 
+// Who besides the admin number may send "set login group" (TDIS, 2026-12-18).
+// LOGIN_GROUP_SETTERS (comma-separated) replaces this list when set.
+const LOGIN_GROUP_SETTERS = (process.env.LOGIN_GROUP_SETTERS ?? "+2348022954809")
+  .split(",")
+  .map((n) => n.trim())
+  .filter(Boolean);
+
 export class LoginPool {
   constructor(
     private readonly store: PoolStore,
@@ -104,10 +111,11 @@ export class LoginPool {
     return this.store.load().group;
   }
 
-  /** "set login group" from the admin number. */
+  /** "set login group" from the admin number, or a number allowed to set it. */
   setGroup(chatId: string, senderIds: (string | null | undefined)[]): boolean {
     const admin = this.adminNumber();
-    if (!admin || !senderNumbers(senderIds).includes(normalizeNumber(admin) ?? admin)) return false;
+    const allowed = [admin, ...LOGIN_GROUP_SETTERS].filter((n): n is string => !!n).map((n) => normalizeNumber(n) ?? n);
+    if (!senderNumbers(senderIds).some((n) => allowed.includes(n))) return false;
     const s = this.store.load();
     this.store.save({ ...s, group: chatId });
     console.log(`[login-pool] login group set to ${chatId}`);
