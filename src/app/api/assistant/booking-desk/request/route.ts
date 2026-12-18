@@ -46,6 +46,18 @@ function changeList(changes: string): string[] {
 
 export async function POST(req: Request) {
   if (!bookingDeskAuthorized(req)) return unauthorized();
+  // Any crash is answered with its reason, so the control room sees why
+  // rather than a bare "HTTP 500" (TDIS, 2026-12-18).
+  try {
+    return await readRequest(req);
+  } catch (err) {
+    console.error("[booking-desk] reading the request failed:", err);
+    const why = err instanceof Error ? err.message : String(err);
+    return Response.json({ error: `the reader crashed (${why.slice(0, 200)})` }, { status: 500 });
+  }
+}
+
+async function readRequest(req: Request): Promise<Response> {
   const { text, departureTime, contactDefaults, changes, soldOutTimes } = (await req.json().catch(() => ({}))) as {
     text?: string;
     departureTime?: string;

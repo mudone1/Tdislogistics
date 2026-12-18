@@ -28,12 +28,21 @@ async function json<T>(res: Response, what: string): Promise<T> {
 
 export const bookingDeskApi: DeskApi = {
   async read(text, departureTime, contactDefaults, changes, soldOutTimes) {
-    const res = await fetch(`${MAIN_APP_URL}/api/assistant/booking-desk/request`, {
-      method: "POST",
-      headers: headers(),
-      body: JSON.stringify({ text, departureTime, contactDefaults, changes, soldOutTimes }),
-      signal: AbortSignal.timeout(90_000),
-    });
+    const once = () =>
+      fetch(`${MAIN_APP_URL}/api/assistant/booking-desk/request`, {
+        method: "POST",
+        headers: headers(),
+        body: JSON.stringify({ text, departureTime, contactDefaults, changes, soldOutTimes }),
+        signal: AbortSignal.timeout(90_000),
+      });
+    // A website hiccup (HTTP 5xx, or no answer) is tried once more before the
+    // control room hears of it (TDIS, 2026-12-18).
+    let res = await once().catch(() => null);
+    if (!res || res.status >= 500) {
+      console.warn(`[booking-desk] reader ${res ? `returned HTTP ${res.status}` : "didn't answer"}, trying again`);
+      await new Promise((r) => setTimeout(r, 3000));
+      res = await once();
+    }
     return json<ReadResult>(res, "Booking request reader");
   },
   async logins(airline) {

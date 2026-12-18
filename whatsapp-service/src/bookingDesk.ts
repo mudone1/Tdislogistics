@@ -71,6 +71,15 @@ export interface CabinOffer {
 const CABIN_WORDS: Record<string, string> = { ECONOMY: "economy", PREMIUM: "premium", BUSINESS: "business class", FIRST: "first class" };
 
 /** "10:30am – ₦95,000", or "10:30am – no economy, Premium ₦140,000". */
+/** Talk around a booking that fills in nothing: "copy", "ok", "kindly advise …". */
+export function isChatter(text: string): boolean {
+  const t = text.trim().toLowerCase();
+  return /^(?:ok(?:ay)?|okk+|copy|copied|noted|alright|sure|thanks?|thank you|pls|please|yes|no|wait|hold on|one moment|\?+|[\p{Extended_Pictographic}\s]+)[\s.!]*$/u.test(t) ||
+    /^(?:@\S+\s+)?(?:kindly|pls|please)\s+(?:advi[cs]e|confirm|send|check)\b/.test(t);
+}
+
+const sameItems = (a: string[], b: string[]) => a.length === b.length && a.every((x) => b.includes(x));
+
 export function flightChoiceLine(f: DeskFlight, cabin: string | undefined): string {
   if (f.price) return `${f.label} – ${f.price}`;
   if (f.offer) return `${f.label} – no ${CABIN_WORDS[cabin ?? "ECONOMY"] ?? "economy"}, ${f.offer.name} ${f.offer.price}`;
@@ -144,7 +153,7 @@ export interface DeskMessage {
   senderIds: (string | null | undefined)[]; // every id WhatsApp gives for the sender, for the admin check
   messageId: string | null;
   text: string;
-  quoted: { messageId: string | null; text: string } | null; // the message this one replies to
+  quoted: { messageId: string | null; text: string; senderId?: string | null } | null; // the message this one replies to (and who sent it)
   /** Downloads the picture/PDF this message replies to, when it replies to one. */
   quotedMedia?: (() => Promise<{ buffer: Buffer; mimeType: string } | null>) | null;
 }
@@ -174,6 +183,11 @@ interface DeskRequest {
   timer: ReturnType<typeof setTimeout> | null;
   contactDefaults?: string; // book: the group's description, read when the B came in
   changes?: string; // book: a reply's new details, which replace the earlier request's
+  // Who may answer "Please send: …": the one who sent B, and the customer
+  // whose message the B replied to (TDIS, 2026-12-18).
+  customerId?: string | null;
+  missing?: string[]; // what the last "Please send" asked for
+  followUp?: { text: string; changes?: string }; // the request before a follow-up was added, to undo it
   soldOutTimes?: string[]; // book: times found sold out while booking (ValueJet "CHECK ITIN/PAX")
   // Stage "cabin": what the group was offered: another class (one-way), or
   // only the leg that has seats (round trip). 1 books it, 2 disregards.
@@ -602,10 +616,18 @@ export class BookingDesk {
 
     const open = this.byChat.get(msg.chatId);
     if (!open) return false;
-    if (open.stage === "details" && msg.senderId === open.senderId && msg.text.trim()) {
+    if (
+      open.stage === "details" &&
+      (msg.senderId === open.senderId || (!!open.customerId && msg.senderId === open.customerId)) &&
+      msg.text.trim() &&
+      !isChatter(msg.text)
+    ) {
+      // Only a message that fills in something counts: the rest of the chat
+      // (staff asking the customer, "copy", times) is left alone, with no
+      // "Copy" and no second "Please send" (TDIS, 2026-12-18).
+      open.followUp = { text: open.text, ...(open.changes ? { changes: open.changes } : {}) };
       if (open.changes) open.changes = `${open.changes}\n${msg.text.trim()}`;
       else open.text = `${open.text}\n${msg.text.trim()}`;
-      await this.io.sendText(msg.chatId, say("desk.ack"));
       await this.read(open);
       return true;
     }
@@ -719,6 +741,7 @@ export class BookingDesk {
       contactDefaults: msg.isGroup && this.io.groupDescription ? await this.io.groupDescription(msg.chatId).catch(() => "") : "",
       changes,
       senderId: msg.senderId,
+      customerId: msg.quoted?.senderId && msg.quoted.senderId !== msg.senderId ? msg.quoted.senderId : null,
       sourceMessageId: msg.messageId,
       // USF is read as United (the flights and fares are United's).
       text: isUsfBooking(msg.text) ? stripTrigger(msg.text).replace(/^usf\b/i, "United") : stripTrigger(msg.text),
@@ -762,12 +785,24 @@ export class BookingDesk {
       console.log(`[booking-desk] #${req.id} ${req.group}: replaced by a newer request while reading, dropped`);
       return;
     }
+    const followUp = req.followUp;
+    req.followUp = undefined;
+    if (followUp && result.status === "missing" && sameItems(result.missing, req.missing ?? [])) {
+      // The message filled in nothing: forget it and stay quiet.
+      req.text = followUp.text;
+      req.changes = followUp.changes;
+      req.stage = "details";
+      console.log(`[booking-desk] #${req.id} ${req.group}: follow-up filled in nothing, ignored`);
+      return;
+    }
+    if (followUp) await this.io.sendText(req.chatId, say("desk.ack"));
     console.log(`[booking-desk] #${req.id} ${req.group}: read -> ${result.status}${"missing" in result && Array.isArray(result.missing) ? " (" + result.missing.join(", ") + ")" : ""}`);
     req.details = result.request;
     const airline = AIRLINE_NAMES[result.request.airline ?? ""] ?? result.request.airline ?? "";
 
     if (result.status === "missing") {
       req.stage = "details";
+      req.missing = result.missing;
       await this.io.sendText(req.chatId, say("desk.missing", { items: result.missing.map((m) => `• ${m}`).join("\n") }));
       return;
     }

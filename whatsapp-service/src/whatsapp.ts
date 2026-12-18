@@ -413,7 +413,7 @@ export async function connectWhatsApp(): Promise<void> {
               senderIds: [m.key.remoteJid, m.key.participant, key.senderPn, key.participantPn],
               messageId: m.key.id ?? null,
               text: deskText,
-              quoted: contextInfo?.quotedMessage ? { messageId: contextInfo.stanzaId ?? null, text: quotedText } : lastTicket ? { messageId: null, text: "" } : null,
+              quoted: contextInfo?.quotedMessage ? { messageId: contextInfo.stanzaId ?? null, text: quotedText, senderId: contextInfo.participant ?? null } : lastTicket ? { messageId: null, text: "" } : null,
               // The ticket picture/PDF an "open tkt" replies to.
               quotedMedia:
                 contextInfo?.quotedMessage?.imageMessage || contextInfo?.quotedMessage?.documentMessage

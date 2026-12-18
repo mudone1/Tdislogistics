@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { BookingDesk, takeSeats, airlineInText, isOpenTicketTrigger, isUsfQuote, isResetCommand, pnrIn, isBareTrigger, isBookingTrigger, stripTrigger, REMINDER_MS, type DeskApi, type DeskMessage, type ReadResult } from "./bookingDesk";
+import { BookingDesk, takeSeats, airlineInText, isOpenTicketTrigger, isUsfQuote, isResetCommand, isChatter, pnrIn, isBareTrigger, isBookingTrigger, stripTrigger, REMINDER_MS, type DeskApi, type DeskMessage, type ReadResult } from "./bookingDesk";
 
 const GROUP = "dons@g.us";
 const ROOM = "room@g.us";
@@ -900,5 +900,37 @@ describe("reset in the control room (TDIS, 2026-12-17)", () => {
     expect(isResetCommand("Retry")).toBe(true);
     expect(isResetCommand("reset my password")).toBe(false);
     expect(await say("reset")).toBe(false);
+  });
+});
+
+describe("Please send: only a real answer counts (TDIS, 2026-12-18)", () => {
+  const missingAirline = { status: "missing", missing: ["airline"], request: { ...details, airline: null } } as ReadResult;
+  it("staff chat and 'copy' are left alone; the customer's own answer is taken", async () => {
+    const { sent, say, api } = setup([
+      missingAirline,
+      missingAirline, // "Available flight is 9:30pm" fills in nothing
+      { status: "ready", request: details, flight: { departureTime: "21:00", label: "09:00 PM" } },
+    ]);
+    // Shola replies "B" to the customer's message.
+    await say("B", { senderId: "shola@lid", quoted: { messageId: "q1", text: "Husna Sanusi Zainab Ahmad nagoggo ...", senderId: "saeed@lid" } });
+    const groupTexts = () => sent.filter((s) => s.chatId === GROUP).map((s) => s.text);
+    expect(groupTexts()).toEqual(["Copy", "Please send:\n• airline"]);
+    await say("Kindly advice airline boss", { senderId: "shola@lid" });
+    await say("@2349031729246 kindly advise airline", { senderId: "shola@lid" });
+    await say("Copy", { senderId: "shola@lid" });
+    expect(api.read).toHaveBeenCalledTimes(1);
+    await say("Available flight is 9:30pm", { senderId: "shola@lid" });
+    expect(api.read).toHaveBeenCalledTimes(2);
+    expect(groupTexts()).toEqual(["Copy", "Please send:\n• airline"]); // nothing more said
+    await say("United 9pm", { senderId: "saeed@lid" });
+    const last = (api.read as ReturnType<typeof vi.fn>).mock.calls[2][0] as string;
+    expect(last).toContain("United 9pm");
+    expect(last).not.toContain("9:30pm"); // the message that filled nothing was dropped
+    expect(groupTexts()).toEqual(["Copy", "Please send:\n• airline", "Copy"]);
+    expect(sent.some((s) => s.chatId === ROOM)).toBe(true);
+  });
+  it("isChatter", () => {
+    for (const t of ["ok", "Copy", "noted.", "thanks", "👍", "Kindly advise airline boss", "pls confirm"]) expect(isChatter(t)).toBe(true);
+    for (const t of ["Aero 9pm", "United", "08031234567", "Mr John Okafor"]) expect(isChatter(t)).toBe(false);
   });
 });
