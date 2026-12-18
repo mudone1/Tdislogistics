@@ -914,19 +914,19 @@ describe("Please send: only a real answer counts (TDIS, 2026-12-18)", () => {
     // Shola replies "B" to the customer's message.
     await say("B", { senderId: "shola@lid", quoted: { messageId: "q1", text: "Husna Sanusi Zainab Ahmad nagoggo ...", senderId: "saeed@lid" } });
     const groupTexts = () => sent.filter((s) => s.chatId === GROUP).map((s) => s.text);
-    expect(groupTexts()).toEqual(["Copy", "Please send:\n• airline"]);
+    expect(groupTexts()).toEqual(["Copy", "Kindly advise airline."]);
     await say("Kindly advice airline boss", { senderId: "shola@lid" });
     await say("@2349031729246 kindly advise airline", { senderId: "shola@lid" });
     await say("Copy", { senderId: "shola@lid" });
     expect(api.read).toHaveBeenCalledTimes(1);
     await say("Available flight is 9:30pm", { senderId: "shola@lid" });
     expect(api.read).toHaveBeenCalledTimes(2);
-    expect(groupTexts()).toEqual(["Copy", "Please send:\n• airline"]); // nothing more said
+    expect(groupTexts()).toEqual(["Copy", "Kindly advise airline."]); // nothing more said
     await say("United 9pm", { senderId: "saeed@lid" });
     const last = (api.read as ReturnType<typeof vi.fn>).mock.calls[2][0] as string;
     expect(last).toContain("United 9pm");
     expect(last).not.toContain("9:30pm"); // the message that filled nothing was dropped
-    expect(groupTexts()).toEqual(["Copy", "Please send:\n• airline", "Copy"]);
+    expect(groupTexts()).toEqual(["Copy", "Kindly advise airline.", "Copy"]);
     expect(sent.some((s) => s.chatId === ROOM)).toBe(true);
   });
   it("isChatter", () => {
@@ -989,5 +989,43 @@ describe("a picked login lasts the shift (TDIS, 2026-12-18)", () => {
     await say(B);
     await vi.advanceTimersByTimeAsync(10);
     expect(asks()).toBe(3);
+  });
+});
+
+describe("airline we don't book, private chats (TDIS, 2026-12-18)", () => {
+  it("an airline we don't book in the answer ends it quietly; a new B starts again", async () => {
+    const { sent, say, api } = setup([
+      { status: "missing", missing: ["airline"], request: { ...details, airline: null } },
+      { status: "missing", missing: ["airline — we book on hold for United, ValueJet (not Aero)"], request: { ...details, airline: null } },
+      { status: "ready", request: details, flight: { departureTime: "07:00", label: "07:00 AM" } },
+    ]);
+    const groupTexts = () => sent.filter((s) => s.chatId === GROUP).map((s) => s.text);
+    await say("B ABV LOS 2 Jan Mr John Okafor 0803 j@x.com");
+    expect(groupTexts()).toEqual(["Copy", "Kindly advise airline."]);
+    await say("Aero 9pm");
+    expect(groupTexts()).toEqual(["Copy", "Kindly advise airline."]);
+    await say("United 9pm"); // nothing is waiting any more
+    expect(api.read).toHaveBeenCalledTimes(2);
+    await say("B United ABV LOS 2 Jan 7am Mr John Okafor 0803 j@x.com");
+    expect(sent.some((s) => s.chatId === ROOM)).toBe(true);
+  });
+
+  it("a private chat always asks the control room, with a warning; disregard drops it", async () => {
+    const ready = { status: "ready", request: details, flight: { departureTime: "07:00", label: "07:00 AM" } } as ReadResult;
+    const { sent, say, roomSay, api } = setup([ready, ready]);
+    const dm = { chatId: "2348031234567@s.whatsapp.net", isGroup: false, senderId: "2348031234567@s.whatsapp.net" };
+    await say("B United ABV LOS 2 Jan 7am Mr John Okafor 0803 j@x.com", dm);
+    const ask = sent.filter((s) => s.chatId === ROOM).at(-1)!.text;
+    expect(ask).toContain("⚠️ PRIVATE CHAT");
+    expect(ask).toContain("+2348031234567");
+    await roomSay("disregard");
+    expect(sent.filter((s) => s.chatId === ROOM).at(-1)!.text).toBe("Disregarded: a private chat.");
+    expect(api.book).not.toHaveBeenCalled();
+    expect(sent.filter((s) => s.chatId === dm.chatId).map((s) => s.text)).toEqual(["Copy"]);
+    // Asked again even when a login was picked for the shift in a group.
+    await say("B United ABV LOS 2 Jan 7am Mr John Okafor 0803 j@x.com", dm);
+    expect(sent.filter((s) => s.chatId === ROOM).at(-1)!.text).toContain("⚠️ PRIVATE CHAT");
+    await roomSay("1");
+    expect(api.book).toHaveBeenCalledTimes(1);
   });
 });

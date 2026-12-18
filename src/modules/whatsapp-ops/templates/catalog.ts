@@ -678,6 +678,31 @@ export const TEMPLATES: TemplateDef[] = [
     "defaultText": "Please send:\n{items}"
   },
   {
+    "key": "desk.ask_airline",
+    "group": "Booking desk (B, R, open tkt)",
+    "audience": "Customers & staff",
+    "label": "Airline missing",
+    "description": "A B request names no airline. An airline the bot doesn't book in the answer ends the request quietly.",
+    "placeholders": [],
+    "defaultText": "Kindly advise airline."
+  },
+  {
+    "key": "desk.private_caution",
+    "group": "Booking desk (B, R, open tkt)",
+    "audience": "Staff",
+    "label": "Private chat request (control room)",
+    "description": "Put above a request that came from a private chat with the bot. Private chats always ask the control room.",
+    "placeholders": [
+      {
+        "name": "sender",
+        "required": true,
+        "sample": "+2348031234567",
+        "description": "the number that wrote to the bot"
+      }
+    ],
+    "defaultText": "⚠️ PRIVATE CHAT — this request came from a private chat with {sender}, not a customer group.\nIf we started it, pick a login. If not, reply \"disregard\"."
+  },
+  {
     "key": "desk.no_flights",
     "group": "Booking desk (B, R, open tkt)",
     "audience": "Customers & staff",

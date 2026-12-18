@@ -235,6 +235,13 @@ export function stripTrigger(text: string): string {
 
 /** The airline a message names: ValueJet / a VK flight, United / UN flight, Enugu Air, XeJet, Rano. */
 /** "change login", "new login United", "switch login": drop this shift's pick. */
+/** A request from a private chat with the bot, not a group. */
+const isPrivate = (req: { group: string }) => req.group === "a private chat";
+const privateSender = (req: { chatId: string }) => {
+  const id = req.chatId.split("@")[0]!.split(":")[0]!;
+  return /^\d{10,15}$/.test(id) ? `+${id}` : req.chatId;
+};
+
 export const isChangeLogin = (text: string) => /^\s*(?:change|new|switch|another)\s+login\b/i.test(text);
 
 export function airlineInText(text: string): "VALUEJET" | "UNITED" | "ENUGU" | "XEJET" | "RANO" | null {
@@ -813,6 +820,13 @@ export class BookingDesk {
       console.log(`[booking-desk] #${req.id} ${req.group}: follow-up filled in nothing, ignored`);
       return;
     }
+    if (result.status === "missing" && result.missing.some((m) => /^airline\s+—/.test(m))) {
+      // An airline the bot doesn't book: nothing more is said (TDIS, 2026-12-18).
+      // A new B naming one it books starts again.
+      console.log(`[booking-desk] #${req.id} ${req.group}: names an airline we don't book, dropped quietly`);
+      this.drop(req);
+      return;
+    }
     if (followUp) await this.io.sendText(req.chatId, say("desk.ack"));
     console.log(`[booking-desk] #${req.id} ${req.group}: read -> ${result.status}${"missing" in result && Array.isArray(result.missing) ? " (" + result.missing.join(", ") + ")" : ""}`);
     req.details = result.request;
@@ -821,7 +835,12 @@ export class BookingDesk {
     if (result.status === "missing") {
       req.stage = "details";
       req.missing = result.missing;
-      await this.io.sendText(req.chatId, say("desk.missing", { items: result.missing.map((m) => `• ${m}`).join("\n") }));
+      await this.io.sendText(
+        req.chatId,
+        result.missing.length === 1 && result.missing[0] === "airline"
+          ? say("desk.ask_airline")
+          : say("desk.missing", { items: result.missing.map((m) => `• ${m}`).join("\n") })
+      );
       return;
     }
     if (result.status === "none") {
@@ -952,6 +971,17 @@ export class BookingDesk {
       this.drop(req);
       return;
     }
+    // A private chat always asks the control room, under a warning, so staff
+    // can disregard what they didn't start (TDIS, 2026-12-18).
+    if (isPrivate(req)) {
+      req.stage = "login";
+      req.reminders = 0;
+      this.waitingForLogin.push(req);
+      await this.toControlRoom(`${say("desk.private_caution", { sender: privateSender(req) })}\n\n${this.requestSummary(req)}\n\n${this.loginList(req)}`);
+      console.log(`[booking-desk] #${req.id} private chat: sent to the control room`);
+      this.scheduleReminder(req);
+      return;
+    }
     // Login pool on: any free login, no approval asked; none free -> wait.
     if (this.pool?.isOn()) {
       const login = this.freeLogin(req);
@@ -1015,6 +1045,12 @@ export class BookingDesk {
     if (await this.answerFreeChange(msg)) return true;
     const req = this.waitingForLogin[0];
     if (!req) return false;
+    if (/^\s*disregard\s*[.!]?\s*$/i.test(msg.text)) {
+      // Nothing is booked and nothing is said to the chat it came from.
+      this.drop(req);
+      await this.toControlRoom(`Disregarded: ${req.group}.`);
+      return true;
+    }
     const n = chosenNumber(msg.text, req.logins.length);
     if (!n) return false;
     const login = req.logins[n - 1];
@@ -1022,6 +1058,10 @@ export class BookingDesk {
     if (req.timer) clearTimeout(req.timer);
     req.timer = null;
     // Kept for every booking on this airline until the shift ends.
+    if (isPrivate(req)) {
+      await this.runWith(req, login, true);
+      return true;
+    }
     const until = shiftEnd().getTime();
     const key = this.loginKey(req);
     this.picked.set(key, { login, until });
@@ -1031,7 +1071,7 @@ export class BookingDesk {
     await this.toControlRoom(`${login.name}'s login is used for ${airlineName} bookings until ${lagosTime(until)} (end of shift). Send "change login" to pick another.`);
     // Others already waiting for this airline go ahead on it too.
     for (const other of [...this.waitingForLogin]) {
-      if (this.loginKey(other) !== key) continue;
+      if (this.loginKey(other) !== key || isPrivate(other)) continue;
       const same = other.logins.find((l) => l.userId === login.userId);
       if (!same) continue;
       this.waitingForLogin = this.waitingForLogin.filter((r) => r !== other);
