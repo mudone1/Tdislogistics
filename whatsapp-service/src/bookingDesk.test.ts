@@ -720,32 +720,39 @@ describe("login pool: sign out frees logins (TDIS, 2026-12-17)", () => {
   }
   const ready: ReadResult = { status: "ready", request: details, flight: { departureTime: "07:10", label: "07:10 AM" } };
 
-  it("nobody signed out: queued, then booked with the login of whoever signs out", async () => {
-    const { sent, say, staffSays, api } = poolSetup([ready]);
-    await say("B United ABV to LOS 2 Jan 7am, Mr John Okafor, 08031234567, john@example.com");
-    expect(api.book).not.toHaveBeenCalled();
-    expect(sent.find((s) => s.chatId === ROOM)!.text).toContain("⏳ Queued: nobody signed out has a United login");
-    expect(await staffSays("Sign out")).toBe(true);
-    expect(api.book).toHaveBeenCalledWith(expect.objectContaining({ userId: "u-florence" }));
-  });
+  const B = "B United ABV to LOS 2 Jan 7am, Mr John Okafor, 08031234567, john@example.com";
 
-  it("someone signed out: books straight away with their login; signing in takes it back", async () => {
-    const { say, staffSays, api, sent } = poolSetup([ready, ready]);
-    await staffSays("signing out");
-    await say("B United ABV to LOS 2 Jan 7am, Mr John Okafor, 08031234567, john@example.com");
-    expect(api.book).toHaveBeenCalledWith(expect.objectContaining({ userId: "u-florence" }));
-    expect(sent.filter((s) => s.chatId === ROOM && /Which login/.test(s.text))).toEqual([]);
+  it("an unknown number signs out: the control room is asked who, and the number picked books", async () => {
+    const { sent, say, staffSays, api } = poolSetup([ready, ready]);
+    await say(B);
+    expect(sent.at(-1)!.text).toMatch(/Which login|1\. Florence/);
+    expect(await staffSays("Signing out", ["2348099999999@s.whatsapp.net"])).toBe(true);
+    const ask = sent.at(-1)!;
+    expect(ask.chatId).toBe(ROOM);
+    expect(ask.text).toContain("Who was it?");
+    expect(ask.text).toContain("2. Mohammed");
+    await say("2", { chatId: ROOM });
+    expect(sent.some((s) => s.chatId === ROOM && /Mohammed's logins are used for bookings until/.test(s.text))).toBe(true);
+    // The request already waiting goes ahead on it, and so does the next one.
+    expect(api.book).toHaveBeenCalledWith(expect.objectContaining({ userId: "u-mohammed" }));
     await vi.advanceTimersByTimeAsync(6000);
-    await staffSays("Sign in");
     (api.book as ReturnType<typeof vi.fn>).mockClear();
-    await say("B United ABV to LOS 2 Jan 7am, Mr John Okafor, 08031234567, john@example.com", { chatId: "other@g.us" });
-    expect(api.book).not.toHaveBeenCalled();
+    await say(B, { chatId: "other@g.us" });
+    expect(api.book).toHaveBeenCalledWith(expect.objectContaining({ userId: "u-mohammed" }));
   });
 
-  it("an unknown number signing out is reported to the control room", async () => {
-    const { staffSays, sent } = poolSetup([]);
-    await staffSays("sign out", ["2348099999999@s.whatsapp.net"]);
-    expect(sent.find((s) => s.chatId === ROOM)!.text).toContain("2348099999999 signed out, but that number isn't on the staff list");
+  it("a number on the staff list signs out: their logins are used without asking", async () => {
+    const { sent, say, staffSays, api } = poolSetup([ready]);
+    await staffSays("sign out");
+    expect(sent.find((s) => s.chatId === ROOM)!.text).toContain("Florence's logins are used for bookings until");
+    await say(B);
+    expect(api.book).toHaveBeenCalledWith(expect.objectContaining({ userId: "u-florence" }));
+  });
+
+  it("signing in says nothing and changes nothing", async () => {
+    const { sent, staffSays } = poolSetup([]);
+    expect(await staffSays("Sign in", ["2348099999999@s.whatsapp.net"])).toBe(true);
+    expect(sent).toEqual([]);
   });
 
   it("staff list and numbers", () => {

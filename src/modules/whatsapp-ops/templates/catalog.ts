@@ -870,9 +870,9 @@ export const TEMPLATES: TemplateDef[] = [
     "group": "Booking desk (B, R, open tkt)",
     "audience": "Staff",
     "label": "Login group set",
-    "description": "Reply in the group after \"set login group\": staff sign in and out here, and signed-out staff's logins are used for bookings.",
+    "description": "Reply in the group after \"set login group\": when staff sign out here, the control room is asked who it was and their logins are used until the shift ends.",
     "placeholders": [],
-    "defaultText": "✅ Login group set. Staff \"sign out\" here to free their airline logins for bookings, and \"sign in\" to take them back."
+    "defaultText": "✅ Login group set. When someone posts \"sign out\" here, the control room is asked who it was, and their airline logins are used for bookings until the end of the shift."
   },
   {
     "key": "desk.no_return_flights",

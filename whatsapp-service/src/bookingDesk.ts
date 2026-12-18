@@ -206,6 +206,15 @@ const POLL_MS = 5000;
 const OFFER_TIMEOUT_MS = 5 * 60_000; // a class or leg offer nobody answers is dropped quietly
 const POLL_LIMIT_MS = 25 * 60_000; // a booking queued behind a busy login can wait a while
 
+// Every airline login a booking can use (USF has its own).
+const LOGIN_KEYS = ["UNITED", "UNITED_USF", "VALUEJET", "ENUGU", "XEJET", "RANO"];
+const SIGN_OUT_ASK_TTL_MS = 3 * 60 * 60_000;
+interface StaffLogins {
+  name: string;
+  logins: Map<string, DeskLogin>; // login key -> their login
+}
+const firstName = (name: string) => name.trim().split(/\s+/)[0]?.replace(/[.,!]$/, "").toLowerCase() ?? "";
+
 const AIRLINE_NAMES: Record<string, string> = {
   UNITED: "United",
   ENUGU: "Enugu Air",
@@ -503,15 +512,105 @@ export class BookingDesk {
     if (msg.chatId !== pool.group() || !(isSignOut(msg.text) || isSignIn(msg.text))) return false;
     const who = pool.staffName(msg.senderIds);
     const out = isSignOut(msg.text);
-    if (!who) {
-      const number = senderNumbers(msg.senderIds)[0] ?? msg.senderId;
-      await this.toControlRoom(`🔑 ${number} signed ${out ? "out" : "in"}, but that number isn't on the staff list. Send:\nstaff\n${number} Name`);
+    if (who) pool.mark(who.number, out);
+    // Signing in changes nothing: the login in use stays until someone signs out.
+    if (!out) return true;
+    // Signing out (TDIS, 2026-12-18): the person going off shift's logins are
+    // used for bookings until the end of the next shift. A number on the
+    // staff list is known; otherwise the control room says who it was.
+    const people = await this.staffLogins();
+    const person = who ? people.find((p) => firstName(p.name) === firstName(who.name)) : undefined;
+    if (person) {
+      console.log(`[login-pool] ${who!.name} signed out: their logins are used this shift`);
+      await this.useLoginsOf(person);
       return true;
     }
-    pool.mark(who.number, out);
-    console.log(`[login-pool] ${who.name} signed ${out ? "out: logins free" : "in: logins taken back"}`);
-    if (out) await this.drainPool();
+    if (people.length === 0) {
+      await this.toControlRoom("🔑 Someone signed out, but no airline logins are saved on the staff accounts.");
+      return true;
+    }
+    this.signOutAsk = { people, at: Date.now() };
+    await this.toControlRoom(
+      `🔑 Someone just signed out. Who was it?\n${people.map((p, i) => `${i + 1}. ${p.name}`).join("\n")}\n\nReply with the number. Their logins are used for bookings until the end of the shift.`
+    );
+    console.log(`[login-pool] sign-out: asked the control room who it was (${people.length} people)`);
     return true;
+  }
+
+  // "Who just signed out?" waiting for the control room's number.
+  private signOutAsk: { people: StaffLogins[]; at: number } | null = null;
+
+  /** Everyone with a saved airline login, with their login for each airline. */
+  private async staffLogins(): Promise<StaffLogins[]> {
+    const people = new Map<string, StaffLogins>();
+    for (const key of LOGIN_KEYS) {
+      let list: DeskLogin[] = [];
+      try {
+        list = await this.api.logins(key);
+      } catch (err) {
+        console.error(`[login-pool] couldn't load the ${key} logins:`, err);
+        continue;
+      }
+      for (const login of list) {
+        const person = people.get(login.userId) ?? { name: login.name, logins: new Map<string, DeskLogin>() };
+        person.logins.set(key, login);
+        people.set(login.userId, person);
+      }
+    }
+    return [...people.values()].sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  /** The control room's answer to "Who just signed out?". */
+  private async answerSignOut(msg: DeskMessage): Promise<boolean> {
+    const ask = this.signOutAsk;
+    if (!ask) return false;
+    if (Date.now() - ask.at > SIGN_OUT_ASK_TTL_MS) {
+      this.signOutAsk = null;
+      return false;
+    }
+    const n = chosenNumber(msg.text, ask.people.length);
+    const typed = firstName(msg.text);
+    const person = n ? ask.people[n - 1] : ask.people.find((p) => typed && firstName(p.name) === typed);
+    if (!person) return false;
+    this.signOutAsk = null;
+    await this.useLoginsOf(person);
+    return true;
+  }
+
+  /** This person's logins for every airline until the shift ends; airlines they have none for ask again. */
+  private async useLoginsOf(person: StaffLogins): Promise<void> {
+    // Just before a shift change counts as the next shift.
+    const until = shiftEnd(new Date(Date.now() + 60 * 60_000)).getTime();
+    const used: string[] = [];
+    const none: string[] = [];
+    for (const key of LOGIN_KEYS) {
+      const login = person.logins.get(key);
+      const name = key === "UNITED_USF" ? "United USF" : (AIRLINE_NAMES[key] ?? key);
+      if (login) {
+        this.picked.set(key, { login, until });
+        used.push(name);
+      } else {
+        this.picked.delete(key);
+        none.push(name);
+      }
+    }
+    console.log(`[booking-desk] ${person.name}'s logins used until ${lagosTime(until)}: ${used.join(", ")}`);
+    await this.toControlRoom(
+      `✅ ${person.name}'s logins are used for bookings until ${lagosTime(until)} (end of shift): ${used.join(", ")}.` +
+        (none.length ? `\nNo login saved for ${none.join(", ")}: those bookings ask which login.` : "") +
+        `\nSend "change login" to pick another.`
+    );
+    // Requests already waiting for a login go ahead on it.
+    for (const other of [...this.waitingForLogin]) {
+      if (isPrivate(other)) continue;
+      const held = this.picked.get(this.loginKey(other));
+      const same = held && other.logins.find((l) => l.userId === held.login.userId);
+      if (!same) continue;
+      this.waitingForLogin = this.waitingForLogin.filter((r) => r !== other);
+      if (other.timer) clearTimeout(other.timer);
+      other.timer = null;
+      await this.runWith(other, same, false);
+    }
   }
 
   /** Reads the request again with the gone flight marked sold out, so the group picks another. */
@@ -982,23 +1081,6 @@ export class BookingDesk {
       this.scheduleReminder(req);
       return;
     }
-    // Login pool on: any free login, no approval asked; none free -> wait.
-    if (this.pool?.isOn()) {
-      const login = this.freeLogin(req);
-      if (login) {
-        await this.runWith(req, login, false);
-        return;
-      }
-      req.stage = "login";
-      this.poolQueue.push(req);
-      const out = this.pool.free(req.logins).length > 0;
-      await this.toControlRoom(
-        out
-          ? `⏳ Queued: every signed-out ${AIRLINE_NAMES[airline] ?? airline} login is on another booking. It starts when one is free.\n${this.requestSummary(req)}`
-          : `⏳ Queued: nobody signed out has a ${AIRLINE_NAMES[airline] ?? airline} login. It starts when someone who has one signs out.\n${this.requestSummary(req)}`
-      );
-      return;
-    }
     // Only one login for this airline (TDIS, 2026-12-17): no approval asked,
     // it books straight away; problems still go to the control room.
     if (req.logins.length === 1) {
@@ -1043,6 +1125,7 @@ export class BookingDesk {
 
   private async handleControlRoom(msg: DeskMessage): Promise<boolean> {
     if (await this.answerFreeChange(msg)) return true;
+    if (await this.answerSignOut(msg)) return true;
     const req = this.waitingForLogin[0];
     if (!req) return false;
     if (/^\s*disregard\s*[.!]?\s*$/i.test(msg.text)) {
