@@ -90,11 +90,10 @@ describe("changes replying to a Q request, without Q", () => {
 
 describe("Q replying to a B request (TDIS, 2026-12-17)", () => {
   const b = "B United ABV to LOS 20 Dec 7am\nMr John Okafor\n08031234567 john@example.com";
-  it("bare Q: route, date and time on every airline, no names' contacts or airline", () => {
+  it("bare Q: the airline the request names (TDIS, 2026-12-18), no names' contacts", () => {
     const q = groupQuoteRequest("Q", b, false)!;
-    expect(q).toContain("on every airline");
-    expect(q).toContain("abv to los 20 dec 7am");
-    expect(q).not.toMatch(/united/i);
+    expect(q).toContain("on the airline it names");
+    expect(q).toMatch(/united/i);
     expect(q).not.toContain("08031234567");
     expect(q).not.toContain("john@example.com");
   });
@@ -102,5 +101,31 @@ describe("Q replying to a B request (TDIS, 2026-12-17)", () => {
     const q = groupQuoteRequest("Q ValueJet", b, false)!;
     expect(q).not.toContain("on every airline");
     expect(q).toContain("ValueJet");
+  });
+});
+
+describe("Q on a customer's request (TDIS, 2026-12-18)", () => {
+  const req = "Iwadola Samson\nAbuja Lagos\n8am - 9am tomorrow\n08058787878";
+  it("Q all: route, date and time on every airline, no name or phone", () => {
+    const q = groupQuoteRequest("Q all", req, false)!;
+    expect(q).toContain("on every airline");
+    expect(q).toMatch(/abuja lagos/i);
+    expect(q).toMatch(/8am - 9am tomorrow/i);
+    expect(q).not.toContain("08058787878");
+    expect(q).not.toContain("With these changes");
+  });
+  it("bare Q: every airline when the request names none", () => {
+    expect(groupQuoteRequest("Q", req, false)).toContain("on every airline");
+  });
+  it("Q ValueJet: that airline; Q all on a request naming one: every airline", () => {
+    expect(groupQuoteRequest("Q ValueJet", req, false)).toContain("on ValueJet");
+    const q = groupQuoteRequest("Q all", "B United ABV LOS 20 Dec 7am Mr John Okafor 0803 123 4567", false)!;
+    expect(q).toContain("on every airline");
+    expect(q).not.toMatch(/united/i);
+  });
+  it("Q with a new date: the request with that change", () => {
+    const q = groupQuoteRequest("Q 22 Dec", req, false)!;
+    expect(q).toContain("With these changes");
+    expect(q).toMatch(/22 dec/i);
   });
 });

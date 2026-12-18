@@ -1,5 +1,5 @@
 import { SEARCH_ONLY_MODE } from "./config";
-import { airlinesNamedIn, findAirlineNames } from "../../src/flights/lib/airlines";
+import { AIRLINE_NAMES, airlinesNamedIn, findAirlineNames } from "../../src/flights/lib/airlines";
 import { askAssistant, askReturnLeg } from "./assistantClient";
 import { mentionsBot, stripTrigger } from "./messageHandler";
 import type { IncomingMessage, MessageSender } from "./messageHandler";
@@ -150,21 +150,34 @@ function isBookingRequest(text: string): boolean {
 }
 
 /**
- * The quote for a booking request: its route, date and time, without the
- * airline (unless the Q names one), names or contacts.
+ * The quote for a request a Q replies to (TDIS, 2026-12-18): its route, date
+ * and time, never its names or contacts. Bare Q: the airline the request
+ * names, else every airline. "Q all": every airline. "Q ValueJet": that
+ * airline. Anything else in the Q (a date, a time) replaces the request's.
  */
-export function quoteOfBooking(booking: string, q: string): string {
-  const trip = findAirlineNames(booking.replace(/^\s*b(?:\s*[:,.\-]\s*|\s+)/i, ""))
-    .rest.replace(/[\w.+-]+@[\w-]+\.[\w.]+/g, " ")
+export function quoteOfRequest(request: string, q: string): string {
+  const qAll = /^\s*all\b/i.test(q);
+  const qAirlines = airlinesNamedIn(q);
+  const body = request.replace(/^\s*b(?:\s*[:,.\-]\s*|\s+)/i, "");
+  const ownAirlines = airlinesNamedIn(body);
+  const keepOwn = !qAll && qAirlines.length === 0 && ownAirlines.length > 0;
+  const trip = (keepOwn ? body : findAirlineNames(body).rest)
+    .replace(/[\w.+-]+@[\w-]+\.[\w.]+/g, " ")
     .replace(/\+?\d[\d\s-]{8,}\d/g, " ")
     .replace(/[ \t]+/g, " ")
     .trim();
-  const airline = q && airlinesNamedIn(q).length > 0;
+  const changes = findAirlineNames(q.replace(/^\s*all\b/i, "")).rest.replace(/[ \t]+/g, " ").trim();
+  const on = qAirlines.length ? `on ${qAirlines.map((id) => AIRLINE_NAMES[id] ?? id).join(" and ")}` : keepOwn ? "on the airline it names" : "on every airline";
   return [
-    `Quote this trip${airline ? "" : " on every airline"} (route, date and time only; ignore any names and contacts):`,
+    `Quote this trip ${on} (route, date and time only; ignore any names and contacts):`,
     trip,
-    ...(q ? ["", `With these changes (they replace the trip's details):`, q] : []),
+    ...(changes ? ["", "With these changes (they replace the trip's details):", changes] : []),
   ].join("\n");
+}
+
+/** A message a Q can quote: a B, or anything naming a place or a date. */
+function isRequestToQuote(text: string): boolean {
+  return isBookingRequest(text) || (!isQuoteTrigger(text) && (placesIn(text).size > 0 || hasOpenRoute(text) || looksLikeFlightSearch(text)));
 }
 
 /** An earlier request (or quote) to search again, with a reply's changes replacing its details. */
@@ -174,11 +187,13 @@ export function withChanges(earlier: string, changes: string): string {
 
 /** What a group message asks to be quoted, or null when it doesn't ask. */
 export function groupQuoteRequest(text: string, quotedText: string | undefined, tagged: boolean): string | null {
-  // Q replying to a "B ..." booking request (TDIS, 2026-12-17): its route
-  // and date only, for every airline unless the Q names one.
-  const quotedB = quotedText?.trim() ?? "";
-  if (isBookingRequest(quotedB) && (isBareQuoteTrigger(text) || isQuoteTrigger(text))) {
-    return quoteOfBooking(quotedB, isBareQuoteTrigger(text) ? "" : stripQuoteTrigger(text));
+  // Q replying to a request (a B, or a customer's message with names and a
+  // phone number): its route, date and time only (TDIS, 2026-12-18).
+  const quotedReq = quotedText?.trim() ?? "";
+  // A bare Q on a plain route (no B, names or contacts) is that message as it is.
+  const plain = !isBookingRequest(quotedReq) && !/[\w.+-]+@[\w-]+\.[\w.]+|\+?\d[\d\s-]{8,}\d/.test(quotedReq);
+  if (quotedReq && isRequestToQuote(quotedReq) && (isQuoteTrigger(text) || (isBareQuoteTrigger(text) && !plain))) {
+    return quoteOfRequest(quotedReq, isBareQuoteTrigger(text) ? "" : stripQuoteTrigger(text));
   }
   if (isBareQuoteTrigger(text)) return quotedText?.trim() ? stripQuoteTrigger(quotedText) || quotedText.trim() : null;
   if (isQuoteTrigger(text)) {
