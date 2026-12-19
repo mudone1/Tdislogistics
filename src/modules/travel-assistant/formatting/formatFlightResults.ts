@@ -11,6 +11,26 @@ const SEPARATOR = "-----------------------";
 export interface FormatLegOptions {
   // WhatsApp search-only bot: airline names in capitals and bold (*NAME*).
   boldAirlineNames?: boolean;
+  // International quotes: "direct" or "via Abuja" after the price (TDIS, 2026-12-20).
+  // Given the airport-to-city lookup: the connector service loads this file
+  // too and doesn't have the website's airport list, so it isn't imported here.
+  stopCity?: (code: string) => string;
+}
+
+// Connecting cities the flight search's own airport list doesn't have.
+const HUB_CITIES: Record<string, string> = {
+  ALG: "Algiers", ABJ: "Abidjan", LFW: "Lome", COO: "Cotonou", DLA: "Douala", NSI: "Yaounde", LBV: "Libreville", DKR: "Dakar",
+  BRU: "Brussels", LIS: "Lisbon", ZRH: "Zurich", MUC: "Munich", FCO: "Rome", VIE: "Vienna", SAW: "Istanbul", RUH: "Riyadh", BEY: "Beirut",
+};
+
+// "direct", "via Addis Ababa, Abu Dhabi", "1 stop"; null when not known.
+export function stopsLabel(seatStatus: string | null, cityOf: (code: string) => string): string | null {
+  if (!seatStatus) return null;
+  if (/^(?:non-?stop|direct)$/i.test(seatStatus.trim())) return "direct";
+  const m = /^(\d+ stops?)(?: via (.+))?$/i.exec(seatStatus.trim());
+  if (!m) return null;
+  if (!m[2]) return m[1];
+  return `via ${m[2].split(",").map((c) => c.trim()).map((c) => HUB_CITIES[c] ?? cityOf(c)).join(", ")}`;
 }
 
 export function formatLeg(result: FlightSearchResult, options: FormatLegOptions = {}): string {
@@ -36,7 +56,7 @@ export function formatLeg(result: FlightSearchResult, options: FormatLegOptions 
       // A departure with every fare class sold out contributes no line at
       // all (see formatCabinLines) — if that leaves the whole airline with
       // nothing to show, say so explicitly instead of an empty section.
-      const lines = [...new Set(sorted.flatMap((o) => formatCabinLines(o, isLongerSameTime(o, sorted))))]; // same time and price twice (airline lists the flight twice): once
+      const lines = [...new Set(sorted.flatMap((o) => formatCabinLines(o, isLongerSameTime(o, sorted), options.stopCity)))]; // same time and price twice (airline lists the flight twice): once
       const body = lines.length > 0 ? lines.join("\n") : "No flights available for this route.";
       // The asked cabin has no seats on this airline: say so, then its other cabins.
       const fallback = opts.every((o) => o.cabinFallback) ? opts[0].cabinFallback : undefined;
@@ -171,7 +191,8 @@ function arrivalMinutes(o: FlightOption): number | null {
   return m ? Number(m[1]) * 60 + Number(m[2]) : null;
 }
 
-function formatCabinLines(option: FlightOption, longer = false): string[] {
+function formatCabinLines(option: FlightOption, longer = false, stopCity?: (code: string) => string): string[] {
+  const stops = stopCity ? stopsLabel(option.seatStatus, stopCity) : null;
   const time = formatTime12h(option.departureTime);
   const buckets = cabinBucketsForFlight(option);
   if (buckets.length === 0) {
@@ -183,8 +204,9 @@ function formatCabinLines(option: FlightOption, longer = false): string[] {
   // when the airline reports fewer than 5 (never guessed). Economy is the
   // default and isn't named; other cabins lead the line ("Business | ...").
   return buckets.map(({ bucket, fareClass }) => {
-    let line = `${padHour(time)}${longer ? " +1" : ""} @${Math.round(fareClass.fare as number).toLocaleString("en-US")}`;
+    let line = `${padHour(time)}${longer && !stops ? " +1" : ""} @${Math.round(fareClass.fare as number).toLocaleString("en-US")}`;
     if (bucket !== "Economy") line = `${bucket === "Premium Eco" ? "Premium Economy" : bucket} | ${line}`;
+    if (stops) line += ` | ${stops}`;
     if (fareClass.seatsLeft != null && fareClass.seatsLeft > 0 && fareClass.seatsLeft < 5) {
       line += ` | ${fareClass.seatsLeft} seat${fareClass.seatsLeft === 1 ? "" : "s"} left`;
     }

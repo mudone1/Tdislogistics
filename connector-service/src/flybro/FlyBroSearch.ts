@@ -316,6 +316,21 @@ export function flyBroRouteCheck(airline: "ARIK" | "OVERLAND"): (query: FlightSe
 const LONDON = ["LGW", "LHR"];
 const MAX_CONNECTIONS = 3;
 
+// Where Air Peace's London flights touch Nigeria. FlyBro calls every flight
+// "Direct", connections included, and never names the stop.
+const LONDON_FLIGHT_HUB: Record<string, string> = { "7575": "ABV", "7576": "ABV", "7578": "LOS", "7579": "LOS" };
+
+// "Direct" for one flight number; "1 stop via ABV" for "P4-7128 - P4-7576".
+// The city is left out when the flight isn't one listed above.
+export function airPeaceStops(flightNumber: string | null): string | null {
+  if (!flightNumber) return null;
+  const flights = flightNumber.split(" - ");
+  if (flights.length === 1) return "Direct";
+  const stops = flights.length - 1;
+  const hub = stops === 1 ? flights.map((f) => LONDON_FLIGHT_HUB[f.replace(/\D/g, "").slice(-4)]).find(Boolean) : undefined;
+  return `${stops} stop${stops > 1 ? "s" : ""}${hub ? ` via ${hub}` : ""}`;
+}
+
 export function fewConnections(options: FlightOption[]): FlightOption[] {
   const connecting = options
     .filter((o) => / - /.test(o.flightNumber ?? ""))
@@ -328,9 +343,12 @@ export function airPeaceSearcher(search = flyBroSearcher("AIRPEACE")): (query: F
   return async (query) => {
     const airports = (code: string) => (code.toUpperCase() === "LON" ? LONDON : [code]);
     const pairs = airports(query.origin).flatMap((origin) => airports(query.destination).map((destination) => ({ ...query, origin, destination })));
-    if (pairs.length === 1 && !pairs.some((p) => [p.origin, p.destination].some((c) => LONDON.includes(c.toUpperCase())))) return search(query);
+    if (pairs.length === 1 && !pairs.some((p) => [p.origin, p.destination].some((c) => LONDON.includes(c.toUpperCase())))) {
+      const result = await search(query);
+      return { ...result, options: result.options.map((o) => ({ ...o, seatStatus: o.seatStatus ?? airPeaceStops(o.flightNumber) })) };
+    }
     const settled = await Promise.allSettled(pairs.map((p) => search(p)));
-    const options = settled.flatMap((r) => (r.status === "fulfilled" ? fewConnections(r.value.options) : []));
+    const options = settled.flatMap((r) => (r.status === "fulfilled" ? fewConnections(r.value.options) : [])).map((o) => ({ ...o, seatStatus: airPeaceStops(o.flightNumber) }));
     if (options.length === 0) {
       // A search that didn't load wins over "doesn't fly": the flights may exist.
       const reasons = settled.flatMap((r) => (r.status === "rejected" ? [r.reason] : []));

@@ -25,8 +25,9 @@ import {
 import { EMAIL_RE, EMAIL_SEARCH_RE, findPhoneInText, normalizePhone } from "../contactFields";
 import { parseFlightQuery } from "../parser/parseFlightQuery";
 import { correctAirportsFromText } from "../parser/airportCheck";
+import { cityOf } from "@/flights/lib/airports";
 import { directBookingLinksBlock, airlinesServingRoute, DIRECT_LINK_AIRLINES, FLYBRO_AIRLINES, LINK_CHECK_AIRLINES } from "../search/directBookingLinks";
-import { airlinesForChosen, airlinesToQuery, chosenWithoutFares, keepChosenAirlines, searchAllAirlines, callSearchWithRetry, type FailedAirline } from "../search/quoteSearch";
+import { airlinesForChosen, airlinesToQuery, chosenWithoutFares, looksInternational, keepChosenAirlines, searchAllAirlines, callSearchWithRetry, type FailedAirline } from "../search/quoteSearch";
 import { airlineChoice, airlinesNamedIn } from "@/flights/lib/airlines";
 import {
   AIRLINE_NAME_MATCHERS,
@@ -204,7 +205,7 @@ export async function handleAssistantMessage(input: OrchestratorInput): Promise<
     }
     const result = record.resultsJson as unknown as FlightSearchResult;
     const reply =
-      `${record.referenceId} — ${formatRouteHeader(record.origin, record.destination, record.date)}\n${formatLeg(result)}`;
+      `${record.referenceId} — ${formatRouteHeader(record.origin, record.destination, record.date)}\n${formatLeg(result, { stopCity: looksInternational(record.origin, record.destination) ? cityOf : undefined })}`;
     await ChatMemoryRepository.appendMessage(session.id, "ASSISTANT", reply);
     return { reply, result };
   }
@@ -544,7 +545,7 @@ async function runFlightQuote(
     const status: string[] = [];
     const nothingFound = chosen.length === 0 && all.options.length === 0;
     if (chosen.length > 0) parts.push(`Showing only: ${joinNames(chosenNames)}`);
-    if (leg.options.length > 0) parts.push(formatLeg(leg, { boldAirlineNames: true }));
+    if (leg.options.length > 0) parts.push(formatLeg(leg, { boldAirlineNames: true, stopCity: looksInternational(from, to) ? cityOf : undefined }));
     // A chosen airline with no fare is named (Arik / Overland never have live
     // fares: their booking link below says it).
     for (const id of chosenWithoutFares({ ...leg, options: all.options }, chosen)) {
