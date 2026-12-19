@@ -13,7 +13,7 @@ import { searchRanoAirFlights } from "../../src/modules/travel-assistant/search/
 import { searchValueJetFlights } from "../../src/modules/travel-assistant/search/valuejet/ValueJetSearch";
 import { searchTravelportForAssistant } from "./travelport/travelportAdapter";
 import { searchTravelAtalForAssistant } from "./travelatal/travelatalAdapter";
-import { flyBroSearcher, flyBroRouteCheck } from "./flybro/FlyBroSearch";
+import { airPeaceSearcher, flyBroSearcher, flyBroRouteCheck } from "./flybro/FlyBroSearch";
 import { bookEnuguAirOnHold } from "../../src/modules/travel-assistant/booking/enugu/EnuguBookOnHold";
 import { bookUnitedNigeriaOnHold, bookUnitedUsfOnHold } from "../../src/modules/travel-assistant/booking/united/UnitedBookOnHold";
 import { bookRanoAirOnHold } from "../../src/modules/travel-assistant/booking/rano/RanoBookOnHold";
@@ -54,7 +54,7 @@ const TRAVEL_ASSISTANT_SEARCHERS: Record<string, (query: FlightSearchQuery) => P
   // GoogleFlightsSearch.ts and DuffelSearch.ts stay, unused, for later.
   GOOGLEFLIGHTS: searchTravelAtalForAssistant,
   // Air Peace, Aero, Arik, Ibom: fares via FlyBro, with a markup per airline.
-  AIRPEACE: flyBroSearcher("AIRPEACE"),
+  AIRPEACE: airPeaceSearcher(),
   AERO: flyBroSearcher("AERO"),
   ARIK: flyBroSearcher("ARIK"),
   IBOM: flyBroSearcher("IBOM"),

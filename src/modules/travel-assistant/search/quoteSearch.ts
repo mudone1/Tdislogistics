@@ -54,11 +54,15 @@ export function airlinesToQuery(
 ): readonly string[] {
   // Search-only bot: every quote searches every airline, even when the
   // message names one.
+  // International: also Air Peace where it flies, its fares found as on
+  // domestic routes; the international search leaves Air Peace out.
+  const airPeace = (): readonly string[] =>
+    origin && destination ? flyBroAirlinesForRoute(origin, destination).filter((a) => a === "AIRPEACE") : [];
   // Domestic: also Air Peace / Aero / Arik / Ibom (via FlyBro) where they fly the route.
   // Domestic: only the airlines the route intelligence says are worth
   // searching (routes/domesticRoutes.ts) — never a guess about seats.
   const everyAirline = (): readonly string[] => {
-    if (looksInternational(origin, destination)) return [...ALL_AIRLINES, "GOOGLEFLIGHTS"];
+    if (looksInternational(origin, destination)) return [...ALL_AIRLINES, ...airPeace(), "GOOGLEFLIGHTS"];
     const candidates = [...ALL_AIRLINES, ...(origin && destination ? flyBroAirlinesForRoute(origin, destination) : []), ...LINK_CHECK_AIRLINES];
     return origin && destination ? airlinesForDomesticRoute(candidates, origin, destination) : candidates;
   };
@@ -72,7 +76,7 @@ export function airlinesToQuery(
   for (const [name, key] of Object.entries(AIRLINE_NAME_MATCHERS)) {
     if (p.includes(name)) return [key];
   }
-  return looksInternational(origin, destination) ? [...ALL_AIRLINES, "GOOGLEFLIGHTS"] : ALL_AIRLINES;
+  return looksInternational(origin, destination) ? [...ALL_AIRLINES, ...airPeace(), "GOOGLEFLIGHTS"] : ALL_AIRLINES;
 }
 
 export interface FailedAirline {

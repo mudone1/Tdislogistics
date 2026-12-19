@@ -56,7 +56,8 @@ describe("airline selection (same as the bot)", () => {
   it("international routes add the international search (Google Flights)", () => {
     expect(liveAirlinesForRoute("LOS", "ACC")).toContain("GOOGLEFLIGHTS");
     expect(liveAirlinesForRoute("LOS", "LON")).toContain("GOOGLEFLIGHTS");
-    expect(liveAirlinesForRoute("LOS", "ACC")).not.toContain("AIRPEACE");
+    expect(liveAirlinesForRoute("LOS", "ACC")).toContain("AIRPEACE");
+    expect(liveAirlinesForRoute("ABV", "DOH")).not.toContain("AIRPEACE");
   });
   it("on-request airlines follow their route lists", () => {
     expect(onRequestAirlinesForRoute("QUO", "LOS").map((a) => a.name)).toContain("Ibom Air");

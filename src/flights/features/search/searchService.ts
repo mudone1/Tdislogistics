@@ -30,7 +30,7 @@ export interface AirlinePlan {
 // Which connector searches a leg needs. No airline chosen: the bot's full
 // list for the route. Airlines chosen: only their own searches, plus the
 // international search on international routes (it covers every airline
-// there, Air Peace included). Its results are then kept to the chosen
+// there but Air Peace, which has its own). Its results are then kept to the chosen
 // airlines by name; nothing from another airline is ever shown.
 export function planAirlines(provider: FlightProvider, leg: LegQuery, chosen: string[]): AirlinePlan {
   const routeKeys = provider.airlinesFor(leg);

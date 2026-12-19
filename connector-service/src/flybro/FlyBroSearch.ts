@@ -309,6 +309,37 @@ export function flyBroRouteCheck(airline: "ARIK" | "OVERLAND"): (query: FlightSe
   };
 }
 
+// Air Peace international (TDIS, 2026-12-19): the same fares as domestic.
+// FlyBro knows airports, not cities, and Air Peace flies to both Heathrow and
+// Gatwick, so "London" searches both. Connections are many domestic flights
+// feeding one long flight: the cheapest few are enough.
+const LONDON = ["LGW", "LHR"];
+const MAX_CONNECTIONS = 3;
+
+export function fewConnections(options: FlightOption[]): FlightOption[] {
+  const connecting = options
+    .filter((o) => / - /.test(o.flightNumber ?? ""))
+    .sort((a, b) => (a.fare ?? Infinity) - (b.fare ?? Infinity))
+    .slice(0, MAX_CONNECTIONS);
+  return options.filter((o) => !/ - /.test(o.flightNumber ?? "") || connecting.includes(o));
+}
+
+export function airPeaceSearcher(search = flyBroSearcher("AIRPEACE")): (query: FlightSearchQuery) => Promise<FlightSearchResult> {
+  return async (query) => {
+    const airports = (code: string) => (code.toUpperCase() === "LON" ? LONDON : [code]);
+    const pairs = airports(query.origin).flatMap((origin) => airports(query.destination).map((destination) => ({ ...query, origin, destination })));
+    if (pairs.length === 1 && !pairs.some((p) => [p.origin, p.destination].some((c) => LONDON.includes(c.toUpperCase())))) return search(query);
+    const settled = await Promise.allSettled(pairs.map((p) => search(p)));
+    const options = settled.flatMap((r) => (r.status === "fulfilled" ? fewConnections(r.value.options) : []));
+    if (options.length === 0) {
+      // A search that didn't load wins over "doesn't fly": the flights may exist.
+      const reasons = settled.flatMap((r) => (r.status === "rejected" ? [r.reason] : []));
+      throw reasons.find((e) => !/doesn't fly/.test(String(e))) ?? reasons[0] ?? new Error("Air Peace gave no fares");
+    }
+    return { query, options, searchedAt: new Date().toISOString() };
+  };
+}
+
 export function flyBroSearcher(airline: FlyBroAirline): (query: FlightSearchQuery) => Promise<FlightSearchResult> {
   const carrier = FLYBRO_CARRIERS[airline];
   return async (query) => {

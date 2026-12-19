@@ -27,15 +27,7 @@ const OFFERS_URL = `${API_BASE}api/flight-offers/fetch`;
 const SAVE_TIMEOUT_MS = 9_000;
 const OFFERS_TIMEOUT_MS = 28_000;
 
-// TDIS service markup added to every TravelAtal fare before it's shown, so
-// quotes already include it. Override with TRAVELATAL_MARKUP_NGN on the
-// connector-service (set 0 to show TravelAtal's raw price).
-const DEFAULT_MARKUP_NGN = 150_000;
-function markupNgn(): number {
-  const raw = process.env.TRAVELATAL_MARKUP_NGN;
-  const n = raw != null && raw.trim() !== "" ? Number(raw) : DEFAULT_MARKUP_NGN;
-  return Number.isFinite(n) && n >= 0 ? Math.round(n) : DEFAULT_MARKUP_NGN;
-}
+// No TDIS markup: TravelAtal's prices already carry its own (TDIS, 2026-12-19).
 
 const HEADERS = {
   "content-type": "application/json",
@@ -129,8 +121,7 @@ function toOption(offer: OfferInfo, query: FlightSearchQuery): FlightOption | nu
   if (!departureTime || baseFare == null) return null;
 
   const currency = offer.price?.currency || "NGN";
-  // Markup is in Naira, so only apply it to Naira prices.
-  const fare = currency === "NGN" ? baseFare + markupNgn() : baseFare;
+  const fare = baseFare;
   const stops = segments.length - 1;
   const airline = first.carrier?.name?.trim() || "International Flight";
   const fareDetail = offer.travelerPricings?.[0]?.fareDetailsBySegment?.[0];
@@ -180,12 +171,11 @@ function toOption(offer: OfferInfo, query: FlightSearchQuery): FlightOption | nu
       })),
       duration: itinerary?.duration,
       travelatalTotal: totalRaw,
-      shownFareIncludingMarkup: fare,
     }),
   };
 }
 
-// Air Peace fares must come from Air Peace itself, never a third party, so
+// Air Peace fares come the same way as its domestic ones (FlyBroSearch.ts), so
 // any TravelAtal offer with an Air Peace (P4) leg is dropped entirely.
 const EXCLUDED_CARRIER_CODES = new Set(["P4"]);
 const EXCLUDED_CARRIER_NAME = /air\s*peace/i;

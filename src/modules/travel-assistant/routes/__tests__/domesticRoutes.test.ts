@@ -73,8 +73,8 @@ describe("airline selection", () => {
     const picked = airlinesToQuery(null, "KAN", "SKO", true);
     expect(picked.filter((a) => ["ENUGU", "UNITED", "XEJET", "RANO", "VALUEJET"].includes(a))).toEqual(["RANO"]);
   });
-  it("international routes are untouched", () => {
-    expect(airlinesToQuery(null, "LOS", "LHR", true)).toEqual(["ENUGU", "UNITED", "XEJET", "RANO", "VALUEJET", "GOOGLEFLIGHTS"]);
+  it("international routes: Air Peace where it flies, and the international search", () => {
+    expect(airlinesToQuery(null, "LOS", "LHR", true)).toEqual(["ENUGU", "UNITED", "XEJET", "RANO", "VALUEJET", "AIRPEACE", "GOOGLEFLIGHTS"]);
   });
   it("Abuja → Ekiti is now domestic (was treated as international)", () => {
     const picked = airlinesToQuery(null, "ABV", "EKK", true);
