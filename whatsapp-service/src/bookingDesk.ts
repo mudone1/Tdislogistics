@@ -1151,7 +1151,6 @@ export class BookingDesk {
     const airlineName = req.usf ? "United USF" : (AIRLINE_NAMES[key] ?? key);
     console.log(`[booking-desk] ${login.name}'s login picked for ${airlineName} until ${lagosTime(until)}`);
     await this.runWith(req, login, true);
-    await this.toControlRoom(`${login.name}'s login is used for ${airlineName} bookings until ${lagosTime(until)} (end of shift). Send "change login" to pick another.`);
     // Others already waiting for this airline go ahead on it too.
     for (const other of [...this.waitingForLogin]) {
       if (this.loginKey(other) !== key || isPrivate(other)) continue;

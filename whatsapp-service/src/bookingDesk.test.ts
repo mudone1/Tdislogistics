@@ -974,7 +974,8 @@ describe("a picked login lasts the shift (TDIS, 2026-12-18)", () => {
     const { sent, say, roomSay, api } = setup([ready, ready]);
     await say(B);
     await roomSay("2");
-    expect(sent.some((s) => s.chatId === ROOM && /Mohammed's login is used for United bookings until 9:00 AM/.test(s.text))).toBe(true);
+    // The pick is kept quietly: no "login is used for ..." message (TDIS, 2026-12-19).
+    expect(sent.some((s) => /login is used for/.test(s.text))).toBe(false);
     const asked = sent.filter((s) => s.chatId === ROOM && /Which login/i.test(s.text)).length;
     await say(B);
     await vi.advanceTimersByTimeAsync(10);
