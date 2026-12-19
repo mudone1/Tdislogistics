@@ -24,8 +24,8 @@ This includes NOT JUST a classic e-ticket/boarding-pass design — it very often
 A single booking/PNR very often covers MULTIPLE passengers travelling together — list every one shown, not just the first.
 
 CAREFULLY DISTINGUISH these two DIFFERENT identifiers — do not confuse one for the other:
-- PNR / Booking Reference / Record Locator: SHORT — normally 5 or 6 characters, letters and/or digits (e.g. "AB12CD", "LQ8R2P", "F3J6LK").
-- Ticket Number / E-Ticket Number: LONG — usually 13 digits, all-numeric (e.g. "7252108185858"). If the only reference-looking value on the page is a long digit string like this, it is the TICKET NUMBER, not the PNR — a 13-digit number must never be returned as "pnr".
+- PNR / Booking Reference / Record Locator: SHORT — normally 5 or 6 characters, letters and/or digits (e.g. "AB12CD", "LQ8R2P", "F3J6LK"). Overland Airways prints a longer one under "Pnr Ref.": digits ending in a letter (e.g. "1234567A") — that IS its PNR.
+- Ticket Number / E-Ticket Number: LONG — usually 13 digits, all-numeric (e.g. "7252108185858"). Overland Airways' starts with letters under "Ticket #" (e.g. "OLA0012345678"). If the only reference-looking value on the page is a long digit string like this, it is the TICKET NUMBER, not the PNR — a 13-digit number must never be returned as "pnr".
 - IGNORE and do not return as either: invoice number, receipt number, transaction ID, barcode number, QR code data, payment reference, tax number — none of these are a PNR or a ticket number.
 
 It is NOT a ticket for this purpose if:
@@ -40,8 +40,8 @@ If it is NOT a ticket (by this strict definition), return exactly: {"isTicket": 
 If it IS a ticket, extract:
 - "readable": true only if at least one passenger name AND at least one of (pnr, ticketNumber) are clearly legible, false otherwise.
 - "passengerNames": an array of every passenger's full name exactly as printed, in the order they're listed on the page. A single-passenger booking still returns a one-element array.
-- "pnr": the PNR/booking reference exactly as printed, ONLY if it matches the short 5-6 character shape above — otherwise null. Do not guess or force-fit a longer value into this field.
-- "ticketNumber": the ticket/e-ticket number exactly as printed, ONLY if it matches the long all-digit shape above — otherwise null.
+- "pnr": the PNR/booking reference exactly as printed, ONLY if it matches one of the PNR shapes above — otherwise null. Do not guess or force-fit a longer value into this field.
+- "ticketNumber": the ticket/e-ticket number exactly as printed, ONLY if it matches one of the long shapes above — otherwise null.
 
 Rules:
 - Never invent or guess a value. If you are not genuinely confident a field is correct and clearly legible, return null for it rather than a low-confidence guess — accuracy matters more than filling every field.
@@ -84,8 +84,9 @@ function strArray(v: unknown): string[] {
 // Deterministic validation, not just prompt guidance — same reasoning as
 // every other extraction rule in this codebase: the model can still return
 // a value in the wrong shape, so the format itself is the real check.
-const PNR_PATTERN = /^[A-Z0-9]{5,6}$/;
-const TICKET_NUMBER_PATTERN = /^\d{10,14}$/;
+// Overland Airways (TDIS, 2026-12-19): PNR "1234567A", ticket "OLA0012345678".
+const PNR_PATTERN = /^(?:[A-Z0-9]{5,6}|\d{6,8}[A-Z])$/;
+const TICKET_NUMBER_PATTERN = /^(?:[A-Z]{2,3})?\d{10,14}$/;
 
 function validatePnr(raw: string | null): string | null {
   if (!raw) return null;
@@ -95,7 +96,7 @@ function validatePnr(raw: string | null): string | null {
 
 function validateTicketNumber(raw: string | null): string | null {
   if (!raw) return null;
-  const cleaned = raw.trim().replace(/[\s-]+/g, "");
+  const cleaned = raw.trim().toUpperCase().replace(/[\s-]+/g, "");
   return TICKET_NUMBER_PATTERN.test(cleaned) ? cleaned : null;
 }
 
@@ -107,7 +108,12 @@ const NOT_A_TICKET: TicketParseResult = {
   ticketNumber: null,
 };
 
-export async function parseTicketImage(buffer: Buffer, mimeType: string): Promise<TicketParseResult> {
+/**
+ * namesEnough: "X" was asked on this image, so the names are given even when
+ * the ticket's PNR and number are in a format not known here. Without it
+ * (checking whether an image is a ticket at all) an identifier is required.
+ */
+export async function parseTicketImage(buffer: Buffer, mimeType: string, opts: { namesEnough?: boolean } = {}): Promise<TicketParseResult> {
   const dataUrl = `data:${mimeType};base64,${buffer.toString("base64")}`;
 
   // CORRECTED (2026-08-15, live): same fix as PassportParser.ts's identical
@@ -144,9 +150,10 @@ export async function parseTicketImage(buffer: Buffer, mimeType: string): Promis
   }
 
   const hasIdentifier = pnr != null || ticketNumber != null;
-  const readable = parsed.readable === true && passengerNames.length > 0 && hasIdentifier;
+  const enough = hasIdentifier || opts.namesEnough === true;
+  const readable = parsed.readable === true && passengerNames.length > 0 && enough;
 
-  if (passengerNames.length === 0 || !hasIdentifier) return NOT_A_TICKET;
+  if (passengerNames.length === 0 || !enough) return NOT_A_TICKET;
 
   return {
     isTicket: true,

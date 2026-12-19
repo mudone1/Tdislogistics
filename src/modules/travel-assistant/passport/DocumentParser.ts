@@ -36,7 +36,7 @@ export async function parseUnknownDocumentImage(
     // list of names), but only answered when checkTicket says so (TDIS: names
     // from a ticket only on "X", 2026-12-13).
     opts.checkTicket || opts.checkNote
-      ? parseTicketImage(buffer, mimeType)
+      ? parseTicketImage(buffer, mimeType, { namesEnough: opts.checkTicket })
       : Promise.resolve<TicketParseResult>({ isTicket: false, readable: false, passengerNames: [], pnr: null, ticketNumber: null }),
   ]);
 
