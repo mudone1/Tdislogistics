@@ -186,6 +186,8 @@ interface DeskRequest {
   returnFlight: DeskFlight | null;
   chooseLeg: "outbound" | "return";
   logins: DeskLogin[];
+  allLogins?: DeskLogin[]; // every login for the airline (logins leaves out busy ones when a second account is asked)
+  second?: boolean; // the picked login is busy: waiting for a second account, or for it to be free
   reminders: number;
   timer: ReturnType<typeof setTimeout> | null;
   contactDefaults?: string; // book: the group's description, read when the B came in
@@ -207,6 +209,11 @@ const OFFER_TIMEOUT_MS = 5 * 60_000; // a class or leg offer nobody answers is d
 const POLL_LIMIT_MS = 25 * 60_000; // a booking queued behind a busy login can wait a while
 
 // Every airline login a booking can use (USF has its own).
+interface ShiftPick {
+  userId: string;
+  name: string;
+  until: number;
+}
 const LOGIN_KEYS = ["UNITED", "UNITED_USF", "VALUEJET", "ENUGU", "XEJET", "RANO"];
 const SIGN_OUT_ASK_TTL_MS = 3 * 60 * 60_000;
 interface StaffLogins {
@@ -222,6 +229,8 @@ const AIRLINE_NAMES: Record<string, string> = {
   XEJET: "XeJet",
   VALUEJET: "ValueJet",
 };
+
+const keyName = (key: string) => (key === "UNITED_USF" ? "United USF" : (AIRLINE_NAMES[key] ?? key));
 
 /** "B ..." / "b: ..." with something after it. */
 export function isBookingTrigger(text: string): boolean {
@@ -473,10 +482,13 @@ export class BookingDesk {
   private failures: { req: DeskRequest; login: DeskLogin; at: number }[] = [];
   private waitingForLogin: DeskRequest[] = [];
   private busyLogins = new Map<string, number>(); // `${userId}:${airline}` -> bookings in progress
-  // The login picked in the control room for each airline, kept until the
-  // shift it was picked in ends (TDIS, 2026-12-18). In memory: a restart
+  // The people picked in the control room, in order: the first one's login is
+  // used on every airline until the shift ends, the next ones' when it's on
+  // another booking (TDIS, 2026-12-18/19). In memory: a restart
   // asks again.
-  private picked = new Map<string, { login: DeskLogin; until: number }>();
+  private shiftPicks: ShiftPick[] = [];
+  // "change login United": that airline has its own picks for the rest of the shift.
+  private airlinePicks = new Map<string, { picks: ShiftPick[]; until: number }>();
   // Free reschedules waiting for the control room's Y (go ahead) or N (cancel), newest last.
   private freeChanges: { req: DeskRequest; login: DeskLogin; at: number }[] = [];
   // Reschedules waiting for the group to pick a flight time, by chat.
@@ -583,17 +595,10 @@ export class BookingDesk {
     const until = shiftEnd(new Date(Date.now() + 60 * 60_000)).getTime();
     const used: string[] = [];
     const none: string[] = [];
-    for (const key of LOGIN_KEYS) {
-      const login = person.logins.get(key);
-      const name = key === "UNITED_USF" ? "United USF" : (AIRLINE_NAMES[key] ?? key);
-      if (login) {
-        this.picked.set(key, { login, until });
-        used.push(name);
-      } else {
-        this.picked.delete(key);
-        none.push(name);
-      }
-    }
+    for (const key of LOGIN_KEYS) (person.logins.has(key) ? used : none).push(keyName(key));
+    const userId = [...person.logins.values()][0]?.userId;
+    if (userId) this.shiftPicks = [{ userId, name: person.name, until }];
+    this.airlinePicks.clear();
     console.log(`[booking-desk] ${person.name}'s logins used until ${lagosTime(until)}: ${used.join(", ")}`);
     await this.toControlRoom(
       `✅ ${person.name}'s logins are used for bookings until ${lagosTime(until)} (end of shift): ${used.join(", ")}.` +
@@ -601,16 +606,7 @@ export class BookingDesk {
         `\nSend "change login" to pick another.`
     );
     // Requests already waiting for a login go ahead on it.
-    for (const other of [...this.waitingForLogin]) {
-      if (isPrivate(other)) continue;
-      const held = this.picked.get(this.loginKey(other));
-      const same = held && other.logins.find((l) => l.userId === held.login.userId);
-      if (!same) continue;
-      this.waitingForLogin = this.waitingForLogin.filter((r) => r !== other);
-      if (other.timer) clearTimeout(other.timer);
-      other.timer = null;
-      await this.runWith(other, same, false);
-    }
+    await this.resumeWaiting();
   }
 
   /** Reads the request again with the gone flight marked sold out, so the group picks another. */
@@ -726,9 +722,7 @@ export class BookingDesk {
         const busyKey = `${choice.login.userId}:${choice.req.details!.airline}`;
         this.busyLogins.set(busyKey, (this.busyLogins.get(busyKey) ?? 0) + 1);
         void this.runReschedule(choice.req, choice.login).finally(() => {
-          const left = (this.busyLogins.get(busyKey) ?? 1) - 1;
-          if (left > 0) this.busyLogins.set(busyKey, left);
-          else this.busyLogins.delete(busyKey);
+          this.release(busyKey);
         });
         return true;
       }
@@ -1056,6 +1050,7 @@ export class BookingDesk {
 
   private async askControlRoom(req: DeskRequest): Promise<void> {
     const airline = req.details!.airline!;
+    req.second = false;
     try {
       req.logins = await this.api.logins(req.usf ? "UNITED_USF" : airline);
     } catch (err) {
@@ -1063,6 +1058,7 @@ export class BookingDesk {
       this.drop(req);
       return;
     }
+    req.allLogins = req.logins;
     if (req.logins.length === 0) {
       await this.toControlRoom(
         say("desk.no_logins", { summary: this.requestSummary(req), airline: AIRLINE_NAMES[airline] ?? airline, group: req.group })
@@ -1089,11 +1085,7 @@ export class BookingDesk {
     }
     const held = this.heldLogin(req);
     if (held) {
-      const busy = (this.busyLogins.get(`${held.login.userId}:${airline}`) ?? 0) > 0;
-      await this.toControlRoom(
-        `${this.requestSummary(req)}\n\nOn it with ${held.login.name}'s login (picked for this shift, until ${lagosTime(held.until)}).${busy ? " It's on another booking; this one is next." : ""}`
-      );
-      await this.runWith(req, held.login, false);
+      await this.useOrAskSecond(req, held);
       return;
     }
     req.stage = "login";
@@ -1140,28 +1132,81 @@ export class BookingDesk {
     this.waitingForLogin.shift();
     if (req.timer) clearTimeout(req.timer);
     req.timer = null;
-    // Kept for every booking on this airline until the shift ends.
+    // Kept for every booking, on every airline, until the shift ends (not a private chat's).
     if (isPrivate(req)) {
       await this.runWith(req, login, true);
       return true;
     }
-    const until = shiftEnd().getTime();
-    const key = this.loginKey(req);
-    this.picked.set(key, { login, until });
-    const airlineName = req.usf ? "United USF" : (AIRLINE_NAMES[key] ?? key);
-    console.log(`[booking-desk] ${login.name}'s login picked for ${airlineName} until ${lagosTime(until)}`);
+    this.addPick(this.loginKey(req), login);
     await this.runWith(req, login, true);
-    // Others already waiting for this airline go ahead on it too.
-    for (const other of [...this.waitingForLogin]) {
-      if (this.loginKey(other) !== key || isPrivate(other)) continue;
-      const same = other.logins.find((l) => l.userId === login.userId);
-      if (!same) continue;
-      this.waitingForLogin = this.waitingForLogin.filter((r) => r !== other);
-      if (other.timer) clearTimeout(other.timer);
-      other.timer = null;
-      await this.runWith(other, same, false);
-    }
+    // Others already waiting go ahead on it too, or ask for a second account.
+    await this.resumeWaiting();
     return true;
+  }
+
+  /** Books with the picked login; when it's on another booking, asks for a second account. */
+  private async useOrAskSecond(req: DeskRequest, held: { login: DeskLogin; until: number; busy: boolean }): Promise<void> {
+    const all = req.allLogins ?? req.logins;
+    const others = all.filter((l) => !this.isBusy(l, req));
+    if (held.busy && others.length > 0) {
+      if (req.second) return; // asked already
+      req.second = true;
+      req.logins = others;
+      req.stage = "login";
+      req.reminders = 0;
+      if (!this.waitingForLogin.includes(req)) this.waitingForLogin.push(req);
+      this.scheduleReminder(req);
+      console.log(`[booking-desk] #${req.id} ${req.group}: ${held.login.name}'s login is busy, asking for a second account`);
+      await this.toControlRoom(`${this.requestSummary(req)}\n\n${held.login.name}'s login is on another booking. Pick a second account.\n${this.loginList(req)}`);
+      return;
+    }
+    this.waitingForLogin = this.waitingForLogin.filter((r) => r !== req);
+    if (req.timer) clearTimeout(req.timer);
+    req.timer = null;
+    // Started before the message, so a request right behind it sees the login as busy.
+    await this.runWith(req, held.login, false);
+    await this.toControlRoom(
+      `${this.requestSummary(req)}\n\nOn it with ${held.login.name}'s login (picked for this shift, until ${lagosTime(held.until)}).${held.busy ? " It's on another booking; this one is next." : ""}`
+    );
+  }
+
+  /** After a pick, or when a login is free again: the requests that can now go ahead do. */
+  private async resumeWaiting(): Promise<void> {
+    for (const req of [...this.waitingForLogin]) {
+      if (isPrivate(req) || !this.waitingForLogin.includes(req)) continue;
+      const held = this.heldLogin(req);
+      if (held) await this.useOrAskSecond(req, held);
+    }
+  }
+
+  /** A booking on this login is over. */
+  private release(busyKey: string): void {
+    const left = (this.busyLogins.get(busyKey) ?? 1) - 1;
+    if (left > 0) this.busyLogins.set(busyKey, left);
+    else this.busyLogins.delete(busyKey);
+    void this.resumeWaiting().catch((err) => console.error("[booking-desk] resuming waiting requests failed:", err));
+  }
+
+  private isBusy(login: DeskLogin, req: DeskRequest): boolean {
+    return (this.busyLogins.get(`${login.userId}:${req.details!.airline!}`) ?? 0) > 0;
+  }
+
+  /** The picks that count for this airline now, first choice first. */
+  private picksFor(key: string): ShiftPick[] {
+    const now = Date.now();
+    this.shiftPicks = this.shiftPicks.filter((p) => p.until > now);
+    const own = this.airlinePicks.get(key);
+    if (own && own.until <= now) this.airlinePicks.delete(key);
+    return this.airlinePicks.get(key)?.picks ?? this.shiftPicks;
+  }
+
+  private addPick(key: string, login: DeskLogin): void {
+    const picks = this.picksFor(key);
+    if (picks.some((p) => p.userId === login.userId)) return;
+    const until = shiftEnd().getTime();
+    picks.push({ userId: login.userId, name: login.name, until });
+    const where = this.airlinePicks.has(key) ? keyName(key) : "every airline";
+    console.log(`[booking-desk] ${login.name}'s login picked for ${where} until ${lagosTime(until)}${picks.length > 1 ? ` (choice ${picks.length})` : ""}`);
   }
 
   /** Which airline login a request needs (USF has its own). */
@@ -1169,28 +1214,28 @@ export class BookingDesk {
     return req.usf ? "UNITED_USF" : req.details!.airline!;
   }
 
-  /** This shift's pick for the request's airline, when it is still one of its logins. */
-  private heldLogin(req: DeskRequest): { login: DeskLogin; until: number } | null {
-    const key = this.loginKey(req);
-    const held = this.picked.get(key);
-    if (!held) return null;
-    if (held.until <= Date.now()) {
-      this.picked.delete(key);
-      return null;
-    }
-    const login = req.logins.find((l) => l.userId === held.login.userId);
-    return login ? { login, until: held.until } : null;
+  /** The picked login to use: the first one not on another booking, else the first one (busy). */
+  private heldLogin(req: DeskRequest): { login: DeskLogin; until: number; busy: boolean } | null {
+    const all = req.allLogins ?? req.logins;
+    const held = this.picksFor(this.loginKey(req)).flatMap((p) => {
+      const login = all.find((l) => l.userId === p.userId);
+      return login ? [{ login, until: p.until, busy: this.isBusy(login, req) }] : [];
+    });
+    return held.find((h) => !h.busy) ?? held[0] ?? null;
   }
 
   /** "change login" (all airlines) or "change login United": the next booking asks again. */
   private async changeLogin(text: string): Promise<void> {
     const named = /usf/i.test(text) ? "UNITED_USF" : airlineInText(text);
-    const keys = named ? [named] : [...this.picked.keys()];
-    const dropped = keys.filter((k) => this.picked.delete(k));
-    const names = dropped.map((k) => (k === "UNITED_USF" ? "United USF" : (AIRLINE_NAMES[k] ?? k)));
+    const had = named ? this.picksFor(named).length > 0 : LOGIN_KEYS.some((k) => this.picksFor(k).length > 0);
+    if (named) this.airlinePicks.set(named, { picks: [], until: shiftEnd().getTime() });
+    else {
+      this.shiftPicks = [];
+      this.airlinePicks.clear();
+    }
     await this.toControlRoom(
-      names.length
-        ? `OK — the next ${names.join(" / ")} booking asks for a login again. Bookings already running finish on the old login.`
+      had
+        ? `OK — the next ${named ? `${keyName(named)} ` : ""}booking asks for a login again. Bookings already running finish on the old login.`
         : "No login is picked right now; the next booking asks for one."
     );
   }
@@ -1208,9 +1253,7 @@ export class BookingDesk {
 
     this.busyLogins.set(busyKey, busy + 1);
     void (req.kind === "open" ? this.runOpen(req, login) : req.kind === "reschedule" ? this.runReschedule(req, login) : this.bookAll(req, login)).finally(() => {
-      const left = (this.busyLogins.get(busyKey) ?? 1) - 1;
-      if (left > 0) this.busyLogins.set(busyKey, left);
-      else this.busyLogins.delete(busyKey);
+      this.release(busyKey);
       this.finish(req);
     });
   }
@@ -1433,9 +1476,7 @@ export class BookingDesk {
     const busyKey = `${login.userId}:${req.details!.airline}`;
     this.busyLogins.set(busyKey, (this.busyLogins.get(busyKey) ?? 0) + 1);
     void this.runReschedule(req, login, true).finally(() => {
-      const left = (this.busyLogins.get(busyKey) ?? 1) - 1;
-      if (left > 0) this.busyLogins.set(busyKey, left);
-      else this.busyLogins.delete(busyKey);
+      this.release(busyKey);
     });
     return true;
   }

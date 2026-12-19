@@ -974,6 +974,7 @@ describe("a picked login lasts the shift (TDIS, 2026-12-18)", () => {
     const { sent, say, roomSay, api } = setup([ready, ready]);
     await say(B);
     await roomSay("2");
+    await vi.advanceTimersByTimeAsync(6000); // the first booking finishes
     // The pick is kept quietly: no "login is used for ..." message (TDIS, 2026-12-19).
     expect(sent.some((s) => /login is used for/.test(s.text))).toBe(false);
     const asked = sent.filter((s) => s.chatId === ROOM && /Which login/i.test(s.text)).length;
@@ -990,7 +991,7 @@ describe("a picked login lasts the shift (TDIS, 2026-12-18)", () => {
     await say(B);
     await roomSay("1");
     await roomSay("change login");
-    expect(sent.some((s) => /next United booking asks for a login again/.test(s.text))).toBe(true);
+    expect(sent.some((s) => /next booking asks for a login again/.test(s.text))).toBe(true);
     await say(B);
     await vi.advanceTimersByTimeAsync(10);
     expect(asks()).toBe(2);
@@ -999,6 +1000,60 @@ describe("a picked login lasts the shift (TDIS, 2026-12-18)", () => {
     await say(B);
     await vi.advanceTimersByTimeAsync(10);
     expect(asks()).toBe(3);
+  });
+
+  const users = (api: DeskApi) => (api.book as ReturnType<typeof vi.fn>).mock.calls.map((c) => (c[0] as { userId: string }).userId);
+  const enugu = { ...ready, request: { ...details, airline: "ENUGU" } } as ReadResult;
+
+  it("one pick is used on every airline (TDIS, 2026-12-19)", async () => {
+    const { sent, say, roomSay, api } = setup([ready, enugu]);
+    await say(B);
+    await roomSay("2");
+    await say("B Enugu ABV LOS 2 Jan 7am Mr John Okafor 0803 j@x.com"); // United still running: another airline's login isn't busy
+    await vi.advanceTimersByTimeAsync(10);
+    expect(users(api)).toEqual(["u-mohammed", "u-mohammed"]);
+    expect(sent.filter((s) => s.chatId === ROOM && /Which login/i.test(s.text)).length).toBe(1);
+  });
+
+  it("the picked login is busy: a second account is asked for, then kept as the second", async () => {
+    const { sent, say, roomSay, api } = setup([ready, ready, ready]);
+    await say(B);
+    await roomSay("2");
+    await say(B);
+    await vi.advanceTimersByTimeAsync(10);
+    const ask = sent.filter((s) => s.chatId === ROOM).at(-1)!.text;
+    expect(ask).toContain("Mohammed's login is on another booking. Pick a second account.");
+    expect(ask).toContain("1. Florence");
+    expect(ask).not.toContain("2. Mohammed");
+    await roomSay("1");
+    expect(users(api)).toEqual(["u-mohammed", "u-florence"]);
+    await vi.advanceTimersByTimeAsync(6000); // both free again: the first choice is used
+    await say(B);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(users(api).at(-1)).toBe("u-mohammed");
+  });
+
+  it("nobody picks a second account: it goes ahead once the first is free", async () => {
+    const { say, roomSay, api } = setup([ready, ready]);
+    await say(B);
+    await roomSay("2");
+    await say(B);
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(users(api)).toEqual(["u-mohammed", "u-mohammed"]);
+    expect(await roomSay("1")).toBe(false); // nothing left to pick
+  });
+
+  it('"change login United" leaves the other airlines on the pick', async () => {
+    const { say, roomSay, api } = setup([ready, ready, enugu]);
+    await say(B);
+    await roomSay("2");
+    await vi.advanceTimersByTimeAsync(6000);
+    await roomSay("change login United");
+    await say(B);
+    await roomSay("1");
+    await say("B Enugu ABV LOS 2 Jan 7am Mr John Okafor 0803 j@x.com");
+    await vi.advanceTimersByTimeAsync(10);
+    expect(users(api)).toEqual(["u-mohammed", "u-florence", "u-mohammed"]);
   });
 });
 
