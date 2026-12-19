@@ -152,7 +152,7 @@ function isBookingRequest(text: string): boolean {
 /**
  * The quote for a request a Q replies to (TDIS, 2026-12-18): its route, date
  * and time, never its names or contacts. Bare Q: the airline the request
- * names, else every airline. "Q all": every airline. "Q ValueJet": that
+ * names, else every airline. "Q all": every airline, every cabin. "Q ValueJet": that
  * airline. Anything else in the Q (a date, a time) replaces the request's.
  */
 export function quoteOfRequest(request: string, q: string): string {
@@ -170,6 +170,8 @@ export function quoteOfRequest(request: string, q: string): string {
   const on = qAirlines.length ? `on ${qAirlines.map((id) => AIRLINE_NAMES[id] ?? id).join(" and ")}` : keepOwn ? "on the airline it names" : "on every airline";
   return [
     `Quote this trip ${on} (route, date and time only; ignore any names and contacts):`,
+    // "all cabins" is what the site's requestedCabins() looks for (TDIS, 2026-12-19).
+    ...(qAll ? ["Show all cabins."] : []),
     trip,
     ...(changes ? ["", "With these changes (they replace the trip's details):", changes] : []),
   ].join("\n");

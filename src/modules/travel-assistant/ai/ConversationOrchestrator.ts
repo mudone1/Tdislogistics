@@ -531,6 +531,7 @@ async function runFlightQuote(
     return { leg: result, note: `${timeWindowLabel(pref)}\n${none}` };
   };
   const searchStartedAt = Date.now();
+  const wording = await editedWording();
   // Quote extras (WhatsApp bot and website): bold airline names, a line
   // naming any airline that couldn't be reached, and direct booking links.
   const legText = (leg: FlightSearchResult & { failedAirlines: FailedAirline[] }, from: string, to: string, date: string, all: FlightSearchResult = leg) => {
@@ -541,9 +542,9 @@ async function runFlightQuote(
     // Fares first; with none, one short status block (the route and date are
     // already in the header line above).
     const status: string[] = [];
+    const nothingFound = chosen.length === 0 && all.options.length === 0;
     if (chosen.length > 0) parts.push(`Showing only: ${joinNames(chosenNames)}`);
     if (leg.options.length > 0) parts.push(formatLeg(leg, { boldAirlineNames: true }));
-    else if (chosen.length === 0 && all.options.length === 0) status.push(`No live ${describeCabins(cabins)} fares found.`);
     // A chosen airline with no fare is named (Arik / Overland never have live
     // fares: their booking link below says it).
     for (const id of chosenWithoutFares({ ...leg, options: all.options }, chosen)) {
@@ -572,8 +573,11 @@ async function runFlightQuote(
     if (unreachable.length > 0) {
       status.push(`Couldn't reach: ${unreachable.map((f) => AIRLINE_KEY_TO_DISPLAY_NAME[f.airline] ?? f.airline).join(", ")}`);
     }
-    if (status.length > 0) parts.push(status.join("\n"));
     const links = directBookingLinksBlock(from, to, date, skipLinks, flyRoute);
+    // Nothing that day and no link to offer: say there's no flight, with the
+    // next date one flies (TDIS, 2026-12-19), not "no Economy fares".
+    if (nothingFound) status.unshift(links ? `No live ${describeCabins(cabins)} fares found.` : describeAllFailed(leg.failedAirlines, airlines, wording));
+    if (status.length > 0) parts.push(status.join("\n"));
     if (links) parts.push(links);
     return parts.join("\n\n-----------------------\n\n");
   };

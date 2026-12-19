@@ -114,6 +114,11 @@ describe("Q on a customer's request (TDIS, 2026-12-18)", () => {
     expect(q).not.toContain("08058787878");
     expect(q).not.toContain("With these changes");
   });
+  it("Q all asks for every cabin; a bare Q doesn't", () => {
+    expect(groupQuoteRequest("Q all", "Abv bcu\n22 dec,return 24", false)).toMatch(/\ball cabins\b/);
+    expect(groupQuoteRequest("Q", req, false)).not.toMatch(/\ball\b/i);
+  });
+
   it("bare Q: every airline when the request names none", () => {
     expect(groupQuoteRequest("Q", req, false)).toContain("on every airline");
   });
