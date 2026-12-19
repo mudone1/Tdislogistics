@@ -38,9 +38,9 @@ describe("normaliseFlightOption (same fare rule as the bot)", () => {
     expect(normaliseFlightOption(option([fc("Economy", 1)]), ctx)[0]!.durationMinutes).toBe(75);
     expect(normaliseFlightOption(option([fc("Economy", 1)], { departureTime: "23:30", arrivalTime: "00:40" }), ctx)[0]!.durationMinutes).toBe(70);
   });
-  it("first class counts as Business, ValuePlus as Premium", () => {
+  it("first class counts as Business, ValuePlus as Economy", () => {
     const offers = normaliseFlightOption(option([fc("FIRST CLASS", 260501), fc("ValuePlus", 150000)]), ctx);
-    expect(offers.map((o) => o.cabin)).toEqual(["Premium Eco", "Business"]);
+    expect(offers.map((o) => o.cabin)).toEqual(["Economy", "Business"]);
   });
   it("drops departures without a clock time", () => {
     expect(normaliseFlightOption(option([fc("Economy", 1)], { departureTime: "" }), ctx)).toEqual([]);

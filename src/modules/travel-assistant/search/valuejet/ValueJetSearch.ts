@@ -173,9 +173,11 @@ function buildFlightOption(
   const first = combos[0];
 
   const fareClasses: FareClassOption[] = Object.values(tiers).map((tier) => {
-    // A tier can in principle have more than one RBD bucket open on the
-    // same flight — take the cheapest if so.
-    const matches = combos.filter((c) => tier.rbds.some((r) => r.code === c.code));
+    // A tier can have more than one class on the same flight — take the
+    // cheapest with seats; a full one only when none has any.
+    const inTier = combos.filter((c) => tier.rbds.some((r) => r.code === c.code));
+    const withSeats = inTier.filter((c) => c.count > 0);
+    const matches = withSeats.length > 0 ? withSeats : inTier;
     if (matches.length === 0) {
       return {
         name: tier.label,

@@ -14,6 +14,11 @@ describe("booking desk fare in the asked cabin", () => {
   it("economy with seats: its cheapest price, no offer", () => {
     expect(fareForCabin(flight([fare("Economy Saver", 95000), fare("Economy Flex", 110000)]), "ECONOMY")).toEqual({ price: "₦95,000", offer: null });
   });
+  it("ValueJet with only S class left (ValuePlus) still has economy (TDIS, 2026-12-19)", () => {
+    const vk613 = flight([fare("ValueLite", 152500, true), fare("ValueSaver", 212500, true), fare("ValueXtra", 232500, true), fare("ValuePlus", 262500), fare("ValuePremium", 302500)]);
+    expect(fareForCabin(vk613, "ECONOMY")).toEqual({ price: "₦262,500", offer: null });
+    expect(fareForCabin(vk613, "PREMIUM")).toEqual({ price: "₦302,500", offer: null });
+  });
   it("economy sold out: offers premium next, with its price", () => {
     expect(fareForCabin(flight([fare("Economy", 90000, true), fare("Premium Economy", 140000), fare("Business", 210000)]), "ECONOMY")).toEqual({
       price: null,

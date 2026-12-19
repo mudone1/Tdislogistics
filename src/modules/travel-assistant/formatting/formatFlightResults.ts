@@ -111,11 +111,11 @@ export function cheapestPerAirline(options: FlightOption[]): FlightOption[] {
 // the default view shows. Live-verified bug this fixes (2026-08-08,
 // XeJet ABV-LOS): a genuine "FIRST CLASS" fare (₦260,501) silently fell
 // through to "Economy" because the old check only looked for the literal
-// substrings "business"/"premium" — first-class fares, and ValueJet's
-// "ValuePlus" tier (a premium-cabin tier that doesn't contain the word
-// "premium" at all), both slipped through unclassified. Normalizing
-// whitespace out before matching so "Value Plus"/"ValuePlus" match the
-// same way regardless of the source's exact spacing.
+// substrings "business"/"premium".
+// ValueJet's "ValuePlus" is economy: its classes are B and S, the dearest
+// economy ones (premium is "ValuePremium", D and W). It was counted as
+// premium until 2026-12-19, so a flight with only S left was said to have
+// no economy seats.
 export function shortCabinClass(rawName: string | null): string {
   if (!rawName) return "Economy";
   const n = rawName.toLowerCase().replace(/\s+/g, "");
@@ -123,7 +123,7 @@ export function shortCabinClass(rawName: string | null): string {
   // into "Business" is still far more honest than "Economy" and needs no
   // new UI category to support it.
   if (n.includes("business") || n.includes("first") || n.includes("executive")) return "Business";
-  if (n.includes("premium") || n.includes("valueplus")) return "Premium Eco";
+  if (n.includes("premium")) return "Premium Eco";
   return "Economy";
 }
 
