@@ -724,6 +724,19 @@ describe("login pool: sign out frees logins (TDIS, 2026-12-17)", () => {
 
   const B = "B United ABV to LOS 2 Jan 7am, Mr John Okafor, 08031234567, john@example.com";
 
+  it('"bot intro" and "bot how" send the guides, in the login group only (TDIS, 2026-12-19)', async () => {
+    const { sent, say, staffSays } = poolSetup([]);
+    expect(await staffSays("Bot intro", ["x@lid"])).toBe(true);
+    expect(sent.at(-1)).toMatchObject({ chatId: POOLGROUP, text: expect.stringContaining("*TDIS BOT UPDATE: LOGINS*") });
+    expect(await staffSays("bot how?", ["x@lid"])).toBe(true);
+    expect(sent.at(-1)).toMatchObject({ chatId: POOLGROUP, text: expect.stringContaining("*TDIS BOT COMMANDS*") });
+    expect(sent.at(-1)!.text).toContain("X = GET THE NAME AND PNR");
+    expect(sent.length).toBe(2);
+    expect(await say("bot how")).toBe(false); // a customer group
+    expect(await staffSays("bot how do I book", ["x@lid"])).toBe(false);
+    expect(sent.length).toBe(2);
+  });
+
   it("an unknown number signs out: the control room is asked who, and the number picked books", async () => {
     const { sent, say, staffSays, api } = poolSetup([ready, ready]);
     await say(B);

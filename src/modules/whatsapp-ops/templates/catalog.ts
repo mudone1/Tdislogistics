@@ -866,6 +866,24 @@ export const TEMPLATES: TemplateDef[] = [
     "defaultText": "No promo on {route}."
   },
   {
+    "key": "desk.bot_intro",
+    "group": "Booking desk (B, R, open tkt)",
+    "audience": "Staff",
+    "label": "Bot intro",
+    "description": "Sent in the login (Innovation) group when someone writes \"bot intro\".",
+    "placeholders": [],
+    "defaultText": "*TDIS BOT UPDATE: LOGINS* ✅\n\n*How it works now*\n1. At the start of a shift, the first booking asks which login to use. Reply with the number.\n2. That person's login is used for *all airlines* until the shift ends.\n3. After the bot says \"On it\", it no longer sends a message in the control room for each new booking.\n4. If that login is busy on another booking for the same airline, the bot asks for a *second account*. Reply with the number.\n5. If nobody replies, the booking continues once the first login is free.\n\n*The control room will still get*\n• Reschedule confirmation (reply Y or N)\n• Request to pick a second account\n• Login question, if the person picked has no login for that airline\n• Private chat warning (pick a login or reply *disregard*)\n• Failed bookings\n• USF price comparison\n\n*Commands (send in the control room)*\n• *change login*: pick a new login for all airlines\n• *change login United*: pick a new login for United only\n• *reset*: start a failed booking again\n\nEvery booking's itinerary and PNR still go to the group that requested it."
+  },
+  {
+    "key": "desk.bot_how",
+    "group": "Booking desk (B, R, open tkt)",
+    "audience": "Staff",
+    "label": "Bot how",
+    "description": "The commands with examples, sent in the login (Innovation) group when someone writes \"bot how\".",
+    "placeholders": [],
+    "defaultText": "*TDIS BOT COMMANDS* ✈️\n\n*1. Q = QUOTE*\nQ ABV-LOS 20 Dec\nQ United ABV-LOS 20 Dec\nQ ABV-LOS 20 Dec return 27 Dec\n\nOr reply to a customer's request with:\n• *Q*: quotes the airline in the request, or every airline if none is named\n• *Q all*: every airline and every cabin\n• *Q ValueJet*: that airline only\n• *Q 22 Dec*: same trip, new date\n\n*2. B = BOOK ON HOLD*\nUnited, ValueJet, Enugu Air, XeJet and Rano Air only.\n\nOne way:\nB United ABV-LOS 2 Jan 7am, Mr John Okafor, 08031234567, john@example.com\n\nReturn:\nB United ABV-LOS 2 Jan 7am, return 5 Jan 4pm, Mr John Okafor, 08031234567, john@example.com\n\nDifferent cabin each way:\nB ValueJet ABV-LOS 2 Jan business, return 9 Jan economy, Mr John Okafor, 08031234567, john@example.com\n\n• Reply *B* to a customer's message to book from it\n• To change a request, reply to it with only the change: *B 20 Dec 4pm*\n\n*3. X = GET THE NAME AND PNR FROM A TICKET*\n• Reply *X* to the ticket picture\n• Or send the ticket picture or PDF with *X* as the caption\nExample reply:\nABC123\nMr. John Okafor\nID cards and passports don't need X. Just send the picture.\n\n*4. R = RESCHEDULE*\nReply to the ticket with the new date, time or route:\nR 20 Dec\nR JOS-ABV 20 Dec 12:20pm\nUnited, Enugu Air, XeJet and Rano Air only. ValueJet changes are done by staff.\n\n*5. OPEN TICKET (ValueJet only)*\nopen tkt ABC123\nOr reply *open tkt* to the ticket picture.\n\n*6. UNITED USF*\nQ USF ABV-LOS 20 Dec\nB USF ABV-LOS 2 Jan 7am, Mr John Okafor, 08031234567, john@example.com\nUSF prices go to the control room only.\n\n*7. CONTROL ROOM*\n• *1, 2, 3...*: pick a login\n• *change login*: new login for all airlines\n• *change login United*: new login for United only\n• *reset*: start a failed booking again (within 6 hours)\n• *disregard*: ignore a private chat request\n• *Y* or *N*: accept or refuse a reschedule when asked\n\n*8. LOGIN GROUP*\n• *sign out*: send this when your shift ends\n\nStart the message with the command. Capital or small letters both work."
+  },
+  {
     "key": "desk.login_group_set",
     "group": "Booking desk (B, R, open tkt)",
     "audience": "Staff",

@@ -521,6 +521,12 @@ export class BookingDesk {
         return true;
       }
     }
+    // "bot intro" / "bot how" (TDIS, 2026-12-19): the staff guides, in this group only.
+    const guide = msg.chatId === pool.group() ? /^\s*bot\s+(intro|how)\s*[.!?]*\s*$/i.exec(msg.text) : null;
+    if (guide) {
+      await this.io.sendText(msg.chatId, say(guide[1].toLowerCase() === "intro" ? "desk.bot_intro" : "desk.bot_how"));
+      return true;
+    }
     if (msg.chatId !== pool.group() || !(isSignOut(msg.text) || isSignIn(msg.text))) return false;
     const who = pool.staffName(msg.senderIds);
     const out = isSignOut(msg.text);
