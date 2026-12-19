@@ -13,8 +13,6 @@ import { searchRanoAirFlights } from "../../src/modules/travel-assistant/search/
 import { searchValueJetFlights } from "../../src/modules/travel-assistant/search/valuejet/ValueJetSearch";
 import { searchTravelportForAssistant } from "./travelport/travelportAdapter";
 import { searchTravelAtalForAssistant } from "./travelatal/travelatalAdapter";
-import { searchGoogleFlights } from "./googleflights/GoogleFlightsSearch";
-import { duffelConfigured, searchDuffel } from "./duffel/DuffelSearch";
 import { flyBroSearcher, flyBroRouteCheck } from "./flybro/FlyBroSearch";
 import { bookEnuguAirOnHold } from "../../src/modules/travel-assistant/booking/enugu/EnuguBookOnHold";
 import { bookUnitedNigeriaOnHold, bookUnitedUsfOnHold } from "../../src/modules/travel-assistant/booking/united/UnitedBookOnHold";
@@ -51,9 +49,10 @@ const TRAVEL_ASSISTANT_SEARCHERS: Record<string, (query: FlightSearchQuery) => P
   OVERLAND: flyBroRouteCheck("OVERLAND"),
   TRAVELPORT: searchTravelportForAssistant, // kept registered but no longer selected for international routes — see looksInternational() in ConversationOrchestrator.ts
   TRAVELATAL: searchTravelAtalForAssistant,
-  // International quotes: Duffel once DUFFEL_ACCESS_TOKEN is set, else
-  // Google Flights; +3%, Air Peace included. (The key keeps its old name.)
-  GOOGLEFLIGHTS: (query) => (duffelConfigured() ? searchDuffel(query) : searchGoogleFlights(query)),
+  // International quotes: TravelAtal again (TDIS, 2026-12-19; Google Flights
+  // stopped giving the bot any fares). The key keeps its old name.
+  // GoogleFlightsSearch.ts and DuffelSearch.ts stay, unused, for later.
+  GOOGLEFLIGHTS: searchTravelAtalForAssistant,
   // Air Peace, Aero, Arik, Ibom: fares via FlyBro, with a markup per airline.
   AIRPEACE: flyBroSearcher("AIRPEACE"),
   AERO: flyBroSearcher("AERO"),

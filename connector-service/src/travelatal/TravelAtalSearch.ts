@@ -1,4 +1,5 @@
 import type { FlightOption, FlightSearchQuery, FlightSearchResult } from "../../../src/modules/travel-assistant/core/types";
+import { shortlist } from "../googleflights/GoogleFlightsSearch";
 
 // International flight search via travelatal.com — used as the sole source
 // for INTERNATIONAL routes (see looksInternational() in
@@ -20,16 +21,11 @@ const API_BASE = "https://api.travelatal.com/";
 const SAVE_URL = `${API_BASE}api/flight-request/save`;
 const OFFERS_URL = `${API_BASE}api/flight-offers/fetch`;
 
-// Under the orchestrator's 25s per-airline timeout so a slow TravelAtal
-// produces a clear error message here rather than a generic timeout.
+// Together under the site's 40s for international searches, so a slow
+// TravelAtal gives a clear error here rather than a generic timeout. Offers
+// took up to 16s (2026-12-19).
 const SAVE_TIMEOUT_MS = 9_000;
-const OFFERS_TIMEOUT_MS = 15_000;
-
-// One search returns 100+ offers. A WhatsApp reply can't usefully list them
-// all, so keep the cheapest few per airline (after collapsing duplicate
-// departures) and the cheapest airlines overall.
-const MAX_PER_AIRLINE = 3;
-const MAX_AIRLINES = 8;
+const OFFERS_TIMEOUT_MS = 28_000;
 
 // TDIS service markup added to every TravelAtal fare before it's shown, so
 // quotes already include it. Override with TRAVELATAL_MARKUP_NGN on the
@@ -205,29 +201,6 @@ function involvesExcludedCarrier(offer: OfferInfo): boolean {
   );
 }
 
-// Cheapest offer per (airline, departure time), at most MAX_PER_AIRLINE per
-// airline, for the MAX_AIRLINES cheapest airlines.
-function shortlist(options: FlightOption[]): FlightOption[] {
-  const byKey = new Map<string, FlightOption>();
-  for (const o of options) {
-    const key = `${o.airline}|${o.departureTime}`;
-    const existing = byKey.get(key);
-    if (!existing || (o.fare ?? Infinity) < (existing.fare ?? Infinity)) byKey.set(key, o);
-  }
-
-  const byAirline = new Map<string, FlightOption[]>();
-  for (const o of byKey.values()) {
-    if (!byAirline.has(o.airline)) byAirline.set(o.airline, []);
-    byAirline.get(o.airline)!.push(o);
-  }
-
-  return Array.from(byAirline.values())
-    .map((opts) => opts.sort((a, b) => (a.fare ?? Infinity) - (b.fare ?? Infinity)).slice(0, MAX_PER_AIRLINE))
-    .sort((a, b) => (a[0].fare ?? Infinity) - (b[0].fare ?? Infinity))
-    .slice(0, MAX_AIRLINES)
-    .flat();
-}
-
 // Quote cabin -> TravelAtal FlightClass. "BUSINESS" checked live 2026-12-08.
 const FLIGHT_CLASS_FOR_CABIN: Record<string, string> = {
   Economy: "ECONOMY",
@@ -278,7 +251,8 @@ async function searchOneClass(query: FlightSearchQuery, flightClass: string): Pr
     .filter((o) => !involvesExcludedCarrier(o))
     .map((o) => toOption(o, query))
     .filter((o): o is FlightOption => o !== null);
-  const options = shortlist(all);
+  // The cheapest few per airline, plus any airline the customer named.
+  const options = shortlist(all, query.airlineHint);
   console.log(`${logTag} ${offers.length} offers -> ${all.length} parsed -> ${options.length} shown`);
   return options;
 }
