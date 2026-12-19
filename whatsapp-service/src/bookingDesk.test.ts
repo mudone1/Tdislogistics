@@ -981,7 +981,8 @@ describe("a picked login lasts the shift (TDIS, 2026-12-18)", () => {
     await say(B);
     await vi.advanceTimersByTimeAsync(10);
     expect(sent.filter((s) => s.chatId === ROOM && /Which login/i.test(s.text)).length).toBe(asked);
-    expect(sent.some((s) => s.chatId === ROOM && /On it with Mohammed's login \(picked for this shift, until 9:00 AM\)/.test(s.text))).toBe(true);
+    // Nothing about the second booking in the control room (TDIS, 2026-12-19).
+    expect(sent.filter((s) => s.chatId === ROOM).length).toBe(2); // the first one's question and "On it"
     expect((api.book as ReturnType<typeof vi.fn>).mock.calls.map((c) => (c[0] as { userId: string }).userId)).toEqual(["u-mohammed", "u-mohammed"]);
   });
 

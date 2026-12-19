@@ -1163,11 +1163,10 @@ export class BookingDesk {
     this.waitingForLogin = this.waitingForLogin.filter((r) => r !== req);
     if (req.timer) clearTimeout(req.timer);
     req.timer = null;
-    // Started before the message, so a request right behind it sees the login as busy.
+    // Quiet: once a login is picked, the control room isn't told of each
+    // booking on it (TDIS, 2026-12-19). Failures and the free reschedule's
+    // Y/N confirmation are still sent.
     await this.runWith(req, held.login, false);
-    await this.toControlRoom(
-      `${this.requestSummary(req)}\n\nOn it with ${held.login.name}'s login (picked for this shift, until ${lagosTime(held.until)}).${held.busy ? " It's on another booking; this one is next." : ""}`
-    );
   }
 
   /** After a pick, or when a login is free again: the requests that can now go ahead do. */
