@@ -219,10 +219,18 @@ const OFFER_TIMEOUT_MS = 5 * 60_000; // a class or leg offer nobody answers is d
 const POLL_LIMIT_MS = 25 * 60_000; // a booking queued behind a busy login can wait a while
 
 // Every airline login a booking can use (USF has its own).
-interface ShiftPick {
+export interface ShiftPick {
   userId: string;
   name: string;
   until: number;
+}
+export interface SavedPicks {
+  shift: ShiftPick[];
+  airlines: Record<string, { picks: ShiftPick[]; until: number }>;
+}
+export interface PickStore {
+  load(): SavedPicks;
+  save(picks: SavedPicks): void;
 }
 const LOGIN_KEYS = ["UNITED", "UNITED_USF", "VALUEJET", "ENUGU", "XEJET", "RANO"];
 const SIGN_OUT_ASK_TTL_MS = 3 * 60 * 60_000;
@@ -511,8 +519,7 @@ export class BookingDesk {
   private busyLogins = new Map<string, number>(); // `${userId}:${airline}` -> bookings in progress
   // The people picked in the control room, in order: the first one's login is
   // used on every airline until the shift ends, the next ones' when it's on
-  // another booking (TDIS, 2026-12-18/19). In memory: a restart
-  // asks again.
+  // another booking (TDIS, 2026-12-18/19). Saved, so a restart keeps them.
   private shiftPicks: ShiftPick[] = [];
   // "change login United": that airline has its own picks for the rest of the shift.
   private airlinePicks = new Map<string, { picks: ShiftPick[]; until: number }>();
@@ -526,8 +533,19 @@ export class BookingDesk {
     private readonly io: DeskIO,
     private readonly controlRoom: ControlRoomStore,
     private readonly pool: LoginPool | null = null,
-    watches: WatchStore | null = null
+    watches: WatchStore | null = null,
+    private readonly pickStore: PickStore | null = null
   ) {
+    // The logins picked before a restart, those whose shift hasn't ended.
+    const saved = this.pickStore?.load();
+    if (saved) {
+      const now = Date.now();
+      this.shiftPicks = saved.shift.filter((p) => p.until > now);
+      this.airlinePicks = new Map(Object.entries(saved.airlines).filter(([, a]) => a.until > now));
+      if (this.shiftPicks.length > 0) {
+        console.log(`[booking-desk] kept from before the restart: ${this.shiftPicks.map((p) => `${p.name}'s login until ${lagosTime(p.until)}`).join(", ")}`);
+      }
+    }
     const check = this.api.check?.bind(this.api);
     this.watcher =
       watches && check
@@ -653,6 +671,7 @@ export class BookingDesk {
     const userId = [...person.logins.values()][0]?.userId;
     if (userId) this.shiftPicks = [{ userId, name: person.name, until }];
     this.airlinePicks.clear();
+    this.savePicks();
     console.log(`[booking-desk] ${person.name}'s logins used until ${lagosTime(until)}: ${used.join(", ")}`);
     await this.toControlRoom(
       `✅ ${person.name}'s logins are used for bookings until ${lagosTime(until)} (end of shift): ${used.join(", ")}.` +
@@ -1269,11 +1288,20 @@ export class BookingDesk {
     return this.airlinePicks.get(key)?.picks ?? this.shiftPicks;
   }
 
+  private savePicks(): void {
+    try {
+      this.pickStore?.save({ shift: this.shiftPicks, airlines: Object.fromEntries(this.airlinePicks) });
+    } catch (err) {
+      console.error("[booking-desk] couldn't save the picked login:", err);
+    }
+  }
+
   private addPick(key: string, login: DeskLogin): void {
     const picks = this.picksFor(key);
     if (picks.some((p) => p.userId === login.userId)) return;
     const until = shiftEnd().getTime();
     picks.push({ userId: login.userId, name: login.name, until });
+    this.savePicks();
     const where = this.airlinePicks.has(key) ? keyName(key) : "every airline";
     console.log(`[booking-desk] ${login.name}'s login picked for ${where} until ${lagosTime(until)}${picks.length > 1 ? ` (choice ${picks.length})` : ""}`);
   }
@@ -1302,6 +1330,7 @@ export class BookingDesk {
       this.shiftPicks = [];
       this.airlinePicks.clear();
     }
+    this.savePicks();
     await this.toControlRoom(
       had
         ? `OK — the next ${named ? `${keyName(named)} ` : ""}booking asks for a login again. Bookings already running finish on the old login.`
@@ -2020,6 +2049,28 @@ export function fileControlRoomStore(adminNumber: () => string | null): ControlR
       cached = chatId;
       console.log(`[booking-desk] control room set to ${chatId}`);
       return true;
+    },
+  };
+}
+
+/** The logins picked for the shift, saved next to the WhatsApp login. */
+export function filePickStore(): PickStore {
+  const file = join(process.env.AUTH_DIR || "auth_info", "booking-shift-logins.json");
+  return {
+    load() {
+      try {
+        if (existsSync(file)) {
+          const s = JSON.parse(readFileSync(file, "utf8")) as Partial<SavedPicks>;
+          return { shift: s.shift ?? [], airlines: s.airlines ?? {} };
+        }
+      } catch (err) {
+        console.error("[booking-desk] couldn't read the saved logins:", err);
+      }
+      return { shift: [], airlines: {} };
+    },
+    save(picks) {
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(file, JSON.stringify(picks));
     },
   };
 }

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { BookingDesk, type DeskApi, type DeskJob, type DeskMessage, type DeskRequestDetails, type ReadResult } from "./bookingDesk";
+import { BookingDesk, type PickStore, type SavedPicks, type DeskApi, type DeskJob, type DeskMessage, type DeskRequestDetails, type ReadResult } from "./bookingDesk";
 import { departsAt, from12h, memoryWatchStore, monitorCommand, isMonitorTrigger, type WatchStore } from "./seatWatch";
 
 const GROUP = "customers@g.us";
@@ -24,7 +24,7 @@ const MB = "MB United ABV LOS 24 Dec 7am Mr John Okafor 08031234567 john@example
 const booked: DeskJob = { status: "SUCCESS", result: { pnr: "ABC123", totalPayable: 150000, currency: "NGN", hasScreenshot: true, screenshotUrl: "/s" } };
 const failed = (message: string): DeskJob => ({ status: "FAILED", error: { message } });
 
-function setup(reads: ReadResult[], checks: ReadResult[], jobs: DeskJob[] = [], store: WatchStore = memoryWatchStore()) {
+function setup(reads: ReadResult[], checks: ReadResult[], jobs: DeskJob[] = [], store: WatchStore = memoryWatchStore(), picks: PickStore | null = null) {
   const sent: { chatId: string; text: string }[] = [];
   const api = {
     read: vi.fn(async () => reads.shift()!),
@@ -43,7 +43,8 @@ function setup(reads: ReadResult[], checks: ReadResult[], jobs: DeskJob[] = [], 
     },
     { get: () => ROOM, set: () => false },
     null,
-    store
+    store,
+    picks
   );
   const say = (text: string, over: Partial<DeskMessage> = {}) =>
     desk.handle({ chatId: GROUP, isGroup: true, senderId: "don@lid", senderIds: ["don@lid"], messageId: `m${Math.random()}`, text, quoted: null, ...over });
@@ -52,6 +53,52 @@ function setup(reads: ReadResult[], checks: ReadResult[], jobs: DeskJob[] = [], 
   const room = () => sent.filter((s) => s.chatId === ROOM).map((s) => s.text);
   return { desk, api, say, roomSay, group, room, store };
 }
+
+describe("the picked login survives a restart (TDIS, 2026-12-19)", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-21T10:00:00Z")); // Monday 11 AM Lagos, shift ends 5 PM
+  });
+  afterEach(() => vi.useRealTimers());
+  const B = MB.replace("MB", "B");
+  const memoryPicks = (): PickStore => {
+    let saved = JSON.stringify({ shift: [], airlines: {} });
+    return { load: () => JSON.parse(saved) as SavedPicks, save: (p) => void (saved = JSON.stringify(p)) };
+  };
+  const restart = (picks: PickStore) => setup([open], [], [], memoryWatchStore(), picks);
+  const user = (t: ReturnType<typeof setup>) => (t.api.book.mock.calls[0] as unknown as [{ userId: string }] | undefined)?.[0].userId;
+
+  it("kept until the shift ends, then asked again", async () => {
+    const picks = memoryPicks();
+    const a = restart(picks);
+    await a.say(B);
+    await a.roomSay("2");
+    const b = restart(picks);
+    await b.say(B);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(user(b)).toBe("u-mohammed");
+    expect(b.room()).toEqual([]);
+    vi.setSystemTime(new Date("2026-12-21T16:01:00Z"));
+    const c = restart(picks);
+    await c.say(B);
+    expect(c.api.book).not.toHaveBeenCalled();
+    expect(c.room().at(-1)).toContain("Which login");
+  });
+
+  it('"change login", for all or one airline, is kept too', async () => {
+    for (const change of ["change login", "change login United"]) {
+      const picks = memoryPicks();
+      const a = restart(picks);
+      await a.say(B);
+      await a.roomSay("2");
+      await a.roomSay(change);
+      const b = restart(picks);
+      await b.say(B);
+      expect(b.room().at(-1)).toContain("Which login");
+      expect(picks.load().shift.length).toBe(change === "change login" ? 0 : 1);
+    }
+  });
+});
 
 describe("MB: monitor and book (TDIS, 2026-12-19)", () => {
   beforeEach(() => {
