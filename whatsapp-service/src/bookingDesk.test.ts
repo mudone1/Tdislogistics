@@ -92,7 +92,7 @@ describe("booking desk", () => {
     expect(done.chatId).toBe(GROUP);
     expect(done.text).toBe("150,000\n*Kindly confirm the itinerary before advising issuance*");
     // nothing about the booking failure or staff goes to the customer
-    expect(sent.filter((s) => s.chatId === GROUP).map((s) => s.text)).toEqual(["Copy", done.text]);
+    expect(sent.filter((s) => s.chatId === GROUP).map((s) => s.text)).toEqual(["Copy", done.text, "ABC123"]);
   });
 
   it("asks for missing details, then the same sender fills them in", async () => {
@@ -177,7 +177,9 @@ describe("booking desk", () => {
       "Copy",
       "Only 2 passengers available on the cheapest fare, booking the 2 first.",
       "100,000\n*Kindly confirm the itinerary before advising issuance*",
+      "AAA111",
       "120,000\n*Kindly confirm the itinerary before advising issuance*",
+      "BBB222",
     ]);
     expect(sent.filter((s) => s.chatId === ROOM && s.text.includes("❌"))).toEqual([]);
   });

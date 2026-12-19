@@ -1550,7 +1550,8 @@ export class BookingDesk {
       }
       if (job.status === "SUCCESS" && job.result) {
         // Screenshot caption: the price alone ("153,000"), then the
-        // reminder in bold (the PNR is on the screenshot itself).
+        // reminder in bold. The PNR follows alone in its own message, easy to
+        // copy (TDIS, 2026-12-19).
         const lines: string[] = [];
         // USF: no price for the group; the control room compares it with the normal fare.
         if (job.result.totalPayable != null && !req.usf) lines.push(job.result.totalPayable.toLocaleString("en-US", { maximumFractionDigits: 2 }));
@@ -1568,8 +1569,6 @@ export class BookingDesk {
         }
         lines.push(job.result.shortHold ? say("desk.expires_10_min") : "*Kindly confirm the itinerary before advising issuance*");
         const caption = lines.join("\n");
-        // Text only when the screenshot can't be sent: the PNR goes in then.
-        const textOnly = job.result.pnr ? `PNR: ${job.result.pnr}\n${caption}` : caption;
         let sent = false;
         if (job.result.hasScreenshot && job.result.screenshotUrl) {
           try {
@@ -1579,7 +1578,15 @@ export class BookingDesk {
             console.error(`[booking-desk] screenshot send failed for job ${jobId}:`, err);
           }
         }
-        if (!sent) await this.io.sendText(req.chatId, textOnly);
+        if (!sent) await this.io.sendText(req.chatId, caption);
+        if (job.result.pnr) {
+          try {
+            await this.io.sendText(req.chatId, job.result.pnr);
+          } catch (err) {
+            // The booking is made and shown already: never treated as a failed booking.
+            console.error(`[booking-desk] PNR message failed for job ${jobId}:`, err);
+          }
+        }
         // No success note in the control room: the customer group gets the screenshot.
         return "done";
       }
