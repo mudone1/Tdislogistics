@@ -39,6 +39,8 @@ export interface IncomingPdf {
   senderName: string | null;
   buffer: Buffer;
   hasExplicitCommand: boolean;
+  // Called when the PDF is a customer's payment slip (see paymentSlips.ts).
+  onPaymentSlip?: () => void;
 }
 
 // Same rules as a photo (imageHandler.ts): an ID is read anywhere; a ticket
@@ -72,7 +74,14 @@ export async function handleIncomingPdf(msg: IncomingPdf, sender: MessageSender)
   for (const [i, page] of pages.entries()) {
     const startedAt = Date.now();
     try {
-      const result = await sendDocumentImage(sessionKey, msg.senderName, page, "image/png", msg.hasExplicitCommand, deliberate); // a ticket only on "X"
+      // A ticket only on "X". A payment slip is always the first page.
+      const read = await sendDocumentImage(sessionKey, msg.senderName, page, "image/png", msg.hasExplicitCommand, deliberate, i === 0 && !!msg.onPaymentSlip && !msg.hasExplicitCommand);
+      if (read.kind === "PAYMENT") {
+        sender.markInbound?.("IGNORED", read.customerPayment ? "payment_slip" : "payment_slip_not_from_customer");
+        if (read.customerPayment) msg.onPaymentSlip?.();
+        return;
+      }
+      const result = { ...read, kind: read.kind };
       const useful = result.kind !== "NONE" && !!result.reply;
       if (useful && !replies.includes(result.reply!)) replies.push(result.reply!);
       if (result.kind !== "NONE") {

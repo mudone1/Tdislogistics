@@ -134,7 +134,8 @@ export async function sendPassportImage(
 }
 
 export interface DocumentResponse {
-  kind: "ID" | "TICKET" | "NOTE" | "NONE";
+  kind: "ID" | "TICKET" | "NOTE" | "PAYMENT" | "NONE";
+  customerPayment?: boolean; // PAYMENT: a customer paying TDIS, not a refund or a top-up
   readable?: boolean;
   reply?: string;
   // Extra detail, used only for the ops dashboard extraction log.
@@ -156,7 +157,9 @@ export async function sendDocumentImage(
   mimeType: string,
   checkTicket: boolean,
   // Also read handwritten / typed name lists (bot number only).
-  checkNote = false
+  checkNote = false,
+  // Also recognise a payment slip (kind "PAYMENT", never with a reply).
+  checkPayment = false
 ): Promise<DocumentResponse> {
   const form = new FormData();
   form.set("sessionKey", sessionKey);
@@ -164,6 +167,7 @@ export async function sendDocumentImage(
   form.set("isAuthenticated", "false");
   form.set("checkTicket", checkTicket ? "true" : "false");
   if (checkNote) form.set("checkNote", "true");
+  if (checkPayment) form.set("checkPayment", "true");
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- see sendPassportImage above
   form.append("file", new Blob([buffer as any], { type: mimeType }), "document.jpg");
 

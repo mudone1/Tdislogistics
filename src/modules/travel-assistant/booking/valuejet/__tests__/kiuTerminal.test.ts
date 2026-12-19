@@ -3,6 +3,8 @@ import {
   availabilityCommand,
   cheapestClass,
   emailCommand,
+  childNameCommand,
+  infantNameCommand,
   nameCommand,
   parseAvailability,
   phoneCommand,
@@ -66,6 +68,14 @@ describe("KIU terminal commands", () => {
     expect(receivedFromCommand("Muhammed Abdulwahab")).toBe("RFMUHAMMED");
   });
 
+  it("children and infants, as TDIS types them", () => {
+    expect(childNameCommand("Onumaegbu", "Esther", "Miss")).toBe("-ONUMAEGBU/ESTHER MISS CHD");
+    expect(childNameCommand("Bello", "Musa", "Mstr")).toBe("-BELLO/MUSA MSTR CHD");
+    // The desk sends an infant boy's title as "Mr".
+    expect(infantNameCommand("Onumaegbu", "Kingdavid", "Mr", 1)).toBe("-I/ONUMAEGBU/KINGDAVID MSTR*P1");
+    expect(infantNameCommand("Bello", "Amina", "Miss", 2)).toBe("-I/BELLO/AMINA MISS*P2");
+  });
+
   it("time limit: 23:00 for later days, an hour from now for today", () => {
     const sixPmLagos = new Date("2026-12-12T17:00:00Z");
     expect(timeLimitCommand("2026-12-23", sixPmLagos)).toBe("8X2300");
@@ -112,6 +122,10 @@ describe("reading the terminal", () => {
     expect(readPnr("NEED RECEIVED FROM")).toBeNull();
     expect(readPerPassengerPrice(WS)).toBe(382000);
     expect(readPerPassengerPrice("NO FARE")).toBeNull();
+    const family = ` 1. OKAFOR NWOSU/ADA     ADT      240000    142000     0    382000
+ 2. ONUMAEGBU/ESTHER MISS CHD   120000    71000     0    191000
+              TOTALS    2             360000    213000         0        573000`;
+    expect(readPerPassengerPrice(family)).toBe(382000);
   });
 });
 

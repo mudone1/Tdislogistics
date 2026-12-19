@@ -3,6 +3,7 @@ import { parseUnknownDocumentImage } from "@/modules/travel-assistant/passport/D
 import { ChatMemoryRepository } from "@/modules/travel-assistant/storage/ChatMemoryRepository";
 import { loadSlots } from "@/modules/travel-assistant/ai/ConversationOrchestrator";
 import { toSurnameCase, toTitleCase } from "@/modules/travel-assistant/nameFormat";
+import { isCustomerPayment } from "@/modules/travel-assistant/deposits/customerPayment";
 import { replyText } from "@/modules/whatsapp-ops/templates/server";
 
 export const runtime = "nodejs";
@@ -39,15 +40,22 @@ export async function POST(req: Request) {
   // Handwritten / typed name lists: only when the caller asks (the search-only
   // bot number), so the main bot is unchanged.
   const checkNote = form.get("checkNote") === "true";
+  // Payment slips (TDIS, 2026-12-19): recognised only when the caller asks;
+  // the bot decides whether and when to say thank you.
+  const checkPayment = form.get("checkPayment") === "true";
 
   try {
     const buffer = Buffer.from(await file.arrayBuffer());
-    const result = await parseUnknownDocumentImage(buffer, mimeTypeOf(file), { checkTicket, checkNote });
+    const result = await parseUnknownDocumentImage(buffer, mimeTypeOf(file), { checkTicket, checkNote, checkPayment });
 
     const session = await ChatMemoryRepository.getOrCreateSession(sessionKey, displayName, isAuthenticated);
 
     if (result.kind === "NONE") {
       return NextResponse.json({ kind: "NONE" });
+    }
+
+    if (result.kind === "PAYMENT") {
+      return NextResponse.json({ kind: "PAYMENT", customerPayment: isCustomerPayment(result.payment) });
     }
 
     if (result.kind === "ID") {

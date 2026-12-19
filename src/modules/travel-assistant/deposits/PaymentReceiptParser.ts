@@ -15,6 +15,10 @@ export interface PaymentReceiptParseResult {
   // DEPOSIT" or "Top up") — see matchAirlineFromReceipt, which checks
   // this alongside narration.
   beneficiary: string | null;
+  // Who paid (the debited account's name), when shown.
+  sender: string | null;
+  // "refund" / "refunded" / "reversal" is written somewhere on the slip.
+  refund: boolean;
 }
 
 // One combined classify+extract vision call, same cost/latency reasoning
@@ -37,8 +41,10 @@ If it IS a payment receipt, extract using the receipt's own LABELED FIELDS — r
 - "narration": the narration/description/remark field exactly as printed (e.g. "TRF TO FLYFORVALUE AVIATION LTD-COLLECTION ACCOUNT//TDIS DEPOSIT", "Top up", "TDIS"), else null. Copy it in full and exactly as shown, do not summarize or shorten it.
 - "bankChannel": the bank or payment channel name shown on the receipt (e.g. "Zenith Bank", "FirstBank", "PAYSTACK TITAN", "GTBank", "PAYSTACK MFB"), else null.
 - "beneficiary": the beneficiary/credit-account/recipient NAME field exactly as printed (e.g. "Unitednigeria/logistics Tdis", "Paystack Checkout", "ARIK AIR TRAVEL"), else null. This is often the most reliable field for figuring out which airline the payment is for — copy it in full and exactly as shown, do not summarize or shorten it.
+- "sender": the sender/payer/debit-account/originator NAME exactly as printed, else null.
+- "refund": true if the word refund, refunded or reversal is written anywhere on the receipt, else false.
 
-Never invent or guess a value — if a field cannot be read, use null for it. Return ONLY a JSON object, e.g.: {"isPaymentReceipt": true, "readable": true, "amount": 2000000, "paymentDate": "2026-08-14", "paymentTime": "22:09:05", "referenceNumber": "0000162608142209060025423145I5", "narration": "Top up", "bankChannel": "FirstBank", "beneficiary": "Paystack Checkout"}`;
+Never invent or guess a value — if a field cannot be read, use null for it. Return ONLY a JSON object, e.g.: {"isPaymentReceipt": true, "readable": true, "amount": 2000000, "paymentDate": "2026-08-14", "paymentTime": "22:09:05", "referenceNumber": "0000162608142209060025423145I5", "narration": "Top up", "bankChannel": "FirstBank", "beneficiary": "Paystack Checkout", "sender": "ADE BELLO", "refund": false}`;
 
 interface VisionResult {
   isPaymentReceipt?: unknown;
@@ -50,6 +56,8 @@ interface VisionResult {
   narration?: unknown;
   bankChannel?: unknown;
   beneficiary?: unknown;
+  sender?: unknown;
+  refund?: unknown;
 }
 
 function str(v: unknown): string | null {
@@ -80,6 +88,8 @@ const NOT_A_RECEIPT: PaymentReceiptParseResult = {
   narration: null,
   bankChannel: null,
   beneficiary: null,
+  sender: null,
+  refund: false,
 };
 
 export async function parsePaymentReceiptImage(buffer: Buffer, mimeType: string): Promise<PaymentReceiptParseResult> {
@@ -118,5 +128,7 @@ export async function parsePaymentReceiptImage(buffer: Buffer, mimeType: string)
     narration: str(parsed.narration),
     bankChannel: str(parsed.bankChannel),
     beneficiary: str(parsed.beneficiary),
+    sender: str(parsed.sender),
+    refund: parsed.refund === true || /\bre-?fund/i.test(`${str(parsed.narration) ?? ""} ${str(parsed.beneficiary) ?? ""}`),
   };
 }

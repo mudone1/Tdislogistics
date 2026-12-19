@@ -51,6 +51,13 @@ const bookingDesk = new BookingDesk(
   fileWatchStore(),
   filePickStore()
 );
+import { PaymentSlips } from "./paymentSlips";
+
+// "Thank you boss" for a customer's payment slip, unless a refund is mentioned.
+const paymentSlips = new PaymentSlips(async (chatId) => {
+  if (isPaused("OCR") || !featureOn("DOCUMENTS")) return;
+  await gateway.send(chatId, { kind: "text", text: replyText("payment.slip_received") }, { workflow: "OCR" });
+});
 import { isPaymentTagReply, handlePaymentTagReply } from "./depositTracking";
 import { isBalanceUpdateMessage, handleBalanceUpdateMessage } from "./balanceUpdateTracking";
 import { startDepositScheduler } from "./depositScheduler";
@@ -369,6 +376,22 @@ export async function connectWhatsApp(): Promise<void> {
 
       const isGroup = chatId.endsWith("@g.us");
 
+      // "refund" anywhere in this message, its caption or the message it
+      // replies to: no thank-you for a payment slip in this chat.
+      {
+        const said = normalizeMessageContent(m.message);
+        const replied =
+          said?.extendedTextMessage?.contextInfo?.quotedMessage ??
+          said?.imageMessage?.contextInfo?.quotedMessage ??
+          said?.documentMessage?.contextInfo?.quotedMessage;
+        paymentSlips.heard(
+          chatId,
+          [said, normalizeMessageContent(replied ?? undefined)]
+            .map((c) => c?.conversation || c?.extendedTextMessage?.text || c?.imageMessage?.caption || c?.documentMessage?.caption || "")
+            .join(" ")
+        );
+      }
+
       // Issued tickets: a picture or PDF in a group or private chat where the
       // desk has an open hold is read quietly and, if it is that hold's issued
       // ticket, recorded. Runs alongside whatever else handles the message.
@@ -495,7 +518,7 @@ export async function connectWhatsApp(): Promise<void> {
             const hasExplicitCommand = isExtractCommand(doc.caption ?? "");
             const task =
               docMime === "application/pdf"
-                ? handleIncomingPdf({ chatId, isGroup, senderName: m.pushName ?? null, buffer, hasExplicitCommand }, sender)
+                ? handleIncomingPdf({ chatId, isGroup, senderName: m.pushName ?? null, buffer, hasExplicitCommand, onPaymentSlip: () => paymentSlips.slip(chatId) }, sender)
                 : handleIncomingImage(
                     {
                       chatId,
@@ -504,6 +527,7 @@ export async function connectWhatsApp(): Promise<void> {
                       buffer,
                       mimeType: docMime,
                       source: "FILE_IMAGE",
+                      onPaymentSlip: () => paymentSlips.slip(chatId),
                       hasExplicitCommand,
                       messageId: m.key.id ?? null,
                       skipDepositTracking: true,
@@ -541,6 +565,7 @@ export async function connectWhatsApp(): Promise<void> {
                 buffer,
                 mimeType: image.mimetype || "image/jpeg",
                 hasExplicitCommand: isExtractCommand(image.caption ?? ""),
+                onPaymentSlip: () => paymentSlips.slip(chatId),
                 messageId: m.key.id ?? null,
                 skipDepositTracking: true,
                 checkNote: true,

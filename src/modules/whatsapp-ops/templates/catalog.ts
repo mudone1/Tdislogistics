@@ -126,6 +126,17 @@ export const TEMPLATES: TemplateDef[] = [
       "I couldn't find an ID, a ticket or any passenger names in that PDF.",
   },
   {
+    key: "payment.slip_received",
+    group: "Documents & photos",
+    audience: "Customers & staff",
+    label: "Payment slip received",
+    description:
+      "Someone posted a payment slip (picture or PDF). Sent a minute later, unless a refund is mentioned.",
+    placeholders: [],
+    defaultText:
+      "Thank you boss,\nWe'll acknowledge payment as soon as we receive it",
+  },
+  {
     key: "general.ack",
     group: "Flight searches",
     audience: "Customers & staff",

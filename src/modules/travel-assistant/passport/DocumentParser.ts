@@ -1,11 +1,13 @@
 import { parseIdDocumentImage, type IdDocumentParseResult } from "./PassportParser";
 import { parseTicketImage, type TicketParseResult } from "./TicketParser";
 import { parseNoteImage, type NoteParseResult } from "./NoteParser";
+import { parsePaymentReceiptImage, type PaymentReceiptParseResult } from "../deposits/PaymentReceiptParser";
 
 export type DocumentParseResult =
   | { kind: "ID"; id: IdDocumentParseResult }
   | { kind: "TICKET"; ticket: TicketParseResult }
   | { kind: "NOTE"; note: NoteParseResult }
+  | { kind: "PAYMENT"; payment: PaymentReceiptParseResult }
   | { kind: "NONE" };
 
 // Runs the ID check and the ticket check CONCURRENTLY rather than one after
@@ -28,14 +30,15 @@ export type DocumentParseResult =
 export async function parseUnknownDocumentImage(
   buffer: Buffer,
   mimeType: string,
-  opts: { checkTicket: boolean; checkNote?: boolean }
+  opts: { checkTicket: boolean; checkNote?: boolean; checkPayment?: boolean }
 ): Promise<DocumentParseResult> {
   const [idResult, ticketResult] = await Promise.allSettled([
     parseIdDocumentImage(buffer, mimeType),
     // With name lists on, a ticket is still recognised (so it's never read as a
     // list of names), but only answered when checkTicket says so (TDIS: names
     // from a ticket only on "X", 2026-12-13).
-    opts.checkTicket || opts.checkNote
+    // Same for payment slips: an e-ticket receipt shows amounts too.
+    opts.checkTicket || opts.checkNote || opts.checkPayment
       ? parseTicketImage(buffer, mimeType, { namesEnough: opts.checkTicket })
       : Promise.resolve<TicketParseResult>({ isTicket: false, readable: false, passengerNames: [], pnr: null, ticketNumber: null }),
   ]);
@@ -51,10 +54,18 @@ export async function parseUnknownDocumentImage(
   if (idResult.status === "fulfilled" && ticketResult.status === "fulfilled") {
     // Handwritten / typed list of names (bot number only, see checkNote):
     // checked only once the image is clearly neither an ID nor a ticket.
-    if (opts.checkNote) {
-      const note = await parseNoteImage(buffer, mimeType);
-      if (note.isNote) return { kind: "NOTE", note };
-    }
+    const [payment, note] = await Promise.all([
+      // A failed slip check is only logged: nobody asked for it.
+      opts.checkPayment
+        ? parsePaymentReceiptImage(buffer, mimeType).catch((err) => {
+            console.error("[document] payment slip check failed:", err);
+            return null;
+          })
+        : null,
+      opts.checkNote ? parseNoteImage(buffer, mimeType) : null,
+    ]);
+    if (payment?.isPaymentReceipt) return { kind: "PAYMENT", payment };
+    if (note?.isNote) return { kind: "NOTE", note };
     return { kind: "NONE" };
   }
 

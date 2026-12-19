@@ -18,6 +18,8 @@ import {
   phoneCommand,
   pickOption,
   readPerPassengerPrice,
+  childNameCommand,
+  infantNameCommand,
   readPnr,
   receivedFromCommand,
   sellCommand,
@@ -25,13 +27,12 @@ import {
   timeLimitCommand,
   leavesWithinAnHour,
 } from "./kiuTerminal";
-import { bookValueJetOnHold } from "./ValueJetBookOnHold";
 import { combinePlans, seatPlan } from "../SeatsShortError";
 
 // ValueJet on hold through the KIU terminal (kiu.click/bypass/), the way
 // staff do it by hand — see kiuTerminal.ts for the commands. Children and
-// infants still go through the older Reservations screens
-// (ValueJetBookOnHold.ts), since the terminal steps for them weren't shown.
+// infants too since 2026-12-19 (TDIS gave the codes); the older Reservations
+// screens (ValueJetBookOnHold.ts) are no longer used.
 
 const LOG = "valuejet-terminal";
 const LOGIN_URL = "https://kiu.click/login/";
@@ -45,10 +46,10 @@ export async function bookValueJetViaTerminal(
   isCancelled?: () => Promise<boolean>
 ): Promise<BookOnHoldResult> {
   const others = request.additionalPassengers ?? [];
-  if (others.some((p) => p.type === "CHILD" || p.type === "INFANT")) {
-    console.log(`[${LOG}] child/infant on the booking: using the Reservations screens`);
-    return bookValueJetOnHold(credentials, request, onStage, forceFreshLogin, isCancelled);
-  }
+  const adults = [request.passenger, ...others.filter((p) => p.type !== "CHILD" && p.type !== "INFANT")];
+  const children = others.filter((p) => p.type === "CHILD");
+  const infants = others.filter((p) => p.type === "INFANT");
+  if (infants.length > adults.length) throw new Error("Each infant needs an adult: there are more infants than adults on this booking.");
 
   const stage = async (s: BookingStageName) => {
     try {
@@ -59,8 +60,7 @@ export async function bookValueJetViaTerminal(
     if (await isCancelled?.()) throw new BookingCancelledError(`ValueJet hold cancelled before "${s}"`);
   };
 
-  const passengers = [request.passenger, ...others];
-  const seats = passengers.length;
+  const seats = adults.length + children.length; // infants sit on an adult's lap
   const kiuCabin = (c: typeof request.cabinClass): KiuCabin =>
     c === "PREMIUM" || c === "BUSINESS" ? c : c === "FIRST" ? "BUSINESS" : "ECONOMY";
   const cabin: KiuCabin = kiuCabin(request.cabinClass);
@@ -125,10 +125,14 @@ export async function bookValueJetViaTerminal(
     // --- Names and contacts ---
     await stage("FILLING_PASSENGER_DETAILS");
     // ValueJet has no title field: a Dr goes in front of the first name (TDIS rule).
-    for (const p of passengers) {
+    for (const p of adults) {
       const first = /^dr\.?$/i.test(p.title ?? "") && !/^dr\b/i.test(p.firstName) ? `DR ${p.firstName}` : p.firstName;
       await terminal.expectOk(nameCommand(p.lastName, first));
     }
+    // Infants before children: with only adults on the booking so far, P1,
+    // P2... can only be an adult.
+    for (const [i, p] of infants.entries()) await terminal.expectOk(infantNameCommand(p.lastName, p.firstName, p.title, i + 1));
+    for (const p of children) await terminal.expectOk(childNameCommand(p.lastName, p.firstName, p.title));
     await terminal.run(phoneCommand(request.passenger.mobileNumber));
     if (request.passenger.email?.trim()) await terminal.run(emailCommand(request.passenger.email));
     // Leaving within the hour: plain 8X (about 10 minutes) instead of a time limit.

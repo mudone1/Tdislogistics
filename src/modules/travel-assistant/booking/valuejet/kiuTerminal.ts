@@ -135,6 +135,24 @@ export function nameCommand(lastName: string, firstName: string): string {
   return `-${kiuText(lastName)}/${kiuText(firstName)}`;
 }
 
+/** Boys are MSTR, girls MISS, on a child's or infant's name. */
+function youngTitle(title: string | null | undefined): string {
+  return /^(miss|ms|mrs)\b/i.test((title ?? "").trim()) ? "MISS" : "MSTR";
+}
+
+/** A child (2 to 11), in their own seat: "-ONUMAEGBU/ESTHER MISS CHD" (TDIS, 2026-12-19). */
+export function childNameCommand(lastName: string, firstName: string, title?: string | null): string {
+  return `${nameCommand(lastName, firstName)} ${youngTitle(title)} CHD`;
+}
+
+/**
+ * An infant (under 2) on the lap of adult number `adult`:
+ * "-I/ONUMAEGBU/KINGDAVID MSTR*P1" (TDIS, 2026-12-19).
+ */
+export function infantNameCommand(lastName: string, firstName: string, title: string | null | undefined, adult: number): string {
+  return `-I/${kiuText(lastName)}/${kiuText(firstName)} ${youngTitle(title)}*P${adult}`;
+}
+
 /** "+234 803 123 4567", "2348031234567", "8031234567" → "08031234567". */
 export function localPhone(phone: string): string {
   let d = phone.replace(/\D/g, "");
@@ -188,12 +206,14 @@ export function readPnr(text: string): string | null {
 }
 
 /**
- * The price per passenger from WS: the TOTALS line's last figure (PER PSGR),
- * e.g. "TOTALS 2   240000   142000   0   382000" → 382000.
+ * The price per passenger from WS: an adult's (ADT) line, last figure (PER
+ * PSGR), so a child's or infant's own fare never mixes in; else the TOTALS
+ * line's, e.g. "TOTALS 2   240000   142000   0   382000" → 382000.
  */
 export function readPerPassengerPrice(text: string): number | null {
+  const adult = /\sADT\s+[\d.,]+\s+[\d.,]+\s+[\d.,]+\s+([\d.,]+)/.exec(text)?.[1];
   const totals = /TOTALS\s+\d+\s+([\d.,]+)\s+([\d.,]+)\s+([\d.,]+)\s+([\d.,]+)/.exec(text);
-  const value = totals?.[4] ?? /^\s*\d+\.\s+\S+\s+[A-Z]{3}\s+[\d.,]+\s+[\d.,]+\s+[\d.,]+\s+([\d.,]+)/m.exec(text)?.[1];
+  const value = adult ?? totals?.[4] ?? /^\s*\d+\.\s+\S+\s+[A-Z]{3}\s+[\d.,]+\s+[\d.,]+\s+[\d.,]+\s+([\d.,]+)/m.exec(text)?.[1];
   if (!value) return null;
   const n = Number(value.replace(/,/g, ""));
   return Number.isFinite(n) && n > 0 ? n : null;
