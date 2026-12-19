@@ -866,6 +866,280 @@ export const TEMPLATES: TemplateDef[] = [
     "defaultText": "No promo on {route}."
   },
   {
+    "key": "desk.mb_watching",
+    "group": "Booking desk (B, R, open tkt)",
+    "audience": "Customers & staff",
+    "label": "MB: monitoring started",
+    "description": "After \"MB ...\" on a flight with no seats.",
+    "placeholders": [
+      {
+        "name": "flight",
+        "required": false,
+        "sample": "United ABV → LOS, Thu 24 Dec, 07:00 AM",
+        "description": "the flight watched"
+      },
+      {
+        "name": "names",
+        "required": false,
+        "sample": "Mr John Okafor",
+        "description": "the passengers"
+      }
+    ],
+    "defaultText": "👀 Monitoring {flight} for {names}.\nNo seat right now. I'll keep checking and book it on hold as soon as one opens.\n\nTo cancel, send *MB stop*."
+  },
+  {
+    "key": "desk.mb_open_now",
+    "group": "Booking desk (B, R, open tkt)",
+    "audience": "Customers & staff",
+    "label": "MB: other flights open now",
+    "description": "Added under \"monitoring started\" when other flights that day have seats.",
+    "placeholders": [
+      {
+        "name": "flights",
+        "required": false,
+        "sample": "09:00 AM – ₦120,000",
+        "description": "other flights with seats"
+      }
+    ],
+    "defaultText": "Other flights open now:\n{flights}"
+  },
+  {
+    "key": "desk.mb_booked",
+    "group": "Booking desk (B, R, open tkt)",
+    "audience": "Customers & staff",
+    "label": "MB: seat found and booked",
+    "description": "First line above the amount when a monitored flight is booked.",
+    "placeholders": [
+      {
+        "name": "flight",
+        "required": false,
+        "sample": "United ABV → LOS, Thu 24 Dec, 07:00 AM",
+        "description": "the flight watched"
+      }
+    ],
+    "defaultText": "✅ Seat found: {flight}"
+  },
+  {
+    "key": "desk.mb_short",
+    "group": "Booking desk (B, R, open tkt)",
+    "audience": "Customers & staff",
+    "label": "MB: not enough seats",
+    "description": "Some seats opened, but fewer than the passengers. Sent once.",
+    "placeholders": [
+      {
+        "name": "seats",
+        "required": false,
+        "sample": "1",
+        "description": "seats open"
+      },
+      {
+        "name": "flight",
+        "required": false,
+        "sample": "United ABV → LOS, Thu 24 Dec, 07:00 AM",
+        "description": "the flight watched"
+      },
+      {
+        "name": "needed",
+        "required": false,
+        "sample": "3",
+        "description": "seats needed"
+      }
+    ],
+    "defaultText": "{seats} seat(s) opened on {flight}, but you need {needed}. Nothing booked for them yet; I'm still monitoring."
+  },
+  {
+    "key": "desk.mb_ended",
+    "group": "Booking desk (B, R, open tkt)",
+    "audience": "Customers & staff",
+    "label": "MB: flight left, no seat",
+    "description": "The flight's time came with no seat.",
+    "placeholders": [
+      {
+        "name": "flight",
+        "required": false,
+        "sample": "United ABV → LOS, Thu 24 Dec, 07:00 AM",
+        "description": "the flight watched"
+      }
+    ],
+    "defaultText": "No seat opened on {flight}. Monitoring has ended."
+  },
+  {
+    "key": "desk.mb_stopped",
+    "group": "Booking desk (B, R, open tkt)",
+    "audience": "Customers & staff",
+    "label": "MB: stopped",
+    "description": "After \"MB stop\".",
+    "placeholders": [
+      {
+        "name": "flight",
+        "required": false,
+        "sample": "United ABV → LOS, Thu 24 Dec, 07:00 AM",
+        "description": "the flight watched"
+      }
+    ],
+    "defaultText": "Stopped monitoring {flight}."
+  },
+  {
+    "key": "desk.mb_booking_now",
+    "group": "Booking desk (B, R, open tkt)",
+    "audience": "Customers & staff",
+    "label": "MB: can't stop, booking now",
+    "description": "\"MB stop\" while a seat is being booked.",
+    "placeholders": [
+      {
+        "name": "flight",
+        "required": false,
+        "sample": "United ABV → LOS, Thu 24 Dec, 07:00 AM",
+        "description": "the flight watched"
+      }
+    ],
+    "defaultText": "A seat just opened on {flight} and is being booked now."
+  },
+  {
+    "key": "desk.mb_list",
+    "group": "Booking desk (B, R, open tkt)",
+    "audience": "Customers & staff",
+    "label": "MB: list",
+    "description": "After \"MB list\", or \"MB stop\" with more than one.",
+    "placeholders": [
+      {
+        "name": "list",
+        "required": false,
+        "sample": "1. United ABV → LOS, Thu 24 Dec, 07:00 AM · John Okafor",
+        "description": "the flights being monitored"
+      }
+    ],
+    "defaultText": "👀 Monitoring:\n{list}\n\nTo cancel one, send *MB stop* and its number."
+  },
+  {
+    "key": "desk.mb_none",
+    "group": "Booking desk (B, R, open tkt)",
+    "audience": "Customers & staff",
+    "label": "MB: nothing monitored",
+    "description": "\"MB list\" or \"MB stop\" with nothing monitored.",
+    "placeholders": [],
+    "defaultText": "No flight is being monitored here."
+  },
+  {
+    "key": "desk.mb_already",
+    "group": "Booking desk (B, R, open tkt)",
+    "audience": "Customers & staff",
+    "label": "MB: already monitored",
+    "description": "The same passengers on the same flight again.",
+    "placeholders": [
+      {
+        "name": "flight",
+        "required": false,
+        "sample": "United ABV → LOS, Thu 24 Dec, 07:00 AM",
+        "description": "the flight watched"
+      }
+    ],
+    "defaultText": "Already monitoring {flight} for these passengers."
+  },
+  {
+    "key": "desk.mb_full",
+    "group": "Booking desk (B, R, open tkt)",
+    "audience": "Customers & staff",
+    "label": "MB: limit reached",
+    "description": "Too many flights monitored at once.",
+    "placeholders": [
+      {
+        "name": "max",
+        "required": false,
+        "sample": "30",
+        "description": "the limit"
+      }
+    ],
+    "defaultText": "I'm already monitoring {max} flights, which is the limit. Stop one first with *MB stop*."
+  },
+  {
+    "key": "desk.mb_no_usf",
+    "group": "Booking desk (B, R, open tkt)",
+    "audience": "Customers & staff",
+    "label": "MB: not for USF",
+    "description": "\"MB USF ...\".",
+    "placeholders": [],
+    "defaultText": "MB doesn't work for USF yet."
+  },
+  {
+    "key": "desk.mb_no_login",
+    "group": "Booking desk (B, R, open tkt)",
+    "audience": "Staff",
+    "label": "MB: no login when a seat opened",
+    "description": "A seat opened but the login is no longer saved.",
+    "placeholders": [
+      {
+        "name": "flight",
+        "required": false,
+        "sample": "United ABV → LOS, Thu 24 Dec, 07:00 AM",
+        "description": "the flight watched"
+      },
+      {
+        "name": "group",
+        "required": false,
+        "sample": "Sunshine Travels & TDIS",
+        "description": "the group"
+      }
+    ],
+    "defaultText": "⚠️ A seat opened on {flight} for {group}, but the login picked for it is no longer saved. Please book it by hand. Monitoring has stopped."
+  },
+  {
+    "key": "desk.mb_interrupted",
+    "group": "Booking desk (B, R, open tkt)",
+    "audience": "Staff",
+    "label": "MB: restart during a booking",
+    "description": "The bot restarted while booking a monitored flight.",
+    "placeholders": [
+      {
+        "name": "flight",
+        "required": false,
+        "sample": "United ABV → LOS, Thu 24 Dec, 07:00 AM",
+        "description": "the flight watched"
+      },
+      {
+        "name": "group",
+        "required": false,
+        "sample": "Sunshine Travels & TDIS",
+        "description": "the group"
+      },
+      {
+        "name": "login",
+        "required": false,
+        "sample": "Mohammed",
+        "description": "whose login"
+      }
+    ],
+    "defaultText": "⚠️ The bot restarted while booking {flight} for {group} on {login}'s login. Please check whether it was booked. Monitoring has stopped, so it isn't booked twice."
+  },
+  {
+    "key": "desk.mb_search_errors",
+    "group": "Booking desk (B, R, open tkt)",
+    "audience": "Staff",
+    "label": "MB: searches failing",
+    "description": "The seat searches have failed for about an hour. Sent once.",
+    "placeholders": [
+      {
+        "name": "flight",
+        "required": false,
+        "sample": "United ABV → LOS, Thu 24 Dec, 07:00 AM",
+        "description": "the flight watched"
+      },
+      {
+        "name": "group",
+        "required": false,
+        "sample": "Sunshine Travels & TDIS",
+        "description": "the group"
+      },
+      {
+        "name": "error",
+        "required": false,
+        "sample": "HTTP 500",
+        "description": "the reason"
+      }
+    ],
+    "defaultText": "⚠️ I can't check seats on {flight} for {group} at the moment ({error}). I'll keep trying."
+  },
+  {
     "key": "desk.bot_intro",
     "group": "Booking desk (B, R, open tkt)",
     "audience": "Staff",
@@ -881,7 +1155,7 @@ export const TEMPLATES: TemplateDef[] = [
     "label": "Bot how",
     "description": "The commands with examples, sent in the login (Innovation) group when someone writes \"bot how\".",
     "placeholders": [],
-    "defaultText": "*TDIS BOT COMMANDS* ✈️\n\n*1. Q = QUOTE*\nQ ABV-LOS 20 Dec\nQ United ABV-LOS 20 Dec\nQ ABV-LOS 20 Dec return 27 Dec\n\nOr reply to a customer's request with:\n• *Q*: quotes the airline in the request, or every airline if none is named\n• *Q all*: every airline and every cabin\n• *Q ValueJet*: that airline only\n• *Q 22 Dec*: same trip, new date\n\n*2. B = BOOK ON HOLD*\nUnited, ValueJet, Enugu Air, XeJet and Rano Air only.\n\nOne way:\nB United ABV-LOS 2 Jan 7am, Mr John Okafor, 08031234567, john@example.com\n\nReturn:\nB United ABV-LOS 2 Jan 7am, return 5 Jan 4pm, Mr John Okafor, 08031234567, john@example.com\n\nDifferent cabin each way:\nB ValueJet ABV-LOS 2 Jan business, return 9 Jan economy, Mr John Okafor, 08031234567, john@example.com\n\n• Reply *B* to a customer's message to book from it\n• To change a request, reply to it with only the change: *B 20 Dec 4pm*\n\n*3. X = GET THE NAME AND PNR FROM A TICKET*\n• Reply *X* to the ticket picture\n• Or send the ticket picture or PDF with *X* as the caption\nExample reply:\nABC123\nMr. John Okafor\nID cards and passports don't need X. Just send the picture.\n\n*4. R = RESCHEDULE*\nReply to the ticket with the new date, time or route:\nR 20 Dec\nR JOS-ABV 20 Dec 12:20pm\nUnited, Enugu Air, XeJet and Rano Air only. ValueJet changes are done by staff.\n\n*5. OPEN TICKET (ValueJet only)*\nopen tkt ABC123\nOr reply *open tkt* to the ticket picture.\n\n*6. UNITED USF*\nQ USF ABV-LOS 20 Dec\nB USF ABV-LOS 2 Jan 7am, Mr John Okafor, 08031234567, john@example.com\nUSF prices go to the control room only.\n\n*7. CONTROL ROOM*\n• *1, 2, 3...*: pick a login\n• *change login*: new login for all airlines\n• *change login United*: new login for United only\n• *reset*: start a failed booking again (within 6 hours)\n• *disregard*: ignore a private chat request\n• *Y* or *N*: accept or refuse a reschedule when asked\n\n*8. LOGIN GROUP*\n• *sign out*: send this when your shift ends\n\nStart the message with the command. Capital or small letters both work."
+    "defaultText": "*TDIS BOT COMMANDS* ✈️\n\n*1. Q = QUOTE*\nQ ABV-LOS 20 Dec\nQ United ABV-LOS 20 Dec\nQ ABV-LOS 20 Dec return 27 Dec\n\nOr reply to a customer's request with:\n• *Q*: quotes the airline in the request, or every airline if none is named\n• *Q all*: every airline and every cabin\n• *Q ValueJet*: that airline only\n• *Q 22 Dec*: same trip, new date\n\n*2. B = BOOK ON HOLD*\nUnited, ValueJet, Enugu Air, XeJet and Rano Air only.\n\nOne way:\nB United ABV-LOS 2 Jan 7am, Mr John Okafor, 08031234567, john@example.com\n\nReturn:\nB United ABV-LOS 2 Jan 7am, return 5 Jan 4pm, Mr John Okafor, 08031234567, john@example.com\n\nDifferent cabin each way:\nB ValueJet ABV-LOS 2 Jan business, return 9 Jan economy, Mr John Okafor, 08031234567, john@example.com\n\n• Reply *B* to a customer's message to book from it\n• To change a request, reply to it with only the change: *B 20 Dec 4pm*\n\n*3. MB = MONITOR AND BOOK*\nFor a sold-out flight. The bot keeps checking and books on hold once a seat opens.\nMB United ABV-LOS 24 Dec 7am, Mr John Okafor, 08031234567, john@example.com\n• Or reply *MB* to the request\n• *MB list*: flights being monitored\n• *MB stop*: cancel\n\n*4. X = GET THE NAME AND PNR FROM A TICKET*\n• Reply *X* to the ticket picture\n• Or send the ticket picture or PDF with *X* as the caption\nExample reply:\nABC123\nMr. John Okafor\nID cards and passports don't need X. Just send the picture.\n\n*5. R = RESCHEDULE*\nReply to the ticket with the new date, time or route:\nR 20 Dec\nR JOS-ABV 20 Dec 12:20pm\nUnited, Enugu Air, XeJet and Rano Air only. ValueJet changes are done by staff.\n\n*6. OPEN TICKET (ValueJet only)*\nopen tkt ABC123\nOr reply *open tkt* to the ticket picture.\n\n*7. UNITED USF*\nQ USF ABV-LOS 20 Dec\nB USF ABV-LOS 2 Jan 7am, Mr John Okafor, 08031234567, john@example.com\nUSF prices go to the control room only.\n\n*8. CONTROL ROOM*\n• *1, 2, 3...*: pick a login\n• *change login*: new login for all airlines\n• *change login United*: new login for United only\n• *reset*: start a failed booking again (within 6 hours)\n• *disregard*: ignore a private chat request\n• *Y* or *N*: accept or refuse a reschedule when asked\n\n*9. LOGIN GROUP*\n• *sign out*: send this when your shift ends\n\nStart the message with the command. Capital or small letters both work."
   },
   {
     "key": "desk.login_group_set",

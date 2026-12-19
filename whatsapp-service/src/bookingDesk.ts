@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { isSignIn, isSignOut, parseStaffList, senderNumbers, type LoginPool } from "./loginPool";
 import { findAirlineNames } from "../../src/flights/lib/airlines";
 import { shiftEnd, lagosTime } from "./shifts";
+import { SeatWatcher, MAX_WATCHES, from12h, hasSeat, isBareMonitorTrigger, isFull, isMonitorTrigger, monitorCommand, monitorToBooking, type Watch, type WatchStore } from "./seatWatch";
 import { dirname, join } from "node:path";
 import { resolveTemplate } from "../../src/modules/whatsapp-ops/templates/catalog";
 
@@ -62,6 +63,7 @@ export interface DeskFlight {
   price?: string | null;
   /** When the asked cabin has no seats: the next cabin that has, with its fare. */
   offer?: CabinOffer | null;
+  seatStatus?: string | null; // "Sold out" when the airline says so
 }
 
 export interface CabinOffer {
@@ -116,6 +118,8 @@ export interface DeskApi {
   /** departureTime: the outbound flight already picked (round trips: only the return is left). */
   /** contactDefaults: the group's description (default phone/email for what the request leaves out). */
   read(text: string, departureTime?: string, contactDefaults?: string, changes?: string, soldOutTimes?: string[]): Promise<ReadResult>;
+  /** Monitor & book: this request's flights searched again, nothing read from text. */
+  check?(request: DeskRequestDetails): Promise<ReadResult>;
   /** The passengers on a ticket / itinerary / ID card picture, one line each ("Mr John OKAFOR"). */
   readNames?(media: { buffer: Buffer; mimeType: string }): Promise<string[]>;
   logins(airline: string): Promise<DeskLogin[]>;
@@ -149,6 +153,8 @@ export interface DeskIO {
   groupName(chatId: string): Promise<string>;
   /** The group's WhatsApp description ("" when none): partner groups write their default phone/email there. */
   groupDescription?(chatId: string): Promise<string>;
+  /** False while the desk is off, paused or not connected: no seats are watched then. */
+  active?(): boolean;
   /** For the Bot Performance page: how each reschedule or ticket opening ended. */
   record?(e: { kind: "reschedule" | "open"; airline: string; result: string }): void;
 }
@@ -170,6 +176,10 @@ type Stage = "reading" | "details" | "choose" | "cabin" | "login" | "booking" | 
 interface DeskRequest {
   id: number;
   kind: "book" | "open" | "reschedule"; // open: "open tkt" on a ValueJet ticket; reschedule: "R ..." on the others
+  monitor?: boolean; // "MB ...": watch the flight, and book when a seat opens (TDIS, 2026-12-19)
+  exact?: { out: string | null; back: string | null }; // MB: the exact flights to watch, when listed
+  openNow?: string[]; // MB: other flights that have seats now
+  watch?: Watch; // a seat opened on this watch: this is its booking
   usf?: boolean; // "B USF ...": United on the USF login (TDIS, 2026-12-17)
   pnr: string | null; // open and reschedule
   change?: RescheduleChange; // reschedule only
@@ -443,6 +453,23 @@ function chosenNumber(text: string, max: number): number | null {
   return n >= 1 && n <= max ? n : null;
 }
 
+/** "07:10" -> "07:10 AM". */
+function label12h(hhmm: string): string {
+  const [h, m] = hhmm.split(":").map(Number);
+  return `${String(h % 12 || 12).padStart(2, "0")}:${String(m).padStart(2, "0")} ${h < 12 ? "AM" : "PM"}`;
+}
+
+/** "United ABV → LOS, Thu 24 Dec, 07:00 AM" (and the return, and the cabin when not economy). */
+function watchLine(w: Pick<Watch, "details" | "exact" | "exactReturn">, label?: string): string {
+  const d = w.details;
+  const at = (t: string | null | undefined) => (t ? label12h(t) : "any time");
+  return [
+    `${AIRLINE_NAMES[d.airline ?? ""] ?? d.airline} ${d.origin} → ${d.destination}, ${formatDate(d.date)}, ${label ?? at(w.exact ?? d.time)}`,
+    ...(d.returnDate ? [`return ${formatDate(d.returnDate)}, ${at(w.exactReturn ?? d.returnTime)}`] : []),
+    ...(d.cabin && d.cabin !== "ECONOMY" ? [cabinLabel(d.cabin)] : []),
+  ].join(", ");
+}
+
 function formatDate(iso: string | null): string {
   if (!iso) return "";
   const d = new Date(`${iso}T12:00:00Z`);
@@ -498,8 +525,29 @@ export class BookingDesk {
     private readonly api: DeskApi,
     private readonly io: DeskIO,
     private readonly controlRoom: ControlRoomStore,
-    private readonly pool: LoginPool | null = null
-  ) {}
+    private readonly pool: LoginPool | null = null,
+    watches: WatchStore | null = null
+  ) {
+    const check = this.api.check?.bind(this.api);
+    this.watcher =
+      watches && check
+        ? new SeatWatcher(watches, {
+            check,
+            active: () => this.io.active?.() ?? true,
+            onOpen: (w, seat) => this.bookWatch(w, seat),
+            onExpired: async (w) => void (await this.io.sendText(w.chatId, say("desk.mb_ended", { flight: watchLine(w) }))),
+            onInterrupted: (w) => this.toControlRoom(say("desk.mb_interrupted", { group: w.group, flight: watchLine(w), login: w.login.name })),
+            onErrors: (w, error) => this.toControlRoom(say("desk.mb_search_errors", { group: w.group, flight: watchLine(w), error })),
+          })
+        : null;
+  }
+
+  private readonly watcher: SeatWatcher | null;
+
+  /** Goes on with the seats watched before a restart. */
+  startWatching(): void {
+    this.watcher?.start();
+  }
 
   // Requests waiting for a free login from the pool.
   private poolQueue: DeskRequest[] = [];
@@ -693,6 +741,9 @@ export class BookingDesk {
       return true;
     }
 
+    // "MB ..." (TDIS, 2026-12-19): watch a sold-out flight, book it when a seat opens.
+    if (this.watcher && (await this.handleMonitor(msg))) return true;
+
     // "R <route> <date> <time>" replying to a ticket: reschedule it (United, Enugu Air, XeJet, Rano).
     if (isRescheduleTrigger(msg.text) && msg.quoted) {
       await this.startReschedule(msg);
@@ -813,14 +864,15 @@ export class BookingDesk {
   }
 
   /** A B built from the message replied to (text, or a ticket/ID picture's names) plus the reply's changes. */
-  private async startFromReply(msg: DeskMessage): Promise<boolean> {
-    const quoted = msg.quoted!;
+  private async startFromReply(msg: DeskMessage, monitor = false): Promise<boolean> {
+    // An earlier "MB ..." is read like the same "B ...".
+    const quoted = { ...msg.quoted!, text: monitorToBooking(msg.quoted!.text) };
     const chain = quoted.messageId ? this.replyChain.get(quoted.messageId) : undefined;
     const newChanges = isBareTrigger(msg.text) ? "" : isBookingTrigger(msg.text) ? stripTrigger(msg.text).trim() : msg.text.trim();
     if (chain) {
       // Replying to an earlier reply: its request, with this reply's changes last.
       const changes = newChanges ? [...chain.changes, newChanges] : chain.changes;
-      await this.start({ ...msg, text: `B ${chain.base}`, messageId: quoted.messageId }, changes.join(CHANGE_SEPARATOR) || undefined);
+      await this.start({ ...msg, text: `B ${chain.base}`, messageId: quoted.messageId }, changes.join(CHANGE_SEPARATOR) || undefined, monitor);
       this.remember(msg.messageId, { base: chain.base, changes });
       return true;
     }
@@ -836,7 +888,7 @@ export class BookingDesk {
     }
     const base = parts.filter(Boolean).join("\n");
     if (!base) return false;
-    await this.start({ ...msg, text: `B ${base}`, messageId: quoted.messageId ?? msg.messageId }, changes || undefined);
+    await this.start({ ...msg, text: `B ${base}`, messageId: quoted.messageId ?? msg.messageId }, changes || undefined, monitor);
     if (changes) this.remember(msg.messageId, { base, changes: [changes] });
     return true;
   }
@@ -847,7 +899,7 @@ export class BookingDesk {
     if (this.replyChain.size > 500) this.replyChain.delete(this.replyChain.keys().next().value!);
   }
 
-  private async start(msg: DeskMessage, changes?: string): Promise<void> {
+  private async start(msg: DeskMessage, changes?: string, monitor = false): Promise<void> {
     if (!this.controlRoom.get()) {
       await this.io.sendText(msg.chatId, say("desk.not_set_up"));
       return;
@@ -855,7 +907,7 @@ export class BookingDesk {
     const previous = this.byChat.get(msg.chatId);
     if (previous && previous.stage !== "booking" && previous.stage !== "done") this.drop(previous);
 
-    console.log(`[booking-desk] B in ${msg.chatId}${changes ? " (reply with changes)" : ""}`);
+    console.log(`[booking-desk] ${monitor ? "MB" : "B"} in ${msg.chatId}${changes ? " (reply with changes)" : ""}`);
     const req: DeskRequest = {
       id: this.nextId++,
       kind: "book",
@@ -870,6 +922,7 @@ export class BookingDesk {
       // USF is read as United (the flights and fares are United's).
       text: isUsfBooking(msg.text) ? stripTrigger(msg.text).replace(/^usf\b/i, "United") : stripTrigger(msg.text),
       ...(isUsfBooking(msg.text) ? { usf: true } : {}),
+      ...(monitor ? { monitor: true } : {}),
       stage: "reading",
       details: null,
       flights: [],
@@ -942,6 +995,7 @@ export class BookingDesk {
       );
       return;
     }
+    if (req.monitor && (await this.readMonitor(req, result))) return;
     if (result.status === "none") {
       const back = result.leg === "return";
       const r = result.request;
@@ -998,6 +1052,15 @@ export class BookingDesk {
     const f = req.flight;
     const back = req.returnFlight;
     const d = req.details!;
+    if (req.monitor && f) {
+      if (isFull(f) || (back && isFull(back))) {
+        req.details = { ...d, time: f.departureTime, ...(back ? { returnTime: back.departureTime } : {}) };
+        req.exact = { out: f.departureTime, back: back?.departureTime ?? null };
+        await this.askControlRoom(req);
+        return;
+      }
+      req.monitor = false; // seats are open already: an ordinary booking
+    }
     const asked = CABIN_WORDS[d.cabin ?? "ECONOMY"] ?? "economy";
     // Round trip with one leg sold out in the asked class: offer the other leg alone.
     if (f && back && d.returnDate && (f.price === null) !== (back.price === null)) {
@@ -1037,10 +1100,11 @@ export class BookingDesk {
     }
     const d = req.details!;
     const airline = req.usf ? "United USF" : AIRLINE_NAMES[d.airline ?? ""] ?? d.airline;
+    const anyTime = (t: string | null | undefined) => (req.monitor ? (t ? label12h(t) : "any time") : "");
     return [
-      `📋 ${airline} booking request — ${req.group}`,
-      `${d.origin} → ${d.destination} · ${formatDate(d.date)} · ${req.flight?.label ?? ""}`,
-      ...(d.returnDate ? [`${d.destination} → ${d.origin} · ${formatDate(d.returnDate)} · ${req.returnFlight?.label ?? ""} (return)`] : []),
+      `${req.monitor ? "👀" : "📋"} ${airline} ${req.monitor ? "monitor & book" : "booking"} request — ${req.group}`,
+      `${d.origin} → ${d.destination} · ${formatDate(d.date)} · ${req.flight?.label ?? anyTime(d.time)}`,
+      ...(d.returnDate ? [`${d.destination} → ${d.origin} · ${formatDate(d.returnDate)} · ${req.returnFlight?.label ?? anyTime(d.returnTime)} (return)`] : []),
       ...(d.returnDate && d.returnCabin && d.returnCabin !== d.cabin
         ? [`Outbound ${cabinLabel(d.cabin)}, return ${cabinLabel(d.returnCabin)}`]
         : d.cabin && d.cabin !== "ECONOMY"
@@ -1154,7 +1218,7 @@ export class BookingDesk {
   private async useOrAskSecond(req: DeskRequest, held: { login: DeskLogin; until: number; busy: boolean }): Promise<void> {
     const all = req.allLogins ?? req.logins;
     const others = all.filter((l) => !this.isBusy(l, req));
-    if (held.busy && others.length > 0) {
+    if (held.busy && others.length > 0 && !req.monitor) {
       if (req.second) return; // asked already
       req.second = true;
       req.logins = others;
@@ -1247,6 +1311,11 @@ export class BookingDesk {
 
   /** Books (or changes) with this login; announce: say "On it" in the control room. */
   private async runWith(req: DeskRequest, login: DeskLogin, announce: boolean): Promise<void> {
+    if (req.monitor) {
+      if (announce) await this.toControlRoom("On it");
+      await this.beginWatch(req, login);
+      return;
+    }
     req.stage = "booking";
     const airline = req.details!.airline!;
     const busyKey = `${login.userId}:${airline}`;
@@ -1274,7 +1343,16 @@ export class BookingDesk {
     let rest = req.details!.passengers;
     while (rest.length > 0) {
       const outcome = await this.bookGroup(req, login, rest);
-      if (outcome === "done" || outcome === "failed") return;
+      if (outcome === "done" || outcome === "failed") {
+        // Failed for another reason: the control room has it, nothing is tried again by itself.
+        if (req.watch) this.watcher?.remove(req.watch.id);
+        return;
+      }
+      if (req.watch && (outcome === "gone" || outcome.kind === "cabin")) {
+        await this.watchOn(req, rest, outcome);
+        return;
+      }
+      if (outcome === "gone") return;
       if (outcome.kind === "cabin") {
         const cabin = outcome.cabin.toLowerCase();
         const head =
@@ -1294,6 +1372,11 @@ export class BookingDesk {
       await this.io.sendText(req.chatId, say("desk.split", { count: k, passengers: k === 1 ? "passenger" : "passengers" }));
       const first = await this.bookGroup(req, login, group);
       if (first !== "done") {
+        if (req.watch) {
+          if (first === "failed") this.watcher?.remove(req.watch.id);
+          else await this.watchOn(req, rest, first);
+          return;
+        }
         if (first !== "failed") await this.toControlRoom(say("desk.seats_changed", { group: req.group }));
         return;
       }
@@ -1562,7 +1645,7 @@ export class BookingDesk {
     req: DeskRequest,
     login: DeskLogin,
     passengers: DeskRequestDetails["passengers"]
-  ): Promise<"done" | "failed" | SeatsShort> {
+  ): Promise<"done" | "failed" | "gone" | SeatsShort> {
     const airline = AIRLINE_NAMES[req.details!.airline!] ?? req.details!.airline;
     let started: { jobId: string; status: string; error?: string };
     try {
@@ -1612,6 +1695,7 @@ export class BookingDesk {
             })
           );
         }
+        if (req.watch) lines.unshift(say("desk.mb_booked", { flight: watchLine(req.watch, req.flight?.label) }));
         lines.push(job.result.shortHold ? say("desk.expires_10_min") : "*Kindly confirm the itinerary before advising issuance*");
         const caption = lines.join("\n");
         let sent = false;
@@ -1641,6 +1725,7 @@ export class BookingDesk {
         if (short && job.status === "FAILED") return short;
         // The airline won't hold this flight (too close to departure): the
         // group is told, and the control room books it by hand.
+        if (req.watch && /SEAT_GONE/.test(`${job.error?.message ?? ""} ${job.error?.detail ?? ""}`)) return "gone";
         // The seat went while saving (one-way): the group is told it's sold
         // out and shown what's still available; their pick is booked.
         if (/SEAT_GONE/.test(`${job.error?.message ?? ""} ${job.error?.detail ?? ""}`) && req.flight && !req.returnFlight && req.kind === "book") {
@@ -1664,6 +1749,150 @@ export class BookingDesk {
     this.rememberFailure(req, login);
     await this.toControlRoom(say("desk.booking_slow", { airline, group: req.group, job: jobId }));
     return "failed";
+  }
+
+  /** "MB list", "MB stop", "MB ..." and "MB" replying to a request. */
+  private async handleMonitor(msg: DeskMessage): Promise<boolean> {
+    const watcher = this.watcher!;
+    const command = monitorCommand(msg.text);
+    if (command) {
+      // The control room sees every group's; a group sees its own.
+      const inRoom = msg.chatId === this.controlRoom.get();
+      const list = watcher.list(inRoom ? null : msg.chatId);
+      const lines = list.map((w, i) => `${i + 1}. ${watchLine(w)} · ${w.details.passengers.map((p) => `${p.firstName} ${p.lastName}`).join(", ")}${inRoom ? ` (${w.group})` : ""}`).join("\n");
+      if (list.length === 0) {
+        await this.io.sendText(msg.chatId, say("desk.mb_none"));
+        return true;
+      }
+      const which = command.kind === "stop" ? (command.which ?? (list.length === 1 ? 1 : null)) : null;
+      const stop = which === "all" ? list : which ? list.slice(which - 1, which) : [];
+      if (stop.length === 0) {
+        await this.io.sendText(msg.chatId, say("desk.mb_list", { list: lines }));
+        return true;
+      }
+      const out: string[] = [];
+      for (const w of stop) {
+        if (w.attempting) {
+          out.push(say("desk.mb_booking_now", { flight: watchLine(w) }));
+          continue;
+        }
+        watcher.remove(w.id);
+        console.log(`[seat-watch] #${w.id} stopped from ${msg.chatId}`);
+        out.push(say("desk.mb_stopped", { flight: watchLine(w) }));
+      }
+      await this.io.sendText(msg.chatId, out.join("\n"));
+      return true;
+    }
+    const bare = isBareMonitorTrigger(msg.text);
+    if (!bare && !isMonitorTrigger(msg.text)) return false;
+    if (bare && !msg.quoted) return false;
+    const asB = { ...msg, text: monitorToBooking(msg.text) };
+    // Seats are watched on United's normal fares, which say nothing about USF seats.
+    if (isUsfBooking(asB.text) || (msg.quoted && isUsfBooking(monitorToBooking(msg.quoted.text)))) {
+      await this.io.sendText(msg.chatId, say("desk.mb_no_usf"));
+      return true;
+    }
+    if (msg.quoted && (await this.startFromReply(asB, true))) return true;
+    if (bare) return false;
+    await this.start(asB, undefined, true);
+    return true;
+  }
+
+  /** What an MB does with the first search. True when it's dealt with here. */
+  private async readMonitor(req: DeskRequest, result: Exclude<ReadResult, { status: "missing" }>): Promise<boolean> {
+    const d = result.request;
+    if (result.status === "error" || result.status === "ready") return false; // ready: proceed() looks at the seats
+    // Both ways are watched together, so each needs its time.
+    if (d.returnDate && (!d.time || !d.returnTime)) {
+      req.stage = "details";
+      req.missing = ["flight time for each way"];
+      await this.io.sendText(req.chatId, say("desk.missing", { items: "• flight time for each way" }));
+      return true;
+    }
+    const flights = result.status === "choose" ? result.flights : [];
+    // No time asked and flights with seats: the group picks one, as for a B.
+    if (!d.time && flights.some((f) => !isFull(f))) return false;
+    const back = result.leg === "return";
+    const sold = result.status === "choose" ? from12h(result.soldOut) : null;
+    const out = back && result.status === "choose" ? (result.flight?.departureTime ?? null) : back ? null : sold;
+    req.exact = { out, back: back ? sold : null };
+    req.openNow = flights.filter(hasSeat).map((f) => `${f.label} – ${f.price}`);
+    await this.askControlRoom(req);
+    return true;
+  }
+
+  /** The login is known: the flight is watched from now on. */
+  private async beginWatch(req: DeskRequest, login: DeskLogin): Promise<void> {
+    const watcher = this.watcher!;
+    const d = req.details!;
+    const exact = { exact: req.exact?.out ?? null, exactReturn: req.exact?.back ?? null };
+    const line = watchLine({ details: d, ...exact });
+    if (watcher.same(req.chatId, d)) {
+      await this.io.sendText(req.chatId, say("desk.mb_already", { flight: line }));
+    } else if (watcher.isFullUp()) {
+      await this.io.sendText(req.chatId, say("desk.mb_full", { max: MAX_WATCHES }));
+    } else {
+      const w = watcher.add({ chatId: req.chatId, group: req.group, details: d, ...exact, login });
+      console.log(`[seat-watch] #${w.id} ${req.group}: watching ${d.airline} ${line} (${login.name}'s login)`);
+      await this.io.sendText(
+        req.chatId,
+        say("desk.mb_watching", { flight: line, names: d.passengers.map((p) => `${p.title ?? ""} ${p.firstName} ${p.lastName}`.trim()).join(", ") }) +
+          (req.openNow?.length ? `\n\n${say("desk.mb_open_now", { flights: req.openNow.join("\n") })}` : "")
+      );
+    }
+    this.finish(req);
+  }
+
+  /** A seat opened: booked on the shift's login, else on the one picked when the watch began. Nobody is asked, so the seat isn't lost. */
+  private async bookWatch(w: Watch, seat: { flight: DeskFlight; returnFlight: DeskFlight | null }): Promise<void> {
+    const req: DeskRequest = {
+      id: this.nextId++,
+      kind: "book",
+      pnr: null,
+      chatId: w.chatId,
+      group: w.group,
+      senderId: "",
+      sourceMessageId: null,
+      text: "",
+      stage: "booking",
+      details: w.details,
+      flights: [],
+      flight: seat.flight,
+      returnFlight: seat.returnFlight,
+      chooseLeg: "outbound",
+      logins: [],
+      reminders: 0,
+      timer: null,
+      watch: w,
+    };
+    try {
+      req.logins = await this.api.logins(w.details.airline!);
+    } catch (err) {
+      // The website didn't answer: the next check tries again.
+      console.warn(`[seat-watch] #${w.id}: logins failed:`, err);
+      this.watcher!.again(w.id, w.details.passengers);
+      return;
+    }
+    const held = isPrivate(req) ? null : this.heldLogin(req);
+    const own = req.logins.find((l) => l.userId === w.login.userId);
+    const login = held && !held.busy ? held.login : own && !this.isBusy(own, req) ? own : (held?.login ?? own ?? null);
+    if (!login) {
+      this.watcher!.remove(w.id);
+      await this.toControlRoom(say("desk.mb_no_login", { group: w.group, flight: watchLine(w, seat.flight.label) }));
+      return;
+    }
+    await this.runWith(req, login, false);
+  }
+
+  /** The seat went again, or there weren't enough: go on watching for the passengers left. */
+  private async watchOn(req: DeskRequest, left: DeskRequestDetails["passengers"], why: "gone" | SeatsShort): Promise<void> {
+    const w = req.watch!;
+    const seats = why === "gone" ? 0 : why.count;
+    const need = left.filter((p) => p.type !== "INFANT").length;
+    const tell = seats > 0 && !w.toldShort;
+    console.log(`[seat-watch] #${w.id}: ${why === "gone" ? "the seat went while booking" : `${seats} of ${need} seats`}, watching on`);
+    this.watcher!.again(w.id, left, tell);
+    if (tell) await this.io.sendText(req.chatId, say("desk.mb_short", { seats, needed: need, flight: watchLine(w, req.flight?.label) }));
   }
 
   private finish(req: DeskRequest): void {
@@ -1730,7 +1959,7 @@ export class BookingDesk {
     const airline = old.details?.airline ?? "";
     const loginAirline = old.usf ? "UNITED_USF" : airline;
     await this.api.forgetSessions?.({ userId: pick.login.userId, airline: loginAirline }).catch((err) => console.warn("[booking-desk] forget sessions failed:", err));
-    const req: DeskRequest = { ...old, id: this.nextId++, timer: null, reminders: 0, stage: "booking" };
+    const req: DeskRequest = { ...old, id: this.nextId++, timer: null, reminders: 0, stage: "booking", watch: undefined };
     const current = this.byChat.get(req.chatId);
     if (!current || current.stage === "done") this.byChat.set(req.chatId, req);
     console.log(`[booking-desk] reset: #${old.id} ${old.group} again as #${req.id} with ${pick.login.name}'s login`);

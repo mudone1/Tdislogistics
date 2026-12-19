@@ -1,5 +1,5 @@
 import { callSearch, AIRLINE_TIMEOUT_MS } from "@/modules/travel-assistant/search/quoteSearch";
-import { fillContactDefaults, matchFlightTime, mergeBookingRequest, missingDetails, readBookingRequest, to12h } from "@/modules/booking-desk/bookingRequest";
+import { fillContactDefaults, matchFlightTime, mergeBookingRequest, missingDetails, readBookingRequest, to12h, type BookingRequest } from "@/modules/booking-desk/bookingRequest";
 import { bookingDeskAuthorized, unauthorized } from "@/modules/booking-desk/internalAuth";
 import { fareForCabin, type DeskCabin, type CabinOffer } from "@/modules/booking-desk/cabinFare";
 
@@ -21,8 +21,10 @@ const bookable = (flights: Flight[]) => flights.filter((f) => !f.soldOut);
 
 async function flightsOn(airline: string, from: string, to: string, date: string, cabin: DeskCabin): Promise<{ flights: Flight[]; error?: string }> {
   const result = await callSearch(airline as never, from, to, date, AIRLINE_TIMEOUT_MS[airline] ?? 45000);
-  if (result.error && result.options.length === 0) return { flights: [], error: result.error };
-  const flights = result.options
+  // A failed search comes back with its reason and no options at all.
+  const options = result.options ?? [];
+  if (result.error && options.length === 0) return { flights: [], error: result.error };
+  const flights = options
     .filter((o) => o.departureTime)
     .sort((a, b) => a.departureTime.localeCompare(b.departureTime))
     .map((o) => ({ departureTime: o.departureTime, label: to12h(o.departureTime), seatStatus: o.seatStatus, ...fareForCabin(o, cabin) }));
@@ -58,23 +60,26 @@ export async function POST(req: Request) {
 }
 
 async function readRequest(req: Request): Promise<Response> {
-  const { text, departureTime, contactDefaults, changes, soldOutTimes } = (await req.json().catch(() => ({}))) as {
+  const { text, departureTime, contactDefaults, changes, soldOutTimes, request: given } = (await req.json().catch(() => ({}))) as {
     text?: string;
     departureTime?: string;
     contactDefaults?: string;
     changes?: string; // a reply's new details: they replace the earlier request's
+    request?: BookingRequest; // monitor & book: a request read before, only searched again
     soldOutTimes?: string[]; // outbound times found sold out while booking ("07:10")
   };
   const gone = new Set(Array.isArray(soldOutTimes) ? soldOutTimes : []);
-  if (!text?.trim()) return Response.json({ error: "text is required" }, { status: 400 });
+  const again = given && typeof given === "object" && Array.isArray(given.passengers) ? given : null;
+  if (!again && !text?.trim()) return Response.json({ error: "text is required" }, { status: 400 });
 
-  const read =
-    typeof changes === "string" && changes.trim()
-      ? await Promise.all([readBookingRequest(text), ...changeList(changes).map((c) => readBookingRequest(c))]).then(([base, ...chs]) =>
+  const read = again
+    ? again
+    : typeof changes === "string" && changes.trim()
+      ? await Promise.all([readBookingRequest(text!), ...changeList(changes).map((c) => readBookingRequest(c))]).then(([base, ...chs]) =>
           // Replied to more than once: each reply's changes in order, the latest last.
           chs.reduce((acc, ch, i) => mergeBookingRequest(acc, ch, changeList(changes)[i]), base)
         )
-      : await readBookingRequest(text);
+      : await readBookingRequest(text!);
   const request = fillContactDefaults(read, typeof contactDefaults === "string" ? contactDefaults : null);
   const missing = missingDetails(request);
   if (missing.length > 0) return Response.json({ status: "missing", missing, request });

@@ -45,6 +45,15 @@ export const bookingDeskApi: DeskApi = {
     }
     return json<ReadResult>(res, "Booking request reader");
   },
+  async check(request) {
+    const res = await fetch(`${MAIN_APP_URL}/api/assistant/booking-desk/request`, {
+      method: "POST",
+      headers: headers(),
+      body: JSON.stringify({ request }),
+      signal: AbortSignal.timeout(90_000),
+    });
+    return json<ReadResult>(res, "Seat check");
+  },
   async logins(airline) {
     const res = await fetch(`${MAIN_APP_URL}/api/assistant/booking-desk/logins?airline=${encodeURIComponent(airline)}`, { headers: headers() });
     return (await json<{ logins: DeskLogin[] }>(res, "Staff logins")).logins;

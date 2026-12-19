@@ -8,6 +8,7 @@ import makeWASocket, {
 } from "@whiskeysockets/baileys";
 import qrcode from "qrcode-terminal";
 import { LoginPool, filePoolStore } from "./loginPool";
+import { fileWatchStore, isBareMonitorTrigger, isMonitorTrigger } from "./seatWatch";
 import P from "pino";
 import { readdirSync, rmSync } from "fs";
 import { join } from "path";
@@ -42,10 +43,12 @@ const bookingDesk = new BookingDesk(
     },
     groupName: (chatId) => (liveGroupName ? liveGroupName(chatId) : Promise.resolve("a group")),
     groupDescription: (chatId) => (liveGroupDescription ? liveGroupDescription(chatId) : Promise.resolve("")),
+    active: () => deskOn() && !isPaused("BOOKING") && !!liveGroupName,
     record: (e) => opsEvent("DESK_RESULT", e.result === "failed" ? "WARN" : "INFO", { workflow: "BOOKING", detail: e }),
   },
   controlRoom,
-  new LoginPool(filePoolStore(), alertNumber)
+  new LoginPool(filePoolStore(), alertNumber),
+  fileWatchStore()
 );
 import { isPaymentTagReply, handlePaymentTagReply } from "./depositTracking";
 import { isBalanceUpdateMessage, handleBalanceUpdateMessage } from "./balanceUpdateTracking";
@@ -61,6 +64,7 @@ import { contentTypeOf } from "./monitoring/identity";
 const deskOn = () => featureOn("BOOKING_DESK", bookingDeskEnabled());
 // The desk's fixed messages follow the dashboard's edited wording.
 setDeskWording(replyText);
+bookingDesk.startWatching();
 
 // "2348012345678:12@s.whatsapp.net" / "123456789@lid" -> "2348012345678" / "123456789"
 function jidUser(jid: string): string {
@@ -439,6 +443,8 @@ export async function connectWhatsApp(): Promise<void> {
           workflow = "GENERAL";
         } else if (
           isBookingTrigger(deskText) ||
+          isMonitorTrigger(deskText) ||
+          (isBareMonitorTrigger(deskText) && quotedText.trim()) ||
           isOpenTicketTrigger(deskText) ||
           (isRescheduleTrigger(deskText) && contextInfo?.quotedMessage) ||
           (isBareTrigger(deskText) && quotedText.trim())

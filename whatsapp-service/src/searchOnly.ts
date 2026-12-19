@@ -146,7 +146,7 @@ export function stripQuoteTrigger(text: string): string {
 }
 
 function isBookingRequest(text: string): boolean {
-  return /^\s*b(?:\s*[:,.\-]\s*|\s+)\S/i.test(text);
+  return /^\s*m?b(?:\s*[:,.\-]\s*|\s+)\S/i.test(text);
 }
 
 /**
@@ -158,7 +158,7 @@ function isBookingRequest(text: string): boolean {
 export function quoteOfRequest(request: string, q: string): string {
   const qAll = /^\s*all\b/i.test(q);
   const qAirlines = airlinesNamedIn(q);
-  const body = request.replace(/^\s*b(?:\s*[:,.\-]\s*|\s+)/i, "");
+  const body = request.replace(/^\s*m?b(?:\s*[:,.\-]\s*|\s+)/i, "");
   const ownAirlines = airlinesNamedIn(body);
   const keepOwn = !qAll && qAirlines.length === 0 && ownAirlines.length > 0;
   const trip = (keepOwn ? body : findAirlineNames(body).rest)
