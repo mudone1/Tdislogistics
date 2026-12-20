@@ -192,6 +192,7 @@ export const FEATURES = [
   { key: "QUOTES", label: "Quotes (Q)", description: "Flight searches: Q in groups, any message in a private chat." },
   { key: "BOOKING_DESK", label: "Booking desk (B, R, open tkt)", description: "Bookings with B, reschedules with R, ValueJet open ticket, and recording issued tickets." },
   { key: "DOCUMENTS", label: "Reading IDs, names and tickets", description: "ID cards and name lists read automatically; names from a ticket with X." },
+  { key: "PAYMENT_CONFIRMATION", label: "Payment confirmation group", description: "Customer payments posted in the TDIS payment confirmation group, and the payment received sticker. Off unless switched on here." },
 ] as const;
 export type FeatureKey = (typeof FEATURES)[number]["key"];
 export interface FeatureView {

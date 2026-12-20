@@ -16,6 +16,7 @@ function setup(store = memoryConfirmationStore(), over: Partial<ConfirmationIO> 
   const sent: { to: string; text: string; id: string }[] = [];
   const stickers: string[] = [];
   const io: ConfirmationIO = {
+    on: () => true,
     sendText: async (to, text) => {
       sent.push({ to, text, id: `m${sent.length + 1}` });
       return `m${sent.length}`;
@@ -35,6 +36,23 @@ function setup(store = memoryConfirmationStore(), over: Partial<ConfirmationIO> 
 }
 
 describe("payment confirmation group (TDIS, 2026-12-20)", () => {
+  it("switched off: nothing is posted or confirmed, and what was waiting is kept", async () => {
+    let on = true;
+    const { c, sent, stickers } = setup(undefined, { on: () => on });
+    const slip = (amount: number, reference: string) => ({ amount, reference, bank: "Zenith Bank", sender: null }) as never;
+    c.received("don@g.us", [slip(1000, "REF00001")]);
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    on = false;
+    c.received("dom@g.us", [slip(2000, "REF00002")]);
+    c.resume();
+    expect(await c.answer("1", null)).toBe(false);
+    expect(sent).toHaveLength(1);
+    expect(stickers).toEqual([]);
+    on = true;
+    expect(await c.answer("1", null)).toBe(true);
+    expect(stickers).toEqual(["don@g.us"]);
+  });
+
   beforeEach(() => {
     vi.useFakeTimers();
     for (const m of ["error", "warn", "log"] as const) vi.spyOn(console, m).mockImplementation(() => {});

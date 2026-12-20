@@ -63,6 +63,7 @@ const confirmedSticker = () => readFileSync(join(process.cwd(), "assets", "payme
 let liveGroups: (() => Promise<{ id: string; name: string }[]>) | null = null;
 const paymentConfirmations = new PaymentConfirmations(
   {
+    on: () => featureOn("PAYMENT_CONFIRMATION", false), // off unless switched on in the dashboard (TDIS, 2026-12-20)
     // Null while paused: it is sent once automation is on again.
     sendText: async (chatId, text) => (isPaused("OCR") ? null : gateway.send(chatId, { kind: "text", text }, { workflow: "OCR" })),
     sendSticker: async (chatId, slip) => isPaused("OCR") ? null : gateway.send(chatId, { kind: "sticker", buffer: confirmedSticker(), replyTo: slip }, { workflow: "OCR" }),

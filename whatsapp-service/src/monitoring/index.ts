@@ -140,7 +140,7 @@ export function replyText(key: string, vars?: Record<string, string | number | n
 opsEvent("SERVICE_STARTED", "INFO", { detail: { pid: process.pid } });
 
 /** Whether this number does one job (Quotes, Booking desk, Documents), from the dashboard. */
-export function featureOn(key: "QUOTES" | "BOOKING_DESK" | "DOCUMENTS", fallback = true): boolean {
+export function featureOn(key: "QUOTES" | "BOOKING_DESK" | "DOCUMENTS" | "PAYMENT_CONFIRMATION", fallback = true): boolean {
   return control.featureOn(key, fallback);
 }
 

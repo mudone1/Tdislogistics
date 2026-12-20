@@ -43,6 +43,8 @@ export interface ConfirmationStore {
   save(s: SavedConfirmations): void;
 }
 export interface ConfirmationIO {
+  /** The dashboard's switch. Off: nothing is recorded, posted or answered; what was waiting is kept. */
+  on(): boolean;
   /** The message id, or null when it was not sent (paused). Throws when sending failed. */
   sendText(chatId: string, text: string): Promise<string | null>;
   /** As a reply to the slip, when it is known. */
@@ -108,6 +110,7 @@ export class PaymentConfirmations {
 
   /** Payments a chat's slips showed. `chatName`: what to call a private chat. */
   received(chatId: string, payments: SlipPayment[], chatName: string | null = null): void {
+    if (!this.io.on()) return;
     const now = Date.now();
     const added: Entry[] = [];
     for (const p of payments) {
@@ -137,12 +140,14 @@ export class PaymentConfirmations {
 
   /** Once connected: finds the group, and posts what it hasn't been told yet. */
   resume(): void {
+    if (!this.io.on()) return;
     if (!this.s.posted) void this.run(() => this.post());
     else if (!this.s.groupId) void this.run(async () => void (await this.findGroup()));
   }
 
   /** A message in the confirmation group. True when it was an answer. */
   async answer(text: string, quotedId: string | null): Promise<boolean> {
+    if (!this.io.on()) return false;
     const asked = readAnswer(text);
     if (!asked) return false;
     const quoted = quotedId ? this.s.posts.find((p) => p.messageId === quotedId) : undefined;
@@ -201,6 +206,7 @@ export class PaymentConfirmations {
   }
 
   private async post(): Promise<void> {
+    if (!this.io.on()) return;
     const waiting = this.s.entries.filter((e) => e.status === "waiting");
     if (this.s.posted || waiting.length === 0) {
       this.s.posted = true;
