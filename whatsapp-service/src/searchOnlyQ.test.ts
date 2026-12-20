@@ -172,10 +172,52 @@ describe("a request that takes either of two days (TDIS, 2026-12-20)", () => {
     expect(days("ABV LOS 31 Dec or 1 Jan")).toEqual(["31 Dec", "1 Jan"]);
     expect(days("ABV LOS 8am - 9am today or tomorrow")).toEqual(["today", "tomorrow"]);
   });
-  it("one date, a return trip or three days stay one search", () => {
-    for (const t of ["ABV LOS tomorrow", "ABV LOS 22 Dec return 24 Dec", "ABV LOS today or tomorrow, return Friday", "ABV LOS today, tomorrow or Monday", "ABV or LOS tomorrow", "ABV LOS 20/12/2026"]) {
+  it("one date or a return trip stays one search", () => {
+    for (const t of ["ABV LOS tomorrow", "ABV LOS 22 Dec return 24 Dec", "ABV LOS today or tomorrow, return Friday", "ABV or LOS tomorrow", "ABV LOS 20/12/2026"]) {
       expect(perDay(t)).toEqual([{ day: null, message: t }]);
     }
+  });
+  const now = Date.parse("2026-12-20T11:27:00Z");
+  const on = (t: string) => perDay(t, now).map((d) => d.day);
+  const asked = "Please is it possible to get a flight from Jos to Lagos any day between 21st to 23rd?";
+  it("any day between two dates: each of them (TDIS, 2026-12-20)", () => {
+    const days = perDay(groupQuoteRequest("q", asked, false)!, now);
+    expect(days.map((d) => d.day)).toEqual(["21 Dec", "22 Dec", "23 Dec"]);
+    expect(days[1].message).toBe("Please is it possible to get a flight from Jos to Lagos 22 Dec?");
+  });
+  it("other ways to write a range", () => {
+    const three = ["21 Dec", "22 Dec", "23 Dec"];
+    for (const t of ["21st - 23rd", "21-23 Dec", "from 21st to 23rd December", "between 21st and 23rd", "21 Dec to 23 Dec", "Dec 21 - 23", "any day from 21 to 23", "Monday 21st to Wednesday 23rd", "tomorrow to 23rd", "tomorrow till Wednesday", "between 19th and 23rd"]) {
+      expect([t, on("JOS LOS " + t).slice(-3)]).toEqual([t, three]);
+    }
+    expect(on("JOS LOS 30th to 2nd")).toEqual(["30 Dec", "31 Dec", "1 Jan", "2 Jan"]);
+    expect(on("JOS LOS 30 Dec - 2 Jan")).toEqual(["30 Dec", "31 Dec", "1 Jan", "2 Jan"]);
+    expect(on("JOS LOS 4 to 6 Jan 7am")).toEqual(["4 Jan", "5 Jan", "6 Jan"]);
+  });
+  it("a long range: the first five days, and it says so", () => {
+    const days = perDay("JOS LOS 21st to 30th", now);
+    expect(days).toHaveLength(5);
+    expect(days.map((d) => !!d.more)).toEqual([false, false, false, false, true]);
+  });
+  it("lists of days", () => {
+    expect(on("ABV LOS 22nd and 23rd")).toEqual(["22nd", "23rd"]);
+    expect(on("ABV LOS 21, 22 or 23 Dec")).toEqual(["21 Dec", "22 Dec", "23 Dec"]);
+    expect(on("ABV LOS Dec 22 or 23")).toEqual(["Dec 22", "23 Dec"]);
+    expect(on("ABV LOS today, tomorrow or Monday")).toEqual(["today", "tomorrow", "Monday"]);
+  });
+  it("a Q with days, replying to the bot's prices for another day", () => {
+    const days = perDay(groupQuoteRequest("Q 22nd and 23rd", "Flights JOS → LOS on 2026-12-21\n\nVALUEJET\n\n12:40 PM @262,500", false)!, now);
+    expect(days.map((d) => d.day)).toEqual(["22nd", "23rd"]);
+  });
+  it("times, one written date, numbers of people and returns are not ranges", () => {
+    for (const t of ["ABV LOS tomorrow 7am - 9am", "ABV LOS tomorrow between 7 and 9", "ABV LOS tomorrow 7-9am", "ABV LOS Monday, 21st December", "ABV LOS 20-12-2026", "ABV LOS 20/12", "ABV LOS 2026-12-21", "ABV LOS 2 to 3 adults 21st", "ABV LOS 21st to 23rd return", "ABV LOS 21st, coming back 23rd", "ABV LOS 21 Dec 12pm", "ABV LOS 1 and 2 adults tomorrow", "tomorrow ABV to LOS"]) {
+      expect([t, perDay(t, now)]).toEqual([t, [{ day: null, message: t }]]);
+    }
+  });
+  it("Q with one date replaces the whole range", () => {
+    const q = groupQuoteRequest("Q 22 Dec", asked + "\n+234 803 000 0000", false)!;
+    expect(q).not.toMatch(/21st|23rd/);
+    expect(perDay(q, now)).toHaveLength(1);
   });
   it("Q with one date replaces both days", () => {
     const q = groupQuoteRequest("Q tomorrow", req + "\n+234 803 000 0000", false)!;
@@ -208,6 +250,13 @@ describe("what is sent to the group", () => {
     expect(searched).toHaveLength(2);
     expect(searched[0]).toMatch(/Abv Los\s+Today/);
     expect(sent.slice(-2)).toEqual(["*Today*\nPRICES A", "*Tomorrow*\nPRICES B"]);
+  });
+  it("a range past five days says it stopped", async () => {
+    vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-12-20T11:27:00Z"));
+    const { searched, sent } = await send("Q ABV LOS 21st to 30th", "", Array.from({ length: 5 }, () => ({ reply: "PRICES", result: {} })), "r@s.whatsapp.net");
+    expect(searched).toHaveLength(5);
+    expect(sent.at(-2)).toBe("*25 Dec*\nPRICES");
+    expect(sent.at(-1)).toContain("first 5 days");
   });
   it("one failed day doesn't hide the other", async () => {
     const { sent } = await send("Q", req, [{ reply: "PRICES A", result: {} }]);

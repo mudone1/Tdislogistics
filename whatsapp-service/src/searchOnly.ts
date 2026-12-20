@@ -103,32 +103,133 @@ function hasDate(text: string): boolean {
   return DATE_PATTERNS.some((p) => p.test(text));
 }
 
-// "Today or tomorrow", "Monday or Tuesday", "22 or 23 Dec": the customer takes
-// either day. The site searches one date at a time, so each day is its own
-// search (TDIS, 2026-12-20).
+// "Today or tomorrow", "22nd and 23rd", "any day between 21st to 23rd": the
+// customer takes any of these days. The site searches one date at a time, so
+// each day is its own search (TDIS, 2026-12-20).
 const DAY_WORD = `(?:today|tonight|tomorrow|tmrw?|tomoro|tommorow|tomorow|2moro|2mrw|next\\s+tomorrow|(?:(?:this|next|coming)\\s+)?(?:${WEEKDAYS}))`;
-const DAY_NUMBER = "\\d{1,2}(?:st|nd|rd|th)?";
-const DAY_MONTH = `${DAY_NUMBER}\\s*(?:of\\s+)?(?:${MONTHS})`;
-const EITHER_DAY = new RegExp(
-  `\\b(?:either\\s+)?(?:(${DAY_WORD})\\s*(?:\\bor\\b|/)\\s*(${DAY_WORD})|(${DAY_MONTH})\\s+or\\s+(${DAY_MONTH})|(${DAY_NUMBER})\\s+or\\s+(${DAY_NUMBER})\\s*(?:of\\s+)?(${MONTHS}))\\b`,
-  "i"
-);
+// "21", "21st", "21st of Dec", "Dec 21", "Monday 21st"; whether a bare number is a day is decided in daysIn.
+const DAY_NUMBER = `(?:(?:${WEEKDAYS}),?\\s+)?(?:(?:${MONTHS})\\.?\\s*)?(?<![\\d:/.])\\d{1,2}(?:st|nd|rd|th)?(?:\\s*(?:of\\s+)?(?:${MONTHS}))?`;
+const ONE_DAY = `(?:${DAY_NUMBER}|${DAY_WORD})`;
+const NOT_A_TIME = "\\b(?!\\s*(?:am|pm|a\\.m|p\\.m|o'?clock|[:./-]\\d))";
+const ANY_DAY = "any\\s*(?:day|date|time)\\s+(?:from\\s+|between\\s+|within\\s+|of\\s+)?(?:the\\s+)?";
+const DAY_RANGE = new RegExp(`\\b(${ANY_DAY}|(?:between|from|within)\\s+(?:the\\s+)?)?(${ONE_DAY})\\s*(to|till?|until|through|and|-|–|—)\\s*(?:the\\s+)?(${ONE_DAY})${NOT_A_TIME}`, "gi");
+const DAY_LIST = new RegExp(`\\b(?:${ANY_DAY}|either\\s+)?(?:${[DAY_WORD, DAY_NUMBER].map((d) => `${d}(?:\\s*,\\s*${d})*\\s*,?\\s*(?:\\bor\\b|\\band\\b|&|/)\\s*(?:the\\s+)?${d}`).join("|")})${NOT_A_TIME}`, "gi");
+const RETURN_TRIP = /\b(?:return(?:ing)?|round\s*trip|back)\b/i;
+const MONTH_KEYS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+const DAY_MS = 24 * 60 * 60_000;
+export const MAX_DAYS = 5; // of a range, searched one after the other
 
-/** The same request once per day when it offers two; otherwise just itself. */
-export function perDay(message: string): { day: string | null; message: string }[] {
+interface DayPart { text: string; word: boolean; day: number; month: number | null; monthText: string | null; ordinal: boolean }
+function dayPart(text: string): DayPart {
+  const number = text.match(/\d{1,2}(?=\s*(?:st|nd|rd|th|\D|$))/);
+  const monthText = text.match(new RegExp(`(?:^|[^a-z])(${MONTHS})\\b`, "i"))?.[1] ?? null;
+  const word = !number || /^2m/i.test(text);
+  return { text, word, day: word ? 0 : Number(number![0]), month: monthText ? MONTH_KEYS.indexOf(monthText.slice(0, 3).toLowerCase()) : null, monthText, ordinal: /\d(?:st|nd|rd|th)/i.test(text) };
+}
+
+/** Midnight of the day a word means, on or after `from`; null when it isn't clear ("next Friday"). */
+function wordDate(text: string, today: number, from: number): number | null {
+  const t = text.toLowerCase();
+  if (/^to(?:day|night)/.test(t)) return today;
+  if (/^next\s+tom/.test(t)) return today + 2 * DAY_MS;
+  if (/^(?:tom|tmr|2m)/.test(t)) return today + DAY_MS;
+  if (/^next/.test(t)) return null;
+  const weekday = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"].indexOf(t.replace(/^(?:this|coming)\s+/, "").slice(0, 3));
+  return weekday < 0 ? null : from + ((weekday - new Date(from).getUTCDay() + 7) % 7) * DAY_MS;
+}
+
+/** First and last day of a range, never before today; null when unclear. */
+function rangeDates(a: DayPart, b: DayPart, now: number): [number, number] | null {
+  const lagos = new Date(now + 60 * 60_000);
+  const year = lagos.getUTCFullYear();
+  const today = Date.UTC(year, lagos.getUTCMonth(), lagos.getUTCDate());
+  let start: number | null;
+  let end: number | null;
+  if (b.word) {
+    // "21st to Friday" isn't clear.
+    start = a.word ? wordDate(a.text, today, today) : null;
+    end = start === null ? null : wordDate(b.text, today, start);
+  } else {
+    const from = a.word ? wordDate(a.text, today, today) : null;
+    if (a.word && from === null) return null;
+    const firstDay = from === null ? a.day : new Date(from).getUTCDate();
+    const later = b.day < firstDay ? 1 : 0;
+    const endMonth = b.month ?? (a.month !== null ? a.month + later : from !== null ? new Date(from).getUTCMonth() + later : lagos.getUTCMonth() + (b.day < lagos.getUTCDate() ? 1 : 0));
+    end = Date.UTC(year, endMonth, b.day);
+    if (end < today) end = Date.UTC(year + 1, endMonth, b.day);
+    const startMonth = a.month ?? endMonth - later;
+    const endYear = endMonth > 11 ? new Date(end).getUTCFullYear() - 1 : new Date(end).getUTCFullYear();
+    start = from ?? Date.UTC(endYear, startMonth, a.day);
+    if (start > end) start = Date.UTC(endYear - 1, startMonth, a.day);
+  }
+  if (start === null || end === null) return null;
+  start = Math.max(start, today);
+  return end > start && end - start <= 14 * DAY_MS ? [start, end] : null;
+}
+
+interface Days { text: string; days: string[]; more: boolean }
+
+/** The days a text offers ("21st to 23rd", "22 or 23 Dec"); null when it names one, or none clearly. */
+function daysIn(text: string, now: number): Days | null {
+  for (const m of text.matchAll(DAY_RANGE)) {
+    const [whole, lead = "", first, joiner] = m;
+    if (/^and$/i.test(joiner) && !/between|any/i.test(lead)) continue; // "22nd and 23rd" is a list
+    const a = dayPart(first);
+    const b = dayPart(m[4]);
+    // "7 - 9", "2 to 3 adults": numbers alone aren't days.
+    if (!a.word && !b.word && !a.monthText && !b.monthText && !a.ordinal && !b.ordinal && !/any\s*(?:day|date)/i.test(lead)) continue;
+    const range = rangeDates(a, b, now);
+    if (!range) continue;
+    const days: string[] = [];
+    for (let d = range[0]; d <= range[1] && days.length < MAX_DAYS; d += DAY_MS) {
+      const key = MONTH_KEYS[new Date(d).getUTCMonth()];
+      days.push(`${new Date(d).getUTCDate()} ${key[0].toUpperCase()}${key.slice(1)}`);
+    }
+    return { text: whole, days, more: range[1] - range[0] >= MAX_DAYS * DAY_MS };
+  }
+  for (const m of text.matchAll(DAY_LIST)) {
+    const parts = [...m[0].matchAll(new RegExp(`\\b${ONE_DAY}\\b`, "gi"))].map((p) => dayPart(p[0]));
+    if (parts.length < 2 || parts.length > MAX_DAYS) continue;
+    if (parts.every((p) => p.word)) return { text: m[0], days: parts.map((p) => p.text), more: false };
+    if (!parts.some((p) => p.monthText || p.ordinal)) continue;
+    if (!parts.some((p) => p.monthText) && /\d\s*\//.test(m[0])) continue;
+    // "22 or 23 Dec", "Dec 22 or 23": the month is for both.
+    const days = parts.map((p, i) => {
+      const month = p.monthText ?? parts.slice(i).find((q) => q.monthText)?.monthText ?? parts.slice(0, i).reverse().find((q) => q.monthText)?.monthText;
+      return month && !p.monthText ? `${p.text} ${month}` : p.text;
+    });
+    return { text: m[0], days, more: false };
+  }
+  return null;
+}
+
+// What a reply changed comes after one of these lines, and replaces the dates before it.
+const CHANGES_LINE = /\n\n(?:Search it again with these changes|With these changes|More details for it)[^\n]*\n/;
+
+/** The same request once per day when it offers several; otherwise just itself. `more`: the range went on. */
+export function perDay(message: string, now = Date.now()): { day: string | null; message: string; more?: boolean }[] {
   const asIs = [{ day: null, message }];
-  const m = message.match(EITHER_DAY);
-  if (!m) return asIs;
+  const cut = message.match(CHANGES_LINE);
+  const at = cut ? cut.index! + cut[0].length : 0;
+  let head = message.slice(0, at);
+  let body = message.slice(at);
+  let found = daysIn(body, now);
+  if (!found && cut) {
+    [head, body] = ["", message];
+    found = daysIn(body, now);
+  }
+  if (!found) return asIs;
+  const { text, days, more } = found;
   // Any other date or a return trip: which day belongs to which leg isn't clear, so the site asks.
-  const rest = message.replace(m[0], " ").replace(/\b\d{1,2}(?:[:.]\d{2})?\s*(?:am|pm)?\s*-\s*\d{1,2}(?:[:.]\d{2})?\s*(?:am|pm)\b/gi, " ").replace(/\b\d{1,2}\.\d{2}\s*(?:am|pm)\b/gi, " ");
-  if (hasDate(rest) || /\b(?:return(?:ing)?|round\s*trip|come\s+back|coming\s+back)\b/i.test(rest)) return asIs;
-  const days = m[5] ? [`${m[5]} ${m[7]}`, `${m[6]} ${m[7]}`] : [m[1] ?? m[3], m[2] ?? m[4]];
-  return days.map((day) => ({ day, message: message.replace(m[0], () => day) }));
+  const rest = body.replace(text, " ").replace(/\b\d{1,2}(?:[:.]\d{2})?\s*(?:am|pm)?\s*-\s*\d{1,2}(?:[:.]\d{2})?\s*(?:am|pm)\b/gi, " ").replace(/\b\d{1,2}\.\d{2}\s*(?:am|pm)\b/gi, " ");
+  if (hasDate(rest) || RETURN_TRIP.test(head + rest)) return asIs;
+  return days.map((day, i) => ({ day, message: head + body.replace(text, () => day), ...(more && i === days.length - 1 ? { more } : {}) }));
 }
 
 /** A new date settles "today or tomorrow", so the earlier request loses both. */
 function settleDay(earlier: string, changes: string): string {
-  return hasDate(changes) ? earlier.replace(EITHER_DAY, " ").replace(/[ \t]+/g, " ").trim() : earlier;
+  const offered = hasDate(changes) ? daysIn(earlier, Date.now()) : null;
+  return offered ? earlier.replace(offered.text, " ").replace(/[ \t]+/g, " ").trim() : earlier;
 }
 
 // A known place joined to ANY other place by "to" / "-" / "→" counts as a
@@ -358,10 +459,11 @@ export async function handleSearchOnlyMessage(msg: IncomingMessage, sender: Mess
   // Acknowledge now, even when it has to wait its turn.
   if (isSearch) await reply(waitsBehind > 0 ? replyText("search.ack_queued") : replyText("general.ack"));
   const turn = queue.tail.then(async () => {
-    for (const { day, message: search } of perDay(message)) {
+    for (const { day, message: search, more } of perDay(message)) {
       const dayReply = day ? (text: string) => reply(`*${day[0].toUpperCase()}${day.slice(1)}*\n${text}`) : reply;
       // A question is about the whole request, so it is asked once, not per day.
       if (await runSearchOnly(msg, message, search, dayReply, sender)) break;
+      if (more) await reply(`I checked the first ${MAX_DAYS} days. For another day, reply *Q* with the date.`);
     }
   });
   queue.tail = turn.catch(() => {});
