@@ -306,7 +306,7 @@ export async function connectWhatsApp(): Promise<void> {
       // again, and it then arrives here as a normal message.
       const couldNotOpen = m.messageStubType === proto.WebMessageInfo.StubType.CIPHERTEXT;
       if (!m.message || (couldNotOpen && !hasContent(m.message))) {
-        if (couldNotOpen && m.key.id && unopened.failed(m.key.id)) {
+        if (couldNotOpen && m.key.id && unopened.failed(m.key.id, Number(m.messageTimestamp ?? 0))) {
           const why = m.messageStubParameters?.[0] ?? "unknown";
           console.warn(`[missed] ${chatId} ${m.key.id}: couldn't be opened (${why}), asking the sender's phone again`);
           if (chatId !== "status@broadcast") opsEvent("MESSAGE_UNOPENED", "INFO", { chatJid: chatId, waMessageId: m.key.id, detail: { reason: why } });
@@ -315,8 +315,8 @@ export async function connectWhatsApp(): Promise<void> {
       }
       const again = m.key.id ? unopened.opened(m.key.id) : null;
       if (again !== null) {
-        console.log(`[missed] ${chatId} ${m.key.id}: arrived again after ${again}s`);
-        if (chatId !== "status@broadcast") opsEvent("MESSAGE_RECOVERED", "INFO", { chatJid: chatId, waMessageId: m.key.id, detail: { seconds: again } });
+        console.log(`[missed] ${chatId} ${m.key.id}: arrived again after ${again.seconds}s${again.tooLate ? ", first sent too long ago to answer" : ""}`);
+        if (chatId !== "status@broadcast") opsEvent("MESSAGE_RECOVERED", "INFO", { chatJid: chatId, waMessageId: m.key.id, detail: again });
       }
       if (!shouldRead(type, chatId, Number(m.messageTimestamp ?? 0))) continue;
 
@@ -361,6 +361,12 @@ export async function connectWhatsApp(): Promise<void> {
           participantPhoneJid: chatId.endsWith("@g.us") ? m.key.participantPn ?? null : m.key.senderPn ?? null,
         });
         if (chatId.endsWith("@g.us")) noteGroupTitle(chatId, () => sock.groupMetadata(chatId).then((g) => g.subject));
+      }
+
+      // Recorded, but nothing is answered, read or booked for it now.
+      if (again?.tooLate) {
+        markInbound(inboundId, "IGNORED", "arrived_too_late");
+        continue;
       }
 
       // Workflow this message was routed to — set per branch below, used to

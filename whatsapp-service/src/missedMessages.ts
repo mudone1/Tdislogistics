@@ -28,7 +28,9 @@ export function shouldRead(type: string, chatId: string, timestampSec: number, n
 }
 
 // 3. Messages that couldn't be opened, so each can be followed in the logs
-// until the sender's phone sends it again.
+// until the sender's phone sends it again. It comes back stamped with the time
+// it was sent again, so the first time is kept here: hours later it is recorded
+// but not answered (2026-12-20: a picture was).
 const MAX_REMEMBERED = 500;
 
 // A group message can arrive half-opened: the sender's new key, but not the
@@ -38,22 +40,22 @@ export function hasContent(message: object): boolean {
 }
 
 export class UnopenedMessages {
-  private readonly since = new Map<string, number>();
+  private readonly since = new Map<string, { at: number; sentAt: number }>();
 
   /** True the first time this message couldn't be opened. */
-  failed(id: string, now = Date.now()): boolean {
+  failed(id: string, sentAtSec: number, now = Date.now()): boolean {
     if (this.since.has(id)) return false;
-    this.since.set(id, now);
+    this.since.set(id, { at: now, sentAt: sentAtSec > 0 ? sentAtSec * 1000 : now });
     if (this.since.size > MAX_REMEMBERED) this.since.delete(this.since.keys().next().value!);
     return true;
   }
 
-  /** Seconds it took to arrive again, or null when it opened normally. */
-  opened(id: string, now = Date.now()): number | null {
-    const at = this.since.get(id);
-    if (at === undefined) return null;
+  /** How long it took to arrive again, and whether that is too late to answer; null when it opened normally. */
+  opened(id: string, now = Date.now()): { seconds: number; tooLate: boolean } | null {
+    const first = this.since.get(id);
+    if (!first) return null;
     this.since.delete(id);
-    return Math.round((now - at) / 1000);
+    return { seconds: Math.round((now - first.at) / 1000), tooLate: now - first.sentAt >= RECENT_MS };
   }
 }
 

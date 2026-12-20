@@ -30,11 +30,17 @@ describe("messages that used to go missing", () => {
 
   it("follows an unopened message until it arrives again", () => {
     const u = new UnopenedMessages();
-    expect(u.failed("a", now)).toBe(true);
-    expect(u.failed("a", now + 1_000)).toBe(false);
+    expect(u.failed("a", sec(2_000), now)).toBe(true);
+    expect(u.failed("a", sec(0), now + 1_000)).toBe(false);
     expect(u.opened("b", now)).toBeNull();
-    expect(u.opened("a", now + 4_000)).toBe(4);
+    expect(u.opened("a", now + 4_000)).toEqual({ seconds: 4, tooLate: false });
     expect(u.opened("a", now)).toBeNull();
+  });
+
+  it("one first sent hours ago is too late to answer, however fast it arrives again", () => {
+    const u = new UnopenedMessages();
+    u.failed("old", sec(4 * 3_600_000), now);
+    expect(u.opened("old", now + 10_000)).toEqual({ seconds: 10, tooLate: true });
   });
 
   it("says why the connection closed", () => {
