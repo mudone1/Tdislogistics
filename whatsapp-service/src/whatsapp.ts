@@ -16,6 +16,7 @@ import { join } from "path";
 import { handleIncomingMessage, type IncomingMessage } from "./messageHandler";
 import { handleIncomingImage, isExtractCommand } from "./imageHandler";
 import { handleIncomingPdf } from "./pdfHandler";
+import { confirmStatuses } from "./statusAck";
 import { UnopenedMessages, closeReason, hasContent, shouldRead, skipAskingOwnPhone } from "./missedMessages";
 import { isAlertsOnCommand, registerAlertChat, saveAdminChatIfNew, startOpsAlerts } from "./opsAlerts";
 
@@ -192,6 +193,7 @@ export async function connectWhatsApp(): Promise<void> {
     logger: P({ level: "silent" }) as never, // Baileys' logger type is a structural subset of pino's; silent is all we need
   });
 
+  confirmStatuses(sock);
   sock.ev.on("creds.update", saveCreds);
 
   // Every automated send goes through the monitoring gateway (see

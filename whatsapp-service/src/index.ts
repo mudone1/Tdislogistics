@@ -3,6 +3,9 @@ import express from "express";
 import QRCode from "qrcode";
 import { PORT } from "./config";
 import { connectWhatsApp, getQRState } from "./whatsapp";
+import { hideKeysFromLogs } from "./hideKeys";
+
+hideKeysFromLogs();
 
 // The WhatsApp library sometimes fails in the background — e.g. asking a
 // sender to resend a message it couldn't decrypt, which WhatsApp can answer
