@@ -100,6 +100,15 @@ export class PrismaMonitoringStore implements MonitoringStore, OutboxStore {
     return row !== null;
   }
 
+  /** A message this number's bot sent in this chat. */
+  async hasSentEvent(channelId: string, chatJid: string, waMessageId: string): Promise<boolean> {
+    const row = await this.db.waMessageEvent.findUnique({
+      where: { channelId_waMessageId_direction: { channelId, waMessageId, direction: "OUT" } },
+      select: { chatJid: true },
+    });
+    return row?.chatJid === chatJid;
+  }
+
   async heartbeat(channelId: string, connectionState: string, processStartedAt: Date): Promise<void> {
     await this.db.waChannel.update({ where: { id: channelId }, data: { lastHeartbeatAt: new Date(), connectionState, processStartedAt } });
   }

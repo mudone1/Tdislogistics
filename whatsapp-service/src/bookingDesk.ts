@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { isSignIn, isSignOut, parseStaffList, senderNumbers, type LoginPool } from "./loginPool";
 import { findAirlineNames } from "../../src/flights/lib/airlines";
 import { shiftEnd, lagosTime } from "./shifts";
+import { isOnlyTime, pickListed } from "./timePick";
 import { SeatWatcher, MAX_WATCHES, from12h, hasSeat, isBareMonitorTrigger, isFull, isMonitorTrigger, monitorCommand, monitorToBooking, type Watch, type WatchStore } from "./seatWatch";
 import { dirname, join } from "node:path";
 import { resolveTemplate } from "../../src/modules/whatsapp-ops/templates/catalog";
@@ -311,14 +312,14 @@ export function hasBookingDetails(text: string): boolean {
   const dayMonth = new RegExp(`\\b\\d{1,2}(?:st|nd|rd|th)?\\s*(?:of\\s+)?(?:${month})\\b|\\b(?:${month})\\s+\\d{1,2}(?:st|nd|rd|th)?\\b`, "i");
   const numericDate = /\b\d{1,2}[/.-]\d{1,2}(?:[/.-]\d{2,4})?\b/;
   const dayWord = /\b(?:today|tomorrow|tmr|tmrw|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/i;
-  const time = /\b\d{1,2}(?:[:.]\d{2})?\s*(?:am|pm)\b|\b\d{1,2}:\d{2}\b|\bsame\s+time\b/i;
+  const time = /\b\d{1,2}(?:[:.]\d{2})?\s*(?:a\.?\s?m|p\.?\s?m)\b|\b\d{1,2}:\d{2}\b|\bsame\s+time\b/i;
   const codes = /\b[A-Z]{3}\s*[-–>\/]\s*[A-Z]{3}\b/i;
   const cities =
     "abuja|lagos|port\\s*harcourt|phc|kano|enugu|owerri|asaba|benin|calabar|uyo|kaduna|sokoto|maiduguri|yola|jos|ilorin|akure|gombe|bauchi|katsina|minna|makurdi|warri|ibadan|accra|abv|los|qow|abb|bni|cbq|quo|kad|sko|miu|yol|ilr|akr|qrw|enu|kan";
   const cityTo = new RegExp(`\\b(?:${cities})\\s+to\\s+(?:${cities})\\b`, "i");
   const name = /\b(?:mr|mrs|ms|miss|master|mstr|dr)\.?\s+[A-Za-z]/i;
   return (
-    dayMonth.test(t) || numericDate.test(t) || dayWord.test(t) || time.test(t) || codes.test(t) || cityTo.test(t) || name.test(t) ||
+    dayMonth.test(t) || numericDate.test(t) || dayWord.test(t) || time.test(t) || isOnlyTime(t) || codes.test(t) || cityTo.test(t) || name.test(t) ||
     airlineInText(t) !== null || /\b(economy|premium|business|first\s*class)\b/i.test(t)
   );
 }
@@ -785,13 +786,17 @@ export class BookingDesk {
       return true;
     }
 
-    // A flight time picked for a reschedule ("1", "2"...).
+    // A flight picked for a reschedule: its number or its time ("2", "7:30am", "730").
     const choice = this.timeChoices.get(msg.chatId);
     if (choice && Date.now() - choice.at < TIME_CHOICE_TTL_MS) {
-      const n = chosenNumber(msg.text, choice.times.length);
-      if (n) {
+      const pick = pickListed(msg.text, choice.times);
+      if (pick && "unsure" in pick) {
+        await this.askWhich(msg.chatId, pick.unsure, choice.times);
+        return true;
+      }
+      if (pick) {
         this.timeChoices.delete(msg.chatId);
-        const time = choice.times[n - 1];
+        const time = choice.times[pick.index];
         choice.req.time = time;
         if (choice.req.change) choice.req.change.time = time;
         await this.io.sendText(msg.chatId, say("desk.ack"));
@@ -854,9 +859,13 @@ export class BookingDesk {
       return true;
     }
     if (open.stage === "choose") {
-      const n = chosenNumber(msg.text, open.flights.length);
-      if (n) {
-        const picked = open.flights[n - 1];
+      const pick = pickListed(msg.text, open.flights.map((f) => f.departureTime));
+      if (pick && "unsure" in pick) {
+        await this.askWhich(msg.chatId, pick.unsure, open.flights.map((f) => f.label));
+        return true;
+      }
+      if (pick) {
+        const picked = open.flights[pick.index];
         await this.io.sendText(msg.chatId, say("desk.ack"));
         if (open.chooseLeg === "return") {
           open.returnFlight = picked;
@@ -872,6 +881,11 @@ export class BookingDesk {
       }
     }
     return false;
+  }
+
+  /** The reply fits more than one listed flight: asked, never guessed. */
+  private async askWhich(chatId: string, indexes: number[], labels: string[]): Promise<void> {
+    await this.io.sendText(chatId, say("desk.which_flight", { flights: indexes.map((i) => `${i + 1}. ${labels[i]}`).join("\n") }));
   }
 
   /** Just new details (a date, time, route, airline or name) replying to an earlier "B ..." request. */

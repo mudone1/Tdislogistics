@@ -71,3 +71,21 @@ describe("no-show / flown tickets", () => {
     expect(passengerSurnames("no names here")).toEqual([]);
   });
 });
+
+describe("times written any way", () => {
+  it.each([
+    ["20 Dec 730am", "07:30"],
+    ["20 Dec 7 30pm", "19:30"],
+    ["20 Dec 7 a.m.", "07:00"],
+    ["20 Dec 0730hrs", "07:30"],
+    ["20 Dec 730", "07:30"],
+    ["20 Dec 2026 7 30", "07:30"],
+    ["ABV-LOS 20th Dec, 1625 return", "16:25"],
+    ["tomorrow 7", "07:00"],
+    ["Friday 730", "07:30"],
+    ["Dec 12 10am", "10:00"],
+    ["22/12 10am", "10:00"],
+    ["22 Dec 12pm", "12:00"],
+  ])("%s", (text, time) => expect(writtenTime(text)?.time).toBe(time));
+  it.each(["20 Dec", "20 Dec 2026", "Dec 20", "Tuesday 22", "22/12/2026", "ABV-LOS 22 Dec 26"])("no time in %s", (text) => expect(writtenTime(text)).toBeNull());
+});

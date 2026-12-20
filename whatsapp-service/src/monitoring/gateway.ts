@@ -191,6 +191,10 @@ export class WaGateway {
     this.recorder.setOutcome(this.channelId, waMessageId, "OUT", status, status === "FAILED" ? "provider_error_receipt" : null);
   }
 
+  sentRecently(id: string): boolean {
+    return this.recentSentIds.has(id);
+  }
+
   private rememberSent(id: string): void {
     this.recentSentIds.add(id);
     if (this.recentSentIds.size > 5000) {

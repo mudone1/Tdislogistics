@@ -45,12 +45,14 @@ export interface BookingRequest {
 
 /**
  * "7am", "7 a.m.", "07:30", "13:00", "13 hours", "13hrs", "1pm", "1:30 PM",
- * "13 o'clock" -> { hour, minute }. Bare "7" is read as given (07:00).
+ * "13 o'clock", "730", "0730", "7 30" -> { hour, minute }. Bare "7" is read as given (07:00).
  */
 export function parseClockTime(raw: string | null | undefined): { hour: number; minute: number } | null {
   if (!raw) return null;
   const s = raw.toLowerCase().replace(/\s+/g, " ").trim();
-  const m = /(\d{1,2})(?:\s*[:.h]\s*(\d{2}))?\s*(a\.?\s?m\.?|p\.?\s?m\.?|hours?|hrs?|o'?clock)?/.exec(s);
+  // "730", "0730", "1930hrs": no mark between the hour and the minutes.
+  const joined = /^(\d{1,2})(\d{2})(?!\d)/.exec(s);
+  const m = /(\d{1,2})(?:(?:\s*[:.;,h]\s*|\s)(\d{2})(?!\d))?\s*(a\.?\s?m\.?|p\.?\s?m\.?|hours?|hrs?|o'?clock)?/.exec(joined ? `${joined[1]}:${joined[2]}${s.slice(joined[0].length)}` : s);
   if (!m) return null;
   let hour = Number(m[1]);
   const minute = m[2] ? Number(m[2]) : 0;
@@ -128,7 +130,8 @@ Rules:
   ("valujet", "vaue jet" -> "ValueJet"; "unitd" -> "United"; "xjet" -> "XeJet"; "ranno" -> "Rano").
 - origin/destination: 3-letter IATA codes (Abuja=ABV, Lagos=LOS, Port Harcourt=PHC, Kano=KAN, Enugu=ENU, Owerri=QOW, Asaba=ABB, Benin=BNI, Calabar=CBQ, Uyo=QUO, Kaduna=KAD, Sokoto=SKO, Maiduguri=MIU, Yola=YOL, Jos=JOS, Ilorin=ILR, Akure=AKR, Gombe=GMO, Bauchi=BCU, Katsina=DKA, Minna=MXJ, Makurdi=MDI, Warri=QRW, Ibadan=IBA).
 - date: resolve words like "tomorrow" or "Friday" against today's date, given below.
-- time: the departure time asked for, exactly as written ("7am", "13:00", "1 pm"), or null.
+- time: the departure time asked for, exactly as written ("7am", "13:00", "1 pm", "7.30", "730", "0730hrs", "7 30", "7"), or null.
+  "7.30", "730", "7 30" after the date is a time, not a date, a price or a flight number.
 - returnDate/returnTime: for a round trip ("to return", "return on", "coming back", a second line with the route reversed,
   e.g. "Bni-Los 18th Dec to return Los-Bni 21st Dec"), the return flight's date and time asked for; null for one-way.
 - cabin: "first" when first class is asked, "business" when business class is asked, "premium" when premium (economy) is asked, "economy" when

@@ -21,19 +21,38 @@ export function stripRescheduleTrigger(text: string): string {
   return text.replace(/^\s*R\s+/i, "");
 }
 
-/** A time written as 14:05, 2.30pm, 2pm or 7 am (not the day of a date), and the words it was in. */
-export function writtenTime(text: string): { time: string; words: string } | null {
-  const withMinutes = /\b(\d{1,2})[:.](\d{2})\s*(am|pm)?\b/i.exec(text);
-  const hourOnly = withMinutes ? null : /\b(\d{1,2})\s*(am|pm)\b/i.exec(text);
+const HALF = "(a\\.?\\s?m|p\\.?\\s?m)\\b\\.?";
+const MONTH = "(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*";
+const DATE = `\\b\\d{1,2}(?:st|nd|rd|th)?\\s+(?:of\\s+)?${MONTH}(?:\\s+20\\d{2})?|\\b${MONTH}\\s+\\d{1,2}(?:st|nd|rd|th)?|\\b(?:today|tomorrow|tmrw?)`;
+const GAP = "[\\s,]+(?:(?:at|by)\\s+)?";
+const END = "(?=[\\s,.]*(?:return|returning|outbound|going)?[\\s,.]*$)";
+const WITH_MINUTES = [
+  new RegExp(`\\b(\\d{1,2})[:.](\\d{2})\\s*(?:${HALF})?(?!\\d)`, "i"), // 14:05, 7.30am
+  // 730am, 7 30 a.m., but not the day in "Dec 12 10am" or the month in "22/12 10am"
+  new RegExp(`\\b(\\d{1,2})(\\d{2})\\s*${HALF}|(?<!${MONTH}\\s+|\\d[/.-])\\b(\\d{1,2})\\s(\\d{2})\\s*${HALF}`, "i"),
+  /\b(\d{1,2})(\d{2})\s*(?:hrs?|hours?)\b/i, // 0730hrs
+  new RegExp(`(?<=(?:${DATE}|\\b[a-z]+day)${GAP})(\\d{1,2})\\s?(\\d{2})\\s*(?:${HALF})?${END}`, "i"), // "20 Dec 730", "tomorrow 7 30"
+];
+const HOUR_ONLY = [
+  new RegExp(`\\b(\\d{1,2})\\s*${HALF}`, "i"), // 7am, 7 a.m.
+  new RegExp(`(?<=(?:${DATE})${GAP})(\\d{1,2})${END}`, "i"), // "20 Dec 7"
+];
+const YEAR = /^20[2-3]\d$/;
+
+/** A time written as 14:05, 2.30pm, 730am, 0730hrs, 2pm, 7 a.m., or last after the date ("20 Dec 730"), and the words it was in. */
+export function writtenTime(text: string): { time: string; words: string; at: number } | null {
+  const first = (all: RegExp[]) => all.map((re) => re.exec(text)).find((m) => m && !YEAR.test(m[0].trim())) ?? null;
+  const withMinutes = first(WITH_MINUTES);
+  const hourOnly = withMinutes ? null : first(HOUR_ONLY);
   const m = withMinutes ?? hourOnly;
   if (!m) return null;
-  let hour = Number(m[1]);
-  const minute = withMinutes ? Number(withMinutes[2]) : 0;
-  const suffix = ((withMinutes ? withMinutes[3] : hourOnly![2]) ?? "").toLowerCase();
+  let hour = Number(m[1] ?? m[4]);
+  const minute = withMinutes ? Number(withMinutes[2] ?? withMinutes[5]) : 0;
+  const suffix = ((withMinutes ? withMinutes[3] ?? withMinutes[6] : hourOnly![2]) ?? "").toLowerCase().replace(/[.\s]/g, "");
   if (suffix === "pm" && hour < 12) hour += 12;
   if (suffix === "am" && hour === 12) hour = 0;
   if (hour > 23 || minute > 59) return null;
-  return { time: `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`, words: m[0] };
+  return { time: `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`, words: m[0], at: m.index };
 }
 
 /** Reads the text after "R". Throws with a message for the control room when there's no date. */
@@ -43,7 +62,7 @@ export function parseRescheduleText(raw: string, earlier?: RescheduleRequest | n
   const time = written?.time ?? null;
   // The time is taken out first so "2.30pm" isn't read as part of the date.
   // The leg words too, so "return 22 Dec" isn't read as a round trip.
-  const dateText = (written ? text.replace(written.words, " ") : text).replace(/\b(return|returning|back|coming back|outbound|going|departure|(?:1st|2nd|first|second) leg)\b/gi, " ");
+  const dateText = (written ? text.slice(0, written.at) + " " + text.slice(written.at + written.words.length) : text).replace(/\b(return|returning|back|coming back|outbound|going|departure|(?:1st|2nd|first|second) leg)\b/gi, " ");
   const plain = parseFlightQuery(dateText);
   // A correction replying to an earlier "R ..." (TDIS, 2026-12-15): what it
   // gives replaces the earlier ask, the rest is kept.

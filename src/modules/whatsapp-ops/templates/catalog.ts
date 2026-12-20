@@ -1166,7 +1166,7 @@ export const TEMPLATES: TemplateDef[] = [
     "label": "Bot how",
     "description": "The commands with examples, sent in the login (Innovation) group when someone writes \"bot how\".",
     "placeholders": [],
-    "defaultText": "*TDIS BOT COMMANDS* ✈️\n\n*1. Q = QUOTE*\nQ ABV-LOS 20 Dec\nQ United ABV-LOS 20 Dec\nQ ABV-LOS 20 Dec return 27 Dec\n\nOr reply to a customer's request with:\n• *Q*: quotes the airline in the request, or every airline if none is named\n• *Q all*: every airline and every cabin\n• *Q ValueJet*: that airline only\n• *Q 22 Dec*: same trip, new date\n\n*2. B = BOOK ON HOLD*\nUnited, ValueJet, Enugu Air, XeJet and Rano Air only.\n\nOne way:\nB United ABV-LOS 2 Jan 7am, Mr John Okafor, 08031234567, john@example.com\n\nReturn:\nB United ABV-LOS 2 Jan 7am, return 5 Jan 4pm, Mr John Okafor, 08031234567, john@example.com\n\nDifferent cabin each way:\nB ValueJet ABV-LOS 2 Jan business, return 9 Jan economy, Mr John Okafor, 08031234567, john@example.com\n\n• Reply *B* to a customer's message to book from it\n• To change a request, reply to it with only the change: *B 20 Dec 4pm*\n\n*3. MB = MONITOR AND BOOK*\nFor a sold-out flight. The bot keeps checking and books on hold once a seat opens.\nMB United ABV-LOS 24 Dec 7am, Mr John Okafor, 08031234567, john@example.com\n• Or reply *MB* to the request\n• *MB list*: flights being monitored\n• *MB stop*: cancel\n\n*4. X = GET THE NAME AND PNR FROM A TICKET*\n• Reply *X* to the ticket picture\n• Or send the ticket picture or PDF with *X* as the caption\nExample reply:\nABC123\nMr. John Okafor\nID cards and passports don't need X. Just send the picture.\n\n*5. R = RESCHEDULE*\nReply to the ticket with the new date, time or route:\nR 20 Dec\nR JOS-ABV 20 Dec 12:20pm\nUnited, Enugu Air, XeJet and Rano Air only. ValueJet changes are done by staff.\n\n*6. OPEN TICKET (ValueJet only)*\nopen tkt ABC123\nOr reply *open tkt* to the ticket picture.\n\n*7. UNITED USF*\nQ USF ABV-LOS 20 Dec\nB USF ABV-LOS 2 Jan 7am, Mr John Okafor, 08031234567, john@example.com\nUSF prices go to the control room only.\n\n*8. CONTROL ROOM*\n• *1, 2, 3...*: pick a login\n• *change login*: new login for all airlines\n• *change login United*: new login for United only\n• *reset*: start a failed booking again (within 6 hours)\n• *disregard*: ignore a private chat request\n• *Y* or *N*: accept or refuse a reschedule when asked\n\n*9. LOGIN GROUP*\n• *sign out*: send this when your shift ends\n\nStart the message with the command. Capital or small letters both work."
+    "defaultText": "*TDIS BOT COMMANDS* ✈️\n\n*1. Q = QUOTE*\nQ ABV-LOS 20 Dec\nQ United ABV-LOS 20 Dec\nQ ABV-LOS 20 Dec return 27 Dec\n\nOr reply to a customer's request with:\n• *Q*: quotes the airline in the request, or every airline if none is named\n• *Q all*: every airline and every cabin\n• *Q ValueJet*: that airline only\n• *Q 22 Dec*: same trip, new date\n\n*2. B = BOOK ON HOLD*\nUnited, ValueJet, Enugu Air, XeJet and Rano Air only.\n\nOne way:\nB United ABV-LOS 2 Jan 7am, Mr John Okafor, 08031234567, john@example.com\n\nReturn:\nB United ABV-LOS 2 Jan 7am, return 5 Jan 4pm, Mr John Okafor, 08031234567, john@example.com\n\nDifferent cabin each way:\nB ValueJet ABV-LOS 2 Jan business, return 9 Jan economy, Mr John Okafor, 08031234567, john@example.com\n\n• Reply *B* to a customer's message to book from it\n• To change a request, reply to it with only the change: *B 20 Dec 4pm*\n\n*3. MB = MONITOR AND BOOK*\nFor a sold-out flight. The bot keeps checking and books on hold once a seat opens.\nMB United ABV-LOS 24 Dec 7am, Mr John Okafor, 08031234567, john@example.com\n• Or reply *MB* to the request\n• *MB list*: flights being monitored\n• *MB stop*: cancel\n\n*4. X = GET THE NAME AND PNR FROM A TICKET*\n• Reply *X* to the ticket picture\n• Or send the ticket picture or PDF with *X* as the caption\nExample reply:\nABC123\nMr. John Okafor\nID cards and passports don't need X. Just send the picture.\n\n*5. R = RESCHEDULE*\nReply to the ticket with the new date, time or route:\nR 20 Dec\nR JOS-ABV 20 Dec 12:20pm\nUnited, Enugu Air, XeJet and Rano Air only. ValueJet changes are done by staff.\n\n*6. OPEN TICKET (ValueJet only)*\nopen tkt ABC123\nOr reply *open tkt* to the ticket picture.\n\n*7. UNITED USF*\nQ USF ABV-LOS 20 Dec\nB USF ABV-LOS 2 Jan 7am, Mr John Okafor, 08031234567, john@example.com\nUSF prices go to the control room only.\n\n*8. CONTROL ROOM*\n• *1, 2, 3...*: pick a login\n• *change login*: new login for all airlines\n• *change login United*: new login for United only\n• *reset*: start a failed booking again (within 6 hours)\n• *disregard*: ignore a private chat request\n• *Y* or *N*: accept or refuse a reschedule when asked\n\n*9. LOGIN GROUP*\n• *sign out*: send this when your shift ends\n\n*10. D = DELETE*\nReply *D* to a message the bot sent, and it is deleted for everyone.\n\n*Picking a flight*\nReply with the number, or the time written any way: 7:30am, 7.30, 730\n\nStart the message with the command. Capital or small letters both work."
   },
   {
     "key": "desk.login_group_set",
@@ -1423,10 +1423,26 @@ export const TEMPLATES: TemplateDef[] = [
     "key": "desk.r_times_footer",
     "group": "Booking desk (B, R, open tkt)",
     "audience": "Customers & staff",
-    "label": "Reschedule: pick a time",
-    "description": "Under the list of the day's flights when no time was given.",
+    "label": "Pick a flight",
+    "description": "Under a list of flights to choose from (bookings and reschedules).",
     "placeholders": [],
-    "defaultText": "Reply with the number."
+    "defaultText": "Reply with the number or the time."
+  },
+  {
+    "key": "desk.which_flight",
+    "group": "Booking desk (B, R, open tkt)",
+    "audience": "Customers & staff",
+    "label": "Which of these flights?",
+    "description": "The time replied fits more than one flight in the list, so the bot asks instead of guessing.",
+    "placeholders": [
+      {
+        "name": "flights",
+        "required": true,
+        "sample": "2. 07:10 AM\n3. 07:45 AM",
+        "description": "the flights it could be"
+      }
+    ],
+    "defaultText": "Which one?\n{flights}\n\nReply with the full time, e.g. 7:30am."
   },
   {
     "key": "desk.quote_caption",

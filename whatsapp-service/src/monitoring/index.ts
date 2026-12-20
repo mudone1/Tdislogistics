@@ -50,6 +50,9 @@ class NoopStore implements FullStore {
   async upsertConversations() {}
   async upsertParticipants() {}
   async insertOpsEvents() {}
+  async hasSentEvent() {
+    return false;
+  }
   async hasInboundEvent() {
     return false;
   }
@@ -276,6 +279,11 @@ export function opsEvent(type: string, severity: OpsEventSeverity, fields: { cha
     detail: fields.detail ?? null,
     occurredAt: new Date(),
   });
+}
+
+/** True when this number's bot sent that message (kept in the database, so it survives a restart). */
+export async function sentByBot(chatJid: string, waMessageId: string): Promise<boolean> {
+  return gateway.sentRecently(waMessageId) || (await store.hasSentEvent(CHANNEL_ID, chatJid, waMessageId));
 }
 
 // Restart-safe duplicate check: the in-memory set in whatsapp.ts catches

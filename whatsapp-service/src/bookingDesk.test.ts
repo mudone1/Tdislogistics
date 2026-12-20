@@ -121,7 +121,7 @@ describe("booking desk", () => {
       },
     ]);
     await say("B United ABV LOS 2 Jan 7am Mr John Okafor 0803 j@x.com");
-    expect(sent[1].text).toBe("No seats left on the 07:00 AM United flight. Available:\n\n1. 08:15 AM\n2. 11:10 AM\n\nReply with the number.");
+    expect(sent[1].text).toBe("No seats left on the 07:00 AM United flight. Available:\n\n1. 08:15 AM\n2. 11:10 AM\n\nReply with the number or the time.");
     expect(await say("2")).toBe(true);
     expect(sent.find((s) => s.chatId === ROOM)!.text).toContain("11:10 AM");
   });
@@ -398,7 +398,7 @@ describe("R: reschedule (United, Enugu Air, XeJet, Rano)", () => {
     expect(sent.find((s) => s.chatId === ROOM)!.text).toContain("Change to: 20 Dec 2026\n");
     await roomSay("1");
     await vi.advanceTimersByTimeAsync(10);
-    expect(sent.filter((s) => s.chatId === GROUP).pop()!.text).toBe("Available flights, ENU-ABV, 16 Dec 2026:\n1. 09:00\n2. 16:25\n3. 17:45\n\nReply with the number.");
+    expect(sent.filter((s) => s.chatId === GROUP).pop()!.text).toBe("Available flights, ENU-ABV, 16 Dec 2026:\n1. 09:00\n2. 16:25\n3. 17:45\n\nReply with the number or the time.");
     await say("2");
     await vi.advanceTimersByTimeAsync(10);
     expect(api.reschedule).toHaveBeenLastCalledWith(expect.objectContaining({ userId: "u-florence", pnr: "AGXPDV", time: "16:25" }));
@@ -669,7 +669,7 @@ describe("sold out (TDIS, 2026-12-17)", () => {
       } as ReadResult,
     ]);
     await say("B United ABV LOS 2 Jan 7am Mr John Okafor 08031234567 john@example.com");
-    expect(sent[1].text).toBe("The 07:00 AM United flight is sold out. Available:\n\n1. 11:10 AM – ₦95,000\n\nReply with the number.");
+    expect(sent[1].text).toBe("The 07:00 AM United flight is sold out. Available:\n\n1. 11:10 AM – ₦95,000\n\nReply with the number or the time.");
   });
 
   it("every flight sold out", async () => {
@@ -798,7 +798,7 @@ describe("ValueJet seat gone while saving (TDIS, 2026-12-17)", () => {
     const readCalls = (api.read as ReturnType<typeof vi.fn>).mock.calls;
     expect(readCalls[1][4]).toEqual(["07:10"]);
     expect(sent.find((s) => s.chatId === GROUP && /sold out/.test(s.text))!.text).toBe(
-      "The 07:10 AM ValueJet flight is sold out. Available:\n\n1. 11:10 AM – ₦98,000\n\nReply with the number."
+      "The 07:10 AM ValueJet flight is sold out. Available:\n\n1. 11:10 AM – ₦98,000\n\nReply with the number or the time."
     );
     expect(sent.filter((s) => s.chatId === ROOM)).toEqual([]);
     api.job = vi.fn(async () => ({ status: "SUCCESS", result: { pnr: "ABC123", totalPayable: 98000, currency: "NGN", hasScreenshot: true, screenshotUrl: "/s" } })) as never;
@@ -1106,5 +1106,28 @@ describe("airline we don't book, private chats (TDIS, 2026-12-18)", () => {
     expect(sent.filter((s) => s.chatId === ROOM).at(-1)!.text).toContain("⚠️ PRIVATE CHAT");
     await roomSay("1");
     expect(api.book).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("picking a listed flight by its time", () => {
+  const flights = [
+    { departureTime: "07:30", label: "07:30 AM" },
+    { departureTime: "16:10", label: "04:10 PM" },
+    { departureTime: "16:50", label: "04:50 PM" },
+  ];
+  it("7am books the 7:30 flight; 4pm is asked, then 4:50 books it", async () => {
+    for (const [first, then, time] of [["7am", null, "07:30"], ["4pm", "4 50", "16:50"]] as const) {
+      const { sent, say, roomSay, api } = setup([{ status: "choose", request: details, flights, askedTime: "05:00 AM" }]);
+      await say("B United ABV to LOS 2 Jan 5am, Mr John Okafor, 08031234567, john@example.com");
+      expect(await say("thanks boss")).toBe(false);
+      expect(await say(first)).toBe(true);
+      if (then) {
+        expect(sent.pop()!.text).toBe("Which one?\n2. 04:10 PM\n3. 04:50 PM\n\nReply with the full time, e.g. 7:30am.");
+        expect(api.book).not.toHaveBeenCalled();
+        await say(then);
+      }
+      await roomSay("1");
+      expect(api.book).toHaveBeenCalledWith(expect.objectContaining({ departureTime: time }));
+    }
   });
 });

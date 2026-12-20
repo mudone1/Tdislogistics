@@ -38,6 +38,9 @@ class FakeStore implements MonitoringStore {
   async insertOpsEvents(rows: OpsEventRow[]) {
     this.ops.push(...rows);
   }
+  async hasSentEvent() {
+    return false;
+  }
   async hasInboundEvent(channelId: string, id: string) {
     return this.events.has(`${channelId}|IN|${id}`);
   }

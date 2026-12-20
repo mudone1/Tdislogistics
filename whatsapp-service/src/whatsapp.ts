@@ -71,7 +71,8 @@ import { startDepositScheduler } from "./depositScheduler";
 import { BOT_MENTION_TRIGGER, SEARCH_ONLY_MODE } from "./config";
 import { handleSearchOnlyMessage } from "./searchOnly";
 import { checkIssuedTicket } from "./issuedTickets";
-import { bindSocketSend, featureOn, gateway, isPaused, recordExtraction, recordInbound, markInbound, replyText, noteGroupTitle, opsEvent, seenInboundBefore, setConnectionState, setGroupTitle, type ExtractionReport, type Workflow } from "./monitoring";
+import { deleteBotMessage, isDeleteCommand } from "./deleteCommand";
+import { bindSocketSend, featureOn, gateway, isPaused, recordExtraction, recordInbound, markInbound, replyText, noteGroupTitle, opsEvent, seenInboundBefore, setConnectionState, sentByBot, setGroupTitle, type ExtractionReport, type Workflow } from "./monitoring";
 import { contentTypeOf } from "./monitoring/identity";
 
 // What this number does is set per number in the ops dashboard; the env
@@ -399,6 +400,23 @@ export async function connectWhatsApp(): Promise<void> {
           await sock.sendPresenceUpdate("composing", targetChatId).catch(() => {});
         },
       };
+
+      // "D" replying to a message the bot sent: deleted for everyone, at once
+      // and even while paused. Nothing is said, and the other number stays quiet.
+      {
+        const said = normalizeMessageContent(m.message)?.extendedTextMessage;
+        const quotedId = said?.contextInfo?.stanzaId;
+        if (quotedId && isDeleteCommand(said?.text ?? "", quotedId)) {
+          const result = await deleteBotMessage(chatId, quotedId, {
+            sentByBot,
+            remove: async (jid, id) => void (await sock.sendMessage(jid, { delete: { remoteJid: jid, id, fromMe: true } })),
+          });
+          console.log(`[delete] ${chatId} ${quotedId}: ${result}`);
+          if (result === "failed") markInbound(inboundId, "FAILED", "delete_failed");
+          else markInbound(inboundId, "IGNORED", result === "deleted" ? "bot_message_deleted" : "not_this_bots_message");
+          continue;
+        }
+      }
 
       // Paused (globally): keep the message on record as DEFERRED and do
       // nothing else — no assistant call, no search, no booking, no reply.

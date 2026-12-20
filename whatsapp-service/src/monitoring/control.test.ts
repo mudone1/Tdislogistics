@@ -90,6 +90,9 @@ class MemStore implements MonitoringStore {
   async insertOpsEvents(rows: OpsEventRow[]) {
     this.ops.push(...rows);
   }
+  async hasSentEvent() {
+    return false;
+  }
   async hasInboundEvent() {
     return false;
   }

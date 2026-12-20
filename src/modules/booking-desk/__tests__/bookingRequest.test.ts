@@ -19,6 +19,13 @@ describe("parseClockTime", () => {
     ["12pm", 12, 0],
     ["12am", 0, 0],
     ["07.45", 7, 45],
+    ["730", 7, 30],
+    ["0730", 7, 30],
+    ["7 30", 7, 30],
+    ["7 30 pm", 19, 30],
+    ["730am", 7, 30],
+    ["1930hrs", 19, 30],
+    ["7", 7, 0],
   ])("%s", (raw, hour, minute) => {
     expect(parseClockTime(raw)).toEqual({ hour, minute });
   });
