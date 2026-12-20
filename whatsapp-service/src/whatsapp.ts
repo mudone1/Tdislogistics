@@ -11,7 +11,7 @@ import qrcode from "qrcode-terminal";
 import { LoginPool, filePoolStore } from "./loginPool";
 import { fileWatchStore, isBareMonitorTrigger, isMonitorTrigger } from "./seatWatch";
 import P from "pino";
-import { readdirSync, rmSync } from "fs";
+import { readFileSync, readdirSync, rmSync } from "fs";
 import { join } from "path";
 import { handleIncomingMessage, type IncomingMessage } from "./messageHandler";
 import { handleIncomingImage, isExtractCommand } from "./imageHandler";
@@ -54,7 +54,26 @@ const bookingDesk = new BookingDesk(
   fileWatchStore(),
   filePickStore()
 );
-import { PaymentSlips, fileSlipStore } from "./paymentSlips";
+import { PaymentSlips, SLIP_WAIT_MS, fileSlipStore } from "./paymentSlips";
+import { PaymentConfirmations, fileConfirmationStore } from "./paymentConfirmations";
+import { quotedSlip, slipRef } from "./slipRef";
+
+// "Payment received with many thanks", sent to the group whose payment is confirmed.
+const confirmedSticker = () => readFileSync(join(process.cwd(), "assets", "payment-confirmed.webp"));
+let liveGroups: (() => Promise<{ id: string; name: string }[]>) | null = null;
+const paymentConfirmations = new PaymentConfirmations(
+  {
+    // Null while paused: it is sent once automation is on again.
+    sendText: async (chatId, text) => (isPaused("OCR") ? null : gateway.send(chatId, { kind: "text", text }, { workflow: "OCR" })),
+    sendSticker: async (chatId, slip) => isPaused("OCR") ? null : gateway.send(chatId, { kind: "sticker", buffer: confirmedSticker(), replyTo: slip }, { workflow: "OCR" }),
+    groupName: (chatId) => (liveGroupName ? liveGroupName(chatId) : Promise.resolve("")),
+    groups: () => (liveGroups ? liveGroups() : Promise.resolve([])),
+    say: replyText,
+  },
+  fileConfirmationStore()
+);
+// What to call a private chat that paid.
+const privateChatNames = new Map<string, string>();
 
 // "Thank you boss" for a customer's payment slip, unless a refund is mentioned.
 const paymentSlips = new PaymentSlips(
@@ -63,7 +82,9 @@ const paymentSlips = new PaymentSlips(
     return (await gateway.send(chatId, { kind: "text", text: replyText("payment.slip_received") }, { workflow: "OCR" })) !== null;
   },
   fileSlipStore(),
-  () => connectionStatus === "open"
+  () => connectionStatus === "open",
+  SLIP_WAIT_MS,
+  (chatId, payments) => paymentConfirmations.received(chatId, payments, privateChatNames.get(chatId) ?? null)
 );
 import { isPaymentTagReply, handlePaymentTagReply } from "./depositTracking";
 import { isBalanceUpdateMessage, handleBalanceUpdateMessage } from "./balanceUpdateTracking";
@@ -205,7 +226,9 @@ export async function connectWhatsApp(): Promise<void> {
     const sent =
       payload.kind === "text"
         ? await sock.sendMessage(jid, { text: payload.text })
-        : await sock.sendMessage(jid, { image: payload.buffer, caption: payload.caption });
+        : payload.kind === "sticker"
+          ? await sock.sendMessage(jid, { sticker: payload.buffer }, payload.replyTo ? { quoted: quotedSlip(jid, payload.replyTo) } : undefined)
+          : await sock.sendMessage(jid, { image: payload.buffer, caption: payload.caption });
     return sent?.key?.id ?? null;
   });
 
@@ -274,6 +297,7 @@ export async function connectWhatsApp(): Promise<void> {
       connectionStatus = "open";
       console.log("[whatsapp] connected");
       paymentSlips.resume();
+      liveGroups = async () => Object.values(await sock.groupFetchAllParticipating()).map((g) => ({ id: g.id, name: g.subject }));
       opsEvent("CONNECTION_OPEN", "INFO");
       setConnectionState("OPEN");
       // A phone-number chat is looked up first: WhatsApp answered a raw
@@ -291,6 +315,7 @@ export async function connectWhatsApp(): Promise<void> {
         await sock.sendMessage(target, { text });
       };
       liveGroupName = (chatId) => sock.groupMetadata(chatId).then((g) => g.subject);
+      paymentConfirmations.resume();
       liveGroupDescription = (chatId) => sock.groupMetadata(chatId).then((g) => g.desc ?? "");
       startOpsAlerts((chatId, text) => (liveSendText ? liveSendText(chatId, text) : Promise.reject(new Error("WhatsApp not connected"))));
       if (!schedulerStarted && !SEARCH_ONLY_MODE) {
@@ -429,6 +454,24 @@ export async function connectWhatsApp(): Promise<void> {
       }
 
       const isGroup = chatId.endsWith("@g.us");
+
+      // The payment confirmation group: numbers confirm payments, and nothing
+      // posted there is a slip to thank for.
+      if (paymentConfirmations.isGroup(chatId)) {
+        const said = normalizeMessageContent(m.message);
+        const text = said?.conversation || said?.extendedTextMessage?.text || "";
+        if (/^\D{0,12}\d/.test(text.trim())) {
+          const quotedId = said?.extendedTextMessage?.contextInfo?.quotedMessage ? said.extendedTextMessage.contextInfo.stanzaId ?? null : null;
+          // Not awaited: the replies are spaced out, and other chats shouldn't wait.
+          void paymentConfirmations.answer(text, quotedId).then((answered) => markInbound(inboundId, answered ? "ANSWERED" : "IGNORED", answered ? "payment_confirmation" : "payment_group_chatter"));
+          continue;
+        }
+        if (said?.imageMessage || said?.documentMessage) {
+          markInbound(inboundId, "IGNORED", "payment_group_file");
+          continue;
+        }
+      }
+      if (!isGroup && m.pushName) privateChatNames.set(chatId, m.pushName);
 
       // "refund" anywhere in this message, its caption or the message it
       // replies to: no thank-you for a payment slip in this chat.
@@ -572,7 +615,7 @@ export async function connectWhatsApp(): Promise<void> {
             const hasExplicitCommand = isExtractCommand(doc.caption ?? "");
             const task =
               docMime === "application/pdf"
-                ? handleIncomingPdf({ chatId, isGroup, senderName: m.pushName ?? null, buffer, hasExplicitCommand, onPaymentSlip: () => paymentSlips.slip(chatId) }, sender)
+                ? handleIncomingPdf({ chatId, isGroup, senderName: m.pushName ?? null, buffer, hasExplicitCommand, onPaymentSlip: (payment) => paymentSlips.slip(chatId, payment && { ...payment, slip: slipRef(m, content) }) }, sender)
                 : handleIncomingImage(
                     {
                       chatId,
@@ -581,7 +624,7 @@ export async function connectWhatsApp(): Promise<void> {
                       buffer,
                       mimeType: docMime,
                       source: "FILE_IMAGE",
-                      onPaymentSlip: () => paymentSlips.slip(chatId),
+                      onPaymentSlip: (payment) => paymentSlips.slip(chatId, payment && { ...payment, slip: slipRef(m, content) }),
                       hasExplicitCommand,
                       messageId: m.key.id ?? null,
                       skipDepositTracking: true,
@@ -619,7 +662,7 @@ export async function connectWhatsApp(): Promise<void> {
                 buffer,
                 mimeType: image.mimetype || "image/jpeg",
                 hasExplicitCommand: isExtractCommand(image.caption ?? ""),
-                onPaymentSlip: () => paymentSlips.slip(chatId),
+                onPaymentSlip: (payment) => paymentSlips.slip(chatId, payment && { ...payment, slip: slipRef(m, content) }),
                 messageId: m.key.id ?? null,
                 skipDepositTracking: true,
                 checkNote: true,

@@ -1,4 +1,4 @@
-import { sendDocumentImage } from "./assistantClient";
+import { sendDocumentImage, type SlipPayment } from "./assistantClient";
 import { setLastImage } from "./lastImageCache";
 import { handleDepositScreenshot } from "./depositTracking";
 import type { MessageSender } from "./messageHandler";
@@ -38,7 +38,7 @@ export interface IncomingImage {
   // gating as tickets: private chat, or a group with Extract/X).
   checkNote?: boolean;
   // Called when the image is a customer's payment slip (see paymentSlips.ts).
-  onPaymentSlip?: () => void;
+  onPaymentSlip?: (payment?: SlipPayment) => void;
   // Ops dashboard: how the image arrived (default PHOTO).
   source?: "PHOTO" | "FILE_IMAGE";
 }
@@ -91,7 +91,7 @@ export async function handleIncomingImage(msg: IncomingImage, sender: MessageSen
     const read = await sendDocumentImage(sessionKey, msg.senderName, msg.buffer, msg.mimeType, checkTicket, !!msg.checkNote, !!msg.onPaymentSlip && !msg.hasExplicitCommand);
     if (read.kind === "PAYMENT") {
       sender.markInbound?.("IGNORED", read.customerPayment ? "payment_slip" : "payment_slip_not_from_customer");
-      if (read.customerPayment) msg.onPaymentSlip?.();
+      if (read.customerPayment) msg.onPaymentSlip?.(read.payment);
       return;
     }
     const result = { ...read, kind: read.kind };

@@ -3,7 +3,7 @@ import { parseUnknownDocumentImage } from "@/modules/travel-assistant/passport/D
 import { ChatMemoryRepository } from "@/modules/travel-assistant/storage/ChatMemoryRepository";
 import { loadSlots } from "@/modules/travel-assistant/ai/ConversationOrchestrator";
 import { toSurnameCase, toTitleCase } from "@/modules/travel-assistant/nameFormat";
-import { isCustomerPayment } from "@/modules/travel-assistant/deposits/customerPayment";
+import { isCustomerPayment, receivingAccount } from "@/modules/travel-assistant/deposits/customerPayment";
 import { replyText } from "@/modules/whatsapp-ops/templates/server";
 
 export const runtime = "nodejs";
@@ -55,7 +55,13 @@ export async function POST(req: Request) {
     }
 
     if (result.kind === "PAYMENT") {
-      return NextResponse.json({ kind: "PAYMENT", customerPayment: isCustomerPayment(result.payment) });
+      const { payment } = result;
+      if (!isCustomerPayment(payment)) return NextResponse.json({ kind: "PAYMENT", customerPayment: false });
+      return NextResponse.json({
+        kind: "PAYMENT",
+        customerPayment: true,
+        payment: { amount: payment.amount, bank: receivingAccount(payment)?.bank ?? null, sender: payment.sender, reference: payment.referenceNumber },
+      });
     }
 
     if (result.kind === "ID") {

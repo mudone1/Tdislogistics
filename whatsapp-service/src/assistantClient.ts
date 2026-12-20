@@ -1,5 +1,6 @@
 import { MAIN_APP_URL } from "./config";
 import { replyText } from "./monitoring";
+import type { SlipRef } from "./slipRef";
 
 // CORRECTED (2026-08-15, live): sendPassportImage/sendDocumentImage used to
 // call res.json() directly on a non-ok response — but a genuinely bare
@@ -133,9 +134,18 @@ export async function sendPassportImage(
   return (await res.json()) as PassportResponse;
 }
 
+export interface SlipPayment {
+  amount: number | null;
+  bank: string | null; // TDIS's bank it was paid into; null when the slip doesn't show it
+  sender: string | null;
+  reference: string | null;
+  slip?: SlipRef; // added by the bot: the message it came in
+}
+
 export interface DocumentResponse {
   kind: "ID" | "TICKET" | "NOTE" | "PAYMENT" | "NONE";
-  customerPayment?: boolean; // PAYMENT: a customer paying TDIS, not a refund or a top-up
+  customerPayment?: boolean; // PAYMENT: a customer paying into TDIS's accounts, not a refund or a top-up
+  payment?: SlipPayment; // customerPayment: what the slip says
   readable?: boolean;
   reply?: string;
   // Extra detail, used only for the ops dashboard extraction log.

@@ -3,7 +3,7 @@ import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { sendDocumentImage } from "./assistantClient";
+import { sendDocumentImage, type SlipPayment } from "./assistantClient";
 import type { MessageSender } from "./messageHandler";
 import { replyText } from "./monitoring";
 
@@ -40,7 +40,7 @@ export interface IncomingPdf {
   buffer: Buffer;
   hasExplicitCommand: boolean;
   // Called when the PDF is a customer's payment slip (see paymentSlips.ts).
-  onPaymentSlip?: () => void;
+  onPaymentSlip?: (payment?: SlipPayment) => void;
 }
 
 // Same rules as a photo (imageHandler.ts): an ID is read anywhere; a ticket
@@ -78,7 +78,7 @@ export async function handleIncomingPdf(msg: IncomingPdf, sender: MessageSender)
       const read = await sendDocumentImage(sessionKey, msg.senderName, page, "image/png", msg.hasExplicitCommand, deliberate, i === 0 && !!msg.onPaymentSlip && !msg.hasExplicitCommand);
       if (read.kind === "PAYMENT") {
         sender.markInbound?.("IGNORED", read.customerPayment ? "payment_slip" : "payment_slip_not_from_customer");
-        if (read.customerPayment) msg.onPaymentSlip?.();
+        if (read.customerPayment) msg.onPaymentSlip?.(read.payment);
         return;
       }
       const result = { ...read, kind: read.kind };

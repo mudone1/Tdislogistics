@@ -2,6 +2,7 @@ import type { EventRecorder } from "./recorder";
 import { groupPacerFromEnv } from "./groupPacer";
 import { bufferHash, conversationKindOf, normalisedTextHash } from "./identity";
 import type { Workflow } from "./types";
+import type { SlipRef } from "../slipRef";
 
 // The ONE place automated WhatsApp messages leave TDIS. Every reply, poll
 // follow-up and scheduled report goes through here (see whatsapp.ts).
@@ -13,7 +14,7 @@ import type { Workflow } from "./types";
 // in the backend send path, not in the dashboard: hiding a button would
 // not stop a queued poll or a cron job from sending.
 
-export type OutboundPayload = { kind: "text"; text: string } | { kind: "image"; buffer: Buffer; caption?: string };
+export type OutboundPayload = { kind: "text"; text: string } | { kind: "image"; buffer: Buffer; caption?: string } | { kind: "sticker"; buffer: Buffer; replyTo?: SlipRef };
 
 // Provider adapter: send and return the provider's message ID (if any).
 export type RawSend = (chatJid: string, payload: OutboundPayload) => Promise<string | null>;
@@ -95,14 +96,18 @@ export class WaGateway {
   async deliver(chatJid: string, payload: OutboundPayload, ctx: SendContext): Promise<string | null> {
     const startedAt = Date.now();
     const textHash =
-      payload.kind === "text" ? normalisedTextHash(payload.text) : `img:${bufferHash(payload.buffer)}:${normalisedTextHash(payload.caption ?? "")}`;
+      payload.kind === "text"
+        ? normalisedTextHash(payload.text)
+        : payload.kind === "sticker"
+          ? `sticker:${bufferHash(payload.buffer)}`
+          : `img:${bufferHash(payload.buffer)}:${normalisedTextHash(payload.caption ?? "")}`;
     const base = {
       channelId: this.channelId,
       chatJid,
       conversationKind: conversationKindOf(chatJid),
       participantJid: null,
       direction: "OUT" as const,
-      contentType: payload.kind === "text" ? ("TEXT" as const) : ("IMAGE" as const),
+      contentType: payload.kind === "text" ? ("TEXT" as const) : payload.kind === "sticker" ? ("STICKER" as const) : ("IMAGE" as const),
       workflow: ctx.workflow,
       inReplyToId: ctx.inReplyToId ?? null,
       isAutomated: true,
@@ -154,7 +159,7 @@ export class WaGateway {
     const holdRule = HOLDABLE[ctx.workflow];
     // A booking confirmation screenshot is sent as an image whose caption
     // carries the PNR; images aren't stored, so the caption is held as text.
-    const text = payload.kind === "text" ? payload.text : payload.caption ?? "";
+    const text = payload.kind === "text" ? payload.text : payload.kind === "image" ? payload.caption ?? "" : "";
     let held = false;
     if (holdRule && text.trim() && this.policy) {
       try {

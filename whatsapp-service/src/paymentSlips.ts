@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "fs";
 import { dirname, join } from "path";
+import type { SlipPayment } from "./assistantClient";
 
 // Payment slips (TDIS, 2026-12-19): a slip posted as a picture or PDF gets
 // "Thank you boss, ..." a minute later. The wait is for the word "refund":
@@ -27,6 +28,8 @@ export interface SavedSlips {
   pending: Record<string, number>;
   /** Chat -> when "refund" was last written there. */
   refunds: Record<string, number>;
+  /** Chat -> the payments on its waiting slips, for the confirmation group. */
+  payments?: Record<string, SlipPayment[]>;
 }
 
 export interface SlipStore {
@@ -41,7 +44,7 @@ export function fileSlipStore(): SlipStore {
     load() {
       try {
         const saved = existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as Partial<SavedSlips> | null) : null;
-        return { pending: saved?.pending ?? {}, refunds: saved?.refunds ?? {} };
+        return { pending: saved?.pending ?? {}, refunds: saved?.refunds ?? {}, payments: saved?.payments ?? {} };
       } catch (err) {
         console.error("[payment-slip] couldn't read the saved slips:", err);
         return { pending: {}, refunds: {} };
@@ -63,6 +66,7 @@ export function memorySlipStore(): SlipStore {
 export class PaymentSlips {
   private readonly pending: Map<string, number>;
   private readonly refundAt: Map<string, number>;
+  private readonly payments: Map<string, SlipPayment[]>;
   private readonly timers = new Map<string, ReturnType<typeof setTimeout>>();
   private resumed = false;
 
@@ -71,11 +75,14 @@ export class PaymentSlips {
     private readonly thank: (chatId: string) => Promise<boolean>,
     private readonly store: SlipStore = memorySlipStore(),
     private readonly connected: () => boolean = () => true,
-    private readonly waitMs = SLIP_WAIT_MS
+    private readonly waitMs = SLIP_WAIT_MS,
+    /** The wait is over and no refund was mentioned: the payments to confirm. */
+    private readonly received: (chatId: string, payments: SlipPayment[]) => void = () => {}
   ) {
     const saved = store.load();
     this.pending = new Map(Object.entries(saved.pending));
     this.refundAt = new Map(Object.entries(saved.refunds));
+    this.payments = new Map(Object.entries(saved.payments ?? {}));
   }
 
   /** Once the number is connected: picks up what was waiting before a restart. */
@@ -101,13 +108,17 @@ export class PaymentSlips {
   }
 
   /** A customer's payment slip was read. Several together get one thank-you. */
-  slip(chatId: string): void {
+  slip(chatId: string, payment?: SlipPayment): void {
     const refund = this.refundAt.get(chatId);
     if (refund && Date.now() - refund < REFUND_BEFORE_MS) {
       console.log(`[payment-slip] ${chatId}: refund mentioned, staying silent`);
       return;
     }
-    if (this.pending.has(chatId)) return;
+    if (payment) this.payments.set(chatId, [...(this.payments.get(chatId) ?? []), payment]);
+    if (this.pending.has(chatId)) {
+      this.save();
+      return;
+    }
     this.pending.set(chatId, Date.now() + this.waitMs);
     this.save();
     console.log(`[payment-slip] ${chatId}: slip read, thank-you in ${Math.round(this.waitMs / 1000)}s`);
@@ -135,6 +146,9 @@ export class PaymentSlips {
         console.error(`[payment-slip] reply failed for ${chatId}:`, err);
       }
     }
+    // Even when the thank-you was too late or failed: the money still needs confirming.
+    const payments = this.payments.get(chatId) ?? [];
+    if (payments.length > 0) this.received(chatId, payments);
     this.forget(chatId);
     this.save();
   }
@@ -143,12 +157,13 @@ export class PaymentSlips {
     clearTimeout(this.timers.get(chatId));
     this.timers.delete(chatId);
     this.pending.delete(chatId);
+    this.payments.delete(chatId);
   }
 
   private save(): void {
     for (const [chatId, at] of this.refundAt) if (Date.now() - at >= REFUND_BEFORE_MS) this.refundAt.delete(chatId);
     try {
-      this.store.save({ pending: Object.fromEntries(this.pending), refunds: Object.fromEntries(this.refundAt) });
+      this.store.save({ pending: Object.fromEntries(this.pending), refunds: Object.fromEntries(this.refundAt), payments: Object.fromEntries(this.payments) });
     } catch (err) {
       console.error("[payment-slip] couldn't save the waiting slips:", err);
     }
