@@ -68,7 +68,7 @@ const paymentConfirmations = new PaymentConfirmations(
     sendSticker: async (chatId, slip) => isPaused("OCR") ? null : gateway.send(chatId, { kind: "sticker", buffer: confirmedSticker(), replyTo: slip }, { workflow: "OCR" }),
     groupName: (chatId) => (liveGroupName ? liveGroupName(chatId) : Promise.resolve("")),
     groups: () => (liveGroups ? liveGroups() : Promise.resolve([])),
-    say: replyText,
+    say: (key, vars) => replyText(key, vars), // not `replyText` itself: it is imported further down
   },
   fileConfirmationStore()
 );
