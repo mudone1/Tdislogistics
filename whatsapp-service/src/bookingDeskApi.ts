@@ -27,12 +27,12 @@ async function json<T>(res: Response, what: string): Promise<T> {
 }
 
 export const bookingDeskApi: DeskApi = {
-  async read(text, departureTime, contactDefaults, changes, soldOutTimes) {
+  async read(text, departureTime, contactDefaults, changes, soldOutTimes, split) {
     const once = () =>
       fetch(`${MAIN_APP_URL}/api/assistant/booking-desk/request`, {
         method: "POST",
         headers: headers(),
-        body: JSON.stringify({ text, departureTime, contactDefaults, changes, soldOutTimes }),
+        body: JSON.stringify({ text, departureTime, contactDefaults, changes, soldOutTimes, split }),
         signal: AbortSignal.timeout(90_000),
       });
     // A website hiccup (HTTP 5xx, or no answer) is tried once more before the
@@ -45,11 +45,11 @@ export const bookingDeskApi: DeskApi = {
     }
     return json<ReadResult>(res, "Booking request reader");
   },
-  async check(request) {
+  async check(request, picked) {
     const res = await fetch(`${MAIN_APP_URL}/api/assistant/booking-desk/request`, {
       method: "POST",
       headers: headers(),
-      body: JSON.stringify({ request }),
+      body: JSON.stringify({ request, ...picked }),
       signal: AbortSignal.timeout(90_000),
     });
     return json<ReadResult>(res, "Seat check");

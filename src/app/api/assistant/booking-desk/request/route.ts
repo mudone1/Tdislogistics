@@ -1,5 +1,6 @@
 import { callSearch, AIRLINE_TIMEOUT_MS } from "@/modules/travel-assistant/search/quoteSearch";
 import { fillContactDefaults, matchFlightTime, mergeBookingRequest, missingDetails, readBookingRequest, to12h, type BookingRequest } from "@/modules/booking-desk/bookingRequest";
+import { readCabinRequests } from "@/modules/booking-desk/cabinSplit";
 import { bookingDeskAuthorized, unauthorized } from "@/modules/booking-desk/internalAuth";
 import { fareForCabin, type DeskCabin, type CabinOffer } from "@/modules/booking-desk/cabinFare";
 
@@ -11,6 +12,8 @@ export const dynamic = "force-dynamic";
 //   choose:  the asked time isn't there (or none given) — flights to pick from
 //   ready:   everything is in place, with the matching flight
 //   error:   the search itself failed
+//   split:   passengers in different cabins (only when `split` is sent): one
+//            complete request per booking, each searched by its own call
 // price: the cheapest fare in the asked cabin ("₦95,000"), null when that
 // cabin has no seats; offer: then the next cabin that has seats, with its fare.
 type Flight = { departureTime: string; label: string; seatStatus?: string | null; price?: string | null; offer?: CabinOffer | null; soldOut?: boolean };
@@ -60,17 +63,30 @@ export async function POST(req: Request) {
 }
 
 async function readRequest(req: Request): Promise<Response> {
-  const { text, departureTime, contactDefaults, changes, soldOutTimes, request: given } = (await req.json().catch(() => ({}))) as {
+  const { text, departureTime, contactDefaults, changes, soldOutTimes, request: given, split } = (await req.json().catch(() => ({}))) as {
     text?: string;
     departureTime?: string;
     contactDefaults?: string;
     changes?: string; // a reply's new details: they replace the earlier request's
     request?: BookingRequest; // monitor & book: a request read before, only searched again
     soldOutTimes?: string[]; // outbound times found sold out while booking ("07:10")
+    // The message names two cabins: the request as first sent, and what the
+    // group answered since, apart (TDIS, 2026-12-20).
+    split?: { text: string; changes?: string; answers?: string };
   };
   const gone = new Set(Array.isArray(soldOutTimes) ? soldOutTimes : []);
   const again = given && typeof given === "object" && Array.isArray(given.passengers) ? given : null;
   if (!again && !text?.trim()) return Response.json({ error: "text is required" }, { status: 400 });
+
+  if (!again && split && typeof split.text === "string") {
+    const parts = await readCabinRequests({ text: split.text, answers: split.answers, changes: changeList(split.changes ?? "") });
+    if (parts) {
+      const requests = parts.map((p) => fillContactDefaults(p, typeof contactDefaults === "string" ? contactDefaults : null));
+      const missing = [...new Set(requests.flatMap((r) => missingDetails(r)))];
+      if (missing.length > 0) return Response.json({ status: "missing", missing, request: { ...requests[0], passengers: requests.flatMap((r) => r.passengers) } });
+      return Response.json({ status: "split", requests });
+    }
+  }
 
   const read = again
     ? again

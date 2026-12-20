@@ -5,6 +5,7 @@ import { shiftEnd, lagosTime } from "./shifts";
 import { isOnlyTime, pickListed } from "./timePick";
 import { SeatWatcher, MAX_WATCHES, from12h, hasSeat, isBareMonitorTrigger, isFull, isMonitorTrigger, monitorCommand, monitorToBooking, type Watch, type WatchStore } from "./seatWatch";
 import { dirname, join } from "node:path";
+import { cabinsIn } from "../../src/modules/booking-desk/cabinSections";
 import { resolveTemplate } from "../../src/modules/whatsapp-ops/templates/catalog";
 
 // The desk's fixed messages, editable in the ops dashboard (Settings →
@@ -52,6 +53,7 @@ export interface DeskRequestDetails {
 
 export type ReadResult =
   | { status: "missing"; missing: string[]; request: DeskRequestDetails }
+  | { status: "split"; requests: DeskRequestDetails[] }
   | { status: "choose"; request: DeskRequestDetails; flights: DeskFlight[]; askedTime: string | null; leg?: "outbound" | "return"; flight?: DeskFlight; soldOut?: string | null }
   | { status: "ready"; request: DeskRequestDetails; flight: DeskFlight; returnFlight?: DeskFlight }
   | { status: "none"; request: DeskRequestDetails; leg?: "outbound" | "return"; soldOut?: boolean }
@@ -118,9 +120,9 @@ export interface DeskJob {
 export interface DeskApi {
   /** departureTime: the outbound flight already picked (round trips: only the return is left). */
   /** contactDefaults: the group's description (default phone/email for what the request leaves out). */
-  read(text: string, departureTime?: string, contactDefaults?: string, changes?: string, soldOutTimes?: string[]): Promise<ReadResult>;
-  /** Monitor & book: this request's flights searched again, nothing read from text. */
-  check?(request: DeskRequestDetails): Promise<ReadResult>;
+  read(text: string, departureTime?: string, contactDefaults?: string, changes?: string, soldOutTimes?: string[], split?: { text: string; changes?: string; answers?: string }): Promise<ReadResult>;
+  /** This request's flights searched, nothing read from text: monitor & book, and each booking of a split request. */
+  check?(request: DeskRequestDetails, picked?: { departureTime?: string; soldOutTimes?: string[] }): Promise<ReadResult>;
   /** The passengers on a ticket / itinerary / ID card picture, one line each ("Mr John OKAFOR"). */
   readNames?(media: { buffer: Buffer; mimeType: string }): Promise<string[]>;
   logins(airline: string): Promise<DeskLogin[]>;
@@ -172,6 +174,10 @@ export interface DeskMessage {
   quotedMedia?: (() => Promise<{ buffer: Buffer; mimeType: string } | null>) | null;
 }
 
+/** "Business class — Mr Elijah Friday": which booking of a split request a message is about. */
+const partLine = (d: DeskRequestDetails) => `*${cabinLabel(d.cabin)} — ${passengerLine(d)}*`;
+const IN_CONVERSATION = new Set<Stage>(["reading", "details", "choose", "cabin"]);
+
 type Stage = "reading" | "details" | "choose" | "cabin" | "login" | "booking" | "done";
 
 interface DeskRequest {
@@ -208,7 +214,12 @@ interface DeskRequest {
   customerId?: string | null;
   missing?: string[]; // what the last "Please send" asked for
   remindedMissing?: boolean; // "Still need: …" has been said for this request
-  followUp?: { text: string; changes?: string }; // the request before a follow-up was added, to undo it
+  followUp?: { text: string; changes?: string; answers?: string[] }; // the request before a follow-up was added, to undo it
+  // Passengers in different cabins (TDIS, 2026-12-20): the request as first
+  // sent and the answers since, then, once split, the booking's own details.
+  asked?: { text: string; changes?: string };
+  answers?: string[];
+  part?: DeskRequestDetails;
   soldOutTimes?: string[]; // book: times found sold out while booking (ValueJet "CHECK ITIN/PAX")
   // Stage "cabin": what the group was offered: another class (one-way), or
   // only the leg that has seats (round trip). 1 books it, 2 disregards.
@@ -510,6 +521,9 @@ function passengerLine(details: DeskRequestDetails): string {
 export class BookingDesk {
   private nextId = 1;
   private byChat = new Map<string, DeskRequest>();
+  // The bookings of a split request still to be started, by chat: the next one
+  // starts once the one before needs nothing more from the group.
+  private parts = new Map<string, { req: DeskRequest; result?: Promise<ReadResult> }[]>();
   private bySource = new Map<string, string>(); // source message id -> its text, for "reply B"
   // A "B <changes>" reply's own message id -> the request it made (the
   // earlier details and every change since), so a reply to it builds on all.
@@ -699,8 +713,52 @@ export class BookingDesk {
       offer: undefined,
       soldOutTimes: [...(req.soldOutTimes ?? []), req.flight!.departureTime],
     };
+    const current = this.byChat.get(req.chatId);
+    if (req.part && current && current !== req && IN_CONVERSATION.has(current.stage)) {
+      // The group is being asked about the other booking: this one is next.
+      this.parts.set(req.chatId, [...(this.parts.get(req.chatId) ?? []), { req: next }]);
+      return;
+    }
     this.byChat.set(req.chatId, next);
     await this.read(next);
+    await this.nextPart(req.chatId);
+  }
+
+  /** Passengers in different cabins: a booking each, all searched at once. */
+  private async startParts(req: DeskRequest, requests: DeskRequestDetails[]): Promise<void> {
+    console.log(`[booking-desk] #${req.id} ${req.group}: ${requests.length} bookings (${requests.map((r) => `${r.airline} ${r.cabin ?? "ECONOMY"}`).join(", ")})`);
+    const started = requests.map((r) => {
+      const part: DeskRequest = { ...req, id: this.nextId++, stage: "reading", part: r, details: r, timer: null, followUp: undefined, usf: req.usf && r.airline === "UNITED" ? true : undefined };
+      const result = this.api.check!(r);
+      result.catch(() => {}); // told when the booking's turn comes
+      return { req: part, result };
+    });
+    // The ones that need nothing from the group go first, so a question about one never holds up another.
+    const ranks = await Promise.all(started.map(({ result }) => result.then((r) => (r.status === "ready" && r.flight.price !== null && r.returnFlight?.price !== null ? 0 : r.status === "choose" || r.status === "ready" ? 2 : 1), () => 1)));
+    if (this.byChat.get(req.chatId) !== req) return; // replaced by a newer request while searching
+    this.parts.set(req.chatId, started.map((p, i) => ({ p, rank: ranks[i] })).sort((a, b) => a.rank - b.rank).map(({ p }) => p));
+    this.finish(req);
+    await this.nextPart(req.chatId);
+  }
+
+  /** Starts the next booking of a split request, unless the group is still being asked about one. */
+  private async nextPart(chatId: string): Promise<void> {
+    for (;;) {
+      const current = this.byChat.get(chatId);
+      if (current && IN_CONVERSATION.has(current.stage)) return;
+      const next = this.parts.get(chatId)?.shift();
+      if (!next) {
+        this.parts.delete(chatId);
+        return;
+      }
+      this.byChat.set(chatId, next.req);
+      await this.read(next.req, next.result);
+    }
+  }
+
+  /** A message to the group about this request; one of several says which. */
+  private async tell(req: DeskRequest, text: string): Promise<void> {
+    await this.io.sendText(req.chatId, req.part ? `${partLine(req.details ?? req.part)}\n${text}` : text);
   }
 
   /** Starts waiting requests that now have a free login. */
@@ -721,6 +779,12 @@ export class BookingDesk {
 
   /** Handles a message if it belongs to the booking desk. Returns true when it did. */
   async handle(msg: DeskMessage): Promise<boolean> {
+    const handled = await this.handleMessage(msg);
+    if (this.parts.has(msg.chatId)) await this.nextPart(msg.chatId);
+    return handled;
+  }
+
+  private async handleMessage(msg: DeskMessage): Promise<boolean> {
     if (await this.handlePool(msg)) return true;
     const room = this.controlRoom.get();
 
@@ -825,7 +889,9 @@ export class BookingDesk {
       // Only a message that fills in something counts: the rest of the chat
       // (staff asking the customer, "copy", times) is left alone, with no
       // "Copy" and no second "Please send" (TDIS, 2026-12-18).
-      open.followUp = { text: open.text, ...(open.changes ? { changes: open.changes } : {}) };
+      open.followUp = { text: open.text, ...(open.changes ? { changes: open.changes } : {}), answers: open.answers };
+      open.asked ??= { text: open.text, changes: open.changes };
+      open.answers = [...(open.answers ?? []), msg.text.trim()];
       if (open.changes) open.changes = `${open.changes}\n${msg.text.trim()}`;
       else open.text = `${open.text}\n${msg.text.trim()}`;
       await this.read(open);
@@ -938,6 +1004,9 @@ export class BookingDesk {
       await this.io.sendText(msg.chatId, say("desk.not_set_up"));
       return;
     }
+    this.parts.delete(msg.chatId);
+    // A split request's other bookings still waiting for a login are replaced too.
+    for (const r of this.waitingForLogin.filter((r) => r.part && r.chatId === msg.chatId)) this.drop(r);
     const previous = this.byChat.get(msg.chatId);
     if (previous && previous.stage !== "booking" && previous.stage !== "done") this.drop(previous);
 
@@ -977,11 +1046,19 @@ export class BookingDesk {
     await ack;
   }
 
-  private async read(req: DeskRequest): Promise<void> {
+  private async read(req: DeskRequest, searched?: Promise<ReadResult>): Promise<void> {
     req.stage = "reading";
     let result: ReadResult;
+    // Two cabins named: the reader says whether that is two bookings.
+    const asked = req.asked ?? { text: req.text, changes: req.changes };
+    const mixed = !!this.api.check && !req.part && !req.monitor && cabinsIn(`${req.text}\n${req.changes ?? ""}`).length > 1;
+    const split = mixed ? { text: asked.text, ...(asked.changes ? { changes: asked.changes } : {}), ...(req.answers ? { answers: req.answers.join("\n") } : {}) } : undefined;
     try {
-      result = req.soldOutTimes?.length
+      result = req.part
+        ? await (searched ?? this.api.check!(req.part, { departureTime: req.flight?.departureTime, soldOutTimes: req.soldOutTimes }))
+        : split
+        ? await this.api.read(req.text, req.flight?.departureTime, req.contactDefaults || undefined, req.changes, req.soldOutTimes, split)
+        : req.soldOutTimes?.length
         ? await this.api.read(req.text, req.flight?.departureTime, req.contactDefaults || undefined, req.changes, req.soldOutTimes)
         : req.changes
           ? await this.api.read(req.text, req.flight?.departureTime, req.contactDefaults || undefined, req.changes)
@@ -1004,6 +1081,7 @@ export class BookingDesk {
       // and when only the airline is missing, it stays quiet (TDIS, 2026-12-20).
       req.text = followUp.text;
       req.changes = followUp.changes;
+      req.answers = followUp.answers;
       req.stage = "details";
       const remind = !req.remindedMissing && !(result.missing.length === 1 && result.missing[0] === "airline");
       console.log(`[booking-desk] #${req.id} ${req.group}: follow-up filled in nothing, ${remind ? "reminded" : "ignored"}`);
@@ -1021,6 +1099,10 @@ export class BookingDesk {
       return;
     }
     if (followUp) await this.io.sendText(req.chatId, say("desk.ack"));
+    if (result.status === "split") {
+      await this.startParts(req, result.requests);
+      return;
+    }
     console.log(`[booking-desk] #${req.id} ${req.group}: read -> ${result.status}${"missing" in result && Array.isArray(result.missing) ? " (" + result.missing.join(", ") + ")" : ""}`);
     req.details = result.request;
     const airline = AIRLINE_NAMES[result.request.airline ?? ""] ?? result.request.airline ?? "";
@@ -1040,8 +1122,8 @@ export class BookingDesk {
     if (result.status === "none") {
       const back = result.leg === "return";
       const r = result.request;
-      await this.io.sendText(
-        req.chatId,
+      await this.tell(
+        req,
         result.soldOut
           ? say("desk.all_sold_out", {
               airline,
@@ -1072,8 +1154,8 @@ export class BookingDesk {
         : result.askedTime
           ? say("desk.time_not_available", { time: `${result.askedTime}${which ? " " + which.trim() : ""}`, airline })
           : `${airline} ${which}times:`;
-      await this.io.sendText(
-        req.chatId,
+      await this.tell(
+        req,
         `${head}\n\n${result.flights.map((f, i) => `${i + 1}. ${flightChoiceLine(f, req.chooseLeg === "return" ? (result.request.returnCabin ?? result.request.cabin) : result.request.cabin)}`).join("\n")}\n\n${say("desk.r_times_footer")}`
       );
       return;
@@ -1125,10 +1207,12 @@ export class BookingDesk {
   private async offer(req: DeskRequest, offer: NonNullable<DeskRequest["offer"]>, text: string): Promise<void> {
     req.stage = "cabin";
     req.offer = offer;
-    await this.io.sendText(req.chatId, text);
+    await this.tell(req, text);
     if (req.timer) clearTimeout(req.timer);
     req.timer = setTimeout(() => {
-      if (req.stage === "cabin") this.drop(req);
+      if (req.stage !== "cabin") return;
+      this.drop(req);
+      void this.nextPart(req.chatId).catch((err) => console.error("[booking-desk] starting the next booking failed:", err));
     }, OFFER_TIMEOUT_MS);
   }
 
@@ -1411,16 +1495,13 @@ export class BookingDesk {
             ? `Only ${outcome.count} passenger${outcome.count === 1 ? "" : "s"} available on ${cabin} on this flight.`
             : `No ${cabin} seats left on this flight.`;
         const notBooked = rest.length < req.details!.passengers.length ? `\nNot booked yet: ${rest.map((p) => `${p.firstName} ${p.lastName}`).join(", ")}.` : "";
-        await this.io.sendText(
-          req.chatId,
-          say("desk.cabin_short", { head, not_booked: notBooked })
-        );
+        await this.tell(req, say("desk.cabin_short", { head, not_booked: notBooked }));
         return;
       }
       // split: book the ones that fit on the cheapest fare, then go on with the rest.
       const { group, left } = takeSeats(rest, outcome.count);
       const k = group.filter((p) => p.type !== "INFANT").length;
-      await this.io.sendText(req.chatId, say("desk.split", { count: k, passengers: k === 1 ? "passenger" : "passengers" }));
+      await this.tell(req, say("desk.split", { count: k, passengers: k === 1 ? "passenger" : "passengers" }));
       const first = await this.bookGroup(req, login, group);
       if (first !== "done") {
         if (req.watch) {
@@ -1784,7 +1865,7 @@ export class BookingDesk {
           return "failed";
         }
         if (isInstantPaymentOnly(`${job.error?.message ?? ""} ${job.error?.detail ?? ""}`)) {
-          await this.io.sendText(req.chatId, say("desk.instant_payment"));
+          await this.tell(req, say("desk.instant_payment"));
           await this.toControlRoom(say("desk.instant_payment_room", { summary: this.requestSummary(req), login: login.name }));
           return "failed";
         }
@@ -1850,7 +1931,7 @@ export class BookingDesk {
   }
 
   /** What an MB does with the first search. True when it's dealt with here. */
-  private async readMonitor(req: DeskRequest, result: Exclude<ReadResult, { status: "missing" }>): Promise<boolean> {
+  private async readMonitor(req: DeskRequest, result: Exclude<ReadResult, { status: "missing" | "split" }>): Promise<boolean> {
     const d = result.request;
     if (result.status === "error" || result.status === "ready") return false; // ready: proceed() looks at the seats
     // Both ways are watched together, so each needs its time.

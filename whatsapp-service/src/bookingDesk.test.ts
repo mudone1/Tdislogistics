@@ -1154,3 +1154,94 @@ describe("picking a listed flight by its time", () => {
     }
   });
 });
+
+describe("passengers in different cabins: a booking each (TDIS, 2026-12-20)", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  const text = "B United Abv los 12pm 2 Jan\nBusiness class: Elijah Friday\nEconomy\nAKINBO Oluwatosin\n0803 j@x.com";
+  const business = { ...details, cabin: "BUSINESS" as const, passengers: [{ title: "Mr", firstName: "Elijah", lastName: "Friday" }] };
+  const economy = { ...details, cabin: "ECONOMY" as const, passengers: [{ title: "Ms", firstName: "Oluwatosin", lastName: "AKINBO" }] };
+  const noon = { departureTime: "12:00", label: "12:00 PM", price: "₦100,000" };
+  const ready = (request: typeof business | typeof economy): ReadResult => ({ status: "ready", request, flight: noon });
+  const choose = (request: typeof business | typeof economy): ReadResult => ({ status: "choose", request, askedTime: "12:00 PM", flights: [{ departureTime: "08:15", label: "08:15 AM", price: "₦90,000" }] });
+
+  function splitSetup(checks: (r: { cabin?: string; airline: string | null }) => ReadResult, requests: object[] = [business, economy], first: ReadResult[] = []) {
+    const s = setup([...first, { status: "split", requests } as ReadResult]);
+    s.api.check = vi.fn(async (r) => checks(r));
+    const booked = () => (s.api.book as ReturnType<typeof vi.fn>).mock.calls.map(([b]) => `${b.request.airline} ${b.request.cabin} ${b.request.passengers[0].lastName} ${b.departureTime} ${b.userId}`);
+    return { ...s, booked };
+  }
+  const both = (r: { cabin?: string }) => ready(r.cabin === "BUSINESS" ? business : economy);
+
+  it("one airline: two bookings, the second on another account", async () => {
+    const { say, roomSay, sent, booked, api } = splitSetup(both);
+    await say(text);
+    expect((api.read as ReturnType<typeof vi.fn>).mock.calls[0][5]).toEqual({ text: text.slice(2) });
+    expect(sent.filter((s) => s.chatId === GROUP).map((s) => s.text)).toEqual(["Copy"]);
+    await roomSay("1");
+    await roomSay("1");
+    expect(booked()).toEqual(["UNITED BUSINESS Friday 12:00 u-florence", "UNITED ECONOMY AKINBO 12:00 u-mohammed"]);
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(sent.filter((s) => s.image)).toHaveLength(2);
+  });
+  it("two airlines: both booked at the same time after one login pick", async () => {
+    const vk = { ...business, airline: "VALUEJET" };
+    const { say, roomSay, booked } = splitSetup((r) => (r.airline === "VALUEJET" ? { ...ready(business), request: vk } as ReadResult : ready(economy)), [vk, economy]);
+    await say(text);
+    await roomSay("1");
+    expect(booked()).toEqual(["VALUEJET BUSINESS Friday 12:00 u-florence", "UNITED ECONOMY AKINBO 12:00 u-florence"]);
+  });
+  it("a question about one doesn't hold up the other, and says which it is about", async () => {
+    const { say, roomSay, sent, booked } = splitSetup((r) => (r.cabin === "BUSINESS" ? choose(business) : ready(economy)));
+    await say(text);
+    const asked = sent.filter((s) => s.chatId === GROUP).at(-1)!.text;
+    expect(asked).toContain("*Business class — Mr Elijah Friday*");
+    await roomSay("1");
+    expect(booked()).toEqual(["UNITED ECONOMY AKINBO 12:00 u-florence"]);
+    await say("1");
+    await roomSay("1");
+    expect(booked()[1]).toBe("UNITED BUSINESS Friday 08:15 u-mohammed");
+  });
+  it("questions about both are asked one after the other", async () => {
+    const { say, sent } = splitSetup((r) => choose(r.cabin === "BUSINESS" ? business : economy));
+    await say(text);
+    const group = () => sent.filter((s) => s.chatId === GROUP).map((s) => s.text);
+    expect(group().filter((t) => t.includes("Available"))).toHaveLength(1);
+    await say("1");
+    expect(group().filter((t) => t.includes("Available"))).toHaveLength(2);
+    expect(group().at(-1)).toContain("*Economy — Ms Oluwatosin AKINBO*");
+  });
+  it("a failed search on one leaves the other", async () => {
+    const { say, roomSay, sent, booked } = splitSetup((r) => {
+      if (r.cabin === "BUSINESS") throw new Error("search down");
+      return ready(economy);
+    });
+    await say(text);
+    expect(sent.some((s) => s.chatId === ROOM && s.text.includes("search down"))).toBe(true);
+    await roomSay("1");
+    expect(booked()).toEqual(["UNITED ECONOMY AKINBO 12:00 u-florence"]);
+  });
+  it("missing details are asked once, and the answer is sent apart from the request", async () => {
+    const { say, sent, api } = splitSetup(both, [business, economy], [{ status: "missing", missing: ["email address"], request: business }]);
+    await say(text);
+    await say("john@example.com");
+    expect((api.read as ReturnType<typeof vi.fn>).mock.calls[1][5]).toEqual({ text: text.slice(2), answers: "john@example.com" });
+    expect(sent.filter((s) => s.text.startsWith("Please send"))).toHaveLength(1);
+    expect(sent.some((s) => s.chatId === ROOM && s.text.includes("Business class"))).toBe(true);
+  });
+  it("a new B in the group replaces both", async () => {
+    const { say, roomSay, booked, api } = splitSetup(both);
+    await say(text);
+    (api.read as ReturnType<typeof vi.fn>).mockResolvedValueOnce({ status: "ready", request: details, flight: noon });
+    await say("B United ABV LOS 2 Jan 12pm Mr John Okafor 0803 j@x.com");
+    await roomSay("1");
+    await roomSay("1");
+    expect(booked()).toEqual(["UNITED undefined Okafor 12:00 u-florence"]);
+  });
+  it("an ordinary request is read as before", async () => {
+    const { say, api } = setup([{ status: "ready", request: details, flight: noon }]);
+    await say("B United ABV LOS 2 Jan business Mr John Okafor 0803 j@x.com");
+    expect((api.read as ReturnType<typeof vi.fn>).mock.calls[0]).toHaveLength(3);
+  });
+});
