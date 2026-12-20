@@ -1,4 +1,4 @@
-import { groqJsonCompletion, groqVisionJsonCompletion } from "./groqClient";
+import { groqJsonCompletion } from "./groqClient";
 
 // The app's single entry point for every LLM call: the conversational
 // assistant (ConversationOrchestrator, SalesReportAssistant) and every
@@ -6,7 +6,8 @@ import { groqJsonCompletion, groqVisionJsonCompletion } from "./groqClient";
 // screenshot, airline detection).
 //
 // Provider chain (each step only runs if its API key is set, and only after
-// the previous step failed):
+// the previous step failed). Pictures go to Gemini first, then Mistral;
+// the order for text is:
 //   1. Mistral  (MISTRAL_API_KEY) — free API plan, generous token limits,
 //      mistral-small is multimodal so it covers chat AND OCR.
 //   2. Groq     (GROQ_API_KEY)    — free, but only 8k tokens/minute, about
@@ -341,8 +342,24 @@ export async function jsonCompletion(messages: ChatMessage[]): Promise<string> {
 
 // JSON-mode extraction from one or more images (OCR of IDs, tickets,
 // receipts, sales screenshots). Each image is a data URL.
+// Gemini reads them all, for accuracy (TDIS, 2026-12-20); Mistral only when
+// Gemini can't answer, so a picture still gets read.
 export async function visionJsonCompletion(prompt: string, imageDataUrls: string[]): Promise<string> {
   return runChain("vision", [
+    {
+      name: "Gemini",
+      enabled: !!process.env.GEMINI_API_KEY,
+      run: (deadline) => {
+        const parts: GeminiPart[] = [
+          { text: prompt },
+          ...imageDataUrls.map((url) => {
+            const { mime, data } = parseDataUrl(url);
+            return { inline_data: { mime_type: mime, data } };
+          }),
+        ];
+        return callGemini("vision", null, [{ role: "user", parts }], 0.1, deadline);
+      },
+    },
     {
       name: "Mistral",
       enabled: !!process.env.MISTRAL_API_KEY,
@@ -361,25 +378,6 @@ export async function visionJsonCompletion(prompt: string, imageDataUrls: string
           0.1,
           deadline
         ),
-    },
-    {
-      name: "Groq",
-      enabled: !!process.env.GROQ_API_KEY,
-      run: (deadline) => groqVisionJsonCompletion(prompt, imageDataUrls, () => deadline.remaining()),
-    },
-    {
-      name: "Gemini",
-      enabled: !!process.env.GEMINI_API_KEY,
-      run: (deadline) => {
-        const parts: GeminiPart[] = [
-          { text: prompt },
-          ...imageDataUrls.map((url) => {
-            const { mime, data } = parseDataUrl(url);
-            return { inline_data: { mime_type: mime, data } };
-          }),
-        ];
-        return callGemini("vision", null, [{ role: "user", parts }], 0.1, deadline);
-      },
     },
   ]);
 }

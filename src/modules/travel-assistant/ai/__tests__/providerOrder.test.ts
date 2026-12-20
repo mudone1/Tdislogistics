@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, jest } from "@jest/globals";
 import { jsonCompletion, visionJsonCompletion } from "../llmClient";
 
-// Free Mistral, then free Groq, then paid Gemini Flash (TDIS, 2026-12-20).
+// Text: free Mistral, free Groq, then paid Gemini Flash. Pictures: Gemini (TDIS, 2026-12-20).
 const realFetch = global.fetch;
 const env = { ...process.env };
 let asked: string[];
@@ -31,24 +31,36 @@ describe("AI provider order", () => {
     jest.restoreAllMocks();
   });
 
-  for (const [kind, call] of [
-    ["text", () => jsonCompletion([{ role: "user", content: "x" }])],
-    ["pictures", () => visionJsonCompletion("x", ["data:image/png;base64,AAAA"])],
-  ] as const) {
-    it(`${kind}: the paid one only when both free ones fail`, async () => {
-      answer(["Mistral", "Groq", "Gemini"]);
-      expect(await call()).toBe('{"by":"Mistral"}');
-      expect(asked).toEqual(["Mistral"]);
+  it("text: the paid one only when both free ones fail", async () => {
+    const call = () => jsonCompletion([{ role: "user", content: "x" }]);
+    answer(["Mistral", "Groq", "Gemini"]);
+    expect(await call()).toBe('{"by":"Mistral"}');
+    expect(asked).toEqual(["Mistral"]);
 
-      asked = [];
-      answer(["Groq", "Gemini"]);
-      expect(await call()).toBe('{"by":"Groq"}');
-      expect(asked).toEqual(["Mistral", "Groq"]);
+    asked = [];
+    answer(["Groq", "Gemini"]);
+    expect(await call()).toBe('{"by":"Groq"}');
+    expect(asked).toEqual(["Mistral", "Groq"]);
 
-      asked = [];
-      answer(["Gemini"]);
-      expect(await call()).toBe('{"by":"Gemini"}');
-      expect(asked).toEqual(["Mistral", "Groq", "Gemini gemini-flash-latest"]);
-    });
-  }
+    asked = [];
+    answer(["Gemini"]);
+    expect(await call()).toBe('{"by":"Gemini"}');
+    expect(asked).toEqual(["Mistral", "Groq", "Gemini gemini-flash-latest"]);
+  });
+
+  it("pictures: Gemini reads them, Mistral only when it can't, Groq never", async () => {
+    const call = () => visionJsonCompletion("x", ["data:image/png;base64,AAAA"]);
+    answer(["Mistral", "Groq", "Gemini"]);
+    expect(await call()).toBe('{"by":"Gemini"}');
+    expect(asked).toEqual(["Gemini gemini-flash-latest"]);
+
+    asked = [];
+    answer(["Mistral", "Groq"]);
+    expect(await call()).toBe('{"by":"Mistral"}');
+
+    asked = [];
+    answer(["Groq"]);
+    await expect(call()).rejects.toThrow("Every AI provider failed");
+    expect(asked).not.toContain("Groq");
+  });
 });
