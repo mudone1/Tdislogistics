@@ -9,10 +9,10 @@ import { groqJsonCompletion, groqVisionJsonCompletion } from "./groqClient";
 // the previous step failed):
 //   1. Mistral  (MISTRAL_API_KEY) — free API plan, generous token limits,
 //      mistral-small is multimodal so it covers chat AND OCR.
-//   2. Gemini   (GEMINI_API_KEY)  — free key; often 503 "high demand" on the
-//      free tier (seen live 2026-12-03), so it's a backup, not the primary.
-//   3. Groq     (GROQ_API_KEY)    — last resort; free tier allows only 8k
-//      tokens/minute, about one assistant message.
+//   2. Groq     (GROQ_API_KEY)    — free, but only 8k tokens/minute, about
+//      one assistant message.
+//   3. Gemini   (GEMINI_API_KEY)  — Flash, PAID since 2026-12-20, so it runs
+//      only when both free ones have failed (the user's choice, to save money).
 //
 // HISTORY: Muse (Meta) was the primary until 2026-12-03, when its API key
 // started returning 402 billing_not_configured. Gemini replaced it the same
@@ -36,9 +36,11 @@ type Kind = "text" | "vision";
 // Vercel kills the whole request at 60s (maxDuration in the quote route).
 // One hung provider call used to eat the entire budget (seen live:
 // FUNCTION_INVOCATION_TIMEOUT), so every attempt has its own cap and the
-// whole chain shares one deadline, leaving the tail end for Groq.
+// whole chain shares one deadline, with time kept back for the providers
+// after the one running.
 const ATTEMPT_TIMEOUT_MS: Record<Kind, number> = { text: 20_000, vision: 30_000 };
 const CHAIN_BUDGET_MS = 48_000;
+const RESERVE_PER_LATER_STEP_MS = 8_000;
 const RETRY_DELAY_MS = 1500;
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -185,15 +187,13 @@ async function callMistral(
   );
 }
 
-// ── Gemini (backup) ───────────────────────────────────────────────────────
+// ── Gemini (paid, last) ───────────────────────────────────────────────────────
 
 const GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta/models";
-// Flash-Lite first: on the free tier it is far less often 503 "high demand"
-// than full Flash, and has higher free request limits.
-const GEMINI_DEFAULT_MODEL = "gemini-flash-lite-latest";
+const GEMINI_DEFAULT_MODEL = "gemini-flash-latest";
 // Each model has its own capacity pool, so when one returns 503 another
 // sometimes still answers. Unknown names just 404 and are skipped.
-const GEMINI_FALLBACK_MODELS = ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-flash-latest"];
+const GEMINI_FALLBACK_MODELS = ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-flash-lite-latest"];
 
 function geminiModels(kind: Kind): string[] {
   const primary =
@@ -300,9 +300,12 @@ async function runChain(kind: Kind, steps: Step[]): Promise<string> {
   const deadline = new Deadline(CHAIN_BUDGET_MS);
   const errors: string[] = [];
 
-  for (const step of active) {
+  for (const [i, step] of active.entries()) {
     try {
-      return await step.run(deadline);
+      const later = active.length - 1 - i;
+      const text = await step.run(new Deadline(deadline.remaining() - later * RESERVE_PER_LATER_STEP_MS));
+      if (i > 0) console.log(`[llm] ${kind} answered by ${step.name}`);
+      return text;
     } catch (err) {
       errors.push(`${step.name}: ${describe(err)}`);
       console.warn(`[llm] ${step.name} ${kind} failed, trying next provider:`, describe(err));
@@ -321,17 +324,17 @@ export async function jsonCompletion(messages: ChatMessage[]): Promise<string> {
       run: (deadline) => callMistral("text", messages, 0.4, deadline),
     },
     {
+      name: "Groq",
+      enabled: !!process.env.GROQ_API_KEY,
+      run: (deadline) => groqJsonCompletion(messages, () => deadline.remaining()),
+    },
+    {
       name: "Gemini",
       enabled: !!process.env.GEMINI_API_KEY,
       run: (deadline) => {
         const { system, contents } = toGeminiConversation(messages);
         return callGemini("text", system, contents, 0.4, deadline);
       },
-    },
-    {
-      name: "Groq",
-      enabled: !!process.env.GROQ_API_KEY,
-      run: () => groqJsonCompletion(messages),
     },
   ]);
 }
@@ -360,6 +363,11 @@ export async function visionJsonCompletion(prompt: string, imageDataUrls: string
         ),
     },
     {
+      name: "Groq",
+      enabled: !!process.env.GROQ_API_KEY,
+      run: (deadline) => groqVisionJsonCompletion(prompt, imageDataUrls, () => deadline.remaining()),
+    },
+    {
       name: "Gemini",
       enabled: !!process.env.GEMINI_API_KEY,
       run: (deadline) => {
@@ -372,11 +380,6 @@ export async function visionJsonCompletion(prompt: string, imageDataUrls: string
         ];
         return callGemini("vision", null, [{ role: "user", parts }], 0.1, deadline);
       },
-    },
-    {
-      name: "Groq",
-      enabled: !!process.env.GROQ_API_KEY,
-      run: () => groqVisionJsonCompletion(prompt, imageDataUrls),
     },
   ]);
 }

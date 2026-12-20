@@ -8,7 +8,7 @@ const GROQ_URL = "https://api.groq.com/openai/v1/chat/completions";
 // this app should still work by quietly falling back here, rather than
 // betting the whole app on an integration that's still being validated.
 // This file is intentionally no longer imported directly by any consumer
-// — llmClient.ts is the only caller now (Gemini primary, Groq fallback). Once Muse is confirmed solid,
+// — llmClient.ts is the only caller now (Mistral first, then Groq, then Gemini). Once Muse is confirmed solid,
 // this whole file (and the fallback branch in museClient.ts) can come out.
 //
 // RESTORED (2026-08-10): this file existed before, was deleted in
@@ -44,6 +44,15 @@ const GROQ_URL = "https://api.groq.com/openai/v1/chat/completions";
 // which names the gpt-oss models as replacements).
 const MODELS = ["openai/gpt-oss-120b", "openai/gpt-oss-20b"];
 
+const ATTEMPT_TIMEOUT_MS = 15_000;
+
+/** A stop time for one call, so a slow Groq leaves time for the next provider. */
+function stopIn(timeLeft: () => number): AbortSignal {
+  const left = timeLeft();
+  if (left < 2_000) throw new Error("Groq skipped (time budget used up)");
+  return AbortSignal.timeout(Math.min(ATTEMPT_TIMEOUT_MS, left));
+}
+
 export class GroqNotConfiguredError extends Error {
   constructor() {
     super("GROQ_API_KEY is not set");
@@ -77,7 +86,7 @@ const VISION_MODELS = ["qwen/qwen3.8-27b"];
 // Extracts structured JSON from one or more images. Each image is a data
 // URL (e.g. "data:image/png;base64,...."). Same JSON-mode + per-model
 // 429 failover contract as groqJsonCompletion, but over vision models.
-export async function groqVisionJsonCompletion(prompt: string, imageDataUrls: string[]): Promise<string> {
+export async function groqVisionJsonCompletion(prompt: string, imageDataUrls: string[], timeLeft: () => number = () => ATTEMPT_TIMEOUT_MS): Promise<string> {
   const apiKey = process.env.GROQ_API_KEY;
   if (!apiKey) throw new GroqNotConfiguredError();
 
@@ -91,6 +100,7 @@ export async function groqVisionJsonCompletion(prompt: string, imageDataUrls: st
   for (const model of VISION_MODELS) {
     const res = await fetch(GROQ_URL, {
       method: "POST",
+      signal: stopIn(timeLeft),
       headers: {
         "content-type": "application/json",
         authorization: `Bearer ${apiKey}`,
@@ -126,7 +136,7 @@ export async function groqVisionJsonCompletion(prompt: string, imageDataUrls: st
   throw lastError ?? new Error("Groq vision request failed: no models available");
 }
 
-export async function groqJsonCompletion(messages: GroqMessage[]): Promise<string> {
+export async function groqJsonCompletion(messages: GroqMessage[], timeLeft: () => number = () => ATTEMPT_TIMEOUT_MS): Promise<string> {
   const apiKey = process.env.GROQ_API_KEY;
   if (!apiKey) throw new GroqNotConfiguredError();
 
@@ -136,6 +146,7 @@ export async function groqJsonCompletion(messages: GroqMessage[]): Promise<strin
     const model = MODELS[i];
     const res = await fetch(GROQ_URL, {
       method: "POST",
+      signal: stopIn(timeLeft),
       headers: {
         "content-type": "application/json",
         authorization: `Bearer ${apiKey}`,
