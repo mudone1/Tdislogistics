@@ -534,3 +534,22 @@ The catalogue also holds the rules: `validateTemplate` rejects an empty message,
 - `GET /api/ops/whatsapp/templates/:key/history` returns the change history.
 
 **Tests and the database.** The bot's monitoring module uses the no-op store and no local files when running under test (NODE_ENV=test, JEST_WORKER_ID or VITEST). The root jest setup loads `.env`, which once pointed a test run at production.
+
+## 18. Phase 4: Behaviour Analysis and Risk & Alerts (what was built)
+
+**Checks.** `src/modules/whatsapp-ops/risk/` is shared by the bot and the website, and unit-tested:
+
+- `baseline.ts`: what is normal for each hour of the day (Lagos), from the last 28 days. Under 14 days of history, a fixed limit of 60 sent per hour is used. This is by hour of day, not hour of week (§7), because there is too little history for the latter.
+- `detectors.ts`: 14 checks, each with its counts ("observed"), its meaning ("inferred") and what to do.
+- `alerts.ts`: one open alert per check, closed after 30 normal minutes. Closed by hand, it stays quiet for an hour unless it gets worse.
+- `load.ts`: the database reads, one at a time, because the session pooler allows only 15 clients in total.
+
+**Bot.** `monitoring/risk.ts` runs the checks every minute per number and writes `wa_alerts`. A failure is logged and never touches a reply. "STOP" in a private chat sets `optedOutAt`; that and complaints are recorded as `FEEDBACK_*` events, without the words.
+
+**Automatic protection.** Off until an admin turns it on, per number (`wa_control_state` row `PROTECT:AUTO_SUSPEND`). It acts only on REPEATED_REPLY, SPIKE and OPT_OUT, when critical or high for 15 minutes, once per alert. Resuming is always done by a person.
+
+**API.** `GET risk`, `GET behaviour`, `POST risk/alerts/:id` (`ACKNOWLEDGE`, or `RESOLVE` with a note), `POST risk/protection` (`{on}`). The POSTs are admin-only and audited.
+
+**Migration.** `20261220_whatsapp_monitoring_phase4` creates `wa_alerts`, with row level security on. Until it is applied the checks are shown live, but no alerts are kept.
+
+**Not built.** Email alerts (no recipients chosen), and baselines or thresholds editable in Settings.

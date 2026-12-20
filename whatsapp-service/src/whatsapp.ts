@@ -72,7 +72,7 @@ import { BOT_MENTION_TRIGGER, SEARCH_ONLY_MODE } from "./config";
 import { handleSearchOnlyMessage } from "./searchOnly";
 import { checkIssuedTicket } from "./issuedTickets";
 import { deleteBotMessage, isDeleteCommand } from "./deleteCommand";
-import { bindSocketSend, featureOn, gateway, isPaused, recordExtraction, recordInbound, markInbound, replyText, noteGroupTitle, opsEvent, seenInboundBefore, setConnectionState, sentByBot, setGroupTitle, type ExtractionReport, type Workflow } from "./monitoring";
+import { bindSocketSend, featureOn, gateway, isPaused, recordExtraction, recordInbound, markInbound, replyText, noteFeedback, noteGroupTitle, opsEvent, seenInboundBefore, setConnectionState, sentByBot, setGroupTitle, type ExtractionReport, type Workflow } from "./monitoring";
 import { contentTypeOf } from "./monitoring/identity";
 
 // What this number does is set per number in the ops dashboard; the env
@@ -363,6 +363,8 @@ export async function connectWhatsApp(): Promise<void> {
           chatPhoneJid: chatId.endsWith("@g.us") ? null : m.key.senderPn ?? null,
           participantPhoneJid: chatId.endsWith("@g.us") ? m.key.participantPn ?? null : m.key.senderPn ?? null,
         });
+        const words = normalizeMessageContent(m.message);
+        noteFeedback(chatId, inboundId, words?.conversation || words?.extendedTextMessage?.text || "");
         if (chatId.endsWith("@g.us")) noteGroupTitle(chatId, () => sock.groupMetadata(chatId).then((g) => g.subject));
       }
 

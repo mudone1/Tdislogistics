@@ -34,6 +34,7 @@ export interface OpsStatus {
   generatedAt: string;
   todayStartsAt: string;
   connection: { state: "CONNECTED" | "DISCONNECTED" | "NEEDS_PAIRING" | "UNKNOWN"; since: string | null; detail: unknown };
+  risk: { severity: "LOW" | "MEDIUM" | "HIGH" | "CRITICAL" | null; open: number } | null; // null: not scored
   bot: {
     state: ControlStateValue | "PARTIALLY_PAUSED";
     pausedWorkflows: string[];

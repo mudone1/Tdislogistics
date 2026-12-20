@@ -109,6 +109,10 @@ export class PrismaMonitoringStore implements MonitoringStore, OutboxStore {
     return row?.chatJid === chatJid;
   }
 
+  async setOptedOut(channelId: string, chatJid: string, at: Date): Promise<void> {
+    await this.db.waConversation.updateMany({ where: { channelId, chatJid }, data: { optedOutAt: at } });
+  }
+
   async heartbeat(channelId: string, connectionState: string, processStartedAt: Date): Promise<void> {
     await this.db.waChannel.update({ where: { id: channelId }, data: { lastHeartbeatAt: new Date(), connectionState, processStartedAt } });
   }

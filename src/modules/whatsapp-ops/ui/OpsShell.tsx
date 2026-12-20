@@ -280,7 +280,7 @@ function Dashboard({ me, session, children, theme, toggleTheme }: { me: OpsMe; s
             {NAV.map((item) => (
               <Link key={item.slug} href={hrefFor(item.slug)} className={`nav-item ${active(item.slug) ? "active" : ""} ${item.slug === "controls" ? "nav-danger" : ""}`} onClick={() => setNavOpen(false)}>
                 <span>{item.label}</span>
-                {item.phase > 3 && <span className="nav-phase">P{item.phase}</span>}
+                {item.phase > 4 && <span className="nav-phase">P{item.phase}</span>}
               </Link>
             ))}
           </nav>
@@ -348,7 +348,16 @@ function StatusStrip({ onMenu }: { onMenu: () => void }) {
       </div>
       <div className="strip-item">
         <span className="strip-label">Risk</span>
-        <span className="pill pill-neutral" title="Risk scoring arrives in Phase 4">Not yet scored</span>
+        {status?.risk ? (
+          <Link
+            href={hrefFor("risk")}
+            className={`pill pill-${!status.risk.severity || status.risk.severity === "LOW" ? "ok" : status.risk.severity === "MEDIUM" ? "warn" : "danger"}`}
+          >
+            {status.risk.severity ? `${status.risk.severity.charAt(0)}${status.risk.severity.slice(1).toLowerCase()} · ${status.risk.open} open` : "Normal"}
+          </Link>
+        ) : (
+          <span className="pill pill-neutral" title="The bot hasn't reported its checks in the last 5 minutes">No data</span>
+        )}
       </div>
       <div className="strip-spacer" />
       {statusError ? <span className="error-text small">{statusError}</span> : status && <span className="muted small">Updated {relative(status.generatedAt)}</span>}

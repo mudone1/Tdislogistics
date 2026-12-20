@@ -1,4 +1,5 @@
 import { prisma } from "../airline-connectors/storage/prismaClient";
+import { getRiskSummary } from "./risk/server";
 import { getControlStates, getFeatures, listChannels, CHANNEL_ID as MAIN_CHANNEL } from "./control";
 
 // Africa/Lagos is UTC+1 all year (no DST), so "today in Lagos" starts at
@@ -33,7 +34,7 @@ export function summariseToday(groups: { direction: string; outcome: string; _co
 
 export async function getOpsStatus(CHANNEL_ID = MAIN_CHANNEL) {
   const since = lagosDayStart();
-  const [states, connectionEvent, lastApplied, todayGroups, heldCount, recentActions, features, channels] = await Promise.all([
+  const [states, connectionEvent, lastApplied, todayGroups, heldCount, recentActions, features, channels, risk] = await Promise.all([
     getControlStates(CHANNEL_ID),
     prisma.waOpsEvent.findFirst({
       where: { channelId: CHANNEL_ID, type: { in: ["CONNECTION_OPEN", "CONNECTION_CLOSE", "QR_ISSUED"] } },
@@ -49,6 +50,7 @@ export async function getOpsStatus(CHANNEL_ID = MAIN_CHANNEL) {
     prisma.opsAuditLog.findMany({ where: { action: { startsWith: "CONTROL_" } }, orderBy: { at: "desc" }, take: 15 }),
     getFeatures(CHANNEL_ID),
     listChannels(),
+    getRiskSummary(CHANNEL_ID),
   ]);
 
   const connection = !connectionEvent
@@ -69,6 +71,7 @@ export async function getOpsStatus(CHANNEL_ID = MAIN_CHANNEL) {
     generatedAt: new Date().toISOString(),
     todayStartsAt: since.toISOString(),
     connection,
+    risk,
     bot: {
       state: global.state !== "RUNNING" ? global.state : pausedWorkflows.length ? "PARTIALLY_PAUSED" : "RUNNING",
       pausedWorkflows,

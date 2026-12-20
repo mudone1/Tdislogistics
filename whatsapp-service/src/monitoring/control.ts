@@ -110,6 +110,11 @@ export class ControlState {
     return row ? row.state === ("ON" as ControlStateValue) : fallback;
   }
 
+  /** Whether the bot may pause itself on a serious alert. Off until an admin turns it on. */
+  autoProtect(scope: string): boolean {
+    return this.rows.get(scope as ControlScope)?.state === ("ON" as ControlStateValue);
+  }
+
   private isScopePaused(scope: ControlScope): boolean {
     const row = this.rows.get(scope);
     return !!row && row.state !== "RUNNING";

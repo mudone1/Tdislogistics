@@ -1379,6 +1379,34 @@ model WaReplyTemplate {
   @@map("wa_reply_templates")
 }
 
+// Risk alerts (Phase 4): one open row per check per number, written by the bot
+// every minute while the check is out of line, closed once it is normal again.
+model WaAlert {
+  id                  String    @id @default(cuid())
+  channelId           String
+  detector            String // key in src/modules/whatsapp-ops/risk/detectors.ts
+  severity            String // LOW | MEDIUM | HIGH | CRITICAL: the highest it reached
+  status              String    @default("OPEN") // OPEN | ACKNOWLEDGED | RESOLVED
+  workflow            String?
+  observed            String[] // counts from our own records
+  inferred            String? // what we think it means
+  action              String? // what to do
+  openKey             String?   @unique // channelId:detector while open, so two bot processes can't open it twice
+  openedAt            DateTime  @default(now())
+  lastSeenAt          DateTime  @default(now())
+  acknowledgedAt      DateTime?
+  acknowledgedByEmail String?
+  resolvedAt          DateTime?
+  resolvedBy          String? // user id; null when it cleared by itself
+  resolvedByEmail     String?
+  note                String?
+  suspendedScope      String? // what automatic protection paused for it
+
+  @@index([channelId, status])
+  @@index([channelId, openedAt])
+  @@map("wa_alerts")
+}
+
 // Back-office staff accounts (dashboard sign-in, Supabase Auth). A new
 // sign-up waits as PENDING until an admin approves it. The first name labels
 // the staff member's airline logins in the bot's booking control room.

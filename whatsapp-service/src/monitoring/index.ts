@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import type { PrismaClient } from "@prisma/client";
 import { createHash } from "node:crypto";
 import { EventRecorder } from "./recorder";
 import { WaGateway, type RawSend } from "./gateway";
@@ -6,12 +7,15 @@ import { ControlState, type ControlRow } from "./control";
 import { ReplyTemplates } from "./templates";
 import { OutboxReleaser, type OutboxStore } from "./outbox";
 import { conversationKindOf, encryptPii, maskPhone, phoneFrom } from "./identity";
+import { AUTO_PROTECT_SCOPE, RiskMonitor } from "./risk";
+import { feedbackIn } from "../../../src/modules/whatsapp-ops/risk/detectors";
 import { extractionRow, type ExtractionReport, type ExtractionRow } from "./extraction";
 import type { ContentType, MonitoringStore, OpsEventSeverity, Outcome, Workflow } from "./types";
 
 type FullStore = MonitoringStore &
   OutboxStore & {
     loadControlStates(channelId: string): Promise<ControlRow[]>;
+    setOptedOut(channelId: string, chatJid: string, at: Date): Promise<void>;
     heartbeat(channelId: string, connectionState: string, processStartedAt: Date): Promise<void>;
     insertExtraction(row: ExtractionRow): Promise<void>;
     loadReplyTemplates(channelId: string): Promise<{ key: string; text: string }[]>;
@@ -27,6 +31,7 @@ const DB_DEDUP_TIMEOUT_MS = 300;
 
 class NoopStore implements FullStore {
   async heartbeat() {}
+  async setOptedOut() {}
   async insertExtraction() {}
   async loadReplyTemplates() {
     return [];
@@ -60,6 +65,8 @@ class NoopStore implements FullStore {
 
 const IS_TEST = process.env.NODE_ENV === "test" || !!process.env.JEST_WORKER_ID || !!process.env.VITEST;
 
+let riskDb: PrismaClient | null = null;
+
 function createStore(): FullStore {
   // Tests never touch the monitoring database: the root jest setup (next/jest)
   // loads .env, so DATABASE_URL would otherwise point a test run at production.
@@ -76,7 +83,9 @@ function createStore(): FullStore {
     const { PrismaClient } = require("@prisma/client") as typeof import("@prisma/client");
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const { PrismaMonitoringStore } = require("./prismaStore") as typeof import("./prismaStore");
-    return new PrismaMonitoringStore(new PrismaClient({ log: ["error"] }));
+    const db = new PrismaClient({ log: ["error"] });
+    riskDb = db;
+    return new PrismaMonitoringStore(db);
   } catch (err) {
     console.error("[monitoring] could not initialise the database client — monitoring disabled:", err);
     return new NoopStore();
@@ -116,6 +125,8 @@ control.onChange((prev, next) => {
   }
 });
 control.start();
+const riskClient = riskDb as PrismaClient | null;
+if (riskClient) new RiskMonitor(riskClient, CHANNEL_ID, () => control.autoProtect(AUTO_PROTECT_SCOPE)).start();
 
 // Reply templates edited in the dashboard's Settings page (defaults otherwise).
 const TEMPLATES_FILE = IS_TEST ? null : process.env.TEMPLATES_FILE || join(process.env.AUTH_DIR || "auth_info", "tdis-reply-templates.json");
@@ -223,6 +234,16 @@ export function recordInbound(info: InboundInfo): void {
     latencyMs: null,
     occurredAt,
   });
+}
+
+/** "STOP" or a complaint: only that it happened is recorded, not the words. */
+export function noteFeedback(chatJid: string, waMessageId: string | null, text: string, at: Date = new Date()): void {
+  const kind = feedbackIn(text, chatJid.endsWith("@g.us"));
+  if (!kind) return;
+  opsEvent(`FEEDBACK_${kind}`, "WARN", { chatJid, waMessageId });
+  // After the next flush, so the chat's row exists even on its first message.
+  if (kind === "OPT_OUT")
+    setTimeout(() => void store.setOptedOut(CHANNEL_ID, chatJid, at).catch((err) => console.error("[monitoring] noting an opt-out failed:", err instanceof Error ? err.message : err)), 5_000).unref?.();
 }
 
 // Group subjects (names) for the dashboard, looked up once per group and
