@@ -33,19 +33,23 @@ function cheapestByBucket(option: FlightOption): Map<string, { fare: number; nam
   return out;
 }
 
+/** Business and premium are the same thing to the customer here (TDIS, 2026-12-20); the booking takes the cheaper (VarsBookOnHold premiumFirst). */
+const PREMIUM_IS_BUSINESS = new Set(["UNITED", "UNITED_USF", "ENUGU"]);
+
 /**
  * price: the cheapest fare in the asked cabin, or null when it has no seats.
  * offer (only then): the next cabin up that has seats, else the nearest one
  * below, with its cheapest fare.
  */
-export function fareForCabin(option: FlightOption, cabin: DeskCabin): { price: string | null; offer: CabinOffer | null; soldOut?: boolean } {
+export function fareForCabin(option: FlightOption, cabin: DeskCabin, airline?: string): { price: string | null; offer: CabinOffer | null; soldOut?: boolean } {
   const byBucket = cheapestByBucket(option);
   // Fares listed, none bookable: the flight is sold out (no fares at all is
   // left alone: some searches don't give them).
   if (byBucket.size === 0 && option.fareClasses.length > 0) return { price: null, offer: null, soldOut: true };
   const asked = BUCKET_OF[cabin];
-  const own = byBucket.get(asked);
-  if (own) return { price: naira(own.fare), offer: null };
+  const same = cabin !== "ECONOMY" && airline && PREMIUM_IS_BUSINESS.has(airline) ? (["Premium Eco", "Business"] as const) : [asked];
+  const own = same.flatMap((b) => byBucket.get(b)?.fare ?? []);
+  if (own.length > 0) return { price: naira(Math.min(...own)), offer: null };
   const i = BUCKETS.indexOf(asked);
   const order = [...BUCKETS.slice(i + 1), ...BUCKETS.slice(0, i).reverse()];
   for (const bucket of order) {

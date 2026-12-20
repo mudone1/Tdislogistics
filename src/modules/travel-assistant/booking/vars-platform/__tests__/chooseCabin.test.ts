@@ -13,6 +13,12 @@ describe("business or premium on United / Enugu Air", () => {
     expect(chooseCabin("BUSINESS", true, [none], [ok])).toBe("BUSINESS");
     expect(chooseCabin("PREMIUM", true, [ok, none], [ok, ok])).toBe("BUSINESS");
   });
+  it("takes the cheaper when the flight has both (TDIS, 2026-12-20)", () => {
+    expect(chooseCabin("BUSINESS", true, [ok], [ok], { premium: 140000, business: 210000 })).toBe("PREMIUM");
+    expect(chooseCabin("PREMIUM", true, [ok], [ok], { premium: 210000, business: 180000 })).toBe("BUSINESS");
+    expect(chooseCabin("PREMIUM", true, [ok], [none], { premium: 210000, business: 0 })).toBe("PREMIUM");
+    expect(chooseCabin("BUSINESS", true, [none], [none], { premium: 0, business: 0 })).toBe("PREMIUM");
+  });
   it("other airlines and economy are unchanged", () => {
     expect(chooseCabin("BUSINESS", false, [ok], [ok])).toBe("BUSINESS");
     expect(chooseCabin("ECONOMY", true, [ok], [ok])).toBe("ECONOMY");

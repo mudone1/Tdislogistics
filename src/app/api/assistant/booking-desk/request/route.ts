@@ -30,7 +30,7 @@ async function flightsOn(airline: string, from: string, to: string, date: string
   const flights = options
     .filter((o) => o.departureTime)
     .sort((a, b) => a.departureTime.localeCompare(b.departureTime))
-    .map((o) => ({ departureTime: o.departureTime, label: to12h(o.departureTime), seatStatus: o.seatStatus, ...fareForCabin(o, cabin) }));
+    .map((o) => ({ departureTime: o.departureTime, label: to12h(o.departureTime), seatStatus: o.seatStatus, ...fareForCabin(o, cabin, airline) }));
   // Same time listed twice: keep the one with a price in the asked cabin.
   const best = new Map<string, Flight>();
   for (const f of flights) {

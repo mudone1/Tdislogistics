@@ -31,6 +31,20 @@ describe("booking desk fare in the asked cabin", () => {
   it("first class is offered as first class", () => {
     expect(fareForCabin(flight([fare("FIRST CLASS", 260000)]), "ECONOMY").offer?.cabin).toBe("FIRST");
   });
+  it("United and Enugu: business and premium are the same thing, at the cheaper price (TDIS, 2026-12-20)", () => {
+    const eco = fare("Economy", 90000), premium = fare("Premium Economy", 140000), business = fare("Business", 210000);
+    for (const airline of ["UNITED", "UNITED_USF", "ENUGU"]) {
+      for (const asked of ["BUSINESS", "PREMIUM"] as const) {
+        expect(fareForCabin(flight([eco, premium]), asked, airline)).toEqual({ price: "₦140,000", offer: null });
+        expect(fareForCabin(flight([eco, { ...premium, soldOut: true }, business]), asked, airline)).toEqual({ price: "₦210,000", offer: null });
+        expect(fareForCabin(flight([eco, premium, business]), asked, airline)).toEqual({ price: "₦140,000", offer: null });
+        // Neither left: economy is still a question, never booked by itself.
+        expect(fareForCabin(flight([eco, { ...business, soldOut: true }]), asked, airline)).toMatchObject({ price: null, offer: { cabin: "ECONOMY" } });
+      }
+      expect(fareForCabin(flight([{ ...eco, soldOut: true }, premium, business]), "ECONOMY", airline)).toMatchObject({ price: null, offer: { cabin: "PREMIUM" } });
+    }
+    expect(fareForCabin(flight([eco, premium]), "BUSINESS", "XEJET").price).toBeNull();
+  });
   it("nothing with seats: no price, no offer, sold out", () => {
     expect(fareForCabin(flight([fare("Economy", 90000, true)]), "ECONOMY")).toEqual({ price: null, offer: null, soldOut: true });
   });

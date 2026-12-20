@@ -46,8 +46,8 @@ export interface VarsAirlineBookingConfig {
   mmbUrl: string;
   airlineLabel: string;
   // "Business" and "premium" mean the same to the customer on this airline
-  // (TDIS, 2026-12-13: Enugu Air, United): take premium economy when the
-  // flight has it, business only when it has no premium.
+  // (TDIS, 2026-12-13: Enugu Air, United): whichever the flight has, and the
+  // cheaper when it has both (2026-12-20); premium is nearly always cheaper.
   premiumFirst?: boolean;
   // XeJet (TDIS, 2026-12-13): business and first class are separate fares.
   // Business asked: a business fare when the flight has one, first class
@@ -58,16 +58,18 @@ export interface VarsAirlineBookingConfig {
   hidePrice?: boolean;
 }
 
-/** The cabin to book: on a premiumFirst airline, premium when it has seats, else business. */
+/** The cabin to book: on a premiumFirst airline, the cheaper of premium and business that has seats. */
 export function chooseCabin(
   asked: CabinName,
   premiumFirst: boolean,
   premiumPlans: { kind: string }[],
-  businessPlans: { kind: string }[]
+  businessPlans: { kind: string }[],
+  fares?: { premium: number; business: number }
 ): CabinName {
   if (asked === "ECONOMY" || !premiumFirst) return asked;
-  if (premiumPlans.every((p) => p.kind !== "cabin")) return "PREMIUM";
-  if (businessPlans.every((p) => p.kind !== "cabin")) return "BUSINESS";
+  const business = businessPlans.length > 0 && businessPlans.every((p) => p.kind !== "cabin");
+  if (premiumPlans.every((p) => p.kind !== "cabin")) return business && fares && fares.business < fares.premium ? "BUSINESS" : "PREMIUM";
+  if (business) return "BUSINESS";
   return "PREMIUM"; // neither has room: report premium as short
 }
 
@@ -533,9 +535,15 @@ export async function bookVarsPlatformOnHold(
       const preferred: FareBand = cabinClass === "FIRST" ? "FIRST_ONLY" : "BUSINESS_ONLY";
       const fallback: FareBand = preferred === "FIRST_ONLY" ? "BUSINESS_ONLY" : "FIRST_ONLY";
       let band: FareBand | undefined = asked === "BUSINESS" && config.businessBeforeFirst ? preferred : undefined;
+      let fare = 0; // of the plans last looked up
       const plansFor = async (c: CabinName, b = band) => {
         const out = [];
-        for (const leg of legs) out.push((await selectCheapestFare(page, leg, c, timeFor(leg), logTag, seatsNeeded, true, b)).plan);
+        fare = 0;
+        for (const leg of legs) {
+          const found = await selectCheapestFare(page, leg, c, timeFor(leg), logTag, seatsNeeded, true, b);
+          fare += found.amount;
+          out.push(found.plan);
+        }
         return out;
       };
       let cabin = asked;
@@ -552,8 +560,9 @@ export async function bookVarsPlatformOnHold(
         console.log(`[${logTag}] ${cabinClass === "FIRST" ? "first class" : "business"} asked: booking ${band === "FIRST_ONLY" ? "first class" : "business"}`);
       } else if (asked !== "ECONOMY" && config.premiumFirst) {
         const premium = await plansFor("PREMIUM");
-        const business = premium.every((p) => p.kind !== "cabin") ? [] : await plansFor("BUSINESS");
-        cabin = chooseCabin(asked, true, premium, business);
+        const premiumFare = fare;
+        const business = await plansFor("BUSINESS");
+        cabin = chooseCabin(asked, true, premium, business, { premium: premiumFare, business: fare });
         plans = cabin === "PREMIUM" ? premium : business;
         console.log(`[${logTag}] ${asked.toLowerCase()} asked: booking ${cabin.toLowerCase()}`);
       } else {
@@ -563,11 +572,13 @@ export async function bookVarsPlatformOnHold(
     };
     const allLegs = Array.from({ length: legCount }, (_, i) => i);
     const ownReturnCabin = legCount === 2 && request.returnCabinClass && request.returnCabinClass !== request.cabinClass ? request.returnCabinClass : null;
-    const resolved = ownReturnCabin
-      ? [await resolveCabin(request.cabinClass, [0]), await resolveCabin(ownReturnCabin, [1])]
+    // Premium or business, whichever each way has: one way may have only the other.
+    const eachWay = legCount === 2 && (!!ownReturnCabin || (!!config.premiumFirst && !!request.cabinClass && request.cabinClass !== "ECONOMY"));
+    const resolved = eachWay
+      ? [await resolveCabin(request.cabinClass, [0]), await resolveCabin(ownReturnCabin ?? request.cabinClass, [1])]
       : [await resolveCabin(request.cabinClass, allLegs)];
-    if (ownReturnCabin) console.log(`[${logTag}] outbound ${resolved[0]!.cabin.toLowerCase()}, return ${resolved[1]!.cabin.toLowerCase()}`);
-    const forLeg = (leg: number) => (ownReturnCabin ? resolved[leg]! : resolved[0]!);
+    if (eachWay) console.log(`[${logTag}] outbound ${resolved[0]!.cabin.toLowerCase()}, return ${resolved[1]!.cabin.toLowerCase()}`);
+    const forLeg = (leg: number) => (eachWay ? resolved[leg]! : resolved[0]!);
     // A cabin short on either way stops it; splits use the fewest seats of all.
     for (const r of resolved) if (r.plans.some((p) => p.kind === "cabin")) combinePlans(r.plans, r.cabin);
     combinePlans(resolved.flatMap((r) => r.plans), resolved[0]!.cabin);
@@ -1232,7 +1243,7 @@ export async function selectCheapestFare(
       .map((c) => `${c.name} ${c.amount ?? "sold out"} seats=${c.seats ?? "?"}`)
       .join(" | ")} -> ${plan.kind}${plan.kind === "ok" ? "" : ` ${plan.count}`} (need ${seatsNeeded})`
   );
-  if (checkOnly) return { band: "", amount: 0, plan };
+  if (checkOnly) return { band: "", amount: available[plan.kind === "ok" ? plan.index : 0]?.amount ?? 0, plan };
   if (plan.kind !== "ok") throw new SeatsShortError(plan.kind, plan.count, cabin);
   const winner = available[plan.index] as { index: number; name: string; amount: number };
 
