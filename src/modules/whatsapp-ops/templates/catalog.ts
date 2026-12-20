@@ -689,6 +689,22 @@ export const TEMPLATES: TemplateDef[] = [
     "defaultText": "Please send:\n{items}"
   },
   {
+    "key": "desk.still_missing",
+    "group": "Booking desk (B, R, open tkt)",
+    "audience": "Customers & staff",
+    "label": "Booking details still missing",
+    "description": "A reply to \"Please send\" gave none of the missing details. Said once per request.",
+    "placeholders": [
+      {
+        "name": "items",
+        "required": true,
+        "sample": "• title (Mr/Mrs/Ms/Miss) for JOHN OKAFOR",
+        "description": "the missing details, one per line"
+      }
+    ],
+    "defaultText": "Still need:\n{items}"
+  },
+  {
     "key": "desk.ask_airline",
     "group": "Booking desk (B, R, open tkt)",
     "audience": "Customers & staff",

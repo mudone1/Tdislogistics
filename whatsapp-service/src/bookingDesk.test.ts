@@ -951,6 +951,29 @@ describe("Please send: only a real answer counts (TDIS, 2026-12-18)", () => {
     expect(groupTexts()).toEqual(["Copy", "Kindly advise airline.", "Copy"]);
     expect(sent.some((s) => s.chatId === ROOM)).toBe(true);
   });
+  it("a reply without the missing detail: what is still needed is said once, then quiet (TDIS, 2026-12-20)", async () => {
+    const noTitle = { status: "missing", missing: ["title (Mr/Mrs/Ms/Miss) for ADA OBI"], request: details } as ReadResult;
+    const { sent, say, api } = setup([
+      noTitle,
+      noTitle,
+      noTitle,
+      { status: "ready", request: details, flight: { departureTime: "21:00", label: "09:00 PM" } },
+    ]);
+    const groupTexts = () => sent.filter((s) => s.chatId === GROUP).map((s) => s.text);
+    await say("B United 9pm Ada Obi", { senderId: "shola@lid" });
+    const asked = ["Copy", "Please send:\n• title (Mr/Mrs/Ms/Miss) for ADA OBI"];
+    expect(groupTexts()).toEqual(asked);
+    await say("that is the full name", { senderId: "shola@lid" });
+    const reminded = [...asked, "Still need:\n• title (Mr/Mrs/Ms/Miss) for ADA OBI"];
+    expect(groupTexts()).toEqual(reminded);
+    await say("she is going tomorrow", { senderId: "shola@lid" });
+    expect(api.read).toHaveBeenCalledTimes(3);
+    expect(groupTexts()).toEqual(reminded); // said once only
+    await say("Mrs Ada Obi", { senderId: "shola@lid" });
+    expect(groupTexts()[3]).toBe("Copy");
+    const last = (api.read as ReturnType<typeof vi.fn>).mock.calls[3][0] as string;
+    expect(last).not.toContain("full name");
+  });
   it("isChatter", () => {
     for (const t of ["ok", "Copy", "noted.", "thanks", "👍", "Kindly advise airline boss", "pls confirm"]) expect(isChatter(t)).toBe(true);
     for (const t of ["Aero 9pm", "United", "08031234567", "Mr John Okafor"]) expect(isChatter(t)).toBe(false);

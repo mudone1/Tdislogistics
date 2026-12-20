@@ -207,6 +207,7 @@ interface DeskRequest {
   // whose message the B replied to (TDIS, 2026-12-18).
   customerId?: string | null;
   missing?: string[]; // what the last "Please send" asked for
+  remindedMissing?: boolean; // "Still need: …" has been said for this request
   followUp?: { text: string; changes?: string }; // the request before a follow-up was added, to undo it
   soldOutTimes?: string[]; // book: times found sold out while booking (ValueJet "CHECK ITIN/PAX")
   // Stage "cabin": what the group was offered: another class (one-way), or
@@ -998,11 +999,18 @@ export class BookingDesk {
     const followUp = req.followUp;
     req.followUp = undefined;
     if (followUp && result.status === "missing" && sameItems(result.missing, req.missing ?? [])) {
-      // The message filled in nothing: forget it and stay quiet.
+      // The message filled in nothing: forget it. What is still needed is said
+      // once per request, so staff don't think the bot has stopped; after that,
+      // and when only the airline is missing, it stays quiet (TDIS, 2026-12-20).
       req.text = followUp.text;
       req.changes = followUp.changes;
       req.stage = "details";
-      console.log(`[booking-desk] #${req.id} ${req.group}: follow-up filled in nothing, ignored`);
+      const remind = !req.remindedMissing && !(result.missing.length === 1 && result.missing[0] === "airline");
+      console.log(`[booking-desk] #${req.id} ${req.group}: follow-up filled in nothing, ${remind ? "reminded" : "ignored"}`);
+      if (remind) {
+        req.remindedMissing = true;
+        await this.io.sendText(req.chatId, say("desk.still_missing", { items: result.missing.map((m) => `• ${m}`).join("\n") }));
+      }
       return;
     }
     if (result.status === "missing" && result.missing.some((m) => /^airline\s+—/.test(m))) {
