@@ -29,7 +29,19 @@ describe("isCustomerPayment", () => {
     expect(receivingAccount(zenith)).toEqual({ bank: "Zenith Bank" });
     expect(receivingAccount({ ...zenith, beneficiary: "X ADEWALE THOMAS", beneficiaryAccount: null })).toEqual({ bank: "Zenith Bank" });
     expect(receivingAccount({ ...zenith, beneficiary: null, beneficiaryAccount: "000****0017" })).toEqual({ bank: "Zenith Bank" });
-    expect(receivingAccount({ ...zenith, beneficiaryBank: null, beneficiaryAccount: null })).toEqual({ bank: null });
+    expect(receivingAccount({ ...zenith, beneficiaryBank: null, beneficiaryAccount: null })).toEqual({ bank: "Zenith Bank" });
+  });
+  it("a bank's debit alert, which names the receiver only in its description (TDIS, 2026-12-20)", () => {
+    const alert = { ...slip, sender: "SOME COMPANY LIMITED", beneficiary: null, beneficiaryBank: null, beneficiaryAccount: null };
+    const zenith = { ...alert, narration: "TRF TO MR ADEWALE THOMAS X/Payment _1790000000000" };
+    expect(isCustomerPayment(zenith)).toBe(true);
+    expect(receivingAccount(zenith)).toEqual({ bank: "Zenith Bank" });
+    // The account holder or their account number read as the receiver's.
+    expect(isCustomerPayment({ ...zenith, beneficiary: "SOME COMPANY LIMITED", beneficiaryAccount: "121****944" })).toBe(true);
+    expect(receivingAccount({ ...alert, narration: "NIP TRANSFER TO TDIS LOGISTICS LIMITED" })).toEqual({ bank: "First Bank" });
+    for (const narration of ["TRF TO MUSA BELLO/TDIS", "TRF TO FLYFORVALUE AVIATION LTD//TDIS DEPOSIT", "TRF FROM TDIS LOGISTICS TO MUSA BELLO", "TRF FROM TDIS LOGISTICS", "TDIS", null])
+      expect([narration, isCustomerPayment({ ...alert, narration })]).toEqual([narration, false]);
+    expect(isCustomerPayment({ ...zenith, sender: "MR ADEWALE THOMAS X" })).toBe(false);
   });
   it("money into anyone else's account gets nothing, even at the same bank (TDIS, 2026-12-20)", () => {
     const other = { ...slip, beneficiary: "Musa Bello", beneficiaryAccount: "0000001234" };
