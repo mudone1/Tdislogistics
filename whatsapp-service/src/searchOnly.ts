@@ -68,7 +68,15 @@ const NAME_PATTERN = new RegExp(
   "gi"
 );
 
-function placesIn(text: string): Set<string> {
+/** "AbvLos" is "Abv Los": two airport codes typed as one word (TDIS, 2026-12-20). */
+function splitJoinedCodes(text: string): string {
+  return text.replace(/\b([A-Za-z]{3})([A-Za-z]{3})\b/g, (word, a: string, b: string) =>
+    CODES_ANY_CASE.has(a.toUpperCase()) && CODES_ANY_CASE.has(b.toUpperCase()) ? `${a} ${b}` : word
+  );
+}
+
+function placesIn(raw: string): Set<string> {
+  const text = splitJoinedCodes(raw);
   const found = new Set<string>();
   for (const m of text.matchAll(NAME_PATTERN)) found.add(cityOf(PLACE_NAMES[m[1].toLowerCase()]));
   for (const m of text.matchAll(/\b([A-Za-z]{3})\b/g)) {
@@ -93,6 +101,34 @@ const DATE_PATTERNS: RegExp[] = [
 
 function hasDate(text: string): boolean {
   return DATE_PATTERNS.some((p) => p.test(text));
+}
+
+// "Today or tomorrow", "Monday or Tuesday", "22 or 23 Dec": the customer takes
+// either day. The site searches one date at a time, so each day is its own
+// search (TDIS, 2026-12-20).
+const DAY_WORD = `(?:today|tonight|tomorrow|tmrw?|tomoro|tommorow|tomorow|2moro|2mrw|next\\s+tomorrow|(?:(?:this|next|coming)\\s+)?(?:${WEEKDAYS}))`;
+const DAY_NUMBER = "\\d{1,2}(?:st|nd|rd|th)?";
+const DAY_MONTH = `${DAY_NUMBER}\\s*(?:of\\s+)?(?:${MONTHS})`;
+const EITHER_DAY = new RegExp(
+  `\\b(?:either\\s+)?(?:(${DAY_WORD})\\s*(?:\\bor\\b|/)\\s*(${DAY_WORD})|(${DAY_MONTH})\\s+or\\s+(${DAY_MONTH})|(${DAY_NUMBER})\\s+or\\s+(${DAY_NUMBER})\\s*(?:of\\s+)?(${MONTHS}))\\b`,
+  "i"
+);
+
+/** The same request once per day when it offers two; otherwise just itself. */
+export function perDay(message: string): { day: string | null; message: string }[] {
+  const asIs = [{ day: null, message }];
+  const m = message.match(EITHER_DAY);
+  if (!m) return asIs;
+  // Any other date or a return trip: which day belongs to which leg isn't clear, so the site asks.
+  const rest = message.replace(m[0], " ").replace(/\b\d{1,2}(?:[:.]\d{2})?\s*(?:am|pm)?\s*-\s*\d{1,2}(?:[:.]\d{2})?\s*(?:am|pm)\b/gi, " ").replace(/\b\d{1,2}\.\d{2}\s*(?:am|pm)\b/gi, " ");
+  if (hasDate(rest) || /\b(?:return(?:ing)?|round\s*trip|come\s+back|coming\s+back)\b/i.test(rest)) return asIs;
+  const days = m[5] ? [`${m[5]} ${m[7]}`, `${m[6]} ${m[7]}`] : [m[1] ?? m[3], m[2] ?? m[4]];
+  return days.map((day) => ({ day, message: message.replace(m[0], () => day) }));
+}
+
+/** A new date settles "today or tomorrow", so the earlier request loses both. */
+function settleDay(earlier: string, changes: string): string {
+  return hasDate(changes) ? earlier.replace(EITHER_DAY, " ").replace(/[ \t]+/g, " ").trim() : earlier;
 }
 
 // A known place joined to ANY other place by "to" / "-" / "→" counts as a
@@ -172,7 +208,7 @@ export function quoteOfRequest(request: string, q: string): string {
     `Quote this trip ${on} (route, date and time only; ignore any names and contacts):`,
     // "all cabins" is what the site's requestedCabins() looks for (TDIS, 2026-12-19).
     ...(qAll ? ["Show all cabins."] : []),
-    trip,
+    settleDay(trip, changes),
     ...(changes ? ["", "With these changes (they replace the trip's details):", changes] : []),
   ].join("\n");
 }
@@ -184,7 +220,7 @@ function isRequestToQuote(text: string): boolean {
 
 /** An earlier request (or quote) to search again, with a reply's changes replacing its details. */
 export function withChanges(earlier: string, changes: string): string {
-  return `Earlier request:\n${earlier}\n\nSearch it again with these changes (they replace the earlier details; keep everything else as it was):\n${changes}`;
+  return `Earlier request:\n${settleDay(earlier, changes)}\n\nSearch it again with these changes (they replace the earlier details; keep everything else as it was):\n${changes}`;
 }
 
 /** What a group message asks to be quoted, or null when it doesn't ask. */
@@ -193,7 +229,7 @@ export function groupQuoteRequest(text: string, quotedText: string | undefined, 
   // phone number): its route, date and time only (TDIS, 2026-12-18).
   const quotedReq = quotedText?.trim() ?? "";
   // A bare Q on a plain route (no B, names or contacts) is that message as it is.
-  const plain = !isBookingRequest(quotedReq) && !/[\w.+-]+@[\w-]+\.[\w.]+|\+?\d[\d\s-]{8,}\d/.test(quotedReq);
+  const plain = !isBookingRequest(quotedReq) && !HAS_CONTACT.test(quotedReq);
   if (quotedReq && isRequestToQuote(quotedReq) && (isQuoteTrigger(text) || (isBareQuoteTrigger(text) && !plain))) {
     return quoteOfRequest(quotedReq, isBareQuoteTrigger(text) ? "" : stripQuoteTrigger(text));
   }
@@ -227,25 +263,42 @@ function keepTyping(setTyping: () => Promise<void>): () => void {
 }
 
 // The bot asked this person something about their request ("Which
-// date?"): their next message within FOLLOW_UP_WINDOW_MS is the answer and
-// needs no "Q". One answer per question; a further question opens it again.
+// date?"): their next message with a date, time or place in it, within
+// FOLLOW_UP_WINDOW_MS, is the answer and needs no "Q". Staff chatter
+// ("Checking...") and another customer's details are not answers (TDIS,
+// 2026-12-20). The request is kept, because the site remembers nothing
+// between search-only messages. One answer per question; a further question
+// opens it again.
 const FOLLOW_UP_WINDOW_MS = 15 * 60_000;
-const awaitingAnswer = new Map<string, number>();
+const awaitingAnswer = new Map<string, { until: number; request: string }>();
 const followUpKey = (msg: IncomingMessage) => `${msg.chatId}|${msg.senderId ?? msg.chatId}`;
 
-function takeFollowUp(msg: IncomingMessage, now: number): boolean {
+const HAS_CONTACT = /[\w.+-]+@[\w-]+\.[\w.]+|\+?\d[\d\s-]{8,}\d/;
+
+function takeFollowUp(msg: IncomingMessage, now: number): string | null {
   const key = followUpKey(msg);
-  const until = awaitingAnswer.get(key);
-  if (until === undefined) return false;
+  const waiting = awaitingAnswer.get(key);
+  if (!waiting) return null;
+  if (waiting.until <= now) {
+    awaitingAnswer.delete(key);
+    return null;
+  }
+  const answer = msg.text.trim();
+  if (!hasChangeDetails(answer) || isBookingRequest(answer) || HAS_CONTACT.test(answer)) return null;
   awaitingAnswer.delete(key);
-  return until > now;
+  return `Flight request:\n${settleDay(waiting.request, answer)}\n\nMore details for it (they complete or replace the ones above):\n${answer}`;
 }
 
-/** After a reply: a question (no prices, ends asking something) waits for this person's answer. */
-export function noteBotQuestion(msg: IncomingMessage, reply: string, isFlightSearch: boolean, now = Date.now()): void {
+/**
+ * After a reply: a question (no prices, ends asking something) about `request`
+ * waits for this person's answer. True when it is waiting.
+ */
+export function noteBotQuestion(msg: IncomingMessage, request: string, reply: string, isFlightSearch: boolean, now = Date.now()): boolean {
   const key = followUpKey(msg);
-  if (!isFlightSearch && reply.trim().slice(-300).includes("?")) awaitingAnswer.set(key, now + FOLLOW_UP_WINDOW_MS);
+  const asking = !isFlightSearch && reply.trim().slice(-300).includes("?");
+  if (asking) awaitingAnswer.set(key, { until: now + FOLLOW_UP_WINDOW_MS, request });
   else awaitingAnswer.delete(key);
+  return asking;
 }
 
 // Which text to search, or null to stay silent. Groups AND private chats
@@ -259,7 +312,7 @@ export function quoteRequestFor(msg: IncomingMessage, tagged: boolean, now = Dat
     awaitingAnswer.delete(followUpKey(msg));
     return asked;
   }
-  return takeFollowUp(msg, now) ? msg.text.trim() : null;
+  return takeFollowUp(msg, now);
 }
 
 export async function handleSearchOnlyMessage(msg: IncomingMessage, sender: MessageSender): Promise<void> {
@@ -271,7 +324,7 @@ export async function handleSearchOnlyMessage(msg: IncomingMessage, sender: Mess
     sender.markInbound?.("IGNORED", msg.isGroup ? "group_no_q" : "private_no_q");
     return;
   }
-  const message = asked;
+  const message = splitJoinedCodes(asked);
   if (!message) {
     sender.markInbound?.("IGNORED", "empty_after_mention");
     return;
@@ -304,7 +357,13 @@ export async function handleSearchOnlyMessage(msg: IncomingMessage, sender: Mess
   queue.texts.add(textKey);
   // Acknowledge now, even when it has to wait its turn.
   if (isSearch) await reply(waitsBehind > 0 ? replyText("search.ack_queued") : replyText("general.ack"));
-  const turn = queue.tail.then(() => runSearchOnly(msg, message, reply, sender));
+  const turn = queue.tail.then(async () => {
+    for (const { day, message: search } of perDay(message)) {
+      const dayReply = day ? (text: string) => reply(`*${day[0].toUpperCase()}${day.slice(1)}*\n${text}`) : reply;
+      // A question is about the whole request, so it is asked once, not per day.
+      if (await runSearchOnly(msg, message, search, dayReply, sender)) break;
+    }
+  });
   queue.tail = turn.catch(() => {});
   try {
     await turn;
@@ -318,12 +377,14 @@ export async function handleSearchOnlyMessage(msg: IncomingMessage, sender: Mess
 const MAX_QUEUED_PER_CHAT = 3;
 const chatQueues = new Map<string, { tail: Promise<void>; size: number; texts: Set<string> }>();
 
+/** Searches `message` (all of `request`, or one of its days). True when the bot asked a question instead. */
 async function runSearchOnly(
   msg: IncomingMessage,
+  request: string,
   message: string,
   reply: (text: string) => Promise<void>,
   sender: MessageSender
-): Promise<void> {
+): Promise<boolean> {
   const sessionKey = `whatsapp:${msg.chatId}`;
   let stopTyping = keepTyping(() => sender.setTyping(msg.chatId));
   let followUp: Awaited<ReturnType<typeof askAssistant>>["followUp"];
@@ -332,17 +393,18 @@ async function runSearchOnly(
     // the return quote from a second request (see askReturnLeg).
     const result = await askAssistant(sessionKey, msg.senderName, message, { searchOnly: true, splitRoundTrip: true });
     stopTyping();
-    noteBotQuestion(msg, result.reply, !!result.isFlightSearch);
+    const asked = noteBotQuestion(msg, request, result.reply, !!result.isFlightSearch);
     await reply(result.reply);
+    if (asked) return true;
     followUp = result.followUp;
   } catch (err) {
     stopTyping();
     console.error(`[whatsapp] search-only assistant call failed for chat ${msg.chatId}:`, err);
     sender.markInbound?.("FAILED", "assistant_error", err instanceof Error ? err.message : String(err));
     await reply(replyText("search.unreachable"));
-    return;
+    return false;
   }
-  if (!followUp) return;
+  if (!followUp) return false;
 
   // The return leg: its own request and its own error message — the
   // outbound quote above is already sent whatever happens here.
@@ -357,4 +419,5 @@ async function runSearchOnly(
     console.error(`[whatsapp] return-leg call failed for chat ${msg.chatId}:`, err);
     await reply(replyText("search.return_leg_failed", { origin: followUp.origin, destination: followUp.destination, date: followUp.date }));
   }
+  return false;
 }

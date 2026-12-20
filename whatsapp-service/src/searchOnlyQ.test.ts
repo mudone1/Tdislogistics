@@ -1,5 +1,5 @@
-import { describe, it, expect } from "vitest";
-import { groupQuoteRequest, isBareQuoteTrigger, isQuoteTrigger, noteBotQuestion, quoteRequestFor } from "./searchOnly";
+import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
+import { groupQuoteRequest, isBareQuoteTrigger, handleSearchOnlyMessage, isQuoteTrigger, noteBotQuestion, perDay, quoteRequestFor } from "./searchOnly";
 
 describe("group quotes need Q", () => {
   it("Q at the start asks for a quote", () => {
@@ -37,27 +37,29 @@ describe("replies only on Q, a tag or an answer to the bot's question", () => {
 
   it("takes the answer to the bot's question once, within 15 minutes", () => {
     const now = 1_000_000;
-    noteBotQuestion(priv("Q Lagos to Abuja"), "Which date would you like to travel?", false, now);
-    expect(quoteRequestFor(priv("Friday"), false, now + 60_000)).toBe("Friday");
+    noteBotQuestion(priv("Q Lagos to Abuja"), "Lagos to Abuja", "Which date would you like to travel?", false, now);
+    const asked = quoteRequestFor(priv("Friday"), false, now + 60_000)!;
+    expect(asked).toContain("Lagos to Abuja");
+    expect(asked).toContain("Friday");
     expect(quoteRequestFor(priv("thanks"), false, now + 120_000)).toBeNull();
   });
 
   it("does not wait for an answer after prices or a statement", () => {
-    noteBotQuestion(priv("Q Lagos to Abuja Friday"), "Air Peace ₦120,000. Want another date?", true, 0);
+    noteBotQuestion(priv("Q Lagos to Abuja Friday"), "Lagos to Abuja Friday", "Air Peace ₦120,000. Want another date?", true, 0);
     expect(quoteRequestFor(priv("ok"), false, 1000)).toBeNull();
-    noteBotQuestion(priv("Q Lagos to Abuja Friday"), "No flights found on that date.", false, 0);
+    noteBotQuestion(priv("Q Lagos to Abuja Friday"), "Lagos to Abuja Friday", "No flights found on that date.", false, 0);
     expect(quoteRequestFor(priv("ok"), false, 1000)).toBeNull();
   });
 
   it("an answer after 15 minutes is ignored", () => {
-    noteBotQuestion(priv("Q Lagos"), "Where to?", false, 0);
+    noteBotQuestion(priv("Q Lagos"), "Lagos", "Where to?", false, 0);
     expect(quoteRequestFor(priv("Abuja"), false, 16 * 60_000)).toBeNull();
   });
 
   it("in a group, only the person who was asked can answer without Q", () => {
-    noteBotQuestion(grp("Q Lagos to Abuja", "a@s.whatsapp.net"), "Which date?", false, 0);
+    noteBotQuestion(grp("Q Lagos to Abuja", "a@s.whatsapp.net"), "Lagos to Abuja", "Which date?", false, 0);
     expect(quoteRequestFor(grp("Monday", "b@s.whatsapp.net"), false, 1000)).toBeNull();
-    expect(quoteRequestFor(grp("Friday", "a@s.whatsapp.net"), false, 1000)).toBe("Friday");
+    expect(quoteRequestFor(grp("Friday", "a@s.whatsapp.net"), false, 1000)).toContain("Friday");
   });
 });
 
@@ -132,5 +134,92 @@ describe("Q on a customer's request (TDIS, 2026-12-18)", () => {
     const q = groupQuoteRequest("Q 22 Dec", req, false)!;
     expect(q).toContain("With these changes");
     expect(q).toMatch(/22 dec/i);
+  });
+});
+
+describe("staff chat after the bot's question (TDIS, 2026-12-20)", () => {
+  const from = (text: string, quotedText = "") => ({ chatId: "777@g.us", isGroup: true, senderName: null, text, quotedText, senderId: "p@s.whatsapp.net" });
+  it("chatter gets no reply and the answer after it still works", () => {
+    noteBotQuestion(from("Q"), "Abuja to Lagos", "Which date?", false, 0);
+    expect(quoteRequestFor(from("Checking...", "Abiola Seriki Ayeni\n\nAbvLos\nToday or Tomorrow"), false, 1000)).toBeNull();
+    expect(quoteRequestFor(from("Waiting please"), false, 2000)).toBeNull();
+    const asked = quoteRequestFor(from("tomorrow"), false, 3000)!;
+    expect(asked).toContain("Abuja to Lagos");
+    expect(asked).toContain("tomorrow");
+  });
+  it("another customer's details are not the answer", () => {
+    noteBotQuestion(from("Q"), "Abuja to Lagos", "Which date?", false, 0);
+    expect(quoteRequestFor(from("Mr John Okafor Kano Lagos 22 Dec 08031234567"), false, 1000)).toBeNull();
+    expect(quoteRequestFor(from("B United ABV to LOS 20 Dec 7am"), false, 1000)).toBeNull();
+  });
+});
+
+describe("a request that takes either of two days (TDIS, 2026-12-20)", () => {
+  const req = "Abiola Seriki Ayeni\n\nAbvLos\nToday or Tomorrow\n\n\n\nAny Airline";
+  it("the customer's request in the group: one search per day", () => {
+    const days = perDay(groupQuoteRequest("Q", req, false)!);
+    expect(days.map((d) => d.day)).toEqual(["Today", "Tomorrow"]);
+    expect(days[0].message).toMatch(/abvlos\s+today/i);
+    expect(days[0].message).not.toMatch(/tomorrow/i);
+    expect(days[1].message).toMatch(/abvlos\s+tomorrow/i);
+    expect(days[1].message).not.toMatch(/today/i);
+  });
+  it("other ways to write two days", () => {
+    const days = (t: string) => perDay(t).map((d) => d.day);
+    expect(days("ABV LOS today/tomorrow")).toEqual(["today", "tomorrow"]);
+    expect(days("ABV LOS either Monday or Tuesday")).toEqual(["Monday", "Tuesday"]);
+    expect(days("ABV LOS 22 or 23 Dec")).toEqual(["22 Dec", "23 Dec"]);
+    expect(days("ABV LOS 31 Dec or 1 Jan")).toEqual(["31 Dec", "1 Jan"]);
+    expect(days("ABV LOS 8am - 9am today or tomorrow")).toEqual(["today", "tomorrow"]);
+  });
+  it("one date, a return trip or three days stay one search", () => {
+    for (const t of ["ABV LOS tomorrow", "ABV LOS 22 Dec return 24 Dec", "ABV LOS today or tomorrow, return Friday", "ABV LOS today, tomorrow or Monday", "ABV or LOS tomorrow", "ABV LOS 20/12/2026"]) {
+      expect(perDay(t)).toEqual([{ day: null, message: t }]);
+    }
+  });
+  it("Q with one date replaces both days", () => {
+    const q = groupQuoteRequest("Q tomorrow", req + "\n+234 803 000 0000", false)!;
+    expect(q).not.toMatch(/today or tomorrow/i);
+    expect(q).toMatch(/abvlos/i);
+    expect(perDay(q)).toHaveLength(1);
+  });
+});
+
+describe("what is sent to the group", () => {
+  const send = async (text: string, quotedText: string, replies: object[], senderId = "p@s.whatsapp.net") => {
+    const searched: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init: { body: string }) => {
+      searched.push(JSON.parse(init.body).message);
+      const next = replies.shift();
+      if (!next) throw new Error("site down");
+      return new Response(JSON.stringify(next), { status: 200 });
+    }));
+    const sent: string[] = [];
+    const sender = { sendText: async (_c: string, t: string) => void sent.push(t), setTyping: async () => {} };
+    await handleSearchOnlyMessage({ chatId: "888@g.us", isGroup: true, senderName: null, text, quotedText, senderId }, sender as never);
+    return { searched, sent };
+  };
+  beforeEach(() => void vi.spyOn(console, "error").mockImplementation(() => {}));
+  afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+
+  const req = "AbvLos\nToday or Tomorrow\nAny Airline";
+  it("both days, each labelled", async () => {
+    const { searched, sent } = await send("Q", req, [{ reply: "PRICES A", result: {} }, { reply: "PRICES B", result: {} }]);
+    expect(searched).toHaveLength(2);
+    expect(searched[0]).toMatch(/Abv Los\s+Today/);
+    expect(sent.slice(-2)).toEqual(["*Today*\nPRICES A", "*Tomorrow*\nPRICES B"]);
+  });
+  it("one failed day doesn't hide the other", async () => {
+    const { sent } = await send("Q", req, [{ reply: "PRICES A", result: {} }]);
+    expect(sent.some((t) => t.startsWith("*Today*\nPRICES A"))).toBe(true);
+    expect(sent.at(-1)).toMatch(/^\*Tomorrow\*\n/);
+  });
+  it("a question is asked once, and its answer searches both days", async () => {
+    const first = await send("Q Lagos today or tomorrow", "", [{ reply: "Where to?" }], "z@s.whatsapp.net");
+    expect(first.searched).toHaveLength(1);
+    const second = await send("Abuja", "", [{ reply: "A", result: {} }, { reply: "B", result: {} }], "z@s.whatsapp.net");
+    expect(second.searched).toHaveLength(2);
+    expect(second.searched[0]).toContain("Lagos");
+    expect(second.searched[0]).toContain("Abuja");
   });
 });
