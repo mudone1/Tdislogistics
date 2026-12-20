@@ -5,6 +5,7 @@ import makeWASocket, {
   fetchLatestWaWebVersion,
   downloadMediaMessage,
   normalizeMessageContent,
+  proto,
 } from "@whiskeysockets/baileys";
 import qrcode from "qrcode-terminal";
 import { LoginPool, filePoolStore } from "./loginPool";
@@ -15,6 +16,7 @@ import { join } from "path";
 import { handleIncomingMessage, type IncomingMessage } from "./messageHandler";
 import { handleIncomingImage, isExtractCommand } from "./imageHandler";
 import { handleIncomingPdf } from "./pdfHandler";
+import { UnopenedMessages, closeReason, hasContent, shouldRead, skipAskingOwnPhone } from "./missedMessages";
 import { isAlertsOnCommand, registerAlertChat, saveAdminChatIfNew, startOpsAlerts } from "./opsAlerts";
 
 // The live connection's send, for alerts that outlive one socket (it is
@@ -127,6 +129,7 @@ export function getQRState(): { qr: string | null; status: typeof connectionStat
 // be caught within a recent window, not remembered forever.
 const recentMessageIds = new Set<string>();
 const RECENT_MESSAGE_IDS_MAX = 500;
+const unopened = new UnopenedMessages();
 
 // Wraps Baileys (an unofficial WhatsApp Web protocol client — see the
 // service README for why this is used instead of Meta's official Cloud
@@ -185,6 +188,7 @@ export async function connectWhatsApp(): Promise<void> {
   const sock = makeWASocket({
     version,
     auth: state,
+    placeholderResendCache: skipAskingOwnPhone,
     logger: P({ level: "silent" }) as never, // Baileys' logger type is a structural subset of pino's; silent is all we need
   });
 
@@ -240,8 +244,9 @@ export async function connectWhatsApp(): Promise<void> {
       connectionStatus = "closed";
       const statusCode = (lastDisconnect?.error as { output?: { statusCode?: number } } | undefined)?.output?.statusCode;
       const loggedOut = statusCode === DisconnectReason.loggedOut;
-      console.log(`[whatsapp] connection closed (statusCode=${statusCode}) — ${loggedOut ? "logged out — clearing the login, new QR next" : "reconnecting"}`);
-      opsEvent("CONNECTION_CLOSE", loggedOut ? "ERROR" : "WARN", { detail: { statusCode: statusCode ?? null, loggedOut } });
+      const reason = closeReason(lastDisconnect?.error);
+      console.log(`[whatsapp] connection closed (statusCode=${statusCode}, ${reason}) — ${loggedOut ? "logged out — clearing the login, new QR next" : "reconnecting"}`);
+      opsEvent("CONNECTION_CLOSE", loggedOut ? "ERROR" : "WARN", { detail: { statusCode: statusCode ?? null, loggedOut, reason } });
       setConnectionState("CLOSED");
       if (statusCode === DisconnectReason.restartRequired) {
         // Right after a QR scan WhatsApp asks for a restart, and the phone
@@ -293,12 +298,27 @@ export async function connectWhatsApp(): Promise<void> {
   });
 
   sock.ev.on("messages.upsert", async ({ messages, type }) => {
-    if (type !== "notify") return;
-
     for (const m of messages) {
-      if (!m.message || m.key.fromMe) continue; // ignore the bot's own messages, avoids reply loops
+      if (m.key.fromMe) continue; // ignore the bot's own messages, avoids reply loops
       const chatId = m.key.remoteJid;
       if (!chatId) continue;
+      // Delivered but unreadable: Baileys asks the sender's phone to send it
+      // again, and it then arrives here as a normal message.
+      const couldNotOpen = m.messageStubType === proto.WebMessageInfo.StubType.CIPHERTEXT;
+      if (!m.message || (couldNotOpen && !hasContent(m.message))) {
+        if (couldNotOpen && m.key.id && unopened.failed(m.key.id)) {
+          const why = m.messageStubParameters?.[0] ?? "unknown";
+          console.warn(`[missed] ${chatId} ${m.key.id}: couldn't be opened (${why}), asking the sender's phone again`);
+          if (chatId !== "status@broadcast") opsEvent("MESSAGE_UNOPENED", "INFO", { chatJid: chatId, waMessageId: m.key.id, detail: { reason: why } });
+        }
+        continue;
+      }
+      const again = m.key.id ? unopened.opened(m.key.id) : null;
+      if (again !== null) {
+        console.log(`[missed] ${chatId} ${m.key.id}: arrived again after ${again}s`);
+        if (chatId !== "status@broadcast") opsEvent("MESSAGE_RECOVERED", "INFO", { chatJid: chatId, waMessageId: m.key.id, detail: { seconds: again } });
+      }
+      if (!shouldRead(type, chatId, Number(m.messageTimestamp ?? 0))) continue;
 
       // Baileys can redeliver the same message on reconnect (confirmed
       // live: a real "Copy" acknowledgement went out twice for one message,
@@ -325,6 +345,7 @@ export async function connectWhatsApp(): Promise<void> {
           continue;
         }
       }
+      if (type !== "notify") console.log(`[missed] ${chatId} ${m.key.id}: arrived labelled "${type}", read anyway`);
 
       const inboundId = m.key.id ?? null;
       const contentType = contentTypeOf(normalizeMessageContent(m.message) as Record<string, unknown> | undefined);
