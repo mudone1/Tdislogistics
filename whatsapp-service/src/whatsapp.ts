@@ -51,13 +51,17 @@ const bookingDesk = new BookingDesk(
   fileWatchStore(),
   filePickStore()
 );
-import { PaymentSlips } from "./paymentSlips";
+import { PaymentSlips, fileSlipStore } from "./paymentSlips";
 
 // "Thank you boss" for a customer's payment slip, unless a refund is mentioned.
-const paymentSlips = new PaymentSlips(async (chatId) => {
-  if (isPaused("OCR") || !featureOn("DOCUMENTS")) return;
-  await gateway.send(chatId, { kind: "text", text: replyText("payment.slip_received") }, { workflow: "OCR" });
-});
+const paymentSlips = new PaymentSlips(
+  async (chatId) => {
+    if (isPaused("OCR") || !featureOn("DOCUMENTS")) return false;
+    return (await gateway.send(chatId, { kind: "text", text: replyText("payment.slip_received") }, { workflow: "OCR" })) !== null;
+  },
+  fileSlipStore(),
+  () => connectionStatus === "open"
+);
 import { isPaymentTagReply, handlePaymentTagReply } from "./depositTracking";
 import { isBalanceUpdateMessage, handleBalanceUpdateMessage } from "./balanceUpdateTracking";
 import { startDepositScheduler } from "./depositScheduler";
@@ -261,6 +265,7 @@ export async function connectWhatsApp(): Promise<void> {
       reconnectDelayMs = 2_000;
       connectionStatus = "open";
       console.log("[whatsapp] connected");
+      paymentSlips.resume();
       opsEvent("CONNECTION_OPEN", "INFO");
       setConnectionState("OPEN");
       // A phone-number chat is looked up first: WhatsApp answered a raw

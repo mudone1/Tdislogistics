@@ -1,35 +1,103 @@
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "fs";
+import { dirname, join } from "path";
+
 // Payment slips (TDIS, 2026-12-19): a slip posted as a picture or PDF gets
 // "Thank you boss, ..." a minute later. The wait is for the word "refund":
 // written in the chat, on the slip or in a message replying to it, it means
 // the money went the other way, and nothing is sent.
+//
+// What is waiting is saved, so a restart during that minute no longer loses
+// the thank-you (2026-12-20): it goes out once the number is connected again.
 
 export const SLIP_WAIT_MS = 60_000;
 // "refund" written shortly before the slip counts too.
 const REFUND_BEFORE_MS = 5 * 60_000;
+// After a restart: time for messages sent meanwhile (perhaps "refund") to arrive.
+export const RESUME_WAIT_MS = 30_000;
+// Later than this, a thank-you would only confuse.
+export const TOO_LATE_MS = 30 * 60_000;
+const NOT_CONNECTED_RETRY_MS = 15_000;
 
 export function mentionsRefund(text: string): boolean {
   return /\bre-?fund/i.test(text);
 }
 
+export interface SavedSlips {
+  /** Chat -> when its thank-you is due (epoch ms). */
+  pending: Record<string, number>;
+  /** Chat -> when "refund" was last written there. */
+  refunds: Record<string, number>;
+}
+
+export interface SlipStore {
+  load(): SavedSlips;
+  save(slips: SavedSlips): void;
+}
+
+// On the number's volume, next to its WhatsApp login.
+export function fileSlipStore(): SlipStore {
+  const file = join(process.env.AUTH_DIR || "auth_info", "payment-slips.json");
+  return {
+    load() {
+      try {
+        const saved = existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as Partial<SavedSlips> | null) : null;
+        return { pending: saved?.pending ?? {}, refunds: saved?.refunds ?? {} };
+      } catch (err) {
+        console.error("[payment-slip] couldn't read the saved slips:", err);
+        return { pending: {}, refunds: {} };
+      }
+    },
+    save(slips) {
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(`${file}.tmp`, JSON.stringify(slips));
+      renameSync(`${file}.tmp`, file);
+    },
+  };
+}
+
+export function memorySlipStore(): SlipStore {
+  let saved = JSON.stringify({ pending: {}, refunds: {} });
+  return { load: () => JSON.parse(saved) as SavedSlips, save: (s) => void (saved = JSON.stringify(s)) };
+}
+
 export class PaymentSlips {
-  private readonly pending = new Map<string, ReturnType<typeof setTimeout>>();
-  private readonly refundAt = new Map<string, number>();
+  private readonly pending: Map<string, number>;
+  private readonly refundAt: Map<string, number>;
+  private readonly timers = new Map<string, ReturnType<typeof setTimeout>>();
+  private resumed = false;
 
   constructor(
-    private readonly thank: (chatId: string) => Promise<void>,
+    /** Sends the thank-you; false when it was not sent (paused, or documents off). */
+    private readonly thank: (chatId: string) => Promise<boolean>,
+    private readonly store: SlipStore = memorySlipStore(),
+    private readonly connected: () => boolean = () => true,
     private readonly waitMs = SLIP_WAIT_MS
-  ) {}
+  ) {
+    const saved = store.load();
+    this.pending = new Map(Object.entries(saved.pending));
+    this.refundAt = new Map(Object.entries(saved.refunds));
+  }
+
+  /** Once the number is connected: picks up what was waiting before a restart. */
+  resume(): void {
+    if (this.resumed) return;
+    this.resumed = true;
+    for (const [chatId, dueAt] of [...this.pending]) {
+      if (this.timers.has(chatId)) continue;
+      console.log(`[payment-slip] ${chatId}: was waiting before the restart, picked up again`);
+      this.schedule(chatId, Math.max(dueAt - Date.now(), RESUME_WAIT_MS));
+    }
+  }
 
   /** Every message: its text or caption, and the text of the message it replies to. */
   heard(chatId: string, text: string): void {
     if (!mentionsRefund(text)) return;
     this.refundAt.set(chatId, Date.now());
-    if (this.refundAt.size > 500) this.refundAt.delete(this.refundAt.keys().next().value!);
-    const timer = this.pending.get(chatId);
-    if (!timer) return;
-    clearTimeout(timer);
-    this.pending.delete(chatId);
-    console.log(`[payment-slip] ${chatId}: refund mentioned, staying silent`);
+    if (this.pending.has(chatId)) {
+      this.forget(chatId);
+      console.log(`[payment-slip] ${chatId}: refund mentioned, staying silent`);
+    }
+    this.save();
   }
 
   /** A customer's payment slip was read. Several together get one thank-you. */
@@ -40,12 +108,49 @@ export class PaymentSlips {
       return;
     }
     if (this.pending.has(chatId)) return;
-    this.pending.set(
-      chatId,
-      setTimeout(() => {
-        this.pending.delete(chatId);
-        this.thank(chatId).catch((err) => console.error(`[payment-slip] reply failed for ${chatId}:`, err));
-      }, this.waitMs)
-    );
+    this.pending.set(chatId, Date.now() + this.waitMs);
+    this.save();
+    console.log(`[payment-slip] ${chatId}: slip read, thank-you in ${Math.round(this.waitMs / 1000)}s`);
+    this.schedule(chatId, this.waitMs);
+  }
+
+  private schedule(chatId: string, ms: number): void {
+    this.timers.set(chatId, setTimeout(() => void this.due(chatId), ms));
+  }
+
+  private async due(chatId: string): Promise<void> {
+    const dueAt = this.pending.get(chatId);
+    if (dueAt === undefined) return;
+    if (Date.now() - dueAt > TOO_LATE_MS) {
+      console.warn(`[payment-slip] ${chatId}: too late for a thank-you, dropped`);
+    } else if (!this.connected()) {
+      this.schedule(chatId, NOT_CONNECTED_RETRY_MS);
+      return;
+    } else {
+      // Saved as waiting until it has gone out: the send queues for some seconds.
+      try {
+        const sent = await this.thank(chatId);
+        console.log(`[payment-slip] ${chatId}: ${sent ? "thank-you sent" : "thank-you not sent (paused, or documents off)"}`);
+      } catch (err) {
+        console.error(`[payment-slip] reply failed for ${chatId}:`, err);
+      }
+    }
+    this.forget(chatId);
+    this.save();
+  }
+
+  private forget(chatId: string): void {
+    clearTimeout(this.timers.get(chatId));
+    this.timers.delete(chatId);
+    this.pending.delete(chatId);
+  }
+
+  private save(): void {
+    for (const [chatId, at] of this.refundAt) if (Date.now() - at >= REFUND_BEFORE_MS) this.refundAt.delete(chatId);
+    try {
+      this.store.save({ pending: Object.fromEntries(this.pending), refunds: Object.fromEntries(this.refundAt) });
+    } catch (err) {
+      console.error("[payment-slip] couldn't save the waiting slips:", err);
+    }
   }
 }
