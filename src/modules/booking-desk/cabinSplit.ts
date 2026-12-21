@@ -1,5 +1,5 @@
 import { AIRLINE_NAMES, airlinesNamedIn } from "@/flights/lib/airlines";
-import { toStaffLoginAirline } from "@/modules/staff/airlineLogins";
+import { toDeskAirline } from "@/modules/staff/airlineLogins";
 import { BOOKING_TITLES, mergeBookingRequest, readBookingRequest, type BookingPassenger, type BookingRequest } from "./bookingRequest";
 import { cabinsIn, splitCabins } from "./cabinSections";
 
@@ -22,7 +22,7 @@ function namedAirline(text: string, passengers: BookingPassenger[] = []): Named 
   const names = new Set(passengers.flatMap(nameWords));
   const id = airlinesNamedIn(text.replace(/[\p{L}']+/gu, (w) => (names.has(w.toLowerCase()) ? " " : w)))[0];
   if (!id) return null;
-  const airline = toStaffLoginAirline(id);
+  const airline = toDeskAirline(id);
   return { airline, airlineText: airline ? null : (AIRLINE_NAMES[id] ?? id) };
 }
 

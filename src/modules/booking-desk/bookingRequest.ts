@@ -4,7 +4,7 @@ import { findAirlineNames } from "@/flights/lib/airlines";
 import { parseFlightQuery } from "@/modules/travel-assistant/parser/parseFlightQuery";
 import { EMAIL_SEARCH_RE, findPhoneInText, normalizePhone } from "@/modules/travel-assistant/contactFields";
 import { caseAsWritten, splitPassengerName } from "./passengerName";
-import { STAFF_LOGIN_AIRLINES, STAFF_LOGIN_AIRLINE_NAMES, toStaffLoginAirline, type StaffLoginAirline } from "@/modules/staff/airlineLogins";
+import { DESK_AIRLINES, STAFF_LOGIN_AIRLINE_NAMES, toDeskAirline, type DeskAirline } from "@/modules/staff/airlineLogins";
 
 // Reads a WhatsApp booking request ("B United Abuja to Lagos tomorrow 7am,
 // Mr John Okafor, 0803..., john@x.com") into what a book-on-hold needs, and
@@ -24,7 +24,7 @@ export interface BookingPassenger {
 }
 
 export interface BookingRequest {
-  airline: StaffLoginAirline | null;
+  airline: DeskAirline | null;
   airlineText: string | null; // what the customer wrote, when it isn't one we book
   origin: string | null;
   destination: string | null;
@@ -171,7 +171,7 @@ export async function readBookingRequest(text: string): Promise<BookingRequest> 
 
   const plain = parseFlightQuery(text);
   const airlineText = typeof ai.airline === "string" && ai.airline.trim() ? ai.airline.trim() : null;
-  const airline = toStaffLoginAirline(airlineText) ?? airlineFromText(airlineText ?? "") ?? airlineFromText(text);
+  const airline = toDeskAirline(airlineText) ?? airlineFromText(airlineText ?? "") ?? airlineFromText(text);
   const aiPassengers = Array.isArray(ai.passengers) && ai.passengers.length > 0 ? ai.passengers : titledLines(text);
   if (aiPassengers !== ai.passengers && aiPassengers.length > 0) console.warn(`[booking-desk] AI gave no passengers; read ${aiPassengers.length} from titled lines`);
   const passengers = aiPassengers
@@ -223,7 +223,7 @@ export async function readBookingRequest(text: string): Promise<BookingRequest> 
  * passengerName.ts (the airline decides the order). Falls back to the AI's
  * own firstName/lastName when it gave no fullName.
  */
-function nameBoxes(p: Record<string, unknown>, airline: StaffLoginAirline | null, text: string): { firstName: string; lastName: string } {
+function nameBoxes(p: Record<string, unknown>, airline: DeskAirline | null, text: string): { firstName: string; lastName: string } {
   const full = cleanName(p.fullName) || [cleanName(p.firstName), cleanName(p.lastName)].filter(Boolean).join(" ");
   const femaleNames = Array.isArray(p.femaleNames) ? p.femaleNames.filter((w): w is string => typeof w === "string") : [];
   return splitPassengerName({ fullName: caseAsWritten(full, text), airline, title: typeof p.title === "string" ? p.title : null, gender: p.gender, femaleNames });
@@ -347,9 +347,9 @@ export function fixRepeatedSurname<T extends { firstName: string; lastName: stri
   return { ...p, firstName: words.filter((w) => w.toLowerCase() !== last).join(" ") };
 }
 
-function airlineFromText(text: string): StaffLoginAirline | null {
+function airlineFromText(text: string): DeskAirline | null {
   const t = text.toLowerCase();
-  const named = findAirlineNames(t).ids.map((id) => toStaffLoginAirline(id)).find(Boolean);
+  const named = findAirlineNames(t).ids.map((id) => toDeskAirline(id)).find(Boolean);
   if (named) return named;
   if (/\bunited\b/.test(t)) return "UNITED";
   if (/\benugu\s*air\b/.test(t)) return "ENUGU";
@@ -365,7 +365,7 @@ export function missingDetails(req: BookingRequest, today = lagosToday()): strin
   if (!req.airline) {
     missing.push(
       req.airlineText
-        ? `airline — we book on hold for ${STAFF_LOGIN_AIRLINES.filter((a) => a !== "UNITED_USF").map((a) => STAFF_LOGIN_AIRLINE_NAMES[a]).join(", ")} (not ${req.airlineText})`
+        ? `airline — we book on hold for ${DESK_AIRLINES.filter((a) => a !== "UNITED_USF").map((a) => STAFF_LOGIN_AIRLINE_NAMES[a]).join(", ")} (not ${req.airlineText})`
         : "airline"
     );
   }

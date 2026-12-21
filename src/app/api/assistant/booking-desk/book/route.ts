@@ -1,6 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import { startBookOnHold } from "@/modules/travel-assistant/booking/startBookOnHold";
-import { bookingLoginsFor, toStaffLoginAirline } from "@/modules/staff/airlineLogins";
+import { bookingLoginsFor, toDeskAirline } from "@/modules/staff/airlineLogins";
 import { bookingDeskAuthorized, unauthorized } from "@/modules/booking-desk/internalAuth";
 import type { BookingRequest } from "@/modules/booking-desk/bookingRequest";
 
@@ -21,7 +21,7 @@ export async function POST(req: Request) {
     groupName?: string;
   };
   const r = body.request;
-  const airline = toStaffLoginAirline(r?.airline);
+  const airline = toDeskAirline(r?.airline);
   if (!r || !airline || !r.origin || !r.destination || !r.date || !r.phone || !r.email || !r.passengers?.length) {
     return Response.json({ error: "Booking details incomplete" }, { status: 400 });
   }

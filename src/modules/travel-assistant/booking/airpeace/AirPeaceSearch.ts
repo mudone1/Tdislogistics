@@ -1,5 +1,6 @@
 import type { Page } from "playwright";
 import { requireSignedIn, readPortalPage } from "./savedSession";
+import { CRANE_PORTALS, portalUrl, type CraneAirline } from "../crane/cranePortals";
 
 /**
  * Air Peace agent portal search (look only: it never picks a flight).
@@ -55,8 +56,9 @@ export function noFlightsMessage(text: string): string | null {
 }
 
 /** Fills the New Reservation form through the page's own widgets and reads the results. */
-export async function searchAirPeace(page: Page, q: AirPeaceQuery): Promise<AirPeaceFlight[]> {
-  await page.goto(AIRPEACE_SEARCH_URL, { waitUntil: "domcontentloaded", timeout: 30000 });
+export async function searchAirPeace(page: Page, q: AirPeaceQuery, airline: CraneAirline = "AIRPEACE"): Promise<AirPeaceFlight[]> {
+  const { name } = CRANE_PORTALS[airline];
+  await page.goto(portalUrl(airline, "JSF/RezvEntry.xhtml"), { waitUntil: "domcontentloaded", timeout: 30000 });
   await page.waitForSelector("#depPort", { state: "attached", timeout: 20000 }).catch(() => {});
   requireSignedIn(await readPortalPage(page));
 
@@ -80,7 +82,7 @@ export async function searchAirPeace(page: Page, q: AirPeaceQuery): Promise<AirP
     { q, date: `${d}/${m}/${y}` }
   );
   if (set.from !== q.from || set.to !== q.to) {
-    throw new Error(`Air Peace doesn't offer ${q.from} to ${q.to} in its search list.`);
+    throw new Error(`${name} doesn't offer ${q.from} to ${q.to} in its search list.`);
   }
 
   await Promise.all([
@@ -94,7 +96,7 @@ export async function searchAirPeace(page: Page, q: AirPeaceQuery): Promise<AirP
   // Only this search's route and day (the page could show another search of the same session).
   const flights = parseAvailability(text).filter((f) => f.from === q.from && f.to === q.to && f.departs.startsWith(q.dateISO));
   if (flights.length === 0 && !/Availability\.xhtml/.test(page.url())) {
-    throw new Error(`Air Peace didn't show results. ${noFlightsMessage(text) ?? "The search page stayed open."}`);
+    throw new Error(`${name} didn't show results. ${noFlightsMessage(text) ?? "The search page stayed open."}`);
   }
   return flights;
 }

@@ -3,6 +3,8 @@ import { decryptSecret, encryptSecret } from "@/modules/airline-connectors/servi
 import { UserCredentialRepository } from "@/modules/airline-connectors/storage/UserCredentialRepository";
 import { STAFF_LOGIN_AIRLINES, STAFF_LOGIN_AIRLINE_NAMES, toStaffLoginAirline } from "@/modules/staff/airlineLogins";
 import { requireStaff, staffErrorResponse } from "@/modules/staff/staffAuth";
+import { isCraneAirline } from "@/modules/travel-assistant/booking/crane/cranePortals";
+import { clearSignInAlert, forgetSignIn } from "@/modules/travel-assistant/booking/airpeace/sessionStore";
 
 export const dynamic = "force-dynamic";
 
@@ -47,13 +49,18 @@ export async function POST(req: Request) {
     const airline = toStaffLoginAirline(body.airline);
     const username = typeof body.username === "string" ? body.username.trim() : "";
     const password = typeof body.password === "string" ? body.password : "";
-    if (!airline) return Response.json({ error: "Choose one of: United, Enugu Air, Rano Air, XeJet, ValueJet" }, { status: 400 });
+    if (!airline) return Response.json({ error: `Choose one of: ${Object.values(STAFF_LOGIN_AIRLINE_NAMES).join(", ")}` }, { status: 400 });
     if (!username || !password) return Response.json({ error: "Username and password are both required" }, { status: 400 });
     await UserCredentialRepository.upsert(staff.id, airline, {
       encryptedUsername: encryptSecret(username),
       encryptedPassword: encryptSecret(password),
     });
     await UserCredentialRepository.setConnectionStatus(staff.id, airline, "CONFIGURED");
+    // Air Peace, Aero, Ibom, Arik: the bot signs in afresh with this login on the next quote.
+    if (isCraneAirline(airline)) {
+      await forgetSignIn(airline);
+      await clearSignInAlert(airline);
+    }
     console.log(`[staff] ${staff.email} saved a ${airline} login`);
     return Response.json({ ok: true });
   } catch (err) {

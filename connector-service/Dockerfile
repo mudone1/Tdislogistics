@@ -18,6 +18,10 @@ COPY package.json ./package.json
 RUN cd connector-service && npm install
 RUN chmod -R +x connector-service/node_modules/.bin
 
+# Microsoft Edge for the Crane airlines' agent portals (Air Peace, Aero, Ibom,
+# Arik), as TDIS asked (2026-12-21). Chromium stays for every other airline.
+RUN cd connector-service && npx playwright install --with-deps msedge
+
 RUN ln -s /app/connector-service/node_modules /app/node_modules
 
 # Now copy the actual source: the connector-service itself, EVERY shared

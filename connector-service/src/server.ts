@@ -13,9 +13,10 @@ import { searchRanoAirFlights } from "../../src/modules/travel-assistant/search/
 import { searchValueJetFlights } from "../../src/modules/travel-assistant/search/valuejet/ValueJetSearch";
 import { searchTravelportForAssistant } from "./travelport/travelportAdapter";
 import { searchTravelAtalForAssistant } from "./travelatal/travelatalAdapter";
-import { airPeaceSearcher, airPeaceFinalFare, flyBroSearcher, flyBroRouteCheck } from "./flybro/FlyBroSearch";
-import { airPeaceAgentFirst } from "../../src/modules/travel-assistant/search/airpeace/AirPeaceAgentSearch";
+import { aeroFinalFare, airPeaceSearcher, airPeaceFinalFare, arikFinalFare, flyBroSearcher, flyBroRouteCheck, ibomFinalFare } from "./flybro/FlyBroSearch";
+import { craneAgentFirst } from "../../src/modules/travel-assistant/search/airpeace/AirPeaceAgentSearch";
 import { takeSignInAlert } from "../../src/modules/travel-assistant/booking/airpeace/sessionStore";
+import { CRANE_AIRLINES, CRANE_PORTALS, type CraneAirline } from "../../src/modules/travel-assistant/booking/crane/cranePortals";
 import { bookEnuguAirOnHold } from "../../src/modules/travel-assistant/booking/enugu/EnuguBookOnHold";
 import { bookUnitedNigeriaOnHold, bookUnitedUsfOnHold } from "../../src/modules/travel-assistant/booking/united/UnitedBookOnHold";
 import { bookRanoAirOnHold } from "../../src/modules/travel-assistant/booking/rano/RanoBookOnHold";
@@ -40,6 +41,14 @@ import type { BookingJob, BookingStage } from "@prisma/client";
 import { randomUUID } from "node:crypto";
 import { browserQueueStats, containerMemory } from "../../src/modules/travel-assistant/search/browserSlots";
 
+// A staff member's saved login for a Crane airline (airline connector page):
+// the most recently saved one. Never logged.
+async function craneLogin(airline: CraneAirline): Promise<{ username: string; password: string } | null> {
+  const creds = (await UserCredentialRepository.listByAirline(airline)).filter((c) => c.encryptedUsername && c.encryptedPassword);
+  const latest = creds.sort((a, b) => +b.updatedAt - +a.updatedAt)[0];
+  return latest ? { username: decryptSecret(latest.encryptedUsername), password: decryptSecret(latest.encryptedPassword) } : null;
+}
+
 const TRAVEL_ASSISTANT_SEARCHERS: Record<string, (query: FlightSearchQuery) => Promise<FlightSearchResult>> = {
   ENUGU: searchEnuguAirFlights,
   UNITED: searchUnitedNigeriaFlights,
@@ -55,12 +64,12 @@ const TRAVEL_ASSISTANT_SEARCHERS: Record<string, (query: FlightSearchQuery) => P
   // stopped giving the bot any fares). The key keeps its old name.
   // GoogleFlightsSearch.ts and DuffelSearch.ts stay, unused, for later.
   GOOGLEFLIGHTS: searchTravelAtalForAssistant,
-  // Air Peace: TDIS's own agent portal (signed in once by staff), FlyBro when
-  // it can't be used. Aero, Arik, Ibom: fares via FlyBro, with a markup per airline.
-  AIRPEACE: airPeaceAgentFirst(airPeaceSearcher(), airPeaceFinalFare),
-  AERO: flyBroSearcher("AERO"),
-  ARIK: flyBroSearcher("ARIK"),
-  IBOM: flyBroSearcher("IBOM"),
+  // Air Peace, Aero, Arik, Ibom: TDIS's own agent portals in Edge, signed in
+  // with a staff member's saved login; FlyBro when the portal can't be used.
+  AIRPEACE: craneAgentFirst("AIRPEACE", airPeaceSearcher(), airPeaceFinalFare, craneLogin),
+  AERO: craneAgentFirst("AERO", flyBroSearcher("AERO"), aeroFinalFare, craneLogin),
+  ARIK: craneAgentFirst("ARIK", flyBroSearcher("ARIK"), arikFinalFare, craneLogin),
+  IBOM: craneAgentFirst("IBOM", flyBroSearcher("IBOM"), ibomFinalFare, craneLogin),
 };
 
 // Short-lived, in-memory, single-process cache — fine for this workload
@@ -661,12 +670,16 @@ async function unitedUsfLogin(userId: string): Promise<{ userId: string; credent
   }
 }
 
-// POST — the booking desk, every few minutes: "Air Peace needs a sign-in",
-// once, for the control room. { alert: { since, reason } | null }.
-app.post("/internal/airpeace/signin-alert", async (_req, res) => {
+// POST — the booking desk, every few minutes: "<airline> needs a sign-in",
+// once each, for the control room. { alerts: [{ airline, name, since, reason }] }.
+app.post("/internal/crane/signin-alerts", async (_req, res) => {
   try {
-    const alert = await takeSignInAlert();
-    res.json({ alert: alert ? { since: alert.since, reason: alert.reason } : null });
+    const alerts = [];
+    for (const airline of CRANE_AIRLINES) {
+      const alert = await takeSignInAlert(airline);
+      if (alert) alerts.push({ airline, name: CRANE_PORTALS[airline].name, since: alert.since, reason: alert.reason });
+    }
+    res.json({ alerts });
   } catch (err) {
     res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
   }

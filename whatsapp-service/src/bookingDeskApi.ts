@@ -149,11 +149,11 @@ export const bookingDeskApi: DeskApi = {
     });
   },
 
-  async airPeaceSignInAlert() {
-    const res = await fetch(`${connectorBase()}/internal/airpeace/signin-alert`, { method: "POST", headers: headers(), signal: AbortSignal.timeout(15_000) });
-    const body = (await res.json().catch(() => null)) as { error?: string; alert?: { since: string; reason: string } | null } | null;
-    if (!res.ok) throw new Error(body?.error || `Air Peace sign-in check returned HTTP ${res.status}`);
-    return body?.alert ?? null;
+  async craneSignInAlerts() {
+    const res = await fetch(`${connectorBase()}/internal/crane/signin-alerts`, { method: "POST", headers: headers(), signal: AbortSignal.timeout(20_000) });
+    const body = (await res.json().catch(() => null)) as { error?: string; alerts?: { name: string; since: string; reason: string }[] } | null;
+    if (!res.ok) throw new Error(body?.error || `Airline sign-in check returned HTTP ${res.status}`);
+    return body?.alerts ?? [];
   },
 
   async usfQuote(input) {

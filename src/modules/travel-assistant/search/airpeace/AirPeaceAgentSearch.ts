@@ -1,15 +1,20 @@
-import { chromium, type Browser } from "playwright";
+import { chromium, type Browser, type BrowserContext, type Page } from "playwright";
 import type { FareClassOption, FlightOption, FlightSearchQuery, FlightSearchResult } from "../../core/types";
 import { searchAirPeace, type AirPeaceFlight } from "../../booking/airpeace/AirPeaceSearch";
 import { StaffSignInNeeded } from "../../booking/airpeace/savedSession";
-import { raiseSignInAlert, refreshSignIn, signInAlert, storedSignIn } from "../../booking/airpeace/sessionStore";
+import { raiseSignInAlert, refreshSignIn, signInAlert, storeSignIn, storedSignIn } from "../../booking/airpeace/sessionStore";
+import { CRANE_PORTALS, craneBrowserChannel, type CraneAirline } from "../../booking/crane/cranePortals";
+import { craneSignIn, type CraneLogin } from "../../booking/crane/craneSignIn";
 import { withBrowserSlot } from "../browserSlots";
 
 /**
- * Air Peace quotes from TDIS's own agent portal, signed in once by a staff
- * member (TDIS, 2026-12-21). FlyBro stays as the fallback: used when there's no
- * sign-in, when it has run out (the control room is asked once), for London and
- * Premium Economy, and whenever the portal search fails.
+ * Air Peace, Aero, Ibom and Arik quotes from TDIS's own agent portals (all on
+ * Crane), in Microsoft Edge (TDIS, 2026-12-21). The bot uses the saved
+ * session; when it has run out it signs in with a staff member's saved login
+ * (airline connector page). FlyBro stays the fallback: no session and no
+ * login, international routes and Premium Economy, a busy portal, nothing
+ * found, or any failure. A refused login or a security check stops the portal
+ * for that airline and the control room is told once.
  */
 
 // Domestic airports the portal search is used for (both ends).
@@ -32,7 +37,12 @@ export function portalCabins(query: Pick<FlightSearchQuery, "origin" | "destinat
 }
 
 /** One quote line per flight number, with a fare class per cabin searched. */
-export function toFlightOptions(byCabin: { cabin: Cabin; flights: AirPeaceFlight[] }[], date: string, finalFare: (portalFare: number) => number): FlightOption[] {
+export function toFlightOptions(
+  byCabin: { cabin: Cabin; flights: AirPeaceFlight[] }[],
+  date: string,
+  finalFare: (portalFare: number) => number,
+  airlineName = "Air Peace"
+): FlightOption[] {
   const byFlight = new Map<string, FlightOption>();
   for (const { cabin, flights } of byCabin) {
     for (const f of flights) {
@@ -54,7 +64,7 @@ export function toFlightOptions(byCabin: { cabin: Cabin; flights: AirPeaceFlight
       }
       const minutes = (Date.parse(`${f.arrives}:00Z`) - Date.parse(`${f.departs}:00Z`)) / 60_000;
       byFlight.set(f.flightNo, {
-        airline: "Air Peace",
+        airline: airlineName,
         flightNumber: f.flightNo,
         departureTime: f.departs.slice(11, 16),
         arrivalTime: f.arrives.slice(11, 16),
@@ -64,7 +74,7 @@ export function toFlightOptions(byCabin: { cabin: Cabin; flights: AirPeaceFlight
         currency: f.currency,
         seatStatus: null,
         fareClasses: [fareClass],
-        raw: `Air Peace portal ${f.flightNo} ${f.departs.slice(11, 16)}`,
+        raw: `${airlineName} portal ${f.flightNo} ${f.departs.slice(11, 16)}`,
       });
     }
   }
@@ -74,33 +84,31 @@ export function toFlightOptions(byCabin: { cabin: Cabin; flights: AirPeaceFlight
 let sharedBrowser: Browser | null = null;
 async function browser(): Promise<Browser> {
   if (sharedBrowser?.isConnected()) return sharedBrowser;
-  // AIRPEACE_BROWSER_CHANNEL=msedge for a run on a Windows computer (the server has Chromium).
-  const channel = process.env.AIRPEACE_BROWSER_CHANNEL || undefined;
-  sharedBrowser = await chromium.launch({ headless: true, channel, args: ["--no-sandbox", "--disable-setuid-sandbox"] });
+  sharedBrowser = await chromium.launch({ headless: true, channel: craneBrowserChannel(), args: ["--no-sandbox", "--disable-setuid-sandbox"] });
   sharedBrowser.on("disconnected", () => (sharedBrowser = null));
   return sharedBrowser;
 }
 
 // The sign-in is written back at most this often (it keeps it from going stale).
 const REFRESH_MS = 10 * 60_000;
-let lastRefresh = 0;
+const lastRefresh = new Map<CraneAirline, number>();
 
-// One portal search at a time: every search shares the one Air Peace session,
-// and the portal keeps the current search in it. A quote that would wait
-// longer than this gets FlyBro's fares instead.
+// One portal search at a time per airline: every search shares that airline's
+// session, and the portal keeps the current search in it. A quote that would
+// wait longer than this gets FlyBro's fares instead.
 export const MAX_TURN_WAIT_MS = 20_000;
-let queue: Promise<unknown> = Promise.resolve();
+const queues = new Map<string, Promise<unknown>>();
 
 export class PortalBusyError extends Error {
   constructor() {
-    super("The Air Peace portal is busy with another search");
+    super("The airline's portal is busy with another search");
     this.name = "PortalBusyError";
   }
 }
 
-/** Runs after the searches already waiting; refused when its turn doesn't come in time. */
-export function inTurn<T>(run: () => Promise<T>, maxWaitMs = MAX_TURN_WAIT_MS): Promise<T> {
-  const before = queue;
+/** Runs after the searches already waiting (same lane); refused when its turn doesn't come in time. */
+export function inTurn<T>(run: () => Promise<T>, maxWaitMs = MAX_TURN_WAIT_MS, lane = "AIRPEACE"): Promise<T> {
+  const before = queues.get(lane) ?? Promise.resolve();
   let timedOut = false;
   const mine = (async () => {
     const waited = await Promise.race([before.then(() => true, () => true), new Promise<false>((r) => setTimeout(() => r(false), maxWaitMs).unref?.())]);
@@ -111,62 +119,113 @@ export function inTurn<T>(run: () => Promise<T>, maxWaitMs = MAX_TURN_WAIT_MS): 
     return run();
   })();
   // The next search waits for this one to finish (or for the one it was waiting on, when it gave up).
-  queue = mine.catch(() => (timedOut ? before.catch(() => {}) : undefined));
+  queues.set(lane, mine.catch(() => (timedOut ? before.catch(() => {}) : undefined)));
   return mine;
 }
 
-async function searchPortal(query: FlightSearchQuery, cabins: Cabin[], finalFare: (fare: number) => number): Promise<FlightSearchResult> {
-  const { state } = await storedSignIn();
-  return inTurn(() => withBrowserSlot(`airpeace-agent ${query.origin}-${query.destination} ${query.date}`, async () => {
-    const context = await (await browser()).newContext({ storageState: state, viewport: { width: 1400, height: 1000 } });
-    try {
-      // One after the other: the portal keeps the current search in the
-      // session, so two at once could show one cabin's results as the other's.
-      const page = await context.newPage();
-      const byCabin: { cabin: Cabin; flights: Awaited<ReturnType<typeof searchAirPeace>> }[] = [];
-      for (const cabin of cabins) {
-        byCabin.push({ cabin, flights: await searchAirPeace(page, { from: query.origin, to: query.destination, dateISO: query.date, cabin }) });
-      }
-      if (Date.now() - lastRefresh > REFRESH_MS) {
-        lastRefresh = Date.now();
-        await refreshSignIn(await context.storageState()).catch((err) => console.warn(`[airpeace-agent] couldn't keep the sign-in: ${err}`));
-      }
-      return { query, options: toFlightOptions(byCabin, query.date, finalFare), searchedAt: new Date().toISOString() };
-    } finally {
-      await context.close().catch(() => {});
-    }
-  }));
+/** A staff member's saved login for this airline (airline connector page), or null. */
+export type LoginSource = (airline: CraneAirline) => Promise<CraneLogin | null>;
+
+async function searchCabins(page: Page, airline: CraneAirline, query: FlightSearchQuery, cabins: Cabin[]) {
+  // One after the other: the portal keeps the current search in the session.
+  const byCabin: { cabin: Cabin; flights: AirPeaceFlight[] }[] = [];
+  for (const cabin of cabins) {
+    byCabin.push({ cabin, flights: await searchAirPeace(page, { from: query.origin, to: query.destination, dateISO: query.date, cabin }, airline) });
+  }
+  return byCabin;
 }
 
-/** The agent portal first; FlyBro when the portal can't be used or finds nothing. */
-export function airPeaceAgentFirst(
+async function searchPortal(
+  airline: CraneAirline,
+  query: FlightSearchQuery,
+  cabins: Cabin[],
+  finalFare: (fare: number) => number,
+  loginFor: LoginSource
+): Promise<FlightSearchResult> {
+  const saved = await storedSignIn(airline).catch((err) => {
+    if (err instanceof StaffSignInNeeded) return null;
+    throw err;
+  });
+  const tag = `${CRANE_PORTALS[airline].configModule}-agent`;
+  return inTurn(
+    () =>
+      withBrowserSlot(`${tag} ${query.origin}-${query.destination} ${query.date}`, async () => {
+        const context: BrowserContext = await (await browser()).newContext({ ...(saved ? { storageState: saved.state } : {}), viewport: { width: 1400, height: 1000 } });
+        try {
+          let byCabin: { cabin: Cabin; flights: AirPeaceFlight[] }[];
+          try {
+            if (!saved) throw new StaffSignInNeeded("no-session");
+            byCabin = await searchCabins(await context.newPage(), airline, query, cabins);
+          } catch (err) {
+            // The session ran out (or there is none): sign in with a saved login.
+            if (!(err instanceof StaffSignInNeeded) || err.reason === "security-check") throw err;
+            const login = await loginFor(airline);
+            if (!login) throw err;
+            console.log(`[${tag}] signing in with a saved login (${err.reason})`);
+            const page = await craneSignIn(context, airline, login);
+            byCabin = await searchCabins(page, airline, query, cabins);
+            await storeSignIn(await context.storageState(), airline);
+            lastRefresh.set(airline, Date.now());
+          }
+          if (Date.now() - (lastRefresh.get(airline) ?? 0) > REFRESH_MS) {
+            lastRefresh.set(airline, Date.now());
+            await refreshSignIn(await context.storageState(), airline).catch((e) => console.warn(`[${tag}] couldn't keep the sign-in: ${e}`));
+          }
+          return { query, options: toFlightOptions(byCabin, query.date, finalFare, CRANE_PORTALS[airline].name), searchedAt: new Date().toISOString() };
+        } finally {
+          await context.close().catch(() => {});
+        }
+      }),
+    MAX_TURN_WAIT_MS,
+    airline
+  );
+}
+
+type Portal = (airline: CraneAirline, query: FlightSearchQuery, cabins: Cabin[], finalFare: (fare: number) => number, loginFor: LoginSource) => Promise<FlightSearchResult>;
+
+/** The airline's agent portal first; FlyBro when the portal can't be used or finds nothing. */
+export function craneAgentFirst(
+  airline: CraneAirline,
   fallback: (query: FlightSearchQuery) => Promise<FlightSearchResult>,
-  finalFare: (portalFare: number) => number,
-  portal: typeof searchPortal = searchPortal
+  finalFare: (portalFare: number, query: FlightSearchQuery) => number,
+  loginFor: LoginSource = async () => null,
+  portal: Portal = searchPortal
 ): (query: FlightSearchQuery) => Promise<FlightSearchResult> {
+  const tag = `${CRANE_PORTALS[airline].configModule}-agent`;
   return async (query) => {
     const cabins = portalCabins(query);
     if (!cabins) return fallback(query);
-    const alert = await signInAlert().catch(() => null);
+    // Stopped until someone signs in or saves a new login (a refused login is never retried on its own).
+    const alert = await signInAlert(airline).catch(() => null);
     if (alert) return fallback(query);
     const started = Date.now();
     try {
-      const result = await portal(query, cabins, finalFare);
+      const result = await portal(airline, query, cabins, (fare) => finalFare(fare, query), loginFor);
       if (result.options.length > 0) {
-        console.log(`[airpeace-agent] ${query.origin}-${query.destination} ${query.date} ${cabins.join("+")}: ${result.options.length} flight(s) in ${Date.now() - started}ms`);
+        console.log(`[${tag}] ${query.origin}-${query.destination} ${query.date} ${cabins.join("+")}: ${result.options.length} flight(s) in ${Date.now() - started}ms`);
         return result;
       }
-      console.log(`[airpeace-agent] ${query.origin}-${query.destination} ${query.date}: no flights on the portal, asking FlyBro`);
+      console.log(`[${tag}] ${query.origin}-${query.destination} ${query.date}: no flights on the portal, asking FlyBro`);
     } catch (err) {
       if (err instanceof StaffSignInNeeded && err.reason === "no-session") {
-        // Never set up (or forgotten): nothing to tell the control room.
+        // No session and no saved login: nothing to tell the control room.
       } else if (err instanceof StaffSignInNeeded) {
-        console.warn(`[airpeace-agent] sign-in needed: ${err.reason}`);
-        await raiseSignInAlert(err.message).catch((e) => console.warn(`[airpeace-agent] couldn't save the alert: ${e}`));
+        console.warn(`[${tag}] sign-in needed: ${err.message}`);
+        await raiseSignInAlert(err.message, airline).catch((e) => console.warn(`[${tag}] couldn't save the alert: ${e}`));
       } else {
-        console.warn(`[airpeace-agent] ${query.origin}-${query.destination} ${query.date} failed after ${Date.now() - started}ms, using FlyBro: ${err instanceof Error ? err.message : err}`);
+        console.warn(`[${tag}] ${query.origin}-${query.destination} ${query.date} failed after ${Date.now() - started}ms, using FlyBro: ${err instanceof Error ? err.message : err}`);
       }
     }
     return fallback(query);
   };
+}
+
+/** Air Peace (kept for the tests and callers written before the other airlines). */
+export function airPeaceAgentFirst(
+  fallback: (query: FlightSearchQuery) => Promise<FlightSearchResult>,
+  finalFare: (portalFare: number) => number,
+  portal?: (query: FlightSearchQuery, cabins: Cabin[], finalFare: (fare: number) => number) => Promise<FlightSearchResult>,
+  loginFor?: LoginSource
+): (query: FlightSearchQuery) => Promise<FlightSearchResult> {
+  return craneAgentFirst("AIRPEACE", fallback, finalFare, loginFor, portal ? (_a, q, c, f) => portal(q, c, f) : undefined);
 }

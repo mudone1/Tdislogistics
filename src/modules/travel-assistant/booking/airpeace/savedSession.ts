@@ -18,11 +18,12 @@ export type StorageState = Awaited<ReturnType<BrowserContext["storageState"]>>;
 export type PortalPage = "signed-in" | "sign-in" | "security-check" | "unknown";
 
 export class StaffSignInNeeded extends Error {
-  constructor(readonly reason: Exclude<PortalPage, "signed-in"> | "no-session") {
+  constructor(readonly reason: Exclude<PortalPage, "signed-in"> | "no-session", detail?: string) {
     super(
-      reason === "security-check"
-        ? "Air Peace showed a security check, so I stopped. A person has to deal with it, or Air Peace has to allow our robot."
-        : "Air Peace needs a staff member to sign in again."
+      detail ??
+        (reason === "security-check"
+          ? "Air Peace showed a security check, so I stopped. A person has to deal with it, or Air Peace has to allow our robot."
+          : "Air Peace needs a staff member to sign in again.")
     );
     this.name = "StaffSignInNeeded";
   }
