@@ -101,6 +101,10 @@ export async function handleIncomingImage(msg: IncomingImage, sender: MessageSen
     sender.recordExtraction?.({ source, deliberate: checkTicket, result, replied: willReply, durationMs: Date.now() - startedAt }, msg.hasExplicitCommand);
     if (willReply) {
       await sender.sendText(msg.chatId, result.reply!);
+    } else if (msg.hasExplicitCommand) {
+      // X with nothing found used to stay silent, and staff took it as the
+      // bot not working (TDIS, 2026-12-21).
+      await sender.sendText(msg.chatId, replyText("doc.photo_nothing_found"));
     } else if (!msg.isGroup || !msg.messageId) {
       // Not an ID or ticket (group images may still be answered by the
       // deposit check above, so only private chats are marked here).

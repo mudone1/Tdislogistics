@@ -115,6 +115,17 @@ export const TEMPLATES: TemplateDef[] = [
       "I couldn't read that PDF just now — mind trying again in a moment? ({reason})",
   },
   {
+    key: "doc.photo_nothing_found",
+    group: "Documents & photos",
+    audience: "Customers & staff",
+    label: "Nothing found in picture (X)",
+    description:
+      "Someone sent X on a picture and the bot found no ID, ticket or names in it.",
+    placeholders: [],
+    defaultText:
+      "I couldn't find any passenger names on that picture. Please send a clearer screenshot of the ticket, or type the names.",
+  },
+  {
     key: "doc.pdf_nothing_found",
     group: "Documents & photos",
     audience: "Customers & staff",
