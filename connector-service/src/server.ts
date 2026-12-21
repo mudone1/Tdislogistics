@@ -13,7 +13,9 @@ import { searchRanoAirFlights } from "../../src/modules/travel-assistant/search/
 import { searchValueJetFlights } from "../../src/modules/travel-assistant/search/valuejet/ValueJetSearch";
 import { searchTravelportForAssistant } from "./travelport/travelportAdapter";
 import { searchTravelAtalForAssistant } from "./travelatal/travelatalAdapter";
-import { airPeaceSearcher, flyBroSearcher, flyBroRouteCheck } from "./flybro/FlyBroSearch";
+import { airPeaceSearcher, airPeaceFinalFare, flyBroSearcher, flyBroRouteCheck } from "./flybro/FlyBroSearch";
+import { airPeaceAgentFirst } from "../../src/modules/travel-assistant/search/airpeace/AirPeaceAgentSearch";
+import { takeSignInAlert } from "../../src/modules/travel-assistant/booking/airpeace/sessionStore";
 import { bookEnuguAirOnHold } from "../../src/modules/travel-assistant/booking/enugu/EnuguBookOnHold";
 import { bookUnitedNigeriaOnHold, bookUnitedUsfOnHold } from "../../src/modules/travel-assistant/booking/united/UnitedBookOnHold";
 import { bookRanoAirOnHold } from "../../src/modules/travel-assistant/booking/rano/RanoBookOnHold";
@@ -53,8 +55,9 @@ const TRAVEL_ASSISTANT_SEARCHERS: Record<string, (query: FlightSearchQuery) => P
   // stopped giving the bot any fares). The key keeps its old name.
   // GoogleFlightsSearch.ts and DuffelSearch.ts stay, unused, for later.
   GOOGLEFLIGHTS: searchTravelAtalForAssistant,
-  // Air Peace, Aero, Arik, Ibom: fares via FlyBro, with a markup per airline.
-  AIRPEACE: airPeaceSearcher(),
+  // Air Peace: TDIS's own agent portal (signed in once by staff), FlyBro when
+  // it can't be used. Aero, Arik, Ibom: fares via FlyBro, with a markup per airline.
+  AIRPEACE: airPeaceAgentFirst(airPeaceSearcher(), airPeaceFinalFare),
   AERO: flyBroSearcher("AERO"),
   ARIK: flyBroSearcher("ARIK"),
   IBOM: flyBroSearcher("IBOM"),
@@ -657,6 +660,17 @@ async function unitedUsfLogin(userId: string): Promise<{ userId: string; credent
     return null;
   }
 }
+
+// POST — the booking desk, every few minutes: "Air Peace needs a sign-in",
+// once, for the control room. { alert: { since, reason } | null }.
+app.post("/internal/airpeace/signin-alert", async (_req, res) => {
+  try {
+    const alert = await takeSignInAlert();
+    res.json({ alert: alert ? { since: alert.since, reason: alert.reason } : null });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
 
 // POST { userId, airline } — "reset" in the control room: this staff
 // member's saved airline sessions are dropped, so the next try logs in afresh.

@@ -149,6 +149,13 @@ export const bookingDeskApi: DeskApi = {
     });
   },
 
+  async airPeaceSignInAlert() {
+    const res = await fetch(`${connectorBase()}/internal/airpeace/signin-alert`, { method: "POST", headers: headers(), signal: AbortSignal.timeout(15_000) });
+    const body = (await res.json().catch(() => null)) as { error?: string; alert?: { since: string; reason: string } | null } | null;
+    if (!res.ok) throw new Error(body?.error || `Air Peace sign-in check returned HTTP ${res.status}`);
+    return body?.alert ?? null;
+  },
+
   async usfQuote(input) {
     const res = await fetch(`${connectorBase()}/internal/vars/usf-quote`, {
       method: "POST",

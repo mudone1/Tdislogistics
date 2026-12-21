@@ -163,6 +163,8 @@ export interface DeskApi {
   /** Reschedules a United/Enugu/XeJet/Rano ticket: "quote" stops at the amount to pay; "done" went through (nothing to pay). */
   /** "reset": the login's saved airline sessions are dropped (a fresh login next time). */
   forgetSessions?(input: { userId: string; airline: string }): Promise<void>;
+  /** "Air Peace needs a staff member to sign in again", once (then null), for the control room. */
+  airPeaceSignInAlert?(): Promise<{ since: string; reason: string } | null>;
   /** "Q USF ...": fares on the United USF login, one line per flight. */
   usfQuote?(input: { text: string; quoted?: string }): Promise<{ legs: { route: string; date: string; lines: string[]; noPromo: boolean }[] }>;
   reschedule(input: { userId: string; airline: string; pnr: string; text: string; confirmFree?: boolean; time?: string }): Promise<
@@ -623,9 +625,25 @@ export class BookingDesk {
 
   private readonly watcher: SeatWatcher | null;
 
-  /** Goes on with the seats watched before a restart. */
+  /** Goes on with the seats watched before a restart, and checks for an Air Peace sign-in alert. */
   startWatching(): void {
     this.watcher?.start();
+    if (this.api.airPeaceSignInAlert && !this.alertTimer) {
+      this.alertTimer = setInterval(() => void this.checkAirPeaceSignIn(), AIRPEACE_ALERT_EVERY_MS);
+      this.alertTimer.unref?.();
+    }
+  }
+
+  private alertTimer: ReturnType<typeof setInterval> | null = null;
+
+  /** Only a connected desk with a control room takes the alert, so it is posted once, somewhere. */
+  async checkAirPeaceSignIn(): Promise<void> {
+    if (!this.controlRoom.get() || this.io.active?.() === false) return;
+    const alert = await this.api.airPeaceSignInAlert?.().catch((err) => {
+      console.warn("[booking-desk] Air Peace sign-in check failed:", errorText(err));
+      return null;
+    });
+    if (alert) await this.toControlRoom(say("desk.airpeace_signin", { since: lagosTime(new Date(alert.since)) }));
   }
 
   // Requests waiting for a free login from the pool.
@@ -2218,6 +2236,8 @@ export class BookingDesk {
     await this.io.sendText(room, text).catch((err) => console.error("[booking-desk] control room send failed:", err));
   }
 }
+
+const AIRPEACE_ALERT_EVERY_MS = 3 * 60_000;
 
 type SeatsShort = { kind: "split" | "cabin"; count: number; cabin: "ECONOMY" | "PREMIUM" | "BUSINESS" };
 

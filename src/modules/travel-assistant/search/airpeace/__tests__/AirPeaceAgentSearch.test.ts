@@ -1,0 +1,121 @@
+import { beforeEach, describe, expect, it, jest } from "@jest/globals";
+
+const store = { alert: null as null | { since: string; reason: string; announced: boolean }, raised: [] as string[] };
+jest.mock("../../../booking/airpeace/sessionStore", () => ({
+  signInAlert: async () => store.alert,
+  raiseSignInAlert: async (reason: string) => void store.raised.push(reason),
+  refreshSignIn: async () => {},
+  storedSignIn: async () => ({ savedAt: "", state: { cookies: [], origins: [] } }),
+}));
+
+import { airPeaceAgentFirst, portalCabins, toFlightOptions } from "../AirPeaceAgentSearch";
+import { StaffSignInNeeded } from "../../../booking/airpeace/savedSession";
+import type { FlightSearchQuery, FlightSearchResult } from "../../../core/types";
+
+const q = (over: Partial<FlightSearchQuery> = {}): FlightSearchQuery => ({ origin: "LOS", destination: "ABV", date: "2026-12-24", ...over }) as FlightSearchQuery;
+const flight = (flightNo: string, departs: string, fare: number, stops = 0) => ({
+  flightNo, from: "LOS", to: "ABV", stops, departs: `2026-12-24T${departs}`, arrives: `2026-12-24T${departs.replace(/^(\d\d)/, (h) => String(+h + 1).padStart(2, "0"))}`, fare, currency: "NGN",
+});
+const fallbackResult = (query: FlightSearchQuery): FlightSearchResult => ({ query, options: [], searchedAt: "flybro" });
+
+describe("Air Peace quotes from the agent portal", () => {
+  beforeEach(() => {
+    store.alert = null;
+    store.raised = [];
+  });
+
+  it("which cabins are searched on the portal", () => {
+    expect(portalCabins(q())).toEqual(["ECONOMY"]);
+    expect(portalCabins(q({ cabins: ["Economy", "Business"] }))).toEqual(["ECONOMY", "BUSINESS"]);
+    expect(portalCabins(q({ cabins: ["Business", "Economy", "Premium Eco"] }))).toBeNull();
+    expect(portalCabins(q({ destination: "LON" }))).toBeNull();
+    expect(portalCabins(q({ destination: "ACC" }))).toBeNull();
+  });
+
+  it("one line per flight, both cabins, the bot's Air Peace price", () => {
+    const options = toFlightOptions(
+      [
+        { cabin: "ECONOMY", flights: [flight("P4-7124", "07:00", 116400), flight("P4-7120", "06:30", 125900), flight("P4-9999", "09:00", 99000, 1)] },
+        { cabin: "BUSINESS", flights: [flight("P4-7120", "06:30", 300000)] },
+      ],
+      "2026-12-24",
+      (fare) => fare + 1
+    );
+    expect(options.map((o) => [o.flightNumber, o.departureTime, o.fare, o.fareClasses.map((c) => `${c.name} ${c.fare}`)])).toEqual([
+      ["P4-7120", "06:30", 125901, ["Economy 125901", "Business 300001"]],
+      ["P4-7124", "07:00", 116401, ["Economy 116401"]],
+    ]);
+    expect(options[0]).toMatchObject({ airline: "Air Peace", arrivalTime: "07:30", durationMinutes: 60, currency: "NGN" });
+  });
+
+  it("portal fares when it answers", async () => {
+    const fallback = jest.fn(async (query: FlightSearchQuery) => fallbackResult(query));
+    const portal = jest.fn(async (query: FlightSearchQuery) => ({ query, options: [{ flightNumber: "P4-7120" }], searchedAt: "portal" }) as unknown as FlightSearchResult);
+    const result = await airPeaceAgentFirst(fallback, (f) => f, portal as never)(q());
+    expect(result.searchedAt).toBe("portal");
+    expect(fallback).not.toHaveBeenCalled();
+  });
+
+  it("sign-in run out: FlyBro, and the control room is asked once", async () => {
+    const fallback = jest.fn(async (query: FlightSearchQuery) => fallbackResult(query));
+    const portal = jest.fn(async () => {
+      throw new StaffSignInNeeded("sign-in");
+    });
+    const search = airPeaceAgentFirst(fallback, (f) => f, portal as never);
+    expect((await search(q())).searchedAt).toBe("flybro");
+    expect(store.raised).toEqual(["Air Peace needs a staff member to sign in again."]);
+    store.alert = { since: "x", reason: "y", announced: false };
+    await search(q());
+    expect(portal).toHaveBeenCalledTimes(1); // not tried again until someone signs in
+  });
+
+  it("no sign-in sent to the server yet: FlyBro, and no alert", async () => {
+    const fallback = jest.fn(async (query: FlightSearchQuery) => fallbackResult(query));
+    const none = jest.fn(async () => {
+      throw new StaffSignInNeeded("no-session");
+    });
+    expect((await airPeaceAgentFirst(fallback, (f) => f, none as never)(q())).searchedAt).toBe("flybro");
+    expect(store.raised).toEqual([]);
+  });
+
+  it("any other failure, nothing found, London, Premium: FlyBro", async () => {
+    const fallback = jest.fn(async (query: FlightSearchQuery) => fallbackResult(query));
+    const broken = jest.fn(async () => {
+      throw new Error("page didn't load");
+    });
+    expect((await airPeaceAgentFirst(fallback, (f) => f, broken as never)(q())).searchedAt).toBe("flybro");
+    const empty = jest.fn(async (query: FlightSearchQuery) => ({ query, options: [], searchedAt: "portal" }));
+    expect((await airPeaceAgentFirst(fallback, (f) => f, empty as never)(q())).searchedAt).toBe("flybro");
+    const unused = jest.fn();
+    await airPeaceAgentFirst(fallback, (f) => f, unused as never)(q({ destination: "LON" }));
+    await airPeaceAgentFirst(fallback, (f) => f, unused as never)(q({ cabins: ["Premium Eco"] }));
+    expect(unused).not.toHaveBeenCalled();
+    expect(store.raised).toEqual([]);
+  });
+});
+
+describe("portal searches take turns", () => {
+  it("one at a time, in order", async () => {
+    const { inTurn } = await import("../AirPeaceAgentSearch");
+    const log: string[] = [];
+    const job = (name: string, ms: number) => () =>
+      new Promise<string>((r) => {
+        log.push(`start ${name}`);
+        setTimeout(() => {
+          log.push(`end ${name}`);
+          r(name);
+        }, ms);
+      });
+    expect(await Promise.all([inTurn(job("a", 30)), inTurn(job("b", 5))])).toEqual(["a", "b"]);
+    expect(log).toEqual(["start a", "end a", "start b", "end b"]);
+  });
+
+  it("gives up when its turn doesn't come in time, and the queue goes on", async () => {
+    const { inTurn, PortalBusyError } = await import("../AirPeaceAgentSearch");
+    const slow = inTurn(() => new Promise((r) => setTimeout(() => r("slow"), 80)));
+    const late = inTurn(async () => "late", 20);
+    await expect(late).rejects.toBeInstanceOf(PortalBusyError);
+    expect(await slow).toBe("slow");
+    expect(await inTurn(async () => "next", 200)).toBe("next");
+  });
+});

@@ -896,6 +896,15 @@ export const TEMPLATES: TemplateDef[] = [
     "defaultText": "💼 USF book on hold — {group}\nPNR {pnr} ({pax})\nSelling at {normal} on the normal portal, booked at {usf} on USF.\nKindly advise pax."
   },
   {
+    "key": "desk.airpeace_signin",
+    "group": "Booking desk (B, R, open tkt)",
+    "audience": "Staff",
+    "label": "Air Peace: sign in again",
+    "description": "Control room, once, when Air Peace's agent portal stops accepting the saved sign-in. Air Peace quotes use the older fare source until someone signs in.",
+    "placeholders": [{"name":"since","required":true,"sample":"9:15 PM","description":"when the bot first noticed"}],
+    "defaultText": "🔐 *Air Peace needs a sign-in*\nSince {since}, Air Peace's agent portal has stopped accepting the bot's saved sign-in, so Air Peace fares are coming from the older source.\n\nPlease sign in again on the office computer (Air Peace sign-in)."
+  },
+  {
     "key": "desk.reset_reading",
     "group": "Booking desk (B, R, open tkt)",
     "audience": "Staff",

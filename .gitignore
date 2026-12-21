@@ -41,3 +41,6 @@ next-env.d.ts
 # TDIS flight search e2e (Playwright)
 /.next-flights-e2e/
 /test-results/
+
+# Saved airline sign-ins (encrypted) — treat like a secret, never commit
+/.airline-sessions/
