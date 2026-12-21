@@ -70,10 +70,10 @@ describe("backup passenger reader (AI gave none)", () => {
 
   it("works when the AI fails, and reads a date of birth at the end", async () => {
     ai.mockRejectedValueOnce(new Error("down"));
-    const r = await readBookingRequest("United ABV-LOS 20/12/26\nMrs Aisha BELLO\nMiss Amina Bello 12/03/2025\n08031234567 a@b.com");
+    const r = await readBookingRequest("United ABV-LOS 20/06/27\nMrs Aisha BELLO\nMiss Amina Bello 12/03/2026\n08031234567 a@b.com");
     expect(r.passengers).toEqual([
       { title: "Mrs", firstName: "Aisha", lastName: "BELLO" },
-      { title: "Miss", firstName: "Amina", lastName: "Bello", type: "INFANT", dateOfBirth: "2025-03-12" },
+      { title: "Miss", firstName: "Amina", lastName: "Bello", type: "INFANT", dateOfBirth: "2026-03-12" },
     ]);
   });
 });

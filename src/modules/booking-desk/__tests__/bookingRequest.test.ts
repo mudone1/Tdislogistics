@@ -120,3 +120,29 @@ describe("honorifics are part of the first name", () => {
     expect(honorificIntoName({ title: "Ms", rawTitle: null, firstName: "Aisha", lastName: "Bello" })).toEqual({ title: "Ms", firstName: "Aisha", lastName: "Bello" });
   });
 });
+
+describe("ANA written as a code (TDIS, 2026-12-21)", () => {
+  const text = "B United\nANA ABV 03 JAN\nAbdullahi Mamudu\n08058058874\nname@example.com";
+
+  it("the plain reader reads ANA ABV as Anambra to Abuja, and ana in lower case as a word", () => {
+    const { parseFlightQuery } = jest.requireActual<typeof import("@/modules/travel-assistant/parser/parseFlightQuery")>("@/modules/travel-assistant/parser/parseFlightQuery");
+    expect(parseFlightQuery(text)).toMatchObject({ origin: "ANA", destination: "ABV" });
+    expect(parseFlightQuery("Ana Bello Lagos 3 Jan")).toMatchObject({ origin: "LOS", destination: null });
+  });
+
+  it("with no route from the AI, it is still Anambra to Abuja", async () => {
+    const { jsonCompletion } = jest.requireMock<{ jsonCompletion: jest.Mock }>("@/modules/travel-assistant/ai/llmClient");
+    jsonCompletion.mockResolvedValueOnce(JSON.stringify({ airline: "United", origin: null, destination: "ABV", passengers: [{ fullName: "Abdullahi Mamudu", gender: "male" }] }) as never);
+    const { readBookingRequest } = await import("../bookingRequest");
+    expect(await readBookingRequest(text)).toMatchObject({ origin: "ANA", destination: "ABV" });
+  });
+
+  it("the same airport both ways: the origin is asked for, not searched", async () => {
+    const { jsonCompletion } = jest.requireMock<{ jsonCompletion: jest.Mock }>("@/modules/travel-assistant/ai/llmClient");
+    jsonCompletion.mockResolvedValueOnce(JSON.stringify({ airline: "United", origin: "ABV", destination: "ABV", passengers: [{ fullName: "Abdullahi Mamudu", gender: "male" }] }) as never);
+    const { readBookingRequest } = await import("../bookingRequest");
+    const req = await readBookingRequest("B United\nABV 03 JAN\nAbdullahi Mamudu");
+    expect(req.origin).toBeNull();
+    expect(missingDetails(req)).toContain("route (from and to)");
+  });
+});

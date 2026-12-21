@@ -128,7 +128,8 @@ Rules:
 - airline: the airline named (e.g. "United", "Enugu Air", "Rano", "XeJet", "ValueJet"). VK means ValueJet, UN means United,
   "Enugu" on its own (not a city in the route) means Enugu Air. Read a misspelt name as the airline it is closest to
   ("valujet", "vaue jet" -> "ValueJet"; "unitd" -> "United"; "xjet" -> "XeJet"; "ranno" -> "Rano").
-- origin/destination: 3-letter IATA codes (Abuja=ABV, Lagos=LOS, Port Harcourt=PHC, Kano=KAN, Enugu=ENU, Owerri=QOW, Asaba=ABB, Benin=BNI, Calabar=CBQ, Uyo=QUO, Kaduna=KAD, Sokoto=SKO, Maiduguri=MIU, Yola=YOL, Jos=JOS, Ilorin=ILR, Akure=AKR, Gombe=GMO, Bauchi=BCU, Katsina=DKA, Minna=MXJ, Makurdi=MDI, Warri=QRW, Ibadan=IBA).
+- origin/destination: 3-letter IATA codes (Abuja=ABV, Lagos=LOS, Port Harcourt=PHC, Kano=KAN, Enugu=ENU, Owerri=QOW, Asaba=ABB, Benin=BNI, Calabar=CBQ, Uyo=QUO, Kaduna=KAD, Sokoto=SKO, Maiduguri=MIU, Yola=YOL, Jos=JOS, Ilorin=ILR, Akure=AKR, Gombe=GMO, Bauchi=BCU, Katsina=DKA, Minna=MXJ, Makurdi=MDI, Warri=QRW, Ibadan=IBA,
+  Anambra=ANA, Ekiti=EKK, Yenagoa=BIA). Codes may be written on their own, origin first: "ANA ABV 03 JAN" is Anambra to Abuja.
 - date: resolve words like "tomorrow" or "Friday" against today's date, given below.
 - time: the departure time asked for, exactly as written ("7am", "13:00", "1 pm", "7.30", "730", "0730hrs", "7 30", "7"), or null.
   "7.30", "730", "7 30" after the date is a time, not a date, a price or a flight number.
@@ -190,6 +191,11 @@ export async function readBookingRequest(text: string): Promise<BookingRequest> 
   // The airport actually named wins over the AI's (Asaba read as Abuja).
   const airports = { origin: code(ai.origin) ?? plain.origin, destination: code(ai.destination) ?? plain.destination };
   correctAirportsFromText(airports, text);
+  // The same airport both ways is a misreading: the origin is asked for, never searched.
+  if (airports.origin && airports.origin === airports.destination) {
+    console.warn(`[booking-desk] read ${airports.origin} to ${airports.destination}; the origin is asked for`);
+    airports.origin = null;
+  }
   const { origin, destination } = airports;
   // "Enugu" alone, when the route doesn't go to or from Enugu: Enugu Air.
   const enuguAir = !airline && /\benugu\b/i.test(text) && origin !== "ENU" && destination !== "ENU" ? ("ENUGU" as const) : null;
