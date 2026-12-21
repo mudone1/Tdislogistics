@@ -259,8 +259,7 @@ export async function rescheduleVarsTicket(
       throw new Error(`${pnr}: the change didn't go through: ${tidy(after)}`);
     }
     await page.getByText(/confirmation reference|manage my booking/i).first().waitFor({ state: "visible", timeout: 30000 });
-    await hideMoney(page);
-    const screenshot = await page.screenshot({ fullPage: true });
+    const screenshot = await bookingPicture(page, logTag);
     return { status: "done", screenshot, flight: flightLine };
   } finally {
     await browser.close().catch(() => {});
@@ -411,6 +410,57 @@ async function paymentPicture(page: Page): Promise<Buffer> {
   });
   if (!box || box.width < 100 || box.height < 60) return page.screenshot({ fullPage: true });
   return page.screenshot({ fullPage: true, clip: box });
+}
+
+/**
+ * The changed booking as staff send it (TDIS, 2026-12-21): the reference, the
+ * flight with its date and times, and the passengers — cut off above
+ * "Payment Summary". The flight rows load after the page itself, so the
+ * picture waits for them (it once showed only the empty header).
+ */
+export async function bookingPicture(page: Page, logTag: string): Promise<Buffer> {
+  await page.waitForLoadState("networkidle", { timeout: 15000 }).catch(() => {});
+  const flightShown = await page
+    .waitForFunction(() => /\b(?:depart|arrive)\b/i.test(document.body?.innerText ?? "") && /\b\d{1,2}:\d{2}\b/.test(document.body?.innerText ?? ""), null, { timeout: 20000 })
+    .then(() => true)
+    .catch(() => false);
+  if (!flightShown) console.warn(`[${logTag}] flight details didn't show on the booking page before the picture`);
+  await page.waitForTimeout(800);
+  const box = await page.evaluate(() => {
+    const visible = (el: Element) => (el as HTMLElement).offsetParent !== null;
+    const all = Array.from(document.querySelectorAll<HTMLElement>("body *")).filter(visible);
+    const leaf = (re: RegExp) => all.find((el) => el.children.length === 0 && re.test((el.textContent ?? "").trim()));
+    const ownText = (re: RegExp) =>
+      all.find((el) => re.test(Array.from(el.childNodes).filter((n) => n.nodeType === 3).map((n) => n.textContent).join(" ").trim()));
+    const start = ownText(/^manage my booking$/i) ?? leaf(/^manage my booking$/i);
+    // The booking's own box starts at the reference bar above "Manage My Booking".
+    let top = 0;
+    if (start) {
+      const panel = start.closest(".panel, .card") ?? start;
+      const outer = panel.parentElement?.closest(".panel, .card, .container, .container-fluid") ?? panel;
+      top = Math.min(panel.getBoundingClientRect().top, outer.getBoundingClientRect().top) + window.scrollY;
+    }
+    const pay = ownText(/^payment summary$/i) ?? leaf(/^payment summary$/i);
+    const payBox = pay ? (pay.closest(".panel-heading, .card-header, .row, div") ?? pay) : null;
+    // No payment part: down to the end of the booking box.
+    let boxEnd = document.documentElement.scrollHeight;
+    if (start) {
+      let outermost: HTMLElement | null = null;
+      for (let el = start.parentElement; el; el = el.parentElement) if (el.matches(".panel, .card")) outermost = el;
+      if (outermost) boxEnd = outermost.getBoundingClientRect().bottom + window.scrollY + 8;
+    }
+    const bottom = payBox ? payBox.getBoundingClientRect().top + window.scrollY : boxEnd;
+    const width = Math.max(document.documentElement.scrollWidth, window.innerWidth);
+    return { top, bottom, width, found: { start: !!start, pay: !!pay } };
+  });
+  console.log(`[${logTag}] booking picture: ${JSON.stringify(box.found)} ${Math.round(box.top)}-${Math.round(box.bottom)}`);
+  if (!box.found.pay) await hideMoney(page);
+  const height = Math.round(box.bottom - box.top);
+  if (height < 120) {
+    await hideMoney(page);
+    return page.screenshot({ fullPage: true });
+  }
+  return page.screenshot({ fullPage: true, clip: { x: 0, y: Math.max(0, Math.round(box.top) - 4), width: box.width, height: height + 4 } });
 }
 
 /** Hides the payment parts of the result page before the picture. */
