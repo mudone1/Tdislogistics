@@ -283,7 +283,7 @@ export interface PickStore {
   load(): SavedPicks;
   save(picks: SavedPicks): void;
 }
-const LOGIN_KEYS = ["UNITED", "UNITED_USF", "VALUEJET", "ENUGU", "XEJET", "RANO"];
+const LOGIN_KEYS = ["UNITED", "UNITED_USF", "VALUEJET", "ENUGU", "XEJET", "RANO", "AIRPEACE"];
 const SIGN_OUT_ASK_TTL_MS = 3 * 60 * 60_000;
 interface StaffLogins {
   name: string;
@@ -297,6 +297,7 @@ const AIRLINE_NAMES: Record<string, string> = {
   RANO: "Rano Air",
   XEJET: "XeJet",
   VALUEJET: "ValueJet",
+  AIRPEACE: "Air Peace",
 };
 
 const keyName = (key: string) => (key === "UNITED_USF" ? "United USF" : (AIRLINE_NAMES[key] ?? key));
@@ -331,15 +332,17 @@ const privateSender = (req: { chatId: string }) => {
 
 export const isChangeLogin = (text: string) => /^\s*(?:change|new|switch|another)\s+login\b/i.test(text);
 
-export function airlineInText(text: string): "VALUEJET" | "UNITED" | "ENUGU" | "XEJET" | "RANO" | null {
+type DeskAirlineKey = "VALUEJET" | "UNITED" | "ENUGU" | "XEJET" | "RANO" | "AIRPEACE";
+export function airlineInText(text: string): DeskAirlineKey | null {
   if (/value\s*jet|\bVK\s?\d{2,4}\b/i.test(text)) return "VALUEJET";
   if (/\bunited\b|\bUN\s?0?\d{3}\b/i.test(text)) return "UNITED";
   if (/\benugu\s*air\b/i.test(text)) return "ENUGU";
   if (/\bxe\s*jet\b/i.test(text)) return "XEJET";
   if (/\brano\b/i.test(text)) return "RANO";
+  if (/\bair\s*peace\b|\bP4\s?-?\d{3,4}\b/i.test(text)) return "AIRPEACE";
   // Nicknames and misspellings ("VK", "UN", "valujet").
-  const named = findAirlineNames(text.toLowerCase()).ids.find((id) => ["VALUEJET", "UNITED", "ENUGU", "XEJET", "RANO"].includes(id));
-  return (named as "VALUEJET" | "UNITED" | "ENUGU" | "XEJET" | "RANO" | undefined) ?? null;
+  const named = findAirlineNames(text.toLowerCase()).ids.find((id) => ["VALUEJET", "UNITED", "ENUGU", "XEJET", "RANO"].includes(id)); // not Air Peace: "Peace" is also a name
+  return (named as DeskAirlineKey | undefined) ?? null;
 }
 
 const RESCHEDULE_AIRLINES = ["UNITED", "ENUGU", "XEJET", "RANO"];

@@ -349,7 +349,12 @@ export function fixRepeatedSurname<T extends { firstName: string; lastName: stri
 
 function airlineFromText(text: string): DeskAirline | null {
   const t = text.toLowerCase();
-  const named = findAirlineNames(t).ids.map((id) => toDeskAirline(id)).find(Boolean);
+  // Air Peace only when written out: "Mr Peace" is close enough to "airpeace"
+  // for the typo-tolerant names, and a customer may be called Peace.
+  const writtenAirPeace = /\bair\s*-?peace\b|\bp4\s?-?\d{3,4}\b/.test(t);
+  const named = findAirlineNames(t)
+    .ids.map((id) => toDeskAirline(id))
+    .find((id) => id && (id !== "AIRPEACE" || writtenAirPeace));
   if (named) return named;
   if (/\bunited\b/.test(t)) return "UNITED";
   if (/\benugu\s*air\b/.test(t)) return "ENUGU";

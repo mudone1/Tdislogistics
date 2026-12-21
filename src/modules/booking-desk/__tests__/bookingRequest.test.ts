@@ -145,4 +145,13 @@ describe("ANA written as a code (TDIS, 2026-12-21)", () => {
     expect(req.origin).toBeNull();
     expect(missingDetails(req)).toContain("route (from and to)");
   });
+
+  it("a passenger called Peace isn't Air Peace; Air Peace written out is", async () => {
+    const { jsonCompletion } = jest.requireMock<{ jsonCompletion: jest.Mock }>("@/modules/travel-assistant/ai/llmClient");
+    const { readBookingRequest } = await import("../bookingRequest");
+    jsonCompletion.mockResolvedValueOnce(JSON.stringify({ airline: null, origin: "ABV", destination: "LOS", passengers: [{ fullName: "Peace Okafor", title: "Mr" }] }) as never);
+    expect((await readBookingRequest("B\nABV LOS 03 JAN\nMr Peace Okafor")).airline).toBeNull();
+    jsonCompletion.mockResolvedValueOnce(JSON.stringify({ airline: null, origin: "ABV", destination: "LOS", passengers: [{ fullName: "Peace Okafor", title: "Mr" }] }) as never);
+    expect((await readBookingRequest("B air peace\nABV LOS 03 JAN\nMr Peace Okafor")).airline).toBe("AIRPEACE");
+  });
 });
