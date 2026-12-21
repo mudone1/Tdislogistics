@@ -21,3 +21,11 @@ describe("Crane sign-in", () => {
     else process.env.CRANE_BROWSER_CHANNEL = before;
   });
 });
+
+describe("the active-session pop-up (TDIS, 2026-12-22: always OK)", () => {
+  it("is told apart from other pop-ups", async () => {
+    const { isActiveSessionQuestion } = await import("../craneSignIn");
+    expect(isActiveSessionQuestion("**An Active session exist for your user; system kill other session are you sure?")).toBe(true);
+    expect(isActiveSessionQuestion("**Incorrect password, 2 attempts left")).toBe(false);
+  });
+});
