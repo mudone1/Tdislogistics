@@ -404,7 +404,7 @@ export async function searchMultiCity(
     await page.locator(`#Origin_${n}`).selectOption(leg.origin);
     // The destinations are filled in once the origin is chosen.
     await page
-      .waitForFunction(({ n, d }) => [...(document.querySelector(`#Destination_${n}`) as HTMLSelectElement).options].some((o) => o.value === d), { n, d: leg.destination }, { timeout: 15000 })
+      .waitForFunction(({ n, d }) => Array.from((document.querySelector(`#Destination_${n}`) as HTMLSelectElement).options).some((o) => o.value === d), { n, d: leg.destination }, { timeout: 15000 })
       .catch(() => {
         throw new Error(`The portal offers no ${leg.origin} to ${leg.destination} on the multi-city page.`);
       });
