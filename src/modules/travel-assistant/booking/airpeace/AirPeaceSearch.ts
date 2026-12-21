@@ -69,7 +69,7 @@ export async function searchAirPeace(page: Page, q: AirPeaceQuery, airline: Cran
   const { name } = CRANE_PORTALS[airline];
   await page.goto(portalUrl(airline, "JSF/RezvEntry.xhtml"), { waitUntil: "domcontentloaded", timeout: 30000 });
   await page.waitForSelector("#depPort", { state: "attached", timeout: 20000 }).catch(() => {});
-  requireSignedIn(await readPortalPage(page));
+  requireSignedIn(await readPortalPage(page), name);
 
   // The trip type is a styled circle (iCheck) that the portal remembers from
   // the last search: click it as a person does.
@@ -116,7 +116,7 @@ export async function searchAirPeace(page: Page, q: AirPeaceQuery, airline: Cran
     page.locator("input.form__search_submit").click(),
   ]);
   await page.waitForLoadState("networkidle", { timeout: 20000 }).catch(() => {});
-  requireSignedIn(await readPortalPage(page));
+  requireSignedIn(await readPortalPage(page), name);
 
   const text = (await page.locator("body").innerText()).replace(/[ \t]+/g, " ").replace(/\n{2,}/g, "\n");
   // Only this search's route and day (the page could show another search of the same session).

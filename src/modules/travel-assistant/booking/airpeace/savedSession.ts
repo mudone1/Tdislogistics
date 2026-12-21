@@ -18,12 +18,12 @@ export type StorageState = Awaited<ReturnType<BrowserContext["storageState"]>>;
 export type PortalPage = "signed-in" | "sign-in" | "security-check" | "unknown";
 
 export class StaffSignInNeeded extends Error {
-  constructor(readonly reason: Exclude<PortalPage, "signed-in"> | "no-session", detail?: string) {
+  constructor(readonly reason: Exclude<PortalPage, "signed-in"> | "no-session", detail?: string, airlineName = "Air Peace") {
     super(
       detail ??
         (reason === "security-check"
-          ? "Air Peace showed a security check, so I stopped. A person has to deal with it, or Air Peace has to allow our robot."
-          : "Air Peace needs a staff member to sign in again.")
+          ? `${airlineName} showed a security check, so I stopped. A person has to deal with it, or ${airlineName} has to allow our robot.`
+          : `${airlineName} needs a staff member to sign in again.`)
     );
     this.name = "StaffSignInNeeded";
   }
@@ -88,6 +88,7 @@ export async function readPortalPage(page: Page): Promise<PortalPage> {
   return classifyPortalPage({ title, text, hasPassword });
 }
 
-export function requireSignedIn(kind: PortalPage): void {
-  if (kind !== "signed-in") throw new StaffSignInNeeded(kind);
+/** The airline's name goes in the message: it once said "Air Peace" on Ibom (2026-12-22). */
+export function requireSignedIn(kind: PortalPage, airlineName = "Air Peace"): void {
+  if (kind !== "signed-in") throw new StaffSignInNeeded(kind, undefined, airlineName);
 }

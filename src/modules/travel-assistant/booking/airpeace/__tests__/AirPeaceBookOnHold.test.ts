@@ -77,3 +77,11 @@ describe("Air Peace book on hold", () => {
     expect(agentUserName("Login")).toBeNull();
   });
 });
+
+describe("sign-in messages name the airline (2026-12-22)", () => {
+  it("Ibom, not Air Peace", async () => {
+    const { requireSignedIn } = await import("../savedSession");
+    expect(() => requireSignedIn("sign-in", "Ibom Air")).toThrow("Ibom Air needs a staff member to sign in again.");
+    expect(() => requireSignedIn("sign-in")).toThrow("Air Peace needs a staff member to sign in again.");
+  });
+});

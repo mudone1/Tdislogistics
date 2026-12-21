@@ -398,6 +398,7 @@ export async function prepareAirPeaceHold(
     await page.fill(`#surname${n}`, p.lastName);
     const dob = "dateOfBirth" in p ? (p as { dateOfBirth?: string }).dateOfBirth : undefined;
     if (dob && /^\d{4}-\d{2}-\d{2}$/.test(dob)) await setDate(page, `#ADLTbirthDay_${n}`, dmy(dob));
+    await nationality(page, NAME, n);
   }
   for (const p of children) {
     n++;
@@ -406,6 +407,7 @@ export async function prepareAirPeaceHold(
     await page.fill(`#name${n}`, p.firstName);
     await page.fill(`#surname${n}`, p.lastName);
     await setDate(page, `#CHLDbirthDay_${n}`, dmy(p.dateOfBirth!));
+    await nationality(page, NAME, n);
   }
   for (let i = 0; i < infants.length; i++) {
     const p = infants[i]!;
@@ -416,6 +418,7 @@ export async function prepareAirPeaceHold(
     await page.fill(`#name${n}`, p.firstName);
     await page.fill(`#surname${n}`, p.lastName);
     await setDate(page, `#INFTbirthDay_${n}`, dmy(p.dateOfBirth!));
+    await nationality(page, NAME, n);
   }
 }
 
@@ -436,6 +439,16 @@ async function chooseTitle(page: Page, NAME: string, n: number, want: string, yo
   const value = offered.includes(want) ? want : young && offered.length === 1 ? offered[0]! : null;
   if (!value) throw new Error(`${NAME}'s passenger page offers ${offered.join("/") || "no title"} for passenger ${n}, not ${want}, so I stopped before saving.`);
   await choose(page, NAME, sel, value);
+}
+
+/**
+ * Nationality: Nigeria. Air Peace won't save without it for every passenger
+ * (a "Nationality" pop-up on CONTINUE for an infant, in TDIS's recording of
+ * 2026-12-21). Passengers are Nigerian on these domestic bookings.
+ */
+async function nationality(page: Page, NAME: string, n: number): Promise<void> {
+  if ((await page.locator(`#nationality_${n}`).count()) === 0) return;
+  await choose(page, NAME, `#nationality_${n}`, "NG");
 }
 
 /** A bootstrap-select box. The page's own change script can throw (nationality); the value is set anyway. */
