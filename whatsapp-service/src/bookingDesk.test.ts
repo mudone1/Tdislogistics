@@ -1300,6 +1300,18 @@ describe("multi-city: a one-way booking per journey (TDIS, 2026-12-21)", () => {
     expect(s.books()[0].departureTime).toBe("12:35");
   });
 
+  it("Enugu Air: still one booking when a journey has the names the other way round", async () => {
+    const s = setup([{ status: "split", requests: [first, { ...second, passengers: [{ title: "Mr", firstName: "Shokare", lastName: "Daisy" }] }] } as ReadResult]);
+    s.api.check = vi.fn(async (r: { origin: string | null }) =>
+      ({ status: "ready", request: r.origin === "QRW" ? first : second, flight: { departureTime: r.origin === "QRW" ? "12:35" : "10:50", label: "x", price: "₦1" } }) as ReadResult
+    );
+    await s.say(text);
+    await s.roomSay("1");
+    const books = (s.api.book as ReturnType<typeof vi.fn>).mock.calls;
+    expect(books).toHaveLength(1);
+    expect(books[0]![0].request.legs).toHaveLength(2);
+  });
+
   it("another airline: a booking per journey", async () => {
     const s = legsSetup("UNITED");
     await s.say(text);

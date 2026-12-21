@@ -527,6 +527,12 @@ export function takeSeats<P extends { type?: "CHILD" | "INFANT" }>(passengers: P
   return { group: passengers.filter((p) => taken.has(p)), left: passengers.filter((p) => !taken.has(p)) };
 }
 
+/** The same travellers, whatever the order of each one's names. */
+function samePeople(a: DeskRequestDetails, b: DeskRequestDetails): boolean {
+  const key = (d: DeskRequestDetails) => d.passengers.map((p) => `${p.firstName} ${p.lastName}`.toLowerCase().split(/\s+/).filter(Boolean).sort().join(" ")).sort().join("|");
+  return key(a) === key(b);
+}
+
 function passengerLine(details: DeskRequestDetails): string {
   const [lead, ...rest] = details.passengers;
   if (!lead) return "";
@@ -749,7 +755,7 @@ export class BookingDesk {
     const together =
       byLeg &&
       requests.length <= 4 &&
-      requests.every((r) => r.airline && ONE_PNR_MULTI_CITY.has(r.airline) && r.airline === requests[0]!.airline && (r.cabin ?? "ECONOMY") === (requests[0]!.cabin ?? "ECONOMY") && passengerLine(r) === passengerLine(requests[0]!));
+      requests.every((r) => r.airline && ONE_PNR_MULTI_CITY.has(r.airline) && r.airline === requests[0]!.airline && (r.cabin ?? "ECONOMY") === (requests[0]!.cabin ?? "ECONOMY") && samePeople(r, requests[0]!));
     const joined: JoinedLegs | null = together ? { picks: [], total: requests.length, failed: false } : null;
     const started = requests.map((r, i) => {
       const part: DeskRequest = { ...req, id: this.nextId++, stage: "reading", part: r, details: r, byLeg, joined: joined ? { group: joined, index: i } : undefined, timer: null, followUp: undefined, usf: req.usf && r.airline === "UNITED" ? true : undefined };

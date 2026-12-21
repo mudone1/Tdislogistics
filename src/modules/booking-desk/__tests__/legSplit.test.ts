@@ -54,4 +54,17 @@ describe("multi-city requests (TDIS, 2026-12-21)", () => {
     const legs = (await readLegRequests({ text, changes: ["B United"] }, read))!;
     expect(legs.map((l) => `${l.airline} ${l.origin}-${l.destination}`)).toEqual(["UNITED QRW-LOS", "UNITED LOS-ABV"]);
   });
+
+  it("the names are the same on every journey, even when a read splits them the other way", async () => {
+    let n = 0;
+    const flip = async (text: string) => {
+      const r = await read(text);
+      return n++ === 1 ? { ...r, passengers: r.passengers.map((p) => ({ ...p, firstName: p.lastName, lastName: p.firstName })) } : r;
+    };
+    const legs = (await readLegRequests({ text: MESSAGE }, flip))!;
+    expect(legs.map((l) => l.passengers)).toEqual([
+      [{ title: "Mr", firstName: "Daisy", lastName: "Shokare" }],
+      [{ title: "Mr", firstName: "Daisy", lastName: "Shokare" }],
+    ]);
+  });
 });

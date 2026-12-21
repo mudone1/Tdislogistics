@@ -31,11 +31,13 @@ export async function readLegRequests(input: { text: string; answers?: string; c
   // What one journey's read found (the airline, the names, the contact) is for every journey.
   const first = <K extends "phone" | "email">(k: K) => legs.find((g) => g[k])?.[k] ?? null;
   const airline = legs.find((g) => g.airline || g.airlineText);
+  // The passengers are read once: each journey's own read may split a name
+  // differently (TDIS, 2026-12-21: "Daisy Shokare" on one, "Shokare Daisy" on the other).
   const people = legs.reduce((most, g) => (g.passengers.length > most.length ? g.passengers : most), legs[0].passengers);
   return legs.map((g) => ({
     ...g,
     ...(g.airline || g.airlineText || !airline ? {} : { airline: airline.airline, airlineText: airline.airlineText }),
-    passengers: g.passengers.length > 0 ? g.passengers : people,
+    passengers: people,
     phone: g.phone ?? first("phone"),
     email: g.email ?? first("email"),
   }));
