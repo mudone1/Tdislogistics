@@ -675,42 +675,10 @@ export async function bookVarsPlatformOnHold(
     await clickNext(page, "fare-selection", logTag);
 
     // --- Products page: remove any auto-added add-ons (e.g. Travel Insurance) ---
-    await page.locator(".RemoveProductButton2").first().waitFor({ state: "visible", timeout: 15000 }).catch(() => {
-      /* nothing auto-added — fine */
-    });
-    // Insurance must never be booked (TDIS team, 2026-12-13): remove every
-    // add-on, check the list is empty, try again, and if anything is still
-    // there stop BEFORE the passenger page — nothing is held — so the
+    // Insurance must never be booked (TDIS team, 2026-12-13). If anything is
+    // still there, stop BEFORE the passenger page — nothing is held — so the
     // control room can send the B request again.
-    const removeButtons = page.locator(".RemoveProductButton2");
-    const addOnsLeft = async () => {
-      let n = 0;
-      const all = await removeButtons.count();
-      for (let i = 0; i < all; i++) if (await removeButtons.nth(i).isVisible().catch(() => false)) n++;
-      return n;
-    };
-    for (let round = 0; round < 3; round++) {
-      const left = await addOnsLeft();
-      if (left === 0) break;
-      for (let i = 0; i < left && (await addOnsLeft()) > 0; i++) {
-        // Confirmed via a real run (United Nigeria): a loading spinner
-        // ("#spinnerModal.in") can intercept the click here even though the
-        // button itself is visible/enabled — wait for it to clear both
-        // before and after. A failed click is retried in the next round.
-        await page.locator("#spinnerModal.in").waitFor({ state: "hidden", timeout: 10000 }).catch(() => {});
-        // Always click the first visible one — each removal re-renders the list and shifts indices.
-        await removeButtons
-          .filter({ visible: true })
-          .first()
-          .click({ timeout: 5000 })
-          .catch((err) => console.warn(`[${logTag}] remove-product click failed (round ${round + 1}): ${err}`));
-        await page.locator("#spinnerModal.in").waitFor({ state: "hidden", timeout: 10000 }).catch(() => {});
-        // Small margin for the list DOM to re-render before the next click.
-        await page.waitForTimeout(150);
-      }
-      await page.waitForTimeout(500);
-    }
-    const stillOn = await addOnsLeft();
+    const stillOn = await removeAddOns(page, logTag);
     if (stillOn > 0) {
       // Close the session entirely (the browser closes in `finally`) and
       // forget its cookies, so the B request sent again starts afresh.
@@ -1373,6 +1341,64 @@ export async function selectCheapestFare(
   });
 
   return { band: winner.name, amount: winner.amount, plan };
+}
+
+/**
+ * Removes every add-on on the products page; returns how many are left.
+ * Rano Air (TDIS, 2026-12-21) adds insurance inside a collapsed "Insurance"
+ * section whose Remove button stays hidden until its + is pressed, so the
+ * sections are opened first, hidden buttons are counted too, and the basket
+ * must show no insurance line.
+ */
+export async function removeAddOns(page: import("playwright").Page, logTag: string): Promise<number> {
+  await page.locator(".RemoveProductButton2").first().waitFor({ state: "attached", timeout: 15000 }).catch(() => {
+    /* nothing auto-added — fine */
+  });
+  const removeButtons = page.locator(".RemoveProductButton2");
+  const spinner = () => page.locator("#spinnerModal.in").waitFor({ state: "hidden", timeout: 10000 }).catch(() => {});
+  // Open every closed section around a Remove button (Rano nests two, and
+  // the inner one's id, "-1", isn't a usable selector): shown directly, the
+  // same as pressing its +.
+  const openSections = () =>
+    page
+      .evaluate(() => {
+        for (const button of document.querySelectorAll<HTMLElement>(".RemoveProductButton2")) {
+          for (let el = button.parentElement; el; el = el.parentElement) {
+            if (el.classList.contains("collapse") && !el.classList.contains("in")) {
+              el.classList.add("in");
+              el.style.height = "auto";
+            }
+          }
+        }
+      })
+      .catch(() => {});
+  const basketHasInsurance = async () => /\bInsurance\s*:/i.test((await page.locator("#divBasket2").innerText().catch(() => "")) ?? "");
+  const left = async () => {
+    const buttons = await removeButtons.count();
+    return Math.max(buttons, (await basketHasInsurance()) ? 1 : 0);
+  };
+  for (let round = 0; round < 4; round++) {
+    if ((await left()) === 0) break;
+    await openSections();
+    const visible = removeButtons.filter({ visible: true });
+    const n = await visible.count();
+    for (let i = 0; i < n && (await visible.count()) > 0; i++) {
+      // A loading spinner ("#spinnerModal.in") can intercept the click even
+      // though the button is visible (United, real run): wait for it to clear.
+      await spinner();
+      // Always the first visible one — each removal re-renders the list.
+      await visible
+        .first()
+        .click({ timeout: 5000 })
+        .catch((err) => console.warn(`[${logTag}] remove-product click failed (round ${round + 1}): ${err}`));
+      await spinner();
+      await page.waitForTimeout(150);
+    }
+    await page.waitForTimeout(500);
+  }
+  const remaining = await left();
+  console.log(`[${logTag}] add-ons left on the products page: ${remaining}`);
+  return remaining;
 }
 
 export async function clickNext(
