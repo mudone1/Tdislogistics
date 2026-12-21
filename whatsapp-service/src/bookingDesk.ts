@@ -6,6 +6,7 @@ import { isOnlyTime, pickListed } from "./timePick";
 import { SeatWatcher, MAX_WATCHES, from12h, hasSeat, isBareMonitorTrigger, isFull, isMonitorTrigger, monitorCommand, monitorToBooking, type Watch, type WatchStore } from "./seatWatch";
 import { dirname, join } from "node:path";
 import { cabinsIn } from "../../src/modules/booking-desk/cabinSections";
+import { splitLegs } from "../../src/modules/booking-desk/legSections";
 import { resolveTemplate } from "../../src/modules/whatsapp-ops/templates/catalog";
 
 // The desk's fixed messages, editable in the ops dashboard (Settings →
@@ -175,7 +176,8 @@ export interface DeskMessage {
 }
 
 /** "Business class — Mr Elijah Friday": which booking of a split request a message is about. */
-const partLine = (d: DeskRequestDetails) => `*${cabinLabel(d.cabin)} — ${passengerLine(d)}*`;
+const partLine = (d: DeskRequestDetails, byLeg?: boolean) =>
+  byLeg ? `*${d.origin} to ${d.destination}${d.date ? `, ${shortDate(d.date)}` : ""} — ${passengerLine(d)}*` : `*${cabinLabel(d.cabin)} — ${passengerLine(d)}*`;
 const IN_CONVERSATION = new Set<Stage>(["reading", "details", "choose", "cabin"]);
 
 type Stage = "reading" | "details" | "choose" | "cabin" | "login" | "booking" | "done";
@@ -220,6 +222,7 @@ interface DeskRequest {
   asked?: { text: string; changes?: string };
   answers?: string[];
   part?: DeskRequestDetails;
+  byLeg?: boolean; // a part of a multi-city request: one journey (TDIS, 2026-12-21)
   soldOutTimes?: string[]; // book: times found sold out while booking (ValueJet "CHECK ITIN/PAX")
   // Stage "cabin": what the group was offered: another class (one-way), or
   // only the leg that has seats (round trip). 1 books it, 2 disregards.
@@ -727,8 +730,10 @@ export class BookingDesk {
   /** Passengers in different cabins: a booking each, all searched at once. */
   private async startParts(req: DeskRequest, requests: DeskRequestDetails[]): Promise<void> {
     console.log(`[booking-desk] #${req.id} ${req.group}: ${requests.length} bookings (${requests.map((r) => `${r.airline} ${r.cabin ?? "ECONOMY"}`).join(", ")})`);
+    // Different routes or dates: a multi-city request, each part named by its journey.
+    const byLeg = new Set(requests.map((r) => `${r.origin} ${r.destination} ${r.date}`)).size > 1 || undefined;
     const started = requests.map((r) => {
-      const part: DeskRequest = { ...req, id: this.nextId++, stage: "reading", part: r, details: r, timer: null, followUp: undefined, usf: req.usf && r.airline === "UNITED" ? true : undefined };
+      const part: DeskRequest = { ...req, id: this.nextId++, stage: "reading", part: r, details: r, byLeg, timer: null, followUp: undefined, usf: req.usf && r.airline === "UNITED" ? true : undefined };
       const result = this.api.check!(r);
       result.catch(() => {}); // told when the booking's turn comes
       return { req: part, result };
@@ -758,7 +763,7 @@ export class BookingDesk {
 
   /** A message to the group about this request; one of several says which. */
   private async tell(req: DeskRequest, text: string): Promise<void> {
-    await this.io.sendText(req.chatId, req.part ? `${partLine(req.details ?? req.part)}\n${text}` : text);
+    await this.io.sendText(req.chatId, req.part ? `${partLine(req.details ?? req.part, req.byLeg)}\n${text}` : text);
   }
 
   /** Starts waiting requests that now have a free login. */
@@ -1051,7 +1056,7 @@ export class BookingDesk {
     let result: ReadResult;
     // Two cabins named: the reader says whether that is two bookings.
     const asked = req.asked ?? { text: req.text, changes: req.changes };
-    const mixed = !!this.api.check && !req.part && !req.monitor && cabinsIn(`${req.text}\n${req.changes ?? ""}`).length > 1;
+    const mixed = !!this.api.check && !req.part && !req.monitor && (cabinsIn(`${req.text}\n${req.changes ?? ""}`).length > 1 || splitLegs(asked.text) !== null);
     const split = mixed ? { text: asked.text, ...(asked.changes ? { changes: asked.changes } : {}), ...(req.answers ? { answers: req.answers.join("\n") } : {}) } : undefined;
     try {
       result = req.part

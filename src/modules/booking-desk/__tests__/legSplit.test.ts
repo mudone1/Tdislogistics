@@ -1,0 +1,57 @@
+import { describe, it, expect } from "@jest/globals";
+import { missingDetails, type BookingRequest } from "../bookingRequest";
+import { splitLegs } from "../legSections";
+import { readLegRequests } from "../legSplit";
+
+// The customer's message of 2026-12-21, word for word.
+const MESSAGE = "B\n\nMr Shokare Daisy\nWarri - Lagos Dec 26th 12:35pm\nLagos - Abuja Jan 2nd 10:50am\nEnugu Air\n07068886283\nDonbryanlogisticsltd@gmail.com";
+
+// Stands in for the AI reader: finds only what is written in the text it is given.
+const read = async (text: string): Promise<BookingRequest> => ({
+  airline: /enugu air/i.test(text) ? "ENUGU" : /united/i.test(text) ? "UNITED" : null,
+  airlineText: null,
+  // The AI may read a two-journey text as a round trip: the leg's own route wins.
+  origin: /warri/i.test(text) ? "QRW" : /lagos/i.test(text) ? "LOS" : null,
+  destination: /abuja/i.test(text) ? "ABV" : null,
+  date: /Dec 26/i.test(text) ? "2026-12-26" : /Jan 2/i.test(text) ? "2027-01-02" : null,
+  time: /12:35pm/i.test(text) ? "12:35" : /10:50am/i.test(text) ? "10:50" : null,
+  returnDate: /Jan 2/i.test(text) && /Dec 26/i.test(text) ? "2027-01-02" : null,
+  returnTime: null,
+  cabin: "ECONOMY",
+  passengers: /Shokare/.test(text) ? [{ title: /Mr /.test(text) ? "Mr" : null, firstName: "Daisy", lastName: "Shokare" }] : [],
+  phone: /07068886283/.test(text) ? "07068886283" : null,
+  email: /gmail/i.test(text) ? "donbryanlogisticsltd@gmail.com" : null,
+});
+
+describe("multi-city requests (TDIS, 2026-12-21)", () => {
+  it("the customer's message is two journeys", () => {
+    const cut = splitLegs(MESSAGE)!;
+    expect(cut.legs.map((l) => `${l.origin}-${l.destination}`)).toEqual(["QRW-LOS", "LOS-ABV"]);
+    expect(cut.shared).toContain("Shokare");
+    expect(cut.shared).toContain("Enugu Air");
+  });
+
+  it("a round trip, or one journey, is not split", () => {
+    expect(splitLegs("B United\nAbv-Los 20 Dec 7am\nLos-Abv 27 Dec 5pm\nMr John Okafor")).toBeNull();
+    expect(splitLegs("B United\nBni-Los 18th Dec to return Los-Bni 21st Dec\nMr John Okafor")).toBeNull();
+    expect(splitLegs("B United\nANA ABV 03 JAN\nAbdullahi Mamudu")).toBeNull();
+  });
+
+  it("each journey is a one-way booking with its own date and time, for the same passenger", async () => {
+    const legs = (await readLegRequests({ text: MESSAGE }, read))!;
+    expect(legs.map((l) => [l.airline, l.origin, l.destination, l.date, l.time, l.returnDate])).toEqual([
+      ["ENUGU", "QRW", "LOS", "2026-12-26", "12:35", null],
+      ["ENUGU", "LOS", "ABV", "2027-01-02", "10:50", null],
+    ]);
+    for (const l of legs) {
+      expect(l.passengers).toEqual([{ title: "Mr", firstName: "Daisy", lastName: "Shokare" }]);
+      expect(missingDetails(l)).toEqual([]);
+    }
+  });
+
+  it("the airline in a reply is for every journey, and the routes stay", async () => {
+    const text = MESSAGE.replace("Enugu Air\n", "");
+    const legs = (await readLegRequests({ text, changes: ["B United"] }, read))!;
+    expect(legs.map((l) => `${l.airline} ${l.origin}-${l.destination}`)).toEqual(["UNITED QRW-LOS", "UNITED LOS-ABV"]);
+  });
+});

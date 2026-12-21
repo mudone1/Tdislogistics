@@ -1245,3 +1245,27 @@ describe("passengers in different cabins: a booking each (TDIS, 2026-12-20)", ()
     expect((api.read as ReturnType<typeof vi.fn>).mock.calls[0]).toHaveLength(3);
   });
 });
+
+describe("multi-city: a one-way booking per journey (TDIS, 2026-12-21)", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  const text = "B\n\nMr Shokare Daisy\nWarri - Lagos Dec 26th 12:35pm\nLagos - Abuja Jan 2nd 10:50am\nEnugu Air\n07068886283\nx@gmail.com";
+  const who = [{ title: "Mr", firstName: "Daisy", lastName: "Shokare" }];
+  const first = { ...details, airline: "ENUGU", origin: "QRW", destination: "LOS", date: "2026-12-26", time: "12:35", returnDate: null, passengers: who };
+  const second = { ...details, airline: "ENUGU", origin: "LOS", destination: "ABV", date: "2027-01-02", time: "10:50", returnDate: null, passengers: who };
+
+  it("asks the reader to split it, and a question names the journey it is about", async () => {
+    const s = setup([{ status: "split", requests: [first, second] } as ReadResult]);
+    s.api.check = vi.fn(async (r: { origin: string | null }) =>
+      r.origin === "QRW"
+        ? ({ status: "ready", request: first, flight: { departureTime: "12:35", label: "12:35 PM", price: "₦120,000" } } as ReadResult)
+        : ({ status: "choose", request: second, askedTime: "10:50 AM", flights: [{ departureTime: "08:00", label: "08:00 AM", price: "₦126,301" }] } as ReadResult)
+    );
+    await s.say(text);
+    expect((s.api.read as ReturnType<typeof vi.fn>).mock.calls[0][5]).toEqual({ text: text.slice(3) });
+    const asked = s.sent.filter((m) => m.chatId === GROUP).at(-1)!.text;
+    expect(asked).toContain("*LOS to ABV, 2 Jan 2027 — Mr Daisy Shokare*");
+    expect(asked).not.toMatch(/return/i);
+  });
+});

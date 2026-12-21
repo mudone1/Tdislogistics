@@ -1,6 +1,7 @@
 import { callSearch, AIRLINE_TIMEOUT_MS } from "@/modules/travel-assistant/search/quoteSearch";
 import { fillContactDefaults, matchFlightTime, mergeBookingRequest, missingDetails, readBookingRequest, to12h, type BookingRequest } from "@/modules/booking-desk/bookingRequest";
 import { readCabinRequests } from "@/modules/booking-desk/cabinSplit";
+import { readLegRequests } from "@/modules/booking-desk/legSplit";
 import { bookingDeskAuthorized, unauthorized } from "@/modules/booking-desk/internalAuth";
 import { fareForCabin, type DeskCabin, type CabinOffer } from "@/modules/booking-desk/cabinFare";
 
@@ -79,7 +80,9 @@ async function readRequest(req: Request): Promise<Response> {
   if (!again && !text?.trim()) return Response.json({ error: "text is required" }, { status: 400 });
 
   if (!again && split && typeof split.text === "string") {
-    const parts = await readCabinRequests({ text: split.text, answers: split.answers, changes: changeList(split.changes ?? "") });
+    // A multi-city request: a one-way booking per journey (TDIS, 2026-12-21); otherwise a booking per cabin.
+    const asked = { text: split.text, answers: split.answers, changes: changeList(split.changes ?? "") };
+    const parts = (await readLegRequests(asked)) ?? (await readCabinRequests(asked));
     if (parts) {
       const requests = parts.map((p) => fillContactDefaults(p, typeof contactDefaults === "string" ? contactDefaults : null));
       const missing = [...new Set(requests.flatMap((r) => missingDetails(r)))];
