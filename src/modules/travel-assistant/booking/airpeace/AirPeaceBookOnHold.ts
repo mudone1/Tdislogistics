@@ -137,6 +137,17 @@ export function localPhone(phone: string): string {
   return d.replace(/^0+/, "");
 }
 
+/**
+ * An adult's date of birth when none was given: any day from 1980 to 1990, as
+ * TDIS said (2026-12-22). Air Peace refused a one-adult booking without one
+ * ("Date of Birth") once the nationality was set.
+ */
+export function adultBirthDate(random: () => number = Math.random): string {
+  const from = Date.UTC(1980, 0, 1);
+  const to = Date.UTC(1990, 11, 31);
+  return new Date(from + Math.floor(random() * ((to - from) / 86_400_000 + 1)) * 86_400_000).toISOString().slice(0, 10);
+}
+
 /** "1990-05-01" -> "01/05/1990" */
 const dmy = (iso: string) => iso.split("-").reverse().join("/");
 
@@ -396,8 +407,13 @@ export async function prepareAirPeaceHold(
     await chooseTitle(page, NAME, n, t.title, false);
     await page.fill(`#name${n}`, p.firstName);
     await page.fill(`#surname${n}`, p.lastName);
-    const dob = "dateOfBirth" in p ? (p as { dateOfBirth?: string }).dateOfBirth : undefined;
-    if (dob && /^\d{4}-\d{2}-\d{2}$/.test(dob)) await setDate(page, `#ADLTbirthDay_${n}`, dmy(dob));
+    const given = "dateOfBirth" in p ? (p as { dateOfBirth?: string }).dateOfBirth : undefined;
+    const dob = given && /^\d{4}-\d{2}-\d{2}$/.test(given) ? given : adultBirthDate();
+    if ((await page.locator(`#ADLTbirthDay_${n}`).count()) > 0) {
+      await setDate(page, `#ADLTbirthDay_${n}`, dmy(dob));
+      const got = await page.locator(`#ADLTbirthDay_${n}`).inputValue().catch(() => "");
+      if (got !== dmy(dob)) throw new Error(`${NAME}'s passenger page didn't take the date of birth for passenger ${n}, so I stopped before saving.`);
+    }
     await nationality(page, NAME, n);
   }
   for (const p of children) {

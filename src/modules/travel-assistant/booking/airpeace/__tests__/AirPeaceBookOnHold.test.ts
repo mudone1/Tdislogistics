@@ -85,3 +85,12 @@ describe("sign-in messages name the airline (2026-12-22)", () => {
     expect(() => requireSignedIn("sign-in")).toThrow("Air Peace needs a staff member to sign in again.");
   });
 });
+
+describe("an adult's date of birth when none is given (TDIS, 2026-12-22)", () => {
+  it("is a real day from 1980 to 1990", async () => {
+    const { adultBirthDate } = await import("../AirPeaceBookOnHold");
+    expect(adultBirthDate(() => 0)).toBe("1980-01-01");
+    expect(adultBirthDate(() => 0.999999)).toBe("1990-12-31");
+    for (let i = 0; i < 200; i++) expect(adultBirthDate()).toMatch(/^19(8\d|90)-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/);
+  });
+});
