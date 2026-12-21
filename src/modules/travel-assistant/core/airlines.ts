@@ -40,7 +40,7 @@ export const AIRLINE_NAME_MATCHERS: Record<string, string> = {
 // options) share Enugu's exact mechanism but aren't independently verified
 // end-to-end yet, so expect the same iterate-from-real-errors cycle Enugu
 // went through.
-export const BOOKABLE_AIRLINE_KEYS = new Set(["ENUGU", "VALUEJET", "UNITED", "XEJET", "RANO"]);
+export const BOOKABLE_AIRLINE_KEYS = new Set(["ENUGU", "VALUEJET", "UNITED", "XEJET", "RANO", "AIRPEACE"]);
 
 // Display names matching each search module's FlightOption.airline field
 // (EnuguAirSearch/ValueJetSearch/UnitedNigeriaSearch/XeJetSearch/

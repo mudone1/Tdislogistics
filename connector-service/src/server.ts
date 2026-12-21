@@ -28,6 +28,7 @@ import { quoteVarsWithLogin, quoteLines, noPromo } from "../../src/modules/trave
 import { forgetSessionsOf } from "../../src/modules/travel-assistant/booking/vars-platform/VarsBookOnHold";
 import { openValueJetTicket } from "../../src/modules/travel-assistant/booking/valuejet/ValueJetOpenTicket";
 import { bookValueJetViaTerminal } from "../../src/modules/travel-assistant/booking/valuejet/ValueJetTerminalBookOnHold";
+import { bookAirPeaceOnHold } from "../../src/modules/travel-assistant/booking/airpeace/AirPeaceBookOnHold";
 import { BookingJobRepository } from "../../src/modules/travel-assistant/storage/BookingJobRepository";
 import { categorizeBookingError } from "../../src/modules/travel-assistant/booking/categorizeBookingError";
 import { decryptSecret } from "../../src/modules/airline-connectors/services/CredentialService";
@@ -280,6 +281,8 @@ const BOOK_ON_HOLD_HANDLERS: Record<string, typeof bookEnuguAirOnHold> = {
   RANO: bookRanoAirOnHold,
   XEJET: bookXeJetOnHold,
   VALUEJET: bookValueJetViaTerminal,
+  // Air Peace's agent portal in Edge (TDIS, 2026-12-21); adults, one-way.
+  AIRPEACE: bookAirPeaceOnHold,
 };
 
 // Fare classband names are airline-specific and not guessable — using the
@@ -317,6 +320,8 @@ const FARE_CLASS_PREFERENCE: Partial<Record<string, [string, string]>> = {
   // entry exists only so the generic "no verified fare names configured"
   // gate below doesn't block VALUEJET bookings before they even start.
   VALUEJET: ["", ""],
+  // Unused too: AirPeaceBookOnHold.ts picks the cheapest class letter with seats.
+  AIRPEACE: ["", ""],
 };
 
 // Actually runs the automation for one job and records the outcome — shared
