@@ -38,11 +38,13 @@ export function withoutSecurityCookies(state: StorageState): StorageState {
 export interface SavedSession {
   savedAt: string;
   state: StorageState;
+  /** The agent login it is signed in with (kept since 2026-12-21; older sessions have none). */
+  username?: string;
 }
 
 /** Encrypted, without the security check's cookies. */
-export function sealSession(state: StorageState, now: Date = new Date()): string {
-  return encryptSecret(JSON.stringify({ savedAt: now.toISOString(), state: withoutSecurityCookies(state) }));
+export function sealSession(state: StorageState, now: Date = new Date(), username?: string): string {
+  return encryptSecret(JSON.stringify({ savedAt: now.toISOString(), state: withoutSecurityCookies(state), ...(username ? { username } : {}) }));
 }
 
 export function openSession(sealed: string): SavedSession {

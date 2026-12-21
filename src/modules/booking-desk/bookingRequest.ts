@@ -347,15 +347,27 @@ export function fixRepeatedSurname<T extends { firstName: string; lastName: stri
   return { ...p, firstName: words.filter((w) => w.toLowerCase() !== last).join(" ") };
 }
 
+const WRITTEN_CRANE: Record<string, RegExp> = {
+  AIRPEACE: /\bair\s*-?peace\b|\bp4\s?-?\d{3,4}\b/,
+  AERO: /\baero(?:\s*contractors?)?\b|\bn2\s?-?\d{3,4}\b/,
+  IBOM: /\bibom(?:\s*-?air)?\b|\bibomair\b|\bqi\s?-?\d{3,4}\b/,
+  ARIK: /\barik(?:\s*air)?\b|\bw3\s?-?\d{3,4}\b/,
+};
+function writtenCraneAirline(t: string): DeskAirline | null {
+  return (Object.keys(WRITTEN_CRANE).find((id) => WRITTEN_CRANE[id]!.test(t)) as DeskAirline | undefined) ?? null;
+}
+
 function airlineFromText(text: string): DeskAirline | null {
   const t = text.toLowerCase();
-  // Air Peace only when written out: "Mr Peace" is close enough to "airpeace"
-  // for the typo-tolerant names, and a customer may be called Peace.
-  const writtenAirPeace = /\bair\s*-?peace\b|\bp4\s?-?\d{3,4}\b/.test(t);
+  // Air Peace, Aero, Ibom and Arik only when written out: "Mr Peace" is close
+  // enough to "airpeace" for the typo-tolerant names, and Arike or Ibomo are
+  // names too.
+  const written = writtenCraneAirline(t);
   const named = findAirlineNames(t)
     .ids.map((id) => toDeskAirline(id))
-    .find((id) => id && (id !== "AIRPEACE" || writtenAirPeace));
+    .find((id) => id && (!(id in WRITTEN_CRANE) || written === id));
   if (named) return named;
+  if (written) return written; // a flight number ("QI 556") the names don't cover
   if (/\bunited\b/.test(t)) return "UNITED";
   if (/\benugu\s*air\b/.test(t)) return "ENUGU";
   if (/\brano\b/.test(t)) return "RANO";

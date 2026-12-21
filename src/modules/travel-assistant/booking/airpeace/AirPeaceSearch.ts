@@ -31,22 +31,29 @@ export interface AirPeaceFlight {
   currency: string;
 }
 
-/** "24/12/2026 06:30" -> "2026-12-24T06:30" */
-function isoDateTime(dmy: string, hm: string): string {
+/** "24/12/2026 06:30" or "10/01/2027 05:20 PM" -> "2026-12-24T06:30" / "2027-01-10T17:20" */
+function isoDateTime(dmy: string, hm: string, ampm?: string): string {
   const [d, m, y] = dmy.split("/");
-  return `${y}-${m}-${d}T${hm}`;
+  let [h, min] = hm.split(":").map(Number) as [number, number];
+  if (ampm?.toUpperCase() === "PM" && h < 12) h += 12;
+  if (ampm?.toUpperCase() === "AM" && h === 12) h = 0;
+  return `${y}-${m}-${d}T${String(h).padStart(2, "0")}:${String(min).padStart(2, "0")}`;
 }
 
-/** Reads the flights from the Availability page's text. */
+/**
+ * Reads the flights from the Availability page's text. Air Peace writes
+ * "Stop Count 0 ... 24/12/2026 06:30"; Aero and Arik "Stop count 0 ...
+ * 10/01/2027 07:30 AM" (seen 2026-12-21).
+ */
 export function parseAvailability(text: string): AirPeaceFlight[] {
   const flights: AirPeaceFlight[] = [];
   const re =
-    /\b([A-Z]{3})\s*-\s*([A-Z]{3})\s*\n\s*([A-Z0-9]{2}-\d{2,5})\s*\|\s*Stop Count\s*(\d+)[^\n]*?\|\s*(\d{2}\/\d{2}\/\d{4})\s+(\d{2}:\d{2})\s*-\s*(\d{2}\/\d{2}\/\d{4})\s+(\d{2}:\d{2})\s*\n\s*([\d,]+(?:\.\d+)?)\s*([A-Z]{3})/g;
+    /\b([A-Z]{3})\s*-\s*([A-Z]{3})\s*\n\s*([A-Z0-9]{2}-\d{2,5})\s*\|\s*Stop [Cc]ount\s*(\d+)[^\n]*?\|\s*(\d{2}\/\d{2}\/\d{4})\s+(\d{1,2}:\d{2})(?:\s*([AaPp][Mm]))?\s*-\s*(\d{2}\/\d{2}\/\d{4})\s+(\d{1,2}:\d{2})(?:\s*([AaPp][Mm]))?\s*\n\s*([\d,]+(?:\.\d+)?)\s*([A-Z]{3})/g;
   for (const m of text.matchAll(re)) {
     flights.push({
       from: m[1], to: m[2], flightNo: m[3], stops: Number(m[4]),
-      departs: isoDateTime(m[5], m[6]), arrives: isoDateTime(m[7], m[8]),
-      fare: Number(m[9].replace(/,/g, "")), currency: m[10],
+      departs: isoDateTime(m[5], m[6], m[7]), arrives: isoDateTime(m[8], m[9], m[10]),
+      fare: Number(m[11].replace(/,/g, "")), currency: m[12],
     });
   }
   return flights;

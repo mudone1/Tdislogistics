@@ -153,5 +153,11 @@ describe("ANA written as a code (TDIS, 2026-12-21)", () => {
     expect((await readBookingRequest("B\nABV LOS 03 JAN\nMr Peace Okafor")).airline).toBeNull();
     jsonCompletion.mockResolvedValueOnce(JSON.stringify({ airline: null, origin: "ABV", destination: "LOS", passengers: [{ fullName: "Peace Okafor", title: "Mr" }] }) as never);
     expect((await readBookingRequest("B air peace\nABV LOS 03 JAN\nMr Peace Okafor")).airline).toBe("AIRPEACE");
+    jsonCompletion.mockResolvedValueOnce(JSON.stringify({ airline: null, origin: "ABV", destination: "LOS", passengers: [{ fullName: "Arike Bello", title: "Mrs" }] }) as never);
+    expect((await readBookingRequest("B\nABV LOS 03 JAN\nMrs Arike Bello")).airline).toBeNull();
+    jsonCompletion.mockResolvedValueOnce(JSON.stringify({ airline: "Arik", origin: "ABV", destination: "LOS", passengers: [{ fullName: "Arike Bello", title: "Mrs" }] }) as never);
+    expect((await readBookingRequest("B Arik\nABV LOS 03 JAN\nMrs Arike Bello")).airline).toBe("ARIK");
+    jsonCompletion.mockResolvedValueOnce(JSON.stringify({ airline: null, origin: "LOS", destination: "ABV", passengers: [{ fullName: "John Okafor", title: "Mr" }] }) as never);
+    expect((await readBookingRequest("B QI 556 LOS ABV 03 JAN\nMr John Okafor")).airline).toBe("IBOM");
   });
 });

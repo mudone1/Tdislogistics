@@ -91,11 +91,11 @@ describe("one booking per cabin (TDIS, 2026-12-20)", () => {
     }
   });
   it("one airline the bot doesn't book: only the other is booked", async () => {
-    const text = MESSAGE.replace("Business class", "Ibom Air business class").replace("Economy", "United economy");
+    const text = MESSAGE.replace("Business class", "Overland business class").replace("Economy", "United economy");
     expect(brief(await readCabinRequests({ text }, read))).toEqual(["UNITED ECONOMY 12:00: AKINBO, Giwa-Osagie"]);
   });
   it("only an airline the bot doesn't book: nothing is booked", async () => {
-    const r = (await readCabinRequests({ text: `Ibom Air ${MESSAGE}` }, read))!;
+    const r = (await readCabinRequests({ text: `Overland ${MESSAGE}` }, read))!;
     expect(r.flatMap((x) => missingDetails(x, "2099-01-01")).some((m) => /^airline\s+—/.test(m))).toBe(true);
   });
   it("a time beside a cabin is that booking's", async () => {

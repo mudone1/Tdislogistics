@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@jest/globals";
-import { agentUserName, cheapestOpenClass, craneTitle, localPhone, parseClassRow, pickFlight, planPassengers, readHoldPage } from "../AirPeaceBookOnHold";
+import { agentUserName, businessClasses, cheapestOpenClass, craneTitle, localPhone, parseClassRow, pickFlight, planPassengers, readHoldPage } from "../AirPeaceBookOnHold";
 
 // Texts as the portal showed them on 2026-12-21 (test hold 1M2DH6).
 const rows = [
@@ -56,6 +56,20 @@ describe("Air Peace book on hold", () => {
     expect(() => planPassengers({ ...base, additionalPassengers: [{ type: "INFANT", title: "Mstr", firstName: "D", lastName: "B", dateOfBirth: "2025-06-05" }, { type: "INFANT", title: "Miss", firstName: "E", lastName: "B", dateOfBirth: "2025-06-05" }] })).toThrow(/Each infant needs an adult/);
     expect(() => planPassengers({ ...base, returnDate: "2027-01-23", cabinClass: "ECONOMY", returnCabinClass: "BUSINESS" })).toThrow(/different cabin each way/);
     expect(planPassengers({ ...base, returnDate: "2027-01-23", cabinClass: "BUSINESS" }).cabin).toBe("BUSINESS");
+  });
+
+  it("Aero and Arik class rows; Ibom's W, P, R are not economy (2026-12-21)", () => {
+    expect(parseClassRow("Class K Ref. Code KOWDWE GAV 7 Baggage Allowance 20KG from 153,888.00 NGN")).toEqual({ cls: "K", basis: "KOWDWE", seats: 7, price: 153888, priceText: "153,888.00 NGN" });
+    expect(parseClassRow("Class N Ref. Code NOWDMC GAV C Baggage Allowance 20KG from 100,988.00 NGN")!.seats).toBe(0);
+    const ibom = ["Class W Fare Basis WRTDOM Seat Availability 3 Baggage Allowance 30KG from 352,500.00 NGN", "Class Y Fare Basis YRTDOM Seat Availability 2 Baggage Allowance 20KG from 200,100.00 NGN"].map((t) => parseClassRow(t)!);
+    expect(cheapestOpenClass(ibom, 3, "ECONOMY", businessClasses("IBOM"))).toBeNull();
+    expect(cheapestOpenClass(ibom, 2, "ECONOMY", businessClasses("IBOM"))!.cls).toBe("Y");
+    expect(cheapestOpenClass(ibom, 3, "ECONOMY", businessClasses("AERO"))!.cls).toBe("W");
+  });
+
+  it("names the airline in its messages", () => {
+    const child = { type: "CHILD" as const, title: "Miss", firstName: "Amina", lastName: "Okafor" };
+    expect(() => planPassengers({ origin: "LOS", destination: "ABV", departureDate: "2027-01-20", passenger: { title: "Mr", firstName: "A", lastName: "B", mobileNumber: "", email: "" }, additionalPassengers: [child] } as never, "Arik Air")).toThrow(/^Arik Air needs the date of birth/);
   });
 
   it("reads the signed-in agent from the header", () => {

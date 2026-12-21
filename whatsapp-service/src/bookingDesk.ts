@@ -283,7 +283,7 @@ export interface PickStore {
   load(): SavedPicks;
   save(picks: SavedPicks): void;
 }
-const LOGIN_KEYS = ["UNITED", "UNITED_USF", "VALUEJET", "ENUGU", "XEJET", "RANO", "AIRPEACE"];
+const LOGIN_KEYS = ["UNITED", "UNITED_USF", "VALUEJET", "ENUGU", "XEJET", "RANO", "AIRPEACE", "AERO", "IBOM", "ARIK"];
 const SIGN_OUT_ASK_TTL_MS = 3 * 60 * 60_000;
 interface StaffLogins {
   name: string;
@@ -298,6 +298,9 @@ const AIRLINE_NAMES: Record<string, string> = {
   XEJET: "XeJet",
   VALUEJET: "ValueJet",
   AIRPEACE: "Air Peace",
+  AERO: "Aero",
+  IBOM: "Ibom Air",
+  ARIK: "Arik Air",
 };
 
 const keyName = (key: string) => (key === "UNITED_USF" ? "United USF" : (AIRLINE_NAMES[key] ?? key));
@@ -332,7 +335,7 @@ const privateSender = (req: { chatId: string }) => {
 
 export const isChangeLogin = (text: string) => /^\s*(?:change|new|switch|another)\s+login\b/i.test(text);
 
-type DeskAirlineKey = "VALUEJET" | "UNITED" | "ENUGU" | "XEJET" | "RANO" | "AIRPEACE";
+type DeskAirlineKey = "VALUEJET" | "UNITED" | "ENUGU" | "XEJET" | "RANO" | "AIRPEACE" | "AERO" | "IBOM" | "ARIK";
 export function airlineInText(text: string): DeskAirlineKey | null {
   if (/value\s*jet|\bVK\s?\d{2,4}\b/i.test(text)) return "VALUEJET";
   if (/\bunited\b|\bUN\s?0?\d{3}\b/i.test(text)) return "UNITED";
@@ -340,6 +343,10 @@ export function airlineInText(text: string): DeskAirlineKey | null {
   if (/\bxe\s*jet\b/i.test(text)) return "XEJET";
   if (/\brano\b/i.test(text)) return "RANO";
   if (/\bair\s*peace\b|\bP4\s?-?\d{3,4}\b/i.test(text)) return "AIRPEACE";
+  // Written out only (Arike, Ibomo are names): Aero / N2, Ibom / QI, Arik / W3 (TDIS, 2026-12-21).
+  if (/\baero\b|\bN2\s?-?\d{3,4}\b/i.test(text)) return "AERO";
+  if (/\bibom(?:\s*-?air)?\b|\bibomair\b|\bQI\s?-?\d{3,4}\b/i.test(text)) return "IBOM";
+  if (/\barik\b|\bW3\s?-?\d{3,4}\b/i.test(text)) return "ARIK";
   // Nicknames and misspellings ("VK", "UN", "valujet").
   const named = findAirlineNames(text.toLowerCase()).ids.find((id) => ["VALUEJET", "UNITED", "ENUGU", "XEJET", "RANO"].includes(id)); // not Air Peace: "Peace" is also a name
   return (named as DeskAirlineKey | undefined) ?? null;

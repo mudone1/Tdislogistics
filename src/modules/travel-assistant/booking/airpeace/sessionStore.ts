@@ -36,14 +36,15 @@ async function remove(airline: CraneAirline, key: string): Promise<void> {
 }
 
 /** A new sign-in: stored, and any "sign in again" alert cleared. */
-export async function storeSignIn(state: StorageState, airline: CraneAirline = "AIRPEACE"): Promise<void> {
-  await write(airline, SESSION_KEY, sealSession(state));
+export async function storeSignIn(state: StorageState, airline: CraneAirline = "AIRPEACE", username?: string): Promise<void> {
+  await write(airline, SESSION_KEY, sealSession(state, new Date(), username?.trim().toUpperCase()));
   await remove(airline, ALERT_KEY);
 }
 
 /** The session after a search, so it stays fresh (the alert is left alone). */
 export async function refreshSignIn(state: StorageState, airline: CraneAirline = "AIRPEACE"): Promise<void> {
-  await write(airline, SESSION_KEY, sealSession(state));
+  const before = await storedSignIn(airline).catch(() => null); // keep whose login it is
+  await write(airline, SESSION_KEY, sealSession(state, new Date(), before?.username));
 }
 
 export async function storedSignIn(airline: CraneAirline = "AIRPEACE"): Promise<SavedSession> {

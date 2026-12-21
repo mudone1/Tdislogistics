@@ -28,7 +28,7 @@ import { quoteVarsWithLogin, quoteLines, noPromo } from "../../src/modules/trave
 import { forgetSessionsOf } from "../../src/modules/travel-assistant/booking/vars-platform/VarsBookOnHold";
 import { openValueJetTicket } from "../../src/modules/travel-assistant/booking/valuejet/ValueJetOpenTicket";
 import { bookValueJetViaTerminal } from "../../src/modules/travel-assistant/booking/valuejet/ValueJetTerminalBookOnHold";
-import { bookAirPeaceOnHold } from "../../src/modules/travel-assistant/booking/airpeace/AirPeaceBookOnHold";
+import { bookAirPeaceOnHold, bookCraneOnHold } from "../../src/modules/travel-assistant/booking/airpeace/AirPeaceBookOnHold";
 import { BookingJobRepository } from "../../src/modules/travel-assistant/storage/BookingJobRepository";
 import { categorizeBookingError } from "../../src/modules/travel-assistant/booking/categorizeBookingError";
 import { decryptSecret } from "../../src/modules/airline-connectors/services/CredentialService";
@@ -283,6 +283,10 @@ const BOOK_ON_HOLD_HANDLERS: Record<string, typeof bookEnuguAirOnHold> = {
   VALUEJET: bookValueJetViaTerminal,
   // Air Peace's agent portal in Edge (TDIS, 2026-12-21); adults, one-way.
   AIRPEACE: bookAirPeaceOnHold,
+  // Same Crane portal as Air Peace (TDIS, 2026-12-21).
+  AERO: bookCraneOnHold("AERO"),
+  IBOM: bookCraneOnHold("IBOM"),
+  ARIK: bookCraneOnHold("ARIK"),
 };
 
 // Fare classband names are airline-specific and not guessable — using the
@@ -322,6 +326,9 @@ const FARE_CLASS_PREFERENCE: Partial<Record<string, [string, string]>> = {
   VALUEJET: ["", ""],
   // Unused too: AirPeaceBookOnHold.ts picks the cheapest class letter with seats.
   AIRPEACE: ["", ""],
+  AERO: ["", ""],
+  IBOM: ["", ""],
+  ARIK: ["", ""],
 };
 
 // Actually runs the automation for one job and records the outcome — shared

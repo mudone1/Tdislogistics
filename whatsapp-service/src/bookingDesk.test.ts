@@ -297,6 +297,11 @@ describe("open tkt (ValueJet)", () => {
     expect(airlineInText("B Air Peace LOS-ABV 20 Jan")).toBe("AIRPEACE");
     expect(airlineInText("P4 7120 tomorrow")).toBe("AIRPEACE");
     expect(airlineInText("Mr Peace Okafor ABV-LOS")).toBeNull();
+    expect(airlineInText("B Aero LOS-ABV 10 Jan")).toBe("AERO");
+    expect(airlineInText("B Ibom Air LOS-ABV")).toBe("IBOM");
+    expect(airlineInText("QI 556 tomorrow")).toBe("IBOM");
+    expect(airlineInText("B Arik LOS-ABV")).toBe("ARIK");
+    expect(airlineInText("Mrs Arike Bello ABV-LOS")).toBeNull();
     const { sent, say, api } = setup([]);
     await say("open tkt", { quoted: { messageId: "q", text: "United Nigeria PNR AGXLQO" } });
     api.airlineOf = vi.fn(async () => "ENUGU");

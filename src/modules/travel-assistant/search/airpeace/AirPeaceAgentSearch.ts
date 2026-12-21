@@ -166,7 +166,7 @@ async function searchPortal(
             console.log(`[${tag}] signing in with a saved login (${err.reason})`);
             const page = await craneSignIn(context, airline, login);
             byCabin = await searchCabins(page, airline, query, cabins);
-            await storeSignIn(await context.storageState(), airline);
+            await storeSignIn(await context.storageState(), airline, login.username);
             lastRefresh.set(airline, Date.now());
           }
           if (Date.now() - (lastRefresh.get(airline) ?? 0) > REFRESH_MS) {

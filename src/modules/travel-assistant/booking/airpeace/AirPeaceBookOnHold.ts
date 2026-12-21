@@ -8,7 +8,7 @@ import type {
   OnBookingStage,
 } from "../vars-platform/VarsBookOnHold";
 import { craneSignIn } from "../crane/craneSignIn";
-import { craneBrowserChannel, portalUrl } from "../crane/cranePortals";
+import { CRANE_PORTALS, craneBrowserChannel, portalUrl, type CraneAirline } from "../crane/cranePortals";
 import { StaffSignInNeeded, readPortalPage } from "./savedSession";
 import { storedSignIn } from "./sessionStore";
 import { inTurn } from "../../search/airpeace/AirPeaceAgentSearch";
@@ -27,10 +27,12 @@ import { searchAirPeace, type AirPeaceFlight } from "./AirPeaceSearch";
  * Adults, children (2-11) and infants (under 2, each on an adult's lap), one
  * way or return (one PNR; both ways are on one results page). Multi-city, or a
  * different cabin each way, stops before anything is saved.
+ *
+ * Aero, Ibom and Arik are on the same Crane portal (TDIS, 2026-12-21): the
+ * same pages, with a few words written differently (see parseClassRow).
  */
 
-const LOG = "airpeace-book";
-const NAME = "Air Peace";
+const logTag = (airline: CraneAirline) => `${CRANE_PORTALS[airline].configModule}-book`;
 
 export interface ClassRow {
   cls: string; // "T"
@@ -40,26 +42,39 @@ export interface ClassRow {
   priceText: string; // "116,400.00 NGN"
 }
 
-/** "Class T Fare Basis TOWDOM Seat Availability 9 Baggage Allowance 20KG from 116,400.00 NGN" */
+/**
+ * Air Peace, Ibom: "Class T Fare Basis TOWDOM Seat Availability 9 Baggage Allowance 20KG from 116,400.00 NGN"
+ * Aero, Arik:      "Class K Ref. Code KOWDWE GAV 7 Baggage Allowance 20KG from 153,888.00 NGN"
+ * A class can have several rows (codes) at different prices.
+ */
 export function parseClassRow(text: string): ClassRow | null {
   const t = text.replace(/\s+/g, " ");
-  const m = /Class\s+([A-Z])\b.*?Fare Basis\s+([A-Z0-9]+).*?Seat Availability\s+([0-9]+|[A-Z])\b.*?([\d,]+\.\d{2})\s*NGN/.exec(t);
+  const m = /Class\s+([A-Z])\b.*?(?:Fare Basis|Ref\.? Code)\s+([A-Z0-9]+).*?(?:Seat Availability|GAV)\s+([0-9]+|[A-Z])\b.*?([\d,]+\.\d{2})\s*NGN/.exec(t);
   if (!m) return null;
   const seats = /^\d+$/.test(m[3]!) ? Number(m[3]) : 0;
   return { cls: m[1]!, basis: m[2]!, seats, price: Number(m[4]!.replace(/,/g, "")), priceText: `${m[4]} NGN` };
 }
 
 /**
- * Air Peace's business class letters. The results can list them beside the
- * economy ones (seen 2026-12-21 on a return: J, C, D above Y...X), so the
- * cheapest class is only ever taken within the asked cabin.
+ * Business class letters (J, C, D on Air Peace, Aero and Arik; Ibom has none).
+ * The results can list them beside the economy ones (seen 2026-12-21 on a
+ * return: J, C, D above Y...X), so the cheapest class is only ever taken
+ * within the asked cabin.
  */
 const BUSINESS_CLASSES = new Set(["J", "C", "D", "I", "Z"]);
+/** Ibom's return list showed W, P and R above its economy Y...Q (2026-12-21): never sold as economy. */
+const IBOM_BUSINESS_CLASSES = new Set([...BUSINESS_CLASSES, "W", "P", "R"]);
+export const businessClasses = (airline: CraneAirline) => (airline === "IBOM" ? IBOM_BUSINESS_CLASSES : BUSINESS_CLASSES);
 
 /** The cheapest class in the cabin with a seat for everyone, or null. */
-export function cheapestOpenClass(rows: ClassRow[], seatsNeeded: number, cabin: "ECONOMY" | "BUSINESS" | "FIRST" = "ECONOMY"): ClassRow | null {
+export function cheapestOpenClass(
+  rows: ClassRow[],
+  seatsNeeded: number,
+  cabin: "ECONOMY" | "BUSINESS" | "FIRST" = "ECONOMY",
+  businessLetters: ReadonlySet<string> = BUSINESS_CLASSES
+): ClassRow | null {
   const business = cabin !== "ECONOMY";
-  return rows.filter((r) => BUSINESS_CLASSES.has(r.cls) === business && r.seats >= seatsNeeded).sort((a, b) => a.price - b.price)[0] ?? null;
+  return rows.filter((r) => businessLetters.has(r.cls) === business && r.seats >= seatsNeeded).sort((a, b) => a.price - b.price)[0] ?? null;
 }
 
 const hhmm = (iso: string) => iso.slice(11, 16);
@@ -130,14 +145,30 @@ function plainMessage(err: unknown): Error {
   return err instanceof Error ? err : new Error(String(err));
 }
 
-export async function bookAirPeaceOnHold(
+type CraneBookOnHold = (
   credentials: BookOnHoldCredentials,
   request: BookOnHoldRequest,
   onStage?: OnBookingStage,
   _forceFreshLogin?: boolean,
   isCancelled?: () => Promise<boolean>
+) => Promise<BookOnHoldResult>;
+
+/** On hold on one Crane airline's agent portal. */
+export function bookCraneOnHold(airline: CraneAirline): CraneBookOnHold {
+  return (credentials, request, onStage, _forceFreshLogin, isCancelled) => bookOnHold(airline, credentials, request, onStage, isCancelled);
+}
+
+export const bookAirPeaceOnHold = bookCraneOnHold("AIRPEACE");
+
+async function bookOnHold(
+  airline: CraneAirline,
+  credentials: BookOnHoldCredentials,
+  request: BookOnHoldRequest,
+  onStage?: OnBookingStage,
+  isCancelled?: () => Promise<boolean>
 ): Promise<BookOnHoldResult> {
-  const plan = planPassengers(request);
+  const NAME = CRANE_PORTALS[airline].name;
+  const plan = planPassengers(request, NAME);
 
   const stage = async (s: BookingStageName) => {
     try {
@@ -151,7 +182,7 @@ export async function bookAirPeaceOnHold(
   // Quotes use the same portal session; the portal keeps one search per
   // session, so a booking and a quote never run at once. A quote that would
   // wait gets FlyBro's fares; a booking waits up to 3 minutes.
-  return inTurn(() => bookInTurn(credentials, request, plan, stage), BOOKING_TURN_WAIT_MS, "AIRPEACE");
+  return inTurn(() => bookInTurn(airline, credentials, request, plan, stage), BOOKING_TURN_WAIT_MS, airline);
 }
 
 const BOOKING_TURN_WAIT_MS = 3 * 60_000;
@@ -162,22 +193,26 @@ export function agentUserName(text: string): string | null {
 }
 
 /**
- * The bot's own signed-in Air Peace session (kept by the quotes), when it is
- * this same agent login and still signed in; else null. Signing in again
- * beside it would make Air Peace ask to end that session (seen 2026-12-21).
+ * The bot's own signed-in session (kept by the quotes), when it is this same
+ * agent login and still signed in; else null. Signing in again beside it would
+ * make the portal ask to end that session (seen 2026-12-21). Whose login it is:
+ * kept with the session, else the header's "User Name" (Air Peace shows it;
+ * Aero, Ibom and Arik show only the agent's full name).
  */
-async function botSessionFor(browser: Browser, username: string): Promise<Page | null> {
-  const saved = await storedSignIn("AIRPEACE").catch(() => null);
+async function botSessionFor(browser: Browser, airline: CraneAirline, username: string): Promise<Page | null> {
+  const saved = await storedSignIn(airline).catch(() => null);
   if (!saved) return null;
+  const want = username.trim().toUpperCase();
+  if (saved.username && saved.username !== want) return null;
   const context = await browser.newContext({ storageState: saved.state, viewport: { width: 1400, height: 1000 } });
   const page = await context.newPage();
   try {
-    await page.goto(portalUrl("AIRPEACE", "JSF/RezvEntry.xhtml"), { waitUntil: "domcontentloaded", timeout: 30_000 });
+    await page.goto(portalUrl(airline, "JSF/RezvEntry.xhtml"), { waitUntil: "domcontentloaded", timeout: 30_000 });
     await page.waitForSelector("#depPort", { state: "attached", timeout: 20_000 }).catch(() => {});
     if ((await readPortalPage(page)) !== "signed-in") throw new Error("not signed in");
-    const who = agentUserName(await page.locator("body").innerText());
-    if (who !== username.trim().toUpperCase()) throw new Error("another agent login");
-    console.log(`[${LOG}] using the bot's signed-in session for ${who}`);
+    const who = saved.username ?? agentUserName(await page.locator("body").innerText());
+    if (who !== want) throw new Error("another agent login");
+    console.log(`[${logTag(airline)}] using the bot's signed-in session for ${who}`);
     return page;
   } catch {
     await context.close().catch(() => {});
@@ -186,23 +221,25 @@ async function botSessionFor(browser: Browser, username: string): Promise<Page |
 }
 
 async function bookInTurn(
+  airline: CraneAirline,
   credentials: BookOnHoldCredentials,
   request: BookOnHoldRequest,
   plan: AirPeacePlan,
   stage: (s: BookingStageName) => Promise<void>
 ): Promise<BookOnHoldResult> {
+  const NAME = CRANE_PORTALS[airline].name;
   const browser = await chromium.launch({ channel: craneBrowserChannel(), headless: true });
   try {
     const dialogs: string[] = [];
     await stage("SEARCHING");
-    let page = await botSessionFor(browser, credentials.username);
+    let page = await botSessionFor(browser, airline, credentials.username);
     if (!page) {
       const context = await browser.newContext({ viewport: { width: 1400, height: 1000 } });
-      page = await craneSignIn(context, "AIRPEACE", credentials).catch((err) => { throw plainMessage(err); });
+      page = await craneSignIn(context, airline, credentials).catch((err) => { throw plainMessage(err); });
     }
     page.context().on("page", (p) => p.on("dialog", (d) => { dialogs.push(d.message()); d.dismiss().catch(() => {}); }));
     page.on("dialog", (d) => { dialogs.push(d.message()); d.dismiss().catch(() => {}); });
-    await prepareAirPeaceHold(page, request, plan, stage);
+    await prepareAirPeaceHold(page, request, plan, stage, airline);
 
     // --- Save: this creates the hold ---
     await stage("REVIEWING_ITINERARY");
@@ -218,10 +255,10 @@ async function bookInTurn(
     const text = await page.locator("body").innerText();
     const hold = readHoldPage(text);
     if (!hold.pnr) throw new Error(`${NAME} moved on to payment but I couldn't read the PNR. Please check the portal before booking again.`);
-    console.log(`[${LOG}] saved, PNR ${hold.pnr}, total ${hold.total}, time limit ${hold.timeLimit}`);
+    console.log(`[${logTag(airline)}] saved, PNR ${hold.pnr}, total ${hold.total}, time limit ${hold.timeLimit}`);
 
     const screenshot = await holdPicture(page).catch((err) => {
-      console.warn(`[${LOG}] picture failed:`, err);
+      console.warn(`[${logTag(airline)}] picture failed:`, err);
       return null;
     });
     return {
@@ -240,7 +277,7 @@ async function bookInTurn(
 export type AirPeacePlan = ReturnType<typeof planPassengers>;
 
 /** Checks the request and splits the passengers; throws before any browser opens. */
-export function planPassengers(request: BookOnHoldRequest) {
+export function planPassengers(request: BookOnHoldRequest, NAME = "Air Peace") {
   const others = request.additionalPassengers ?? [];
   const adults = [request.passenger, ...others.filter((p) => p.type !== "CHILD" && p.type !== "INFANT")];
   const children = others.filter((p) => p.type === "CHILD");
@@ -273,8 +310,11 @@ export async function prepareAirPeaceHold(
   page: Page,
   request: BookOnHoldRequest,
   plan: AirPeacePlan,
-  stage: (s: BookingStageName) => Promise<void>
+  stage: (s: BookingStageName) => Promise<void>,
+  airline: CraneAirline = "AIRPEACE"
 ): Promise<void> {
+  const NAME = CRANE_PORTALS[airline].name;
+  const LOG = logTag(airline);
   const { adults, children, infants, cabin, seats } = plan;
   const found = await searchAirPeace(page, {
     from: request.origin,
@@ -285,7 +325,7 @@ export async function prepareAirPeaceHold(
     children: children.length,
     infants: infants.length,
     cabin,
-  }).catch((err) => { throw plainMessage(err); });
+  }, airline).catch((err) => { throw plainMessage(err); });
 
   // One leg, or out and back: each in its own results list on the page.
   const legs = [
@@ -310,12 +350,15 @@ export async function prepareAirPeaceHold(
     await rowsLocator.first().waitFor({ state: "visible", timeout: 20_000 });
     const rows = (await rowsLocator.allInnerTexts()).map(parseClassRow).filter((r): r is ClassRow => r != null);
     console.log(`[${LOG}] ${flight.flightNo} ${hhmm(flight.departs)} ${cabin.toLowerCase()}: ${rows.map((r) => `${r.cls}${r.seats}=${r.price}`).join(" ")}`);
-    const chosen = cheapestOpenClass(rows, seats, cabin);
+    const chosen = cheapestOpenClass(rows, seats, cabin, businessClasses(airline));
     if (!chosen) {
       throw new Error(`${NAME} ${flight.flightNo} ${hhmm(flight.departs)} has no ${cabin.toLowerCase()} class with ${seats} seat(s) left.`);
     }
-    await rowsLocator.filter({ hasText: chosen.basis }).first().locator("text=/NGN/").last().click();
-    const pick = block.locator(`input[type=submit][value='${chosen.priceText}']`).first();
+    const row = rowsLocator.filter({ hasText: chosen.basis }).first();
+    await row.locator("text=/NGN/").last().click();
+    // Several rows can share a price (Aero: K at 153,888 three times): the button in the chosen row when it has one.
+    const inRow = row.locator(`input[type=submit][value='${chosen.priceText}']`);
+    const pick = (await inRow.count()) ? inRow.first() : block.locator(`input[type=submit][value='${chosen.priceText}']`).first();
     await pick.waitFor({ state: "visible", timeout: 15_000 });
     await pick.click();
     await page.waitForTimeout(1_500);
@@ -348,9 +391,9 @@ export async function prepareAirPeaceHold(
     n++;
     await needBox(n);
     const t = craneTitle(p.title);
-    await choose(page, `#gender_${n}`, t.gender);
+    await choose(page, NAME, `#gender_${n}`, t.gender);
     await page.waitForTimeout(600); // the title list fills in after the gender
-    await choose(page, `#spc_${n}`, t.title);
+    await chooseTitle(page, NAME, n, t.title, false);
     await page.fill(`#name${n}`, p.firstName);
     await page.fill(`#surname${n}`, p.lastName);
     const dob = "dateOfBirth" in p ? (p as { dateOfBirth?: string }).dateOfBirth : undefined;
@@ -359,7 +402,7 @@ export async function prepareAirPeaceHold(
   for (const p of children) {
     n++;
     await needBox(n);
-    await choose(page, `#spc_${n}`, craneTitle(p.title).title);
+    await chooseTitle(page, NAME, n, craneTitle(p.title).title, true);
     await page.fill(`#name${n}`, p.firstName);
     await page.fill(`#surname${n}`, p.lastName);
     await setDate(page, `#CHLDbirthDay_${n}`, dmy(p.dateOfBirth!));
@@ -368,16 +411,35 @@ export async function prepareAirPeaceHold(
     const p = infants[i]!;
     n++;
     await needBox(n);
-    await choose(page, `#infant-a_${n}`, String(i + 1)); // each infant with its own adult
-    await choose(page, `#spc_${n}`, craneTitle(p.title).title);
+    await choose(page, NAME, `#infant-a_${n}`, String(i + 1)); // each infant with its own adult
+    await chooseTitle(page, NAME, n, craneTitle(p.title).title, true);
     await page.fill(`#name${n}`, p.firstName);
     await page.fill(`#surname${n}`, p.lastName);
     await setDate(page, `#INFTbirthDay_${n}`, dmy(p.dateOfBirth!));
   }
 }
 
+/**
+ * The title box, as each portal has it (seen 2026-12-21): Air Peace lists
+ * MR/MRS/MISS/MSTR...; Ibom lists only MASTER for a child and INF for an
+ * infant; Aero and Arik have no title box (the gender box says Mr. or
+ * Mrs./Miss). A child or infant takes the portal's only title when the asked
+ * one isn't offered; an adult's must be there.
+ */
+async function chooseTitle(page: Page, NAME: string, n: number, want: string, young: boolean): Promise<void> {
+  const sel = `#spc_${n}`;
+  const offered = await page.evaluate((s) => {
+    const el = document.querySelector(s) as HTMLSelectElement | null;
+    return el ? Array.from(el.options).map((o) => o.value).filter((v) => v && v !== "DR" && !/^PRF/.test(v)) : null;
+  }, sel);
+  if (offered === null) return; // no title box on this portal
+  const value = offered.includes(want) ? want : young && offered.length === 1 ? offered[0]! : null;
+  if (!value) throw new Error(`${NAME}'s passenger page offers ${offered.join("/") || "no title"} for passenger ${n}, not ${want}, so I stopped before saving.`);
+  await choose(page, NAME, sel, value);
+}
+
 /** A bootstrap-select box. The page's own change script can throw (nationality); the value is set anyway. */
-async function choose(page: Page, selector: string, value: string): Promise<void> {
+async function choose(page: Page, NAME: string, selector: string, value: string): Promise<void> {
   const got = await page.evaluate(
     ([s, v]) => {
       const $ = (window as unknown as { jQuery: any }).jQuery;

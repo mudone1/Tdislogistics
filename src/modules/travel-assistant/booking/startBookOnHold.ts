@@ -15,7 +15,7 @@ import type { AirlineKey, CabinClass } from "@prisma/client";
 // not VARS — see ValueJetBookOnHold.ts) built from a written spec rather
 // than a live-verified DOM; same "reachable for verification, not yet
 // proven" status as UNITED/RANO/XEJET.
-export const BOOKABLE_AIRLINES = new Set<AirlineKey>(["ENUGU", "UNITED", "RANO", "XEJET", "VALUEJET", "AIRPEACE"]);
+export const BOOKABLE_AIRLINES = new Set<AirlineKey>(["ENUGU", "UNITED", "RANO", "XEJET", "VALUEJET", "AIRPEACE", "AERO", "IBOM", "ARIK"]);
 
 export interface StartBookOnHoldInput {
   airline: AirlineKey;
