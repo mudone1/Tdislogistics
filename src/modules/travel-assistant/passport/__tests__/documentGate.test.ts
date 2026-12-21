@@ -14,6 +14,18 @@ describe("names from a ticket only on X", () => {
     expect(await parseUnknownDocumentImage(Buffer.from(""), "image/jpeg", { checkTicket: false, checkNote: true })).toEqual({ kind: "NONE" });
   });
 
+  it("a booking page whose reference isn't known, without X: silent, not a name list (TDIS, 2026-12-21)", async () => {
+    const { parseTicketImage } = jest.requireMock("../TicketParser") as { parseTicketImage: jest.Mock };
+    parseTicketImage.mockImplementationOnce(async () => ({
+      isTicket: true,
+      readable: false,
+      passengerNames: ["Awujola Oyekunle (Mr.)", "Ajumobi Oyekunle (Mr.)", "Jennifer Ibennah (Mrs.)"],
+      pnr: null,
+      ticketNumber: null,
+    }));
+    expect(await parseUnknownDocumentImage(Buffer.from(""), "image/jpeg", { checkTicket: false, checkNote: true })).toEqual({ kind: "NONE" });
+  });
+
   it("a ticket with X: names read", async () => {
     expect((await parseUnknownDocumentImage(Buffer.from(""), "image/jpeg", { checkTicket: true, checkNote: true })).kind).toBe("TICKET");
   });
