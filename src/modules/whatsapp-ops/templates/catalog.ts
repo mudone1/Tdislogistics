@@ -896,6 +896,15 @@ export const TEMPLATES: TemplateDef[] = [
     "defaultText": "💼 USF book on hold — {group}\nPNR {pnr} ({pax})\nSelling at {normal} on the normal portal, booked at {usf} on USF.\nKindly advise pax."
   },
   {
+    "key": "desk.reset_reading",
+    "group": "Booking desk (B, R, open tkt)",
+    "audience": "Staff",
+    "label": "Reset: reading the request again",
+    "description": "Control room, after \"reset\" when the latest failure was a request that couldn't be read.",
+    "placeholders": [{"name":"group","required":true,"sample":"TDIS TICKETERS","description":"the group"}],
+    "defaultText": "🔄 Reading the request from {group} again."
+  },
+  {
     "key": "desk.reset_again",
     "group": "Booking desk (B, R, open tkt)",
     "audience": "Staff",

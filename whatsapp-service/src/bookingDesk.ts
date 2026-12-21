@@ -88,6 +88,26 @@ export function isChatter(text: string): boolean {
     /^(?:@\S+\s+)?(?:kindly|pls|please)\s+(?:advi[cs]e|confirm|send|check)\b/.test(t);
 }
 
+/**
+ * Whether a message while a request waits for details could be one of those
+ * details. "I didn't receive ticket" was taken as an answer, re-read, and got
+ * "Copy" and a second "Please send" (TDIS, 2026-12-21).
+ */
+export function looksLikeDetails(text: string): boolean {
+  const t = text.trim();
+  return (
+    /\d{7,}|\+?\d[\d\s-]{8,}\d/.test(t) || // phone
+    /\S+@\S+\.\S+/.test(t) || // email
+    /\b(?:united|value\s*jet|vk|enugu|rano|xe\s*jet|overland|air\s*peace|arik|ibom|umza|max\s*air)\b/i.test(t) || // airline
+    /\b\d{1,2}(?:st|nd|rd|th)?\s*(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b|\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+\d{1,2}\b|\b\d{1,2}[/.-]\d{1,2}(?:[/.-]\d{2,4})?\b|\b(?:today|tomorrow|tmrw)\b/i.test(t) || // date
+    /\b\d{1,2}(?::\d{2})?\s*(?:am|pm)\b|\b\d{1,2}:\d{2}\b/i.test(t) || // time
+    /\b[A-Z]{3}\b/.test(t) || // airport code
+    /\b(?:mr|mrs|ms|miss|master|mstr|dr|chief|alhaji|alhaja|prof|engr|pastor|rev)\b\.?/i.test(t) || // title
+    /\b(?:adult|child|children|kid|infant|baby|dob|born|return|one\s*way|business|economy|premium)\b/i.test(t) ||
+    /\b[A-Z][a-z]+\s+[A-Z][a-z]+/.test(t) // a full name
+  );
+}
+
 const sameItems = (a: string[], b: string[]) => a.length === b.length && a.every((x) => b.includes(x));
 
 /** "Business class" / "Premium" / "Economy" for the control room. */
@@ -552,7 +572,10 @@ export class BookingDesk {
   private replyChain = new Map<string, { base: string; changes: string[] }>();
   // An "R ..." message id -> the ticket it changed and what it asked, for a correction replying to it.
   private rescheduleBySource = new Map<string, EarlierReschedule>();
-  private failures: { req: DeskRequest; login: DeskLogin; at: number }[] = [];
+  // login is missing for a request that failed while being read.
+  private failures: { req: DeskRequest; login?: DeskLogin; at: number }[] = [];
+  /** The newest request read in each chat: "reset" never brings back an older one (TDIS, 2026-12-21). */
+  private latestInChat = new Map<string, number>();
   private waitingForLogin: DeskRequest[] = [];
   private busyLogins = new Map<string, number>(); // `${userId}:${airline}` -> bookings in progress
   // The people picked in the control room, in order: the first one's login is
@@ -914,7 +937,8 @@ export class BookingDesk {
       open.stage === "details" &&
       (msg.senderId === open.senderId || (!!open.customerId && msg.senderId === open.customerId)) &&
       msg.text.trim() &&
-      !isChatter(msg.text)
+      !isChatter(msg.text) &&
+      looksLikeDetails(msg.text)
     ) {
       // Only a message that fills in something counts: the rest of the chat
       // (staff asking the customer, "copy", times) is left alone, with no
@@ -1078,6 +1102,7 @@ export class BookingDesk {
 
   private async read(req: DeskRequest, searched?: Promise<ReadResult>): Promise<void> {
     req.stage = "reading";
+    if (!req.part) this.latestInChat.set(req.chatId, Math.max(this.latestInChat.get(req.chatId) ?? 0, req.id));
     let result: ReadResult;
     // Two cabins named: the reader says whether that is two bookings.
     const asked = req.asked ?? { text: req.text, changes: req.changes };
@@ -1097,6 +1122,8 @@ export class BookingDesk {
       console.error(`[booking-desk] #${req.id} ${req.group}: read failed:`, err);
       await this.toControlRoom(say("desk.read_failed", { group: req.group, error: errorText(err) }));
       this.drop(req);
+      // "reset" reads it again (TDIS, 2026-12-21: a reset after this booked an older request instead).
+      this.rememberFailure(req);
       return;
     }
     if (this.byChat.get(req.chatId) !== req) {
@@ -2142,14 +2169,16 @@ export class BookingDesk {
   }
 
   /** A booking that failed, kept for "reset" (newest last). */
-  private rememberFailure(req: DeskRequest, login: DeskLogin): void {
+  private rememberFailure(req: DeskRequest, login?: DeskLogin): void {
     this.failures = this.failures.filter((f) => f.req.id !== req.id && Date.now() - f.at < RESET_WINDOW_MS);
     this.failures.push({ req, login, at: Date.now() });
     if (this.failures.length > 20) this.failures.shift();
   }
 
   private async reset(msg: DeskMessage): Promise<void> {
-    const fresh = this.failures.filter((f) => Date.now() - f.at < RESET_WINDOW_MS);
+    // A failure is out of date once a newer request was sent in its group:
+    // reset once brought back a morning request after a new B (TDIS, 2026-12-21).
+    const fresh = this.failures.filter((f) => Date.now() - f.at < RESET_WINDOW_MS && (this.latestInChat.get(f.req.chatId) ?? 0) <= f.req.id);
     // Replying to the failure message picks that one; otherwise the latest.
     const quoted = msg.quoted?.text ?? "";
     const pick = (quoted && [...fresh].reverse().find((f) => quoted.includes(f.req.group))) || fresh.at(-1);
@@ -2159,15 +2188,25 @@ export class BookingDesk {
     }
     this.failures = this.failures.filter((f) => f !== pick);
     const old = pick.req;
+    if (!pick.login) {
+      // Failed while being read: read again.
+      const again: DeskRequest = { ...old, id: this.nextId++, timer: null, reminders: 0, followUp: undefined };
+      this.byChat.set(again.chatId, again);
+      console.log(`[booking-desk] reset: #${old.id} ${old.group} read again as #${again.id}`);
+      await this.toControlRoom(say("desk.reset_reading", { group: again.group }));
+      await this.read(again);
+      return;
+    }
+    const login = pick.login;
     const airline = old.details?.airline ?? "";
     const loginAirline = old.usf ? "UNITED_USF" : airline;
-    await this.api.forgetSessions?.({ userId: pick.login.userId, airline: loginAirline }).catch((err) => console.warn("[booking-desk] forget sessions failed:", err));
+    await this.api.forgetSessions?.({ userId: login.userId, airline: loginAirline }).catch((err) => console.warn("[booking-desk] forget sessions failed:", err));
     const req: DeskRequest = { ...old, id: this.nextId++, timer: null, reminders: 0, stage: "booking", watch: undefined };
     const current = this.byChat.get(req.chatId);
     if (!current || current.stage === "done") this.byChat.set(req.chatId, req);
-    console.log(`[booking-desk] reset: #${old.id} ${old.group} again as #${req.id} with ${pick.login.name}'s login`);
-    await this.toControlRoom(say("desk.reset_again", { airline: AIRLINE_NAMES[airline] ?? airline, group: req.group, login: pick.login.name }));
-    await this.runWith(req, pick.login, false);
+    console.log(`[booking-desk] reset: #${old.id} ${old.group} again as #${req.id} with ${login.name}'s login`);
+    await this.toControlRoom(say("desk.reset_again", { airline: AIRLINE_NAMES[airline] ?? airline, group: req.group, login: login.name }));
+    await this.runWith(req, login, false);
   }
 
   private async toControlRoom(text: string): Promise<void> {

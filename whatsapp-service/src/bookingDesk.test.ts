@@ -918,6 +918,34 @@ describe("reset in the control room (TDIS, 2026-12-17)", () => {
     expect(sent.at(-1)!.text).toBe("Nothing to reset: no booking failed in the last 6 hours.");
   });
 
+  it("a newer B that failed while reading is read again; the older failed booking is not booked (TDIS, 2026-12-21)", async () => {
+    const newer = { ...details, passengers: [{ title: "Mr", firstName: "Edegbo", lastName: "Idrisu" }] };
+    const { sent, say, roomSay, api } = setup([
+      { status: "ready", request: details, flight: { departureTime: "07:00", label: "07:00 AM" } },
+      { status: "ready", request: newer, flight: { departureTime: "18:55", label: "06:55 PM" } },
+    ]);
+    api.forgetSessions = vi.fn(async () => {});
+    (api.job as ReturnType<typeof vi.fn>).mockResolvedValueOnce({ status: "FAILED", error: { message: "locator.waitFor: Timeout 15000ms exceeded." } });
+    await say("B United ABV LOS 2 Jan 7am Mr John Okafor 0803 j@x.com");
+    await roomSay("1");
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(api.book).toHaveBeenCalledTimes(1);
+
+    const read = api.read as ReturnType<typeof vi.fn>;
+    const queued = read.getMockImplementation()!;
+    read.mockRejectedValueOnce(new Error("This operation was aborted"));
+    await say("B United LOS ABV today 6:55pm Mr Edegbo Idrisu 0903 e@x.com");
+    read.mockImplementation(queued);
+
+    await roomSay("reset");
+    expect(sent.filter((s) => s.chatId === ROOM).at(-1)!.text).not.toContain("again from the start");
+    expect(read.mock.calls.at(-1)![0]).toContain("Edegbo");
+    // The newer request is booked, never the older John Okafor one again.
+    const booked = (api.book as ReturnType<typeof vi.fn>).mock.calls.slice(1).map((c) => JSON.stringify(c));
+    expect(booked.length).toBeGreaterThan(0);
+    for (const b of booked) expect(b).not.toContain("Okafor");
+  });
+
   it("reset outside the control room is not taken", async () => {
     const { say } = setup([]);
     expect(isResetCommand("reset")).toBe(true);
@@ -965,10 +993,13 @@ describe("Please send: only a real answer counts (TDIS, 2026-12-18)", () => {
     await say("B United 9pm Ada Obi", { senderId: "shola@lid" });
     const asked = ["Copy", "Please send:\n• title (Mr/Mrs/Ms/Miss) for ADA OBI"];
     expect(groupTexts()).toEqual(asked);
-    await say("that is the full name", { senderId: "shola@lid" });
+    await say("that is the full name", { senderId: "shola@lid" }); // no details in it: not read at all (2026-12-21)
+    expect(api.read).toHaveBeenCalledTimes(1);
+    expect(groupTexts()).toEqual(asked);
+    await say("she is going tomorrow", { senderId: "shola@lid" });
     const reminded = [...asked, "Still need:\n• title (Mr/Mrs/Ms/Miss) for ADA OBI"];
     expect(groupTexts()).toEqual(reminded);
-    await say("she is going tomorrow", { senderId: "shola@lid" });
+    await say("the flight is 9pm", { senderId: "shola@lid" });
     expect(api.read).toHaveBeenCalledTimes(3);
     expect(groupTexts()).toEqual(reminded); // said once only
     await say("Mrs Ada Obi", { senderId: "shola@lid" });
