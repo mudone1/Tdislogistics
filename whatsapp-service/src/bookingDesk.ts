@@ -1219,6 +1219,7 @@ export class BookingDesk {
     }
     if (result.status === "error") {
       await this.toControlRoom(say("desk.search_failed", { airline, group: req.group, error: result.message }));
+      this.rememberFailure(req); // "reset" searches it again (TDIS, 2026-12-21)
       this.drop(req);
       return;
     }

@@ -921,6 +921,18 @@ describe("reset in the control room (TDIS, 2026-12-17)", () => {
     expect(sent.at(-1)!.text).toBe("Nothing to reset: no booking failed in the last 6 hours.");
   });
 
+  it("a search that failed is searched again on reset (TDIS, 2026-12-21)", async () => {
+    const { sent, say, roomSay, api } = setup([
+      { status: "error", message: "Couldn't search AIRPEACE: signed in somewhere else", request: details },
+      { status: "ready", request: details, flight: { departureTime: "07:00", label: "07:00 AM" } },
+    ]);
+    await say("B United ABV LOS 2 Jan 7am Mr John Okafor 0803 j@x.com");
+    expect(sent.filter((s) => s.chatId === ROOM).at(-1)!.text).toContain("signed in somewhere else");
+    await roomSay("reset");
+    expect(sent.filter((s) => s.chatId === ROOM).at(-1)!.text).not.toContain("Nothing to reset");
+    expect((api.read as ReturnType<typeof vi.fn>).mock.calls.length).toBe(2);
+  });
+
   it("a newer B that failed while reading is read again; the older failed booking is not booked (TDIS, 2026-12-21)", async () => {
     const newer = { ...details, passengers: [{ title: "Mr", firstName: "Edegbo", lastName: "Idrisu" }] };
     const { sent, say, roomSay, api } = setup([

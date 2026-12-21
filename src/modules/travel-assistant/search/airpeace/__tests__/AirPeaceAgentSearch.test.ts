@@ -57,11 +57,12 @@ describe("Air Peace quotes from the agent portal", () => {
   });
 
   it("sign-in run out: FlyBro, and the control room is asked once", async () => {
+    const flybroHas = jest.fn(async (query: FlightSearchQuery) => ({ ...fallbackResult(query), options: [{ flightNumber: "P4 7120" }] as never }));
     const fallback = jest.fn(async (query: FlightSearchQuery) => fallbackResult(query));
     const portal = jest.fn(async () => {
       throw new StaffSignInNeeded("sign-in");
     });
-    const search = airPeaceAgentFirst(fallback, (f) => f, portal as never);
+    const search = airPeaceAgentFirst(flybroHas, (f) => f, portal as never);
     expect((await search(q())).searchedAt).toBe("flybro");
     expect(store.raised).toEqual(["Air Peace needs a staff member to sign in again."]);
     store.alert = { since: "x", reason: "y", announced: false };
@@ -83,7 +84,8 @@ describe("Air Peace quotes from the agent portal", () => {
     const broken = jest.fn(async () => {
       throw new Error("page didn't load");
     });
-    expect((await airPeaceAgentFirst(fallback, (f) => f, broken as never)(q())).searchedAt).toBe("flybro");
+    const flybroHas = jest.fn(async (query: FlightSearchQuery) => ({ ...fallbackResult(query), options: [{ flightNumber: "P4 7120" }] as never }));
+    expect((await airPeaceAgentFirst(flybroHas, (f) => f, broken as never)(q())).searchedAt).toBe("flybro");
     const empty = jest.fn(async (query: FlightSearchQuery) => ({ query, options: [], searchedAt: "portal" }));
     expect((await airPeaceAgentFirst(fallback, (f) => f, empty as never)(q())).searchedAt).toBe("flybro");
     const unused = jest.fn();
@@ -91,6 +93,18 @@ describe("Air Peace quotes from the agent portal", () => {
     await airPeaceAgentFirst(fallback, (f) => f, unused as never)(q({ cabins: ["Premium Eco"] }));
     expect(unused).not.toHaveBeenCalled();
     expect(store.raised).toEqual([]);
+  });
+
+  it("portal couldn't be searched and FlyBro fails or finds nothing: the portal's reason, not 'no flights' (TDIS, 2026-12-21)", async () => {
+    const elsewhere = jest.fn(async () => {
+      throw new Error("Air Peace says this login is already signed in somewhere else.");
+    });
+    const none = jest.fn(async (query: FlightSearchQuery) => fallbackResult(query));
+    await expect(airPeaceAgentFirst(none, (f) => f, elsewhere as never)(q())).rejects.toThrow(/signed in somewhere else\. FlyBro, the backup, found no flights/);
+    const wrong = jest.fn(async () => {
+      throw new Error("Air Peace doesn't fly LOS to ABV on 2026-12-26 (no flight scheduled on FlyBro)");
+    });
+    await expect(airPeaceAgentFirst(wrong, (f) => f, elsewhere as never)(q())).rejects.toThrow(/^Air Peace says this login is already signed in somewhere else\. FlyBro, the backup, also failed: Air Peace doesn't fly/);
   });
 });
 

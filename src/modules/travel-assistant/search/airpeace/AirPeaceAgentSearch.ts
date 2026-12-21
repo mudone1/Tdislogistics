@@ -199,6 +199,7 @@ export function craneAgentFirst(
     const alert = await signInAlert(airline).catch(() => null);
     if (alert) return fallback(query);
     const started = Date.now();
+    let portalProblem: string | null = null; // why the portal couldn't be searched
     try {
       const result = await portal(airline, query, cabins, (fare) => finalFare(fare, query), loginFor);
       if (result.options.length > 0) {
@@ -210,13 +211,26 @@ export function craneAgentFirst(
       if (err instanceof StaffSignInNeeded && err.reason === "no-session") {
         // No session and no saved login: nothing to tell the control room.
       } else if (err instanceof StaffSignInNeeded) {
+        portalProblem = err.message;
         console.warn(`[${tag}] sign-in needed: ${err.message}`);
         await raiseSignInAlert(err.message, airline).catch((e) => console.warn(`[${tag}] couldn't save the alert: ${e}`));
       } else {
+        portalProblem = err instanceof Error ? err.message : String(err);
         console.warn(`[${tag}] ${query.origin}-${query.destination} ${query.date} failed after ${Date.now() - started}ms, using FlyBro: ${err instanceof Error ? err.message : err}`);
       }
     }
-    return fallback(query);
+    if (!portalProblem) return fallback(query);
+    // FlyBro is only the backup here, and has wrongly said "doesn't fly"
+    // before: if it fails or finds nothing too, staff hear the portal's reason
+    // first, not a "no flights" (TDIS, 2026-12-21).
+    let backup: FlightSearchResult;
+    try {
+      backup = await fallback(query);
+    } catch (err) {
+      throw new Error(`${portalProblem} FlyBro, the backup, also failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    if (backup.options.length === 0) throw new Error(`${portalProblem} FlyBro, the backup, found no flights.`);
+    return backup;
   };
 }
 
