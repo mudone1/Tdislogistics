@@ -1,4 +1,4 @@
-import { chromium, type Locator, type Page } from "playwright";
+import { chromium, type Browser, type Locator, type Page } from "playwright";
 import { BookingCancelledError } from "../BookingCancelledError";
 import type {
   BookOnHoldCredentials,
@@ -8,8 +8,10 @@ import type {
   OnBookingStage,
 } from "../vars-platform/VarsBookOnHold";
 import { craneSignIn } from "../crane/craneSignIn";
-import { craneBrowserChannel } from "../crane/cranePortals";
-import { StaffSignInNeeded } from "./savedSession";
+import { craneBrowserChannel, portalUrl } from "../crane/cranePortals";
+import { StaffSignInNeeded, readPortalPage } from "./savedSession";
+import { storedSignIn } from "./sessionStore";
+import { inTurn } from "../../search/airpeace/AirPeaceAgentSearch";
 import { searchAirPeace, type AirPeaceFlight } from "./AirPeaceSearch";
 
 /**
@@ -22,8 +24,9 @@ import { searchAirPeace, type AirPeaceFlight } from "./AirPeaceSearch";
  * the total and the "Ticket Time Limit" (about an hour). The robot stops
  * there: it never touches the discounts, the payment method or Buy Ticket.
  *
- * Adults only for now: the child and infant fields haven't been seen yet, so a
- * booking with them stops before anything is saved. One-way, one flight.
+ * Adults, children (2-11) and infants (under 2, each on an adult's lap), one
+ * way or return (one PNR; both ways are on one results page). Multi-city, or a
+ * different cabin each way, stops before anything is saved.
  */
 
 const LOG = "airpeace-book";
@@ -46,9 +49,17 @@ export function parseClassRow(text: string): ClassRow | null {
   return { cls: m[1]!, basis: m[2]!, seats, price: Number(m[4]!.replace(/,/g, "")), priceText: `${m[4]} NGN` };
 }
 
-/** The cheapest class with a seat for everyone, or null. */
-export function cheapestOpenClass(rows: ClassRow[], seatsNeeded: number): ClassRow | null {
-  return rows.filter((r) => r.seats >= seatsNeeded).sort((a, b) => a.price - b.price)[0] ?? null;
+/**
+ * Air Peace's business class letters. The results can list them beside the
+ * economy ones (seen 2026-12-21 on a return: J, C, D above Y...X), so the
+ * cheapest class is only ever taken within the asked cabin.
+ */
+const BUSINESS_CLASSES = new Set(["J", "C", "D", "I", "Z"]);
+
+/** The cheapest class in the cabin with a seat for everyone, or null. */
+export function cheapestOpenClass(rows: ClassRow[], seatsNeeded: number, cabin: "ECONOMY" | "BUSINESS" | "FIRST" = "ECONOMY"): ClassRow | null {
+  const business = cabin !== "ECONOMY";
+  return rows.filter((r) => BUSINESS_CLASSES.has(r.cls) === business && r.seats >= seatsNeeded).sort((a, b) => a.price - b.price)[0] ?? null;
 }
 
 const hhmm = (iso: string) => iso.slice(11, 16);
@@ -126,16 +137,7 @@ export async function bookAirPeaceOnHold(
   _forceFreshLogin?: boolean,
   isCancelled?: () => Promise<boolean>
 ): Promise<BookOnHoldResult> {
-  const others = request.additionalPassengers ?? [];
-  if (others.some((p) => p.type === "CHILD" || p.type === "INFANT")) {
-    throw new Error(`${NAME} bookings with a child or infant aren't done by the bot yet. Please book this one by hand.`);
-  }
-  if (request.returnDate || (request.legs && request.legs.length > 1)) {
-    throw new Error(`${NAME} return and multi-city bookings aren't done by the bot yet. Please book this one by hand.`);
-  }
-  if (request.cabinClass === "PREMIUM") throw new Error(`${NAME} has no premium economy. Please choose economy or business.`);
-  const cabin = request.cabinClass === "BUSINESS" ? "BUSINESS" : request.cabinClass === "FIRST" ? "FIRST" : "ECONOMY";
-  const adults = [request.passenger, ...others];
+  const plan = planPassengers(request);
 
   const stage = async (s: BookingStageName) => {
     try {
@@ -146,76 +148,61 @@ export async function bookAirPeaceOnHold(
     if (await isCancelled?.()) throw new BookingCancelledError(`${NAME} hold cancelled before "${s}"`);
   };
 
+  // Quotes use the same portal session; the portal keeps one search per
+  // session, so a booking and a quote never run at once. A quote that would
+  // wait gets FlyBro's fares; a booking waits up to 3 minutes.
+  return inTurn(() => bookInTurn(credentials, request, plan, stage), BOOKING_TURN_WAIT_MS, "AIRPEACE");
+}
+
+const BOOKING_TURN_WAIT_MS = 3 * 60_000;
+
+/** "User Name : A025AA15" in the portal's header: the agent login signed in. */
+export function agentUserName(text: string): string | null {
+  return /User Name\s*:\s*([A-Z0-9._-]+)/i.exec(text)?.[1]?.toUpperCase() ?? null;
+}
+
+/**
+ * The bot's own signed-in Air Peace session (kept by the quotes), when it is
+ * this same agent login and still signed in; else null. Signing in again
+ * beside it would make Air Peace ask to end that session (seen 2026-12-21).
+ */
+async function botSessionFor(browser: Browser, username: string): Promise<Page | null> {
+  const saved = await storedSignIn("AIRPEACE").catch(() => null);
+  if (!saved) return null;
+  const context = await browser.newContext({ storageState: saved.state, viewport: { width: 1400, height: 1000 } });
+  const page = await context.newPage();
+  try {
+    await page.goto(portalUrl("AIRPEACE", "JSF/RezvEntry.xhtml"), { waitUntil: "domcontentloaded", timeout: 30_000 });
+    await page.waitForSelector("#depPort", { state: "attached", timeout: 20_000 }).catch(() => {});
+    if ((await readPortalPage(page)) !== "signed-in") throw new Error("not signed in");
+    const who = agentUserName(await page.locator("body").innerText());
+    if (who !== username.trim().toUpperCase()) throw new Error("another agent login");
+    console.log(`[${LOG}] using the bot's signed-in session for ${who}`);
+    return page;
+  } catch {
+    await context.close().catch(() => {});
+    return null;
+  }
+}
+
+async function bookInTurn(
+  credentials: BookOnHoldCredentials,
+  request: BookOnHoldRequest,
+  plan: AirPeacePlan,
+  stage: (s: BookingStageName) => Promise<void>
+): Promise<BookOnHoldResult> {
   const browser = await chromium.launch({ channel: craneBrowserChannel(), headless: true });
   try {
-    const context = await browser.newContext({ viewport: { width: 1400, height: 1000 } });
     const dialogs: string[] = [];
-    context.on("page", (p) => p.on("dialog", (d) => { dialogs.push(d.message()); d.dismiss().catch(() => {}); }));
-
     await stage("SEARCHING");
-    const page = await craneSignIn(context, "AIRPEACE", credentials).catch((err) => { throw plainMessage(err); });
+    let page = await botSessionFor(browser, credentials.username);
+    if (!page) {
+      const context = await browser.newContext({ viewport: { width: 1400, height: 1000 } });
+      page = await craneSignIn(context, "AIRPEACE", credentials).catch((err) => { throw plainMessage(err); });
+    }
+    page.context().on("page", (p) => p.on("dialog", (d) => { dialogs.push(d.message()); d.dismiss().catch(() => {}); }));
     page.on("dialog", (d) => { dialogs.push(d.message()); d.dismiss().catch(() => {}); });
-    const flights = await searchAirPeace(page, {
-      from: request.origin,
-      to: request.destination,
-      dateISO: request.departureDate,
-      adults: adults.length,
-      cabin,
-    }).catch((err) => { throw plainMessage(err); });
-    if (!flights.length) throw new Error(`No ${NAME} ${request.origin}-${request.destination} flight on ${request.departureDate} with ${adults.length} seat(s).`);
-    const flight = pickFlight(flights, request.preferredDepartureTime);
-    if (!flight) {
-      throw new Error(
-        `No ${NAME} ${request.origin}-${request.destination} flight at ${request.preferredDepartureTime} on ${request.departureDate}. Flights shown: ${flights.map((f) => `${f.flightNo} ${hhmm(f.departs)}`).join(", ")}`
-      );
-    }
-
-    // --- The flight's classes; the cheapest with a seat for everyone ---
-    const block = page.locator(".flight").filter({ hasText: `${flight.flightNo} |` }).first();
-    await block.locator("[id^=flightDetail_][id$=_collapsed]").first().click();
-    const rowsLocator = block.locator(".flight-detail-row");
-    await rowsLocator.first().waitFor({ state: "visible", timeout: 20_000 });
-    const rowTexts = await rowsLocator.allInnerTexts();
-    const rows = rowTexts.map(parseClassRow).filter((r): r is ClassRow => r != null);
-    console.log(`[${LOG}] ${flight.flightNo} ${hhmm(flight.departs)} ${cabin.toLowerCase()}: ${rows.map((r) => `${r.cls}${r.seats}=${r.price}`).join(" ")}`);
-    const chosen = cheapestOpenClass(rows, adults.length);
-    if (!chosen) {
-      throw new Error(`${NAME} ${flight.flightNo} ${hhmm(flight.departs)} has no ${cabin.toLowerCase()} class with ${adults.length} seat(s) left.`);
-    }
-    await stage("FLIGHT_FOUND");
-    const row = rowsLocator.filter({ hasText: chosen.basis }).first();
-    await row.locator("text=/NGN/").last().click();
-    const pick = block.locator(`input[type=submit][value='${chosen.priceText}']`).first();
-    await pick.waitFor({ state: "visible", timeout: 15_000 });
-    await pick.click();
-    await page.locator("#btnContinue").waitFor({ state: "visible", timeout: 15_000 });
-    await Promise.all([page.waitForURL(/RezvPaxEntry/, { timeout: 45_000 }), page.locator("#btnContinue").click()]);
-    await page.waitForLoadState("networkidle", { timeout: 20_000 }).catch(() => {});
-
-    // --- Passengers ---
-    await stage("FILLING_PASSENGER_DETAILS");
-    const summary = (await page.locator("body").innerText()).replace(/\s+/g, " ");
-    if (!new RegExp(`Res Class\\s*:\\s*${chosen.cls}\\b`).test(summary)) {
-      throw new Error(`${NAME} didn't keep the chosen class ${chosen.cls} on the passenger page, so I stopped before saving.`);
-    }
-    const lead = request.passenger;
-    await page.fill("#contact_name0", lead.firstName);
-    await page.fill("#contact_surname0", lead.lastName);
-    await page.fill("#phone0", localPhone(lead.mobileNumber));
-    await page.fill("#email0", lead.email);
-    for (let i = 0; i < adults.length; i++) {
-      const p = adults[i]!;
-      const n = i + 1;
-      if ((await page.locator(`#name${n}`).count()) === 0) throw new Error(`${NAME}'s passenger page has no box for passenger ${n}, so I stopped before saving.`);
-      const t = craneTitle(p.title);
-      await choose(page, `#gender_${n}`, t.gender);
-      await page.waitForTimeout(600); // the title list fills in after the gender
-      await choose(page, `#spc_${n}`, t.title);
-      await page.fill(`#name${n}`, p.firstName);
-      await page.fill(`#surname${n}`, p.lastName);
-      const dob = "dateOfBirth" in p ? (p as { dateOfBirth?: string }).dateOfBirth : undefined;
-      if (dob && /^\d{4}-\d{2}-\d{2}$/.test(dob)) await setDate(page, `#ADLTbirthDay_${n}`, dmy(dob));
-    }
+    await prepareAirPeaceHold(page, request, plan, stage);
 
     // --- Save: this creates the hold ---
     await stage("REVIEWING_ITINERARY");
@@ -247,6 +234,145 @@ export async function bookAirPeaceOnHold(
     };
   } finally {
     await browser.close().catch(() => {});
+  }
+}
+
+export type AirPeacePlan = ReturnType<typeof planPassengers>;
+
+/** Checks the request and splits the passengers; throws before any browser opens. */
+export function planPassengers(request: BookOnHoldRequest) {
+  const others = request.additionalPassengers ?? [];
+  const adults = [request.passenger, ...others.filter((p) => p.type !== "CHILD" && p.type !== "INFANT")];
+  const children = others.filter((p) => p.type === "CHILD");
+  const infants = others.filter((p) => p.type === "INFANT");
+  if (infants.length > adults.length) throw new Error("Each infant needs an adult: there are more infants than adults on this booking.");
+  for (const p of [...children, ...infants]) {
+    if (!p.dateOfBirth || !/^\d{4}-\d{2}-\d{2}$/.test(p.dateOfBirth)) {
+      throw new Error(`${NAME} needs the date of birth for ${p.firstName} ${p.lastName}. Please add it (day first) and send again.`);
+    }
+  }
+  if (request.legs && request.legs.length > 1) {
+    throw new Error(`${NAME} multi-city bookings aren't done by the bot yet. Please book this one by hand.`);
+  }
+  if (request.cabinClass === "PREMIUM" || request.returnCabinClass === "PREMIUM") throw new Error(`${NAME} has no premium economy. Please choose economy or business.`);
+  const portalCabin = (c: BookOnHoldRequest["cabinClass"]): "ECONOMY" | "BUSINESS" | "FIRST" => (c === "BUSINESS" ? "BUSINESS" : c === "FIRST" ? "FIRST" : "ECONOMY");
+  const cabin = portalCabin(request.cabinClass);
+  if (request.returnDate && request.returnCabinClass && portalCabin(request.returnCabinClass) !== cabin) {
+    throw new Error(`${NAME} searches one cabin for both ways, so a different cabin each way isn't done by the bot yet. Please book this one by hand.`);
+  }
+  const seats = adults.length + children.length; // infants sit on a lap
+  return { adults, children, infants, cabin, seats };
+
+}
+
+/**
+ * Search, the cheapest class each way, CONTINUE, and every passenger filled in.
+ * Saves nothing: the caller's CONTINUE on the passenger page creates the hold.
+ */
+export async function prepareAirPeaceHold(
+  page: Page,
+  request: BookOnHoldRequest,
+  plan: AirPeacePlan,
+  stage: (s: BookingStageName) => Promise<void>
+): Promise<void> {
+  const { adults, children, infants, cabin, seats } = plan;
+  const found = await searchAirPeace(page, {
+    from: request.origin,
+    to: request.destination,
+    dateISO: request.departureDate,
+    ...(request.returnDate ? { returnISO: request.returnDate } : {}),
+    adults: adults.length,
+    children: children.length,
+    infants: infants.length,
+    cabin,
+  }).catch((err) => { throw plainMessage(err); });
+
+  // One leg, or out and back: each in its own results list on the page.
+  const legs = [
+    { grid: "route_flightGrid0", from: request.origin, to: request.destination, date: request.departureDate, time: request.preferredDepartureTime },
+    ...(request.returnDate
+      ? [{ grid: "route_flightGrid1", from: request.destination, to: request.origin, date: request.returnDate, time: request.preferredReturnTime }]
+      : []),
+  ];
+  const picks: { flight: AirPeaceFlight; chosen: ClassRow }[] = [];
+  for (const leg of legs) {
+    const flights = found.filter((f) => f.from === leg.from && f.to === leg.to && f.departs.startsWith(leg.date));
+    if (!flights.length) throw new Error(`No ${NAME} ${leg.from}-${leg.to} flight on ${leg.date} with ${seats} seat(s).`);
+    const flight = pickFlight(flights, leg.time);
+    if (!flight) {
+      throw new Error(`No ${NAME} ${leg.from}-${leg.to} flight at ${leg.time} on ${leg.date}. Flights shown: ${flights.map((f) => `${f.flightNo} ${hhmm(f.departs)}`).join(", ")}`);
+    }
+
+    // --- The flight's classes; the cheapest with a seat for everyone ---
+    const block = page.locator(`.flight.${leg.grid}`).filter({ hasText: `${flight.flightNo} |` }).first();
+    await block.locator("[id^=flightDetail_][id$=_collapsed]").first().click();
+    const rowsLocator = block.locator(".flight-detail-row");
+    await rowsLocator.first().waitFor({ state: "visible", timeout: 20_000 });
+    const rows = (await rowsLocator.allInnerTexts()).map(parseClassRow).filter((r): r is ClassRow => r != null);
+    console.log(`[${LOG}] ${flight.flightNo} ${hhmm(flight.departs)} ${cabin.toLowerCase()}: ${rows.map((r) => `${r.cls}${r.seats}=${r.price}`).join(" ")}`);
+    const chosen = cheapestOpenClass(rows, seats, cabin);
+    if (!chosen) {
+      throw new Error(`${NAME} ${flight.flightNo} ${hhmm(flight.departs)} has no ${cabin.toLowerCase()} class with ${seats} seat(s) left.`);
+    }
+    await rowsLocator.filter({ hasText: chosen.basis }).first().locator("text=/NGN/").last().click();
+    const pick = block.locator(`input[type=submit][value='${chosen.priceText}']`).first();
+    await pick.waitFor({ state: "visible", timeout: 15_000 });
+    await pick.click();
+    await page.waitForTimeout(1_500);
+    picks.push({ flight, chosen });
+  }
+  await stage("FLIGHT_FOUND");
+  await page.locator("#btnContinue").waitFor({ state: "visible", timeout: 15_000 });
+  await Promise.all([page.waitForURL(/RezvPaxEntry/, { timeout: 45_000 }), page.locator("#btnContinue").click()]);
+  await page.waitForLoadState("networkidle", { timeout: 20_000 }).catch(() => {});
+
+  // --- Passengers: adults, then children, then infants, numbered 1, 2, 3... ---
+  await stage("FILLING_PASSENGER_DETAILS");
+  const summary = (await page.locator("body").innerText()).replace(/\s+/g, " ");
+  for (const { flight, chosen } of picks) {
+    const no = flight.flightNo.replace("-", " ");
+    if (!new RegExp(`${no}\\s*\\|\\s*Res Class\\s*:\\s*${chosen.cls}\\b`).test(summary)) {
+      throw new Error(`${NAME} didn't keep class ${chosen.cls} on ${flight.flightNo} on the passenger page, so I stopped before saving.`);
+    }
+  }
+  const lead = request.passenger;
+  await page.fill("#contact_name0", lead.firstName);
+  await page.fill("#contact_surname0", lead.lastName);
+  await page.fill("#phone0", localPhone(lead.mobileNumber));
+  await page.fill("#email0", lead.email);
+  const needBox = async (n: number) => {
+    if ((await page.locator(`#name${n}`).count()) === 0) throw new Error(`${NAME}'s passenger page has no box for passenger ${n}, so I stopped before saving.`);
+  };
+  let n = 0;
+  for (const p of adults) {
+    n++;
+    await needBox(n);
+    const t = craneTitle(p.title);
+    await choose(page, `#gender_${n}`, t.gender);
+    await page.waitForTimeout(600); // the title list fills in after the gender
+    await choose(page, `#spc_${n}`, t.title);
+    await page.fill(`#name${n}`, p.firstName);
+    await page.fill(`#surname${n}`, p.lastName);
+    const dob = "dateOfBirth" in p ? (p as { dateOfBirth?: string }).dateOfBirth : undefined;
+    if (dob && /^\d{4}-\d{2}-\d{2}$/.test(dob)) await setDate(page, `#ADLTbirthDay_${n}`, dmy(dob));
+  }
+  for (const p of children) {
+    n++;
+    await needBox(n);
+    await choose(page, `#spc_${n}`, craneTitle(p.title).title);
+    await page.fill(`#name${n}`, p.firstName);
+    await page.fill(`#surname${n}`, p.lastName);
+    await setDate(page, `#CHLDbirthDay_${n}`, dmy(p.dateOfBirth!));
+  }
+  for (let i = 0; i < infants.length; i++) {
+    const p = infants[i]!;
+    n++;
+    await needBox(n);
+    await choose(page, `#infant-a_${n}`, String(i + 1)); // each infant with its own adult
+    await choose(page, `#spc_${n}`, craneTitle(p.title).title);
+    await page.fill(`#name${n}`, p.firstName);
+    await page.fill(`#surname${n}`, p.lastName);
+    await setDate(page, `#INFTbirthDay_${n}`, dmy(p.dateOfBirth!));
   }
 }
 

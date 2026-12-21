@@ -12,6 +12,8 @@ export interface AirPeaceQuery {
   from: string; // "LOS"
   to: string; // "ABV"
   dateISO: string; // "2026-12-24"
+  /** A return on this day: one search, both ways (the results then hold both). */
+  returnISO?: string;
   adults?: number;
   children?: number;
   infants?: number;
@@ -62,11 +64,22 @@ export async function searchAirPeace(page: Page, q: AirPeaceQuery, airline: Cran
   await page.waitForSelector("#depPort", { state: "attached", timeout: 20000 }).catch(() => {});
   requireSignedIn(await readPortalPage(page));
 
+  // The trip type is a styled circle (iCheck) that the portal remembers from
+  // the last search: click it as a person does.
+  const trip = q.returnISO ? "Round Trip" : "One Way";
+  const circle = page.locator("#tripTypeArea .tripType-container").filter({ hasText: trip }).locator("ins.iCheck-helper").first();
+  const want = q.returnISO ? "ROUND_TRIP" : "ONE_WAY";
+  if (await circle.count()) await circle.click();
+  else await page.evaluate((v) => (window as unknown as { jQuery: any }).jQuery(`input[name=tripType][value=${v}]`).prop("checked", true).trigger("change"), want);
+  const tripSet = await page.evaluate(() => (document.querySelector("input[name=tripType]:checked") as HTMLInputElement | null)?.value ?? null);
+  // A portal without these circles is one-way already; a return must be set.
+  if (tripSet !== want && (q.returnISO || tripSet !== null)) throw new Error(`${name}'s search page didn't take "${trip}", so I stopped.`);
+
+  const dmy = (iso: string) => iso.split("-").reverse().join("/");
   const [y, m, d] = q.dateISO.split("-");
   const set = await page.evaluate(
-    async ({ q, date }) => {
+    async ({ q, date, back }) => {
       const $ = (window as unknown as { jQuery: any }).jQuery;
-      $("input[name=tripType][value=ONE_WAY]").prop("checked", true).trigger("change");
       $("#depPort").selectpicker("val", q.from).trigger("change");
       await new Promise((r) => setTimeout(r, 1500)); // the To list is rebuilt for the chosen From
       $("#arrPort").selectpicker("val", q.to).trigger("change");
@@ -77,10 +90,16 @@ export async function searchAirPeace(page: Page, q: AirPeaceQuery, airline: Cran
       const picker = $("#departureDate").data("daterangepicker");
       if (picker) { picker.setStartDate(date); picker.setEndDate(date); }
       $("#departureDate").val(date).trigger("change");
-      return { from: $("#depPort").val(), to: $("#arrPort").val(), date: $("#departureDate").val() };
+      if (back) {
+        const r = $("#returnDate").data("daterangepicker");
+        if (r) { r.setStartDate(back); r.setEndDate(back); }
+        $("#returnDate").val(back).trigger("change");
+      }
+      return { from: $("#depPort").val(), to: $("#arrPort").val(), date: $("#departureDate").val(), back: back ? $("#returnDate").val() : null };
     },
-    { q, date: `${d}/${m}/${y}` }
+    { q, date: `${d}/${m}/${y}`, back: q.returnISO ? dmy(q.returnISO) : null }
   );
+  if (q.returnISO && set.back !== dmy(q.returnISO)) throw new Error(`${name}'s search page didn't take the return date, so I stopped.`);
   if (set.from !== q.from || set.to !== q.to) {
     throw new Error(`${name} doesn't offer ${q.from} to ${q.to} in its search list.`);
   }
@@ -94,7 +113,10 @@ export async function searchAirPeace(page: Page, q: AirPeaceQuery, airline: Cran
 
   const text = (await page.locator("body").innerText()).replace(/[ \t]+/g, " ").replace(/\n{2,}/g, "\n");
   // Only this search's route and day (the page could show another search of the same session).
-  const flights = parseAvailability(text).filter((f) => f.from === q.from && f.to === q.to && f.departs.startsWith(q.dateISO));
+  const all = parseAvailability(text);
+  const flights = all.filter((f) => f.from === q.from && f.to === q.to && f.departs.startsWith(q.dateISO));
+  // A return search: the way back too, after the way out.
+  if (q.returnISO) flights.push(...all.filter((f) => f.from === q.to && f.to === q.from && f.departs.startsWith(q.returnISO!)));
   if (flights.length === 0 && !/Availability\.xhtml/.test(page.url())) {
     throw new Error(`${name} didn't show results. ${noFlightsMessage(text) ?? "The search page stayed open."}`);
   }

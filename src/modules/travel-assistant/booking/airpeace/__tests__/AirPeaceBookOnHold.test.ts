@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@jest/globals";
-import { cheapestOpenClass, craneTitle, localPhone, parseClassRow, pickFlight, readHoldPage } from "../AirPeaceBookOnHold";
+import { agentUserName, cheapestOpenClass, craneTitle, localPhone, parseClassRow, pickFlight, planPassengers, readHoldPage } from "../AirPeaceBookOnHold";
 
 // Texts as the portal showed them on 2026-12-21 (test hold 1M2DH6).
 const rows = [
@@ -19,6 +19,10 @@ describe("Air Peace book on hold", () => {
     const all = rows.filter((r): r is NonNullable<typeof r> => r != null);
     expect(cheapestOpenClass(all, 1)?.cls).toBe("T");
     expect(cheapestOpenClass(all, 10)).toBeNull();
+    const withBusiness = [...all, parseClassRow("Class J Fare Basis JOWDOM Seat Availability 9 Baggage Allowance 30KG from 335,500.00 NGN")!, parseClassRow("Class C Fare Basis COWDOM Seat Availability 7 Baggage Allowance 30KG from 287,800.00 NGN")!];
+    expect(cheapestOpenClass(withBusiness, 1, "ECONOMY")?.cls).toBe("T");
+    expect(cheapestOpenClass(withBusiness, 1, "BUSINESS")?.cls).toBe("C");
+    expect(cheapestOpenClass(withBusiness, 8, "BUSINESS")?.cls).toBe("J");
   });
 
   it("picks the flight at the asked time, else the cheapest", () => {
@@ -42,5 +46,20 @@ describe("Air Peace book on hold", () => {
     expect(craneTitle("Mr.")).toEqual({ title: "MR", gender: "M" });
     expect(localPhone("+234 814 684 1993")).toBe("8146841993");
     expect(localPhone("08146841993")).toBe("8146841993");
+  });
+
+  it("checks the passengers before any browser opens", () => {
+    const base = { origin: "LOS", destination: "ABV", departureDate: "2027-01-20", fareClassPreference: ["", ""] as [string, string], passenger: { title: "Mr", firstName: "A", lastName: "B", mobileNumber: "", email: "" } };
+    const plan = planPassengers({ ...base, additionalPassengers: [{ type: "CHILD", title: "Miss", firstName: "C", lastName: "B", dateOfBirth: "2020-03-12" }, { type: "INFANT", title: "Mstr", firstName: "D", lastName: "B", dateOfBirth: "2025-06-05" }] });
+    expect([plan.adults.length, plan.children.length, plan.infants.length, plan.seats]).toEqual([1, 1, 1, 2]);
+    expect(() => planPassengers({ ...base, additionalPassengers: [{ type: "CHILD", title: "Miss", firstName: "C", lastName: "B" }] })).toThrow(/date of birth for C B/);
+    expect(() => planPassengers({ ...base, additionalPassengers: [{ type: "INFANT", title: "Mstr", firstName: "D", lastName: "B", dateOfBirth: "2025-06-05" }, { type: "INFANT", title: "Miss", firstName: "E", lastName: "B", dateOfBirth: "2025-06-05" }] })).toThrow(/Each infant needs an adult/);
+    expect(() => planPassengers({ ...base, returnDate: "2027-01-23", cabinClass: "ECONOMY", returnCabinClass: "BUSINESS" })).toThrow(/different cabin each way/);
+    expect(planPassengers({ ...base, returnDate: "2027-01-23", cabinClass: "BUSINESS" }).cabin).toBe("BUSINESS");
+  });
+
+  it("reads the signed-in agent from the header", () => {
+    expect(agentUserName("User Full Name :\nMohammed Bidemi\nUser Name : A025AA15\nUser Code : Mo")).toBe("A025AA15");
+    expect(agentUserName("Login")).toBeNull();
   });
 });
