@@ -297,7 +297,22 @@ export async function establishSession(
   await page.locator("#txtSineCode").fill(credentials.username);
   await page.locator("#txtPassword").fill(credentials.password);
   await page.locator("#btnOk").click();
-  await page.locator(LOGGED_IN_MARKER).waitFor({ state: "visible", timeout: 20000 });
+  await page.locator(LOGGED_IN_MARKER).waitFor({ state: "visible", timeout: 20000 }).catch(async () => {
+    // Staff saw only "Timeout 20000ms exceeded" (TDIS, 2026-12-21): say what
+    // the sign-in page itself shows (wrong password, locked account...).
+    const said = await page
+      .evaluate(() =>
+        (document.body?.innerText ?? "")
+          .split("\n")
+          .map((l) => l.trim())
+          .filter((l) => l && !/^(forgotten password\??|sign in|login|log in|ok|username|password|agent login)$/i.test(l))
+          .join(" · ")
+      )
+      .catch(() => "");
+    throw new Error(
+      `The airline didn't sign in with this login (AgentLoginBS: still on the sign-in page). ${said ? `The page says: "${said.slice(0, 300)}". ` : ""}Please check the login's password, or whether the airline has locked it.`
+    );
+  });
   // Written regardless of forceFreshLogin — this fresh login is real and
   // correctly keyed per-account now, so it's still a valid, safe cache
   // entry for some OTHER (non-pooled) caller on this same account later.
