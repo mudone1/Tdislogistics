@@ -29,7 +29,9 @@ export type Cabin = "ECONOMY" | "BUSINESS";
 export function portalCabins(query: Pick<FlightSearchQuery, "origin" | "destination" | "cabins">): Cabin[] | null {
   if (!DOMESTIC.has(query.origin.toUpperCase()) || !DOMESTIC.has(query.destination.toUpperCase())) return null;
   const asked = query.cabins?.length ? query.cabins : ["Economy"];
-  if (asked.some((c) => /premium/i.test(c))) return null; // the portal has no Premium cabin to pick
+  // The portal has no Premium cabin: Premium alone goes to FlyBro; asked with
+  // others (the site and "Q" ask every cabin), the portal gives Economy and
+  // Business. It once skipped the portal for every such search (TDIS, 2026-12-21).
   const cabins: Cabin[] = [];
   if (asked.some((c) => /^eco/i.test(c))) cabins.push("ECONOMY");
   if (asked.some((c) => /business|first/i.test(c))) cabins.push("BUSINESS");

@@ -27,7 +27,7 @@ describe("Air Peace quotes from the agent portal", () => {
   it("which cabins are searched on the portal", () => {
     expect(portalCabins(q())).toEqual(["ECONOMY"]);
     expect(portalCabins(q({ cabins: ["Economy", "Business"] }))).toEqual(["ECONOMY", "BUSINESS"]);
-    expect(portalCabins(q({ cabins: ["Business", "Economy", "Premium Eco"] }))).toBeNull();
+    expect(portalCabins(q({ cabins: ["Business", "Economy", "Premium Eco"] }))).toEqual(["ECONOMY", "BUSINESS"]);
     expect(portalCabins(q({ destination: "LON" }))).toBeNull();
     expect(portalCabins(q({ destination: "ACC" }))).toBeNull();
   });
