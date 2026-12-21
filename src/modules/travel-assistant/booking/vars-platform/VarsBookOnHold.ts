@@ -653,8 +653,23 @@ export async function bookVarsPlatformOnHold(
       // an independent search with its own possible ambiguity, so each
       // gets its own preferred time rather than reusing one value for both.
       const { cabin, band } = forLeg(leg);
+      // Multi-city: each fare is added to the basket before the next is picked —
+      // picked straight after, the portal kept only the first (TDIS, 2026-12-21).
+      const added = multiCity ? page.waitForResponse((r) => /AddFlightToBasket/i.test(r.url()), { timeout: 20000 }).catch(() => null) : null;
       const selectedFare = await selectCheapestFare(page, leg, cabin, timeFor(leg), logTag, seatsNeeded, false, band);
+      if (added) await added;
       fareAmountFallback += selectedFare.amount;
+    }
+    if (multiCity) {
+      // Every journey must be in the basket before going on.
+      const inBasket = async () => (await page.locator("body").innerText().catch(() => "")).match(/Flight No:/g)?.length ?? 0;
+      let count = 0;
+      for (let i = 0; i < 10 && (count = await inBasket()) < legCount; i++) await page.waitForTimeout(500);
+      console.log(`[${logTag}] basket has ${count} of ${legCount} journeys`);
+      if (count < legCount) {
+        forgetSession(logTag, credentials.username);
+        throw new Error(`Only ${count} of the ${legCount} journeys went into the basket, so I stopped and nothing was booked. Please send the B request again.`);
+      }
     }
 
     await clickNext(page, "fare-selection", logTag);
