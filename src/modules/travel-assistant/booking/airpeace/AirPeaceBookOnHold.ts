@@ -84,7 +84,7 @@ export interface HoldPage {
 
 /** Reads the TicketPreview page: "TDIS TEST | MR | Adult | 1M2DH6", "TOTAL 122,100.00 NGN", "Ticket Time Limit 21.Dec.2026 - 22:59". */
 export function readHoldPage(text: string): HoldPage {
-  const pnr = /\|\s*(?:Adult|Child|Infant)\s*\|\s*([A-Z0-9]{5,8})\b/i.exec(text)?.[1]?.toUpperCase() ?? null;
+  const pnr = /\|\s*(?:Adult|Child|Infant)\s*\|\s*(?:(?:CHLD|INFT?)\s*\|\s*)?([A-Z0-9]{5,8})\b/i.exec(text)?.[1]?.toUpperCase() ?? null;
   const totalText = /Total Amount\s*:\s*([\d,]+(?:\.\d+)?)/i.exec(text)?.[1] ?? /\bTOTAL\s+([\d,]+\.\d{2})\s*NGN/.exec(text)?.[1];
   const total = totalText ? Number(totalText.replace(/,/g, "")) : null;
   const tl = /Ticket Time Limit\s+(\d{1,2})\.([A-Za-z]{3})\.(\d{4})\s*-\s*(\d{1,2}):(\d{2})/.exec(text);
@@ -297,14 +297,17 @@ async function pageErrors(page: Page): Promise<string> {
     .catch(() => "");
 }
 
-/** From "Flight Detail" down to "Ticket Time Limit": the booking and its price, without the discounts or payment. */
+/**
+ * The page from the top (logo, agent, steps) down to just under "Ticket Time
+ * Limit", full width: every passenger and price, without the discounts or
+ * payment below. As TDIS cropped it (2026-12-21).
+ */
 async function holdPicture(page: Page): Promise<Buffer> {
-  const top = await box(page.getByText("Flight Detail", { exact: true }).first());
   const bottom = await box(page.getByText(/Ticket Time Limit/).first());
-  if (!top || !bottom) return page.screenshot({ fullPage: true });
-  const y = Math.max(0, top.y - 12);
+  await page.evaluate(() => window.scrollTo(0, 0));
+  if (!bottom) return page.screenshot({ fullPage: true });
   const width = page.viewportSize()?.width ?? 1400;
-  return page.screenshot({ fullPage: true, clip: { x: 120, y, width: width - 140, height: bottom.y + bottom.height + 16 - y } });
+  return page.screenshot({ fullPage: true, clip: { x: 0, y: 0, width, height: bottom.y + bottom.height + 14 } });
 }
 
 async function box(l: Locator): Promise<{ x: number; y: number; width: number; height: number } | null> {

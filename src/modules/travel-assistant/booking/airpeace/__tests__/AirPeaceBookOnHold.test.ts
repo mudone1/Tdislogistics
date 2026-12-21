@@ -33,6 +33,7 @@ describe("Air Peace book on hold", () => {
   it("reads the PNR, total and time limit (Lagos time)", () => {
     const text = "Flight Detail\nTDIS TEST | MR | Adult | 1M2DH6\nTOTAL\n122,100.00 NGN\nTicket Time Limit 21.Dec.2026 - 22:59\nPayment Method - Total Amount : 122100.0 NGN";
     expect(readHoldPage(text)).toEqual({ pnr: "1M2DH6", total: 122100, timeLimit: "2026-12-21T21:59:00.000Z" });
+    expect(readHoldPage("OTAIGBE ISIMELO ELO | Child | CHLD | 1M2077\nTicket Time Limit 20.Dec.2026 - 22:19").pnr).toBe("1M2077");
   });
 
   it("titles and phone", () => {
