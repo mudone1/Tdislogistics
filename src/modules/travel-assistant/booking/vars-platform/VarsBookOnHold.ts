@@ -1362,7 +1362,7 @@ export async function removeAddOns(page: import("playwright").Page, logTag: stri
   const openSections = () =>
     page
       .evaluate(() => {
-        for (const button of document.querySelectorAll<HTMLElement>(".RemoveProductButton2")) {
+        for (const button of Array.from(document.querySelectorAll<HTMLElement>(".RemoveProductButton2"))) {
           for (let el = button.parentElement; el; el = el.parentElement) {
             if (el.classList.contains("collapse") && !el.classList.contains("in")) {
               el.classList.add("in");
