@@ -45,6 +45,27 @@ export async function bookValueJetViaTerminal(
   forceFreshLogin?: boolean,
   isCancelled?: () => Promise<boolean>
 ): Promise<BookOnHoldResult> {
+  try {
+    return await bookOnce(credentials, request, onStage, isCancelled, false);
+  } catch (err) {
+    // Close to departure ValueJet refuses the usual time limit ("NOT ALLOWED
+    // TIME LIMIT EXCEEDED"): book again with plain 8X, about 10 minutes
+    // (TDIS, 2026-12-21). Nothing was saved, so the seats went back.
+    if (!(err instanceof Error) || !TIME_LIMIT_REFUSED.test(err.message)) throw err;
+    console.log(`[${LOG}] time limit refused, booking again with 8X`);
+    return bookOnce(credentials, request, onStage, isCancelled, true);
+  }
+}
+
+const TIME_LIMIT_REFUSED = /TIME\s+LIMIT\s+EXCEEDED/i;
+
+async function bookOnce(
+  credentials: BookOnHoldCredentials,
+  request: BookOnHoldRequest,
+  onStage: OnBookingStage | undefined,
+  isCancelled: (() => Promise<boolean>) | undefined,
+  forceShortHold: boolean
+): Promise<BookOnHoldResult> {
   const others = request.additionalPassengers ?? [];
   const adults = [request.passenger, ...others.filter((p) => p.type !== "CHILD" && p.type !== "INFANT")];
   const children = others.filter((p) => p.type === "CHILD");
@@ -136,7 +157,7 @@ export async function bookValueJetViaTerminal(
     await terminal.run(phoneCommand(request.passenger.mobileNumber));
     if (request.passenger.email?.trim()) await terminal.run(emailCommand(request.passenger.email));
     // Leaving within the hour: plain 8X (about 10 minutes) instead of a time limit.
-    const shortHold = leavesWithinAnHour(request.departureDate, firstDeparture);
+    const shortHold = forceShortHold || leavesWithinAnHour(request.departureDate, firstDeparture);
     await terminal.run(shortHold ? "8X" : timeLimitCommand(request.departureDate));
     await terminal.expectOk(receivedFromCommand(request.receivedFrom ?? "TDIS"));
 

@@ -573,7 +573,7 @@ describe("booking desk: prices, sold-out class, instant payment, short hold (TDI
     expect(room).toContain("Only instant payment available, kindly book manually.");
   });
 
-  it("ValueJet within the hour: the price, then the 10-minute note", async () => {
+  it("time limit very close: the screenshot, then the warning on its own, then the PNR", async () => {
     const { sent, say, roomSay, api } = setup([{ status: "ready", request: { ...details, airline: "VALUEJET" }, flight: { departureTime: "13:45", label: "1:45 PM", price: "₦98,000" } }]);
     (api.job as ReturnType<typeof vi.fn>).mockResolvedValue({
       status: "SUCCESS",
@@ -584,7 +584,9 @@ describe("booking desk: prices, sold-out class, instant payment, short hold (TDI
     await vi.advanceTimersByTimeAsync(6000);
     const done = sent.find((s) => s.image)!;
     expect(done.chatId).toBe(GROUP);
-    expect(done.text).toBe("98,000\n*Kindly confirm availability and advise issuance. Ticket expires in 10 minutes.*");
+    expect(done.text).toBe("98,000\n*Kindly confirm the itinerary before advising issuance*");
+    const after = sent.slice(sent.indexOf(done) + 1).filter((s) => s.chatId === GROUP).map((s) => s.text);
+    expect(after.slice(0, 2)).toEqual(["*Kindly confirm availability and advise issuance. This ticket will time out in less than 5 minutes if not issued.*", "MIIBMR"]);
     expect(sent.filter((s) => s.chatId === ROOM).some((s) => /10 minutes/.test(s.text))).toBe(false);
   });
 });

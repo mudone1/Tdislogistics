@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { BookingJobRepository } from "@/modules/travel-assistant/storage/BookingJobRepository";
 import { bookingErrorMessage } from "@/modules/travel-assistant/booking/bookingErrorMessages";
+import { timeLimitIsClose } from "@/modules/booking-desk/holdTimeLimit";
 
 // Rough, single-passenger average — used only to give a queued user a
 // ballpark wait, not a precise ETA. Matches the confirmation-page timeout
@@ -46,9 +47,10 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
       result: {
         pnr: job.pnr,
         holdExpiresAt: job.holdExpiresAt,
-        // ValueJet sets a hold expiry only for a flight leaving within the
-        // hour (plain 8X, about 10 minutes): the desk says so with the price.
-        shortHold: job.airline === "VALUEJET" && job.holdExpiresAt != null,
+        // The ticket time limit is very close (ValueJet's plain 8X, or any
+        // airline's within 30 minutes): the desk sends a warning after the
+        // screenshot (TDIS, 2026-12-21).
+        shortHold: (job.airline === "VALUEJET" && job.holdExpiresAt != null) || timeLimitIsClose(job.holdExpiresAt),
         totalPayable: job.totalPayable != null ? Number(job.totalPayable) : null,
         currency: job.currency,
         hasScreenshot: job.screenshot != null,

@@ -1884,7 +1884,7 @@ export class BookingDesk {
           );
         }
         if (req.watch) lines.unshift(say("desk.mb_booked", { flight: watchLine(req.watch, req.flight?.label) }));
-        lines.push(job.result.shortHold ? say("desk.expires_10_min") : "*Kindly confirm the itinerary before advising issuance*");
+        lines.push("*Kindly confirm the itinerary before advising issuance*");
         const caption = lines.join("\n");
         let sent = false;
         if (job.result.hasScreenshot && job.result.screenshotUrl) {
@@ -1896,6 +1896,15 @@ export class BookingDesk {
           }
         }
         if (!sent) await this.io.sendText(req.chatId, caption);
+        // Time limit very close (any airline): the warning on its own, straight
+        // after the screenshot (TDIS, 2026-12-21).
+        if (job.result.shortHold) {
+          try {
+            await this.io.sendText(req.chatId, say("desk.expires_10_min"));
+          } catch (err) {
+            console.error(`[booking-desk] time limit warning failed for job ${jobId}:`, err);
+          }
+        }
         if (job.result.pnr) {
           try {
             await this.io.sendText(req.chatId, job.result.pnr);
