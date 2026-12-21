@@ -50,6 +50,8 @@ export interface DeskRequestDetails {
   passengers: { title: string | null; firstName: string; lastName: string; type?: "CHILD" | "INFANT"; dateOfBirth?: string }[];
   phone: string | null;
   email: string | null;
+  // Multi-city on one PNR: every journey and the flight picked (origin/destination/date are the first one's).
+  legs?: { origin: string; destination: string; date: string; time: string | null }[];
 }
 
 export type ReadResult =
@@ -175,6 +177,14 @@ export interface DeskMessage {
   quotedMedia?: (() => Promise<{ buffer: Buffer; mimeType: string } | null>) | null;
 }
 
+// Airlines whose portal books a multi-city trip as one booking (TDIS, 2026-12-21: Enugu Air).
+const ONE_PNR_MULTI_CITY = new Set(["ENUGU"]);
+interface JoinedLegs {
+  picks: ({ details: DeskRequestDetails; flight: DeskFlight } | undefined)[];
+  total: number;
+  failed: boolean;
+}
+
 /** "Business class — Mr Elijah Friday": which booking of a split request a message is about. */
 const partLine = (d: DeskRequestDetails, byLeg?: boolean) =>
   byLeg ? `*${d.origin} to ${d.destination}${d.date ? `, ${shortDate(d.date)}` : ""} — ${passengerLine(d)}*` : `*${cabinLabel(d.cabin)} — ${passengerLine(d)}*`;
@@ -223,6 +233,9 @@ interface DeskRequest {
   answers?: string[];
   part?: DeskRequestDetails;
   byLeg?: boolean; // a part of a multi-city request: one journey (TDIS, 2026-12-21)
+  // On an airline that holds every journey on one PNR: the journeys' flights
+  // are picked one by one, then booked together (TDIS, 2026-12-21).
+  joined?: { group: JoinedLegs; index: number };
   soldOutTimes?: string[]; // book: times found sold out while booking (ValueJet "CHECK ITIN/PAX")
   // Stage "cabin": what the group was offered: another class (one-way), or
   // only the leg that has seats (round trip). 1 books it, 2 disregards.
@@ -732,8 +745,14 @@ export class BookingDesk {
     console.log(`[booking-desk] #${req.id} ${req.group}: ${requests.length} bookings (${requests.map((r) => `${r.airline} ${r.cabin ?? "ECONOMY"}`).join(", ")})`);
     // Different routes or dates: a multi-city request, each part named by its journey.
     const byLeg = new Set(requests.map((r) => `${r.origin} ${r.destination} ${r.date}`)).size > 1 || undefined;
-    const started = requests.map((r) => {
-      const part: DeskRequest = { ...req, id: this.nextId++, stage: "reading", part: r, details: r, byLeg, timer: null, followUp: undefined, usf: req.usf && r.airline === "UNITED" ? true : undefined };
+    // Every journey on one airline that books multi-city as one PNR, for the same people in one cabin: one booking.
+    const together =
+      byLeg &&
+      requests.length <= 4 &&
+      requests.every((r) => r.airline && ONE_PNR_MULTI_CITY.has(r.airline) && r.airline === requests[0]!.airline && (r.cabin ?? "ECONOMY") === (requests[0]!.cabin ?? "ECONOMY") && passengerLine(r) === passengerLine(requests[0]!));
+    const joined: JoinedLegs | null = together ? { picks: [], total: requests.length, failed: false } : null;
+    const started = requests.map((r, i) => {
+      const part: DeskRequest = { ...req, id: this.nextId++, stage: "reading", part: r, details: r, byLeg, joined: joined ? { group: joined, index: i } : undefined, timer: null, followUp: undefined, usf: req.usf && r.airline === "UNITED" ? true : undefined };
       const result = this.api.check!(r);
       result.catch(() => {}); // told when the booking's turn comes
       return { req: part, result };
@@ -1221,6 +1240,26 @@ export class BookingDesk {
     }, OFFER_TIMEOUT_MS);
   }
 
+  /**
+   * One journey of a multi-city request has its flight: kept until every
+   * journey has one, then all are booked as one request (one PNR).
+   */
+  private async joinLeg(req: DeskRequest): Promise<void> {
+    const { group, index } = req.joined!;
+    this.finish(req);
+    if (group.failed) return;
+    group.picks[index] = { details: req.details!, flight: req.flight! };
+    const picks = group.picks.filter(Boolean) as { details: DeskRequestDetails; flight: DeskFlight }[];
+    console.log(`[booking-desk] #${req.id} ${req.group}: journey ${index + 1} of ${group.total} picked (${req.flight!.departureTime})`);
+    if (picks.length < group.total) return;
+    const first = picks[0]!;
+    const legs = picks.map((p) => ({ origin: p.details.origin!, destination: p.details.destination!, date: p.details.date!, time: p.flight.departureTime }));
+    const whole: DeskRequest = { ...req, id: this.nextId++, part: undefined, byLeg: undefined, joined: undefined, stage: "reading", details: { ...first.details, legs }, flight: first.flight, returnFlight: null, timer: null };
+    console.log(`[booking-desk] #${whole.id} ${req.group}: multi-city, one booking (${legs.map((l) => `${l.origin}-${l.destination} ${l.date} ${l.time}`).join(", ")})`);
+    this.byChat.set(req.chatId, whole);
+    await this.askControlRoom(whole);
+  }
+
   private requestSummary(req: DeskRequest): string {
     if (req.kind === "open") return `🎫 ValueJet open ticket — ${req.group}\nPNR: ${req.pnr}`;
     if (req.kind === "reschedule") {
@@ -1233,7 +1272,9 @@ export class BookingDesk {
     const anyTime = (t: string | null | undefined) => (req.monitor ? (t ? label12h(t) : "any time") : "");
     return [
       `${req.monitor ? "👀" : "📋"} ${airline} ${req.monitor ? "monitor & book" : "booking"} request — ${req.group}`,
-      `${d.origin} → ${d.destination} · ${formatDate(d.date)} · ${req.flight?.label ?? anyTime(d.time)}`,
+      ...(d.legs?.length
+        ? d.legs.map((l, i) => `${i + 1}. ${l.origin} → ${l.destination} · ${formatDate(l.date)} · ${l.time ? label12h(l.time) : "any time"}`)
+        : [`${d.origin} → ${d.destination} · ${formatDate(d.date)} · ${req.flight?.label ?? anyTime(d.time)}`]),
       ...(d.returnDate ? [`${d.destination} → ${d.origin} · ${formatDate(d.returnDate)} · ${req.returnFlight?.label ?? anyTime(d.returnTime)} (return)`] : []),
       ...(d.returnDate && d.returnCabin && d.returnCabin !== d.cabin
         ? [`Outbound ${cabinLabel(d.cabin)}, return ${cabinLabel(d.returnCabin)}`]
@@ -1249,6 +1290,10 @@ export class BookingDesk {
   }
 
   private async askControlRoom(req: DeskRequest): Promise<void> {
+    if (req.joined) {
+      await this.joinLeg(req);
+      return;
+    }
     const airline = req.details!.airline!;
     req.second = false;
     try {
@@ -1865,7 +1910,7 @@ export class BookingDesk {
         if (req.watch && /SEAT_GONE/.test(`${job.error?.message ?? ""} ${job.error?.detail ?? ""}`)) return "gone";
         // The seat went while saving (one-way): the group is told it's sold
         // out and shown what's still available; their pick is booked.
-        if (/SEAT_GONE/.test(`${job.error?.message ?? ""} ${job.error?.detail ?? ""}`) && req.flight && !req.returnFlight && req.kind === "book") {
+        if (/SEAT_GONE/.test(`${job.error?.message ?? ""} ${job.error?.detail ?? ""}`) && req.flight && !req.returnFlight && !req.details?.legs && req.kind === "book") {
           await this.seatGone(req);
           return "failed";
         }
@@ -2040,6 +2085,12 @@ export class BookingDesk {
   }
 
   private drop(req: DeskRequest): void {
+    // A journey that can't be booked: the others aren't booked without it.
+    if (req.joined && !req.joined.group.picks[req.joined.index] && !req.joined.group.failed) {
+      req.joined.group.failed = true;
+      const airline = AIRLINE_NAMES[req.details?.airline ?? ""] ?? req.details?.airline ?? "";
+      void this.io.sendText(req.chatId, say("desk.multi_city_stopped", { airline })).catch(() => {});
+    }
     if (req.timer) clearTimeout(req.timer);
     req.timer = null;
     this.waitingForLogin = this.waitingForLogin.filter((r) => r !== req);

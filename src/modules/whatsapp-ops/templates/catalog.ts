@@ -1390,6 +1390,15 @@ export const TEMPLATES: TemplateDef[] = [
     "defaultText": "*Kindly confirm availability and advise issuance. Ticket expires in 10 minutes.*"
   },
   {
+    "key": "desk.multi_city_stopped",
+    "group": "Booking desk (B, R, open tkt)",
+    "audience": "Customers & staff",
+    "label": "Multi-city not booked",
+    "description": "A multi-city request booked as one booking: one journey can't be booked, so none are.",
+    "placeholders": [{ "name": "airline", "required": false, "sample": "Enugu Air", "description": "the airline" }],
+    "defaultText": "None of the journeys were booked: {airline} books them together on one booking. Kindly send B again with the journeys to book."
+  },
+  {
     "key": "desk.split",
     "group": "Booking desk (B, R, open tkt)",
     "audience": "Customers & staff",

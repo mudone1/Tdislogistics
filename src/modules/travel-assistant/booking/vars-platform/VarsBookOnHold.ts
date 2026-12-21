@@ -152,6 +152,10 @@ export interface BookOnHoldRequest {
   // are independent searches that can each have their own ambiguity.
   preferredDepartureTime?: string;
   preferredReturnTime?: string;
+  // A multi-city hold (TDIS, 2026-12-21): two to four journeys on one PNR,
+  // searched on the portal's Multi-City page. Each has its own flight time.
+  // origin/destination/departureDate are the first journey's.
+  legs?: { origin: string; destination: string; date: string; time: string | null }[];
   passenger: BookOnHoldPassenger;
   // Passengers beyond the lead one, same PNR — see
   // AdditionalBookOnHoldPassenger for what's needed per type. Omit for a
@@ -372,6 +376,61 @@ async function setPassengerCounts(
   }
 }
 
+/**
+ * The portal's Multi-City search (Booking > Multi-City Booking): Route 1-4,
+ * each a From, a To and a date (TDIS, 2026-12-21). The fields are the public
+ * MultiCityBS.aspx page's: Origin_N, Destination_N (filled in once the origin
+ * is chosen), Departs_N (a datepicker), then the Search button #MultiSearch.
+ */
+export async function searchMultiCity(
+  page: import("playwright").Page,
+  legs: { origin: string; destination: string; date: string }[],
+  counts: { adults: number; children: number; infants: number },
+  logTag: string
+): Promise<void> {
+  if (legs.length > 4) throw new Error(`${legs.length} journeys: the portal's multi-city search takes at most 4.`);
+  console.log(`[${logTag}] multi-city search ${legs.map((l) => `${l.origin}->${l.destination} ${l.date}`).join(", ")}`);
+  const link = page.locator("a").filter({ hasText: /multi[\s-]*city/i }).first();
+  const href = (await link.count().catch(() => 0)) ? await link.getAttribute("href").catch(() => null) : null;
+  const target = href && !/^javascript:/i.test(href) ? new URL(href, page.url()).toString() : new URL("MultiCityBS.aspx", page.url()).toString();
+  await page.goto(withCarriedSessionId(target, page.url()), { waitUntil: "domcontentloaded" });
+  await page.locator("#Origin_1").waitFor({ state: "visible", timeout: 20000 }).catch(async () => {
+    const body = (await page.locator("body").innerText().catch(() => "")).replace(/\s+/g, " ").slice(0, 300);
+    throw new Error(`The multi-city search page didn't open (${page.url()}): ${body}`);
+  });
+  for (let i = 0; i < legs.length; i++) {
+    const n = i + 1;
+    const leg = legs[i]!;
+    await page.locator(`#Origin_${n}`).selectOption(leg.origin);
+    // The destinations are filled in once the origin is chosen.
+    await page
+      .waitForFunction(({ n, d }) => [...(document.querySelector(`#Destination_${n}`) as HTMLSelectElement).options].some((o) => o.value === d), { n, d: leg.destination }, { timeout: 15000 })
+      .catch(() => {
+        throw new Error(`The portal offers no ${leg.origin} to ${leg.destination} on the multi-city page.`);
+      });
+    await page.locator(`#Destination_${n}`).selectOption(leg.destination);
+    const d = dateParts(leg.date);
+    await page.evaluate(({ n, d }) => {
+      const w = window as unknown as { $: (sel: string) => { datepicker: (op: string, d: Date) => void } };
+      w.$(`#Departs_${n}`).datepicker("setDate", new Date(d.y, d.m, d.d));
+    }, { n, d });
+  }
+  // A route after the last journey is left empty, so it isn't searched.
+  for (let n = legs.length + 1; n <= 4; n++) {
+    await page.locator(`#Destination_${n}`).evaluate((el) => {
+      (el as HTMLSelectElement).value = "";
+    }).catch(() => {});
+  }
+  const filled = await page.evaluate((count) => Array.from({ length: count }, (_, i) => ["Origin", "Destination", "Departs"].map((f) => (document.querySelector(`#${f}_${i + 1}`) as HTMLInputElement | null)?.value ?? "").join(" ")), legs.length);
+  console.log(`[${logTag}] multi-city routes: ${filled.join(" | ")}`);
+  if (filled.some((f) => f.split(" ").some((v) => !v))) throw new Error(`A multi-city route wasn't filled in: ${filled.join(" | ")}`);
+  await setPassengerCounts(page, counts, logTag);
+  await page.locator("#MultiSearch").click();
+  await page.waitForURL(/FlightCal\.aspx/i, { timeout: 30000 }).catch(() => {
+    /* the fare panels' wait below fails loudly if it didn't move on */
+  });
+}
+
 export function withCarriedSessionId(targetUrl: string, currentPageUrl: string): string {
   const sessionId = new URL(currentPageUrl).searchParams.get("VARSSessionID");
   if (!sessionId) return targetUrl;
@@ -430,6 +489,14 @@ export async function bookVarsPlatformOnHold(
     // requirementsUrl either way (cached-session probe, or the fresh-login
     // path's own navigation there) — no re-navigation needed here.
     await reportStage("SEARCHING");
+    const extraAdults = request.additionalPassengers?.filter((p) => !p.type || p.type === "ADULT").length ?? 0;
+    const childrenCount = request.additionalPassengers?.filter((p) => p.type === "CHILD").length ?? 0;
+    const infantsCount = request.additionalPassengers?.filter((p) => p.type === "INFANT").length ?? 0;
+    const totalPassengers = 1 + extraAdults + childrenCount + infantsCount;
+    const multiCity = request.legs && request.legs.length > 1 ? request.legs : null;
+    if (multiCity) {
+      await searchMultiCity(page, multiCity, { adults: 1 + extraAdults, children: childrenCount, infants: infantsCount }, logTag);
+    } else {
     console.log(`[${logTag}] searching ${request.origin}->${request.destination}`);
     await page.locator("#Origin").selectOption(request.origin);
     await page.locator("#Destination").selectOption(request.destination);
@@ -458,10 +525,6 @@ export async function bookVarsPlatformOnHold(
       }
     );
 
-    const extraAdults = request.additionalPassengers?.filter((p) => !p.type || p.type === "ADULT").length ?? 0;
-    const childrenCount = request.additionalPassengers?.filter((p) => p.type === "CHILD").length ?? 0;
-    const infantsCount = request.additionalPassengers?.filter((p) => p.type === "INFANT").length ?? 0;
-    const totalPassengers = 1 + extraAdults + childrenCount + infantsCount;
     await setPassengerCounts(page, { adults: 1 + extraAdults, children: childrenCount, infants: infantsCount }, logTag);
 
     // Two different search-form URLs across VARS deployments use two
@@ -484,9 +547,11 @@ export async function bookVarsPlatformOnHold(
     await page.waitForURL(/FlightCal\.aspx/i, { timeout: 20000 }).catch(() => {
       /* some VARS deployments don't change the URL for this step — proceed and let the panel wait below fail loudly if it truly didn't navigate */
     });
+    }
 
     // --- Fare selection: cheapest of the two given classbands, per leg ---
-    const legCount = request.returnDate ? 2 : 1;
+    // Multi-city: one leg per journey, shown like a round trip's (confirmed on the public Enugu Air site, 2026-12-21).
+    const legCount = multiCity ? multiCity.length : request.returnDate ? 2 : 1;
     // Was a flat 15s with no diagnostic on failure — confirmed live (a real
     // "Lagos to Abuja tomorrow" search) that this is genuinely too tight
     // under real portal latency, and the failure carried zero page-state
@@ -522,7 +587,8 @@ export async function bookVarsPlatformOnHold(
     // SeatsShortError). Every leg is checked for seats before any fare is
     // picked, so a short return stops the booking before the outbound is held.
     const seatsNeeded = 1 + (request.additionalPassengers ?? []).filter((p) => p.type !== "INFANT").length;
-    const timeFor = (leg: number) => (leg === 0 ? request.preferredDepartureTime : request.preferredReturnTime);
+    const timeFor = (leg: number) =>
+      multiCity ? (multiCity[leg]?.time ?? undefined) : leg === 0 ? request.preferredDepartureTime : request.preferredReturnTime;
     // The cabin to book for these legs, and its seat plans. Each way has its
     // own when the return's cabin differs (TDIS, 2026-12-17).
     const resolveCabin = async (cabinClass: BookOnHoldRequest["cabinClass"], legs: number[]) => {
@@ -571,9 +637,9 @@ export async function bookVarsPlatformOnHold(
       return { cabin, band, plans };
     };
     const allLegs = Array.from({ length: legCount }, (_, i) => i);
-    const ownReturnCabin = legCount === 2 && request.returnCabinClass && request.returnCabinClass !== request.cabinClass ? request.returnCabinClass : null;
+    const ownReturnCabin = !multiCity && legCount === 2 && request.returnCabinClass && request.returnCabinClass !== request.cabinClass ? request.returnCabinClass : null;
     // Premium or business, whichever each way has: one way may have only the other.
-    const eachWay = legCount === 2 && (!!ownReturnCabin || (!!config.premiumFirst && !!request.cabinClass && request.cabinClass !== "ECONOMY"));
+    const eachWay = !multiCity && legCount === 2 && (!!ownReturnCabin || (!!config.premiumFirst && !!request.cabinClass && request.cabinClass !== "ECONOMY"));
     const resolved = eachWay
       ? [await resolveCabin(request.cabinClass, [0]), await resolveCabin(ownReturnCabin ?? request.cabinClass, [1])]
       : [await resolveCabin(request.cabinClass, allLegs)];

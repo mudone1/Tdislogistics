@@ -352,6 +352,7 @@ async function executeBookingAutomation(
         fareClassPreference,
         cabinClass: job.cabinClass,
         ...(job.returnCabinClass ? { returnCabinClass: job.returnCabinClass } : {}),
+        ...(Array.isArray(job.legs) && job.legs.length > 1 ? { legs: job.legs as { origin: string; destination: string; date: string; time: string | null }[] } : {}),
         preferredDepartureTime: job.preferredDepartureTime ?? undefined,
         preferredReturnTime: job.preferredReturnTime ?? undefined,
         passenger: {

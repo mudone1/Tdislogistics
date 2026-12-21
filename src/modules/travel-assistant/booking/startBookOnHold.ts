@@ -48,6 +48,8 @@ export interface StartBookOnHoldInput {
   preferredReturnTime?: string | null;
   cabinClass?: CabinClass | null;
   returnCabinClass?: CabinClass | null; // the return's cabin, when it differs
+  // A multi-city hold: every journey on one PNR, in order (TDIS, 2026-12-21).
+  legs?: { origin: string; destination: string; date: string; time: string | null }[] | null;
   createdBy?: string | null;
   userId?: string | null;
 }
@@ -82,6 +84,7 @@ export async function startBookOnHold(input: StartBookOnHoldInput): Promise<Star
     preferredReturnTime: input.preferredReturnTime ?? null,
     cabinClass: input.cabinClass ?? null,
     returnCabinClass: input.returnCabinClass ?? null,
+    legs: input.legs ?? null,
     createdBy: input.createdBy ?? null,
     userId: input.userId ?? null,
   });

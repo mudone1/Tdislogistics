@@ -39,6 +39,9 @@ export interface BookingRequest {
   passengers: BookingPassenger[];
   phone: string | null;
   email: string | null;
+  // A multi-city booking held as one PNR (Enugu Air, TDIS 2026-12-21): every
+  // journey with the flight picked. origin/destination/date are the first one's.
+  legs?: { origin: string; destination: string; date: string; time: string | null }[];
 }
 
 // ─── time ───────────────────────────────────────────────────────────────

@@ -727,6 +727,9 @@ model BookingJob {
   // The return flight's cabin when it differs from the outbound (TDIS,
   // 2026-12-17: "ABV-LOS business, return economy"). Null: same as cabinClass.
   returnCabinClass     CabinClass?
+  // A multi-city hold (TDIS, 2026-12-21): every journey, in order —
+  // [{origin, destination, date, time}]. Null for one-way and round trips.
+  legs                 Json?
 
   // Ticket-issuing lifecycle columns — the automation that wrote these was
   // removed (see VarsIssueTicket.ts's deletion), but the columns and their

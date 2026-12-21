@@ -25,6 +25,11 @@ export async function POST(req: Request) {
   if (!r || !airline || !r.origin || !r.destination || !r.date || !r.phone || !r.email || !r.passengers?.length) {
     return Response.json({ error: "Booking details incomplete" }, { status: 400 });
   }
+  // Multi-city: every journey on one PNR (TDIS, 2026-12-21).
+  const multiCity = Array.isArray(r.legs) && r.legs.length > 1 ? r.legs.map((l) => ({ origin: l.origin, destination: l.destination, date: l.date, time: l.time ?? null })) : null;
+  if (multiCity && (multiCity.length > 4 || multiCity.some((l) => !/^[A-Z]{3}$/.test(l.origin ?? "") || !/^[A-Z]{3}$/.test(l.destination ?? "") || !/^\d{4}-\d{2}-\d{2}$/.test(l.date ?? "")))) {
+    return Response.json({ error: "Multi-city journeys incomplete" }, { status: 400 });
+  }
   const login = (await bookingLoginsFor(airline)).find((l) => l.userId === body.userId);
   if (!login) return Response.json({ error: "That staff member has no saved login for this airline" }, { status: 400 });
 
@@ -38,6 +43,7 @@ export async function POST(req: Request) {
     departureDate: r.date,
     cabinClass: r.cabin ?? "ECONOMY",
     returnCabinClass: r.returnDate && r.returnCabin && r.returnCabin !== r.cabin ? r.returnCabin : null,
+    legs: multiCity,
     returnDate: r.returnDate ?? null,
     preferredReturnTime: r.returnDate ? (body.returnTime ?? null) : null,
     title: lead.title ?? undefined,

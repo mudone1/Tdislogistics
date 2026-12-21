@@ -1268,4 +1268,44 @@ describe("multi-city: a one-way booking per journey (TDIS, 2026-12-21)", () => {
     expect(asked).toContain("*LOS to ABV, 2 Jan 2027 — Mr Daisy Shokare*");
     expect(asked).not.toMatch(/return/i);
   });
+
+  function legsSetup(airline: string) {
+    const a = { ...first, airline }, b = { ...second, airline };
+    const s = setup([{ status: "split", requests: [a, b] } as ReadResult]);
+    s.api.check = vi.fn(async (r: { origin: string | null }) =>
+      r.origin === "QRW"
+        ? ({ status: "ready", request: a, flight: { departureTime: "12:35", label: "12:35 PM", price: "₦120,000" } } as ReadResult)
+        : ({ status: "choose", request: b, askedTime: "10:50 AM", flights: [{ departureTime: "08:00", label: "08:00 AM", price: "₦126,301" }, { departureTime: "10:50", label: "10:50 AM", price: "₦196,301" }] } as ReadResult)
+    );
+    const books = () => (s.api.book as ReturnType<typeof vi.fn>).mock.calls.map(([x]) => x);
+    return { ...s, books };
+  }
+
+  it("Enugu Air: every journey on one booking, after each journey's flight is picked", async () => {
+    const s = legsSetup("ENUGU");
+    await s.say(text);
+    const room = () => s.sent.filter((m) => m.chatId !== GROUP).map((m) => m.text);
+    expect(room().join("\n")).not.toContain("QRW"); // nothing goes to the control room before every flight is picked
+    await s.say("2");
+    const summary = room().join("\n");
+    expect(summary).toContain("1. QRW → LOS");
+    expect(summary).toContain("2. LOS → ABV");
+    expect(summary).toContain("10:50 AM");
+    await s.roomSay("1");
+    expect(s.books()).toHaveLength(1);
+    expect(s.books()[0].request.legs).toEqual([
+      { origin: "QRW", destination: "LOS", date: "2026-12-26", time: "12:35" },
+      { origin: "LOS", destination: "ABV", date: "2027-01-02", time: "10:50" },
+    ]);
+    expect(s.books()[0].departureTime).toBe("12:35");
+  });
+
+  it("another airline: a booking per journey", async () => {
+    const s = legsSetup("UNITED");
+    await s.say(text);
+    await s.roomSay("1");
+    await s.say("2");
+    await s.roomSay("1");
+    expect(s.books().map((b) => [b.request.origin, b.request.legs])).toEqual([["QRW", undefined], ["LOS", undefined]]);
+  });
 });
