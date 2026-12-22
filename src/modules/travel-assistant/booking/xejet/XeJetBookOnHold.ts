@@ -7,7 +7,12 @@ import {
 } from "../vars-platform/VarsBookOnHold";
 
 const LOGIN_URL = "https://booking.xejet.com/VARS/public/CustomerPanels/AgentLoginBS.aspx";
-const REQUIREMENTS_URL = "https://booking.xejet.com/VARS/public/CustomerPanels/requirementsBS.aspx";
+// The agent's own booking page (Dashboard → Booking), as Enugu Air and United
+// use. The CustomerPanels page this used to open books as a member of the
+// public: AAQZGC and AAQZGV (21-22 Dec 2026) were real holds but under no
+// TDIS agent login, so staff couldn't find or issue them. Checked live
+// 22 Dec 2026: same search form, signed in as the agent.
+const REQUIREMENTS_URL = "https://booking.xejet.com/VARS/Public/b/agentSearch.aspx";
 // Not independently confirmed — inferred from the same CustomerPanels path
 // pattern. Verify against a real run before relying on this for PNR
 // verification.
