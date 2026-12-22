@@ -112,5 +112,9 @@ describe("hold pages of Aero and Arik (2026-12-22)", () => {
     const { readHoldPage } = await import("../AirPeaceBookOnHold");
     expect(readHoldPage("BELLO ADA | MRS | ADULT | QXKZTB").pnr).toBe("QXKZTB");
     expect(readHoldPage("Booking done. PNR : AB12CD").pnr).toBe("AB12CD");
+    // Aero's page, 2026-12-22 (PNR 198483)
+    const aero = readHoldPage("Flight Detail ABDULLATEEF BELLOOLADAYO | MR | ADLT | 198483 From/To Carrier Code ... TOTAL 128,732.00 NGN ... Ticket time limit 23.12.2026 - 01:05 SSR BUTTONS Payment Method - Total Amount : 128732.0 NGN INVOICE");
+    expect(aero).toEqual({ pnr: "198483", total: 128732, timeLimit: "2026-12-23T00:05:00.000Z" });
+    expect(readHoldPage("ADA BELLO | MISS | CHLD | 198483").pnr).toBe("198483");
   });
 });

@@ -111,11 +111,12 @@ export interface HoldPage {
 /**
  * Reads the TicketPreview page: "TDIS TEST | MR | Adult | 1M2DH6", "TOTAL
  * 122,100.00 NGN", "Ticket Time Limit 21.Dec.2026 - 22:59" (Air Peace) or
- * "Ticket time limit 23.12.2026 - 00:57" (Arik, 2026-12-22).
+ * "Ticket time limit 23.12.2026 - 00:57" (Arik, 2026-12-22). Aero writes
+ * "ABDULLATEEF BELLOOLADAYO | MR | ADLT | 198483": ADLT, and a PNR of digits.
  */
 export function readHoldPage(text: string): HoldPage {
   const pnr =
-    (/\|\s*(?:Adult|Child|Infant|ADT|CHD|INF)\b[^|\n]*\|\s*(?:(?:CHLD|INFT?)\s*\|\s*)?([A-Z0-9]{5,8})\b/i.exec(text)?.[1] ??
+    (/\|\s*(?:Adult|Child|Infant|ADLT|ADT|CHLD|CHD|INFT?)\b[^|\n]*\|\s*(?:(?:CHLD|INFT?)\s*\|\s*)?([A-Z0-9]{5,8})\b/i.exec(text)?.[1] ??
       /\b(?:PNR|Reservation (?:Code|Number|No\.?)|Booking Reference)\s*(?:No\.?|Number|Code)?\s*[:#]?\s*([A-Z0-9]{5,8})\b/i.exec(text)?.[1])
       ?.toUpperCase() ?? null;
   const totalText = /Total Amount\s*:\s*([\d,]+(?:\.\d+)?)/i.exec(text)?.[1] ?? /\bTOTAL\s+([\d,]+\.\d{2})\s*NGN/.exec(text)?.[1];
