@@ -8,6 +8,8 @@ import { dirname, join } from "node:path";
 import { cabinsIn } from "../../src/modules/booking-desk/cabinSections";
 import { splitLegs } from "../../src/modules/booking-desk/legSections";
 import { resolveTemplate } from "../../src/modules/whatsapp-ops/templates/catalog";
+import cron from "node-cron";
+import { dailyReportMessage, isDailyReportCommand, readReportDay, type DailyReportResult } from "./dailyReport";
 
 // The desk's fixed messages, editable in the ops dashboard (Settings →
 // Booking desk). whatsapp.ts plugs in the dashboard's edits; without it (tests)
@@ -173,6 +175,8 @@ export interface DeskApi {
   forgetSessions?(input: { userId: string; airline: string }): Promise<void>;
   /** "Air Peace (Aero, Ibom, Arik) didn't accept the bot's sign-in", once each, for the control room. */
   craneSignInAlerts?(): Promise<{ name: string; since: string; reason: string }[]>;
+  /** The Daily Report for Air Peace, Aero, Ibom and Arik: that day's MCO files into the site's Daily Report (null: yesterday). */
+  craneDailyReport?(day: string | null): Promise<DailyReportResult>;
   /** "Q USF ...": fares on the United USF login, one line per flight. */
   usfQuote?(input: { text: string; quoted?: string }): Promise<{ legs: { route: string; date: string; lines: string[]; noPromo: boolean }[] }>;
   reschedule(input: { userId: string; airline: string; pnr: string; text: string; confirmFree?: boolean; time?: string }): Promise<
@@ -651,6 +655,25 @@ export class BookingDesk {
       this.alertTimer = setInterval(() => void this.checkCraneSignIns(), CRANE_ALERT_EVERY_MS);
       this.alertTimer.unref?.();
     }
+    // The Daily Report every night for the day before (TDIS, 2026-12-22).
+    if (this.api.craneDailyReport && !this.dailyReportTask) {
+      this.dailyReportTask = cron.schedule("45 0 * * *", () => void this.dailyReport(null, true), { timezone: "Africa/Lagos" });
+    }
+  }
+
+  private dailyReportTask: ReturnType<typeof cron.schedule> | null = null;
+
+  /** Fetches the day's reports and tells the control room; the nightly run only from the connected desk. */
+  async dailyReport(day: string | null, nightly: boolean): Promise<void> {
+    if (!this.api.craneDailyReport) return;
+    if (nightly && (!this.controlRoom.get() || this.io.active?.() === false)) return;
+    try {
+      const result = await this.api.craneDailyReport(day);
+      if (result.repeat && nightly) return; // the other number asked first and posts it
+      await this.toControlRoom(dailyReportMessage(result));
+    } catch (err) {
+      await this.toControlRoom(`❌ Daily Report${day ? ` for ${day}` : ""} failed: ${errorText(err)}`);
+    }
   }
 
   private alertTimer: ReturnType<typeof setInterval> | null = null;
@@ -888,6 +911,17 @@ export class BookingDesk {
     }
     if (room && msg.chatId === room && isResetCommand(msg.text)) {
       await this.reset(msg);
+      return true;
+    }
+    // "daily report" / "daily report 21 Dec" in the control room.
+    if (room && msg.chatId === room && this.api.craneDailyReport && isDailyReportCommand(msg.text)) {
+      const day = readReportDay(msg.text);
+      if (!day) {
+        await this.io.sendText(msg.chatId, 'Which day? e.g. "daily report 21 Dec" (no day: yesterday).');
+        return true;
+      }
+      await this.io.sendText(msg.chatId, `Getting the Daily Report for ${shortDate(day)} from Air Peace, Aero, Ibom and Arik. This takes a few minutes.`);
+      void this.dailyReport(day, false);
       return true;
     }
 

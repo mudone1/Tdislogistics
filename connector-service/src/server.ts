@@ -18,7 +18,11 @@ import { craneAgentFirst } from "../../src/modules/travel-assistant/search/airpe
 import { takeSignInAlert } from "../../src/modules/travel-assistant/booking/airpeace/sessionStore";
 import { CRANE_AIRLINES, CRANE_PORTALS, isCraneAirline, type CraneAirline } from "../../src/modules/travel-assistant/booking/crane/cranePortals";
 import { inTurn } from "../../src/modules/travel-assistant/search/airpeace/AirPeaceAgentSearch";
+import { createHash } from "crypto";
 import { rescheduleCraneTicket } from "../../src/modules/travel-assistant/booking/crane/CraneReschedule";
+import { fetchCraneMcoFile } from "../../src/modules/sales-reporting/fetch/craneMcoFile";
+import { generateReport } from "../../src/modules/sales-reporting/reporting/ReportGenerator";
+import { checkExactFileDuplicate } from "../../src/modules/sales-reporting/services/DuplicateCheckService";
 import { bookEnuguAirOnHold } from "../../src/modules/travel-assistant/booking/enugu/EnuguBookOnHold";
 import { bookUnitedNigeriaOnHold, bookUnitedUsfOnHold } from "../../src/modules/travel-assistant/booking/united/UnitedBookOnHold";
 import { bookRanoAirOnHold } from "../../src/modules/travel-assistant/booking/rano/RanoBookOnHold";
@@ -695,6 +699,80 @@ async function unitedUsfLogin(userId: string): Promise<{ userId: string; credent
     console.warn(`[reschedule] no USF login: ${err instanceof Error ? err.message : String(err)}`);
     return null;
   }
+}
+
+// POST { day?: "YYYY-MM-DD", airlines?: [...] } — the Daily Report for Air
+// Peace, Aero, Ibom and Arik (TDIS, 2026-12-22): each portal's MCO file for
+// the day (yesterday in Lagos by default), read by the same generator as a
+// staff upload on the site; it saves on its own when everything reads
+// cleanly, else it waits in the Daily Report tab for review.
+// { day, reports: [{ airline, name, status, grandTotal, ticketCount, needsReview, unknownStaff, balance, duplicate } | { airline, name, error }] }
+// Both WhatsApp numbers can ask at the same time: one run per day and set of
+// airlines; a second ask while it runs (or up to 10 minutes after) gets the
+// same answer with repeat: true, so only one posts it.
+const dailyRuns = new Map<string, { at: number; done: boolean; run: Promise<{ day: string; reports: Record<string, unknown>[] }> }>();
+const DAILY_REPEAT_MS = 10 * 60_000;
+
+app.post("/internal/crane/daily-report", async (req, res) => {
+  const body = (req.body ?? {}) as { day?: string; airlines?: string[] };
+  const day = typeof body.day === "string" && /^\d{4}-\d{2}-\d{2}$/.test(body.day) ? body.day : yesterdayInLagos();
+  const airlines = (Array.isArray(body.airlines) && body.airlines.length ? body.airlines : CRANE_AIRLINES).filter(isCraneAirline);
+  const key = `${day}:${[...airlines].sort().join(",")}`;
+  const earlier = dailyRuns.get(key);
+  if (earlier && (!earlier.done || Date.now() - earlier.at < DAILY_REPEAT_MS)) {
+    res.json({ ...(await earlier.run), repeat: true });
+    return;
+  }
+  const entry = { at: Date.now(), done: false, run: dailyReport(day, airlines) };
+  dailyRuns.set(key, entry);
+  const out = await entry.run.finally(() => {
+    entry.done = true;
+    entry.at = Date.now();
+  });
+  res.json(out);
+});
+
+async function dailyReport(day: string, airlines: CraneAirline[]): Promise<{ day: string; reports: Record<string, unknown>[] }> {
+  const reports: Record<string, unknown>[] = [];
+  for (const airline of airlines) {
+    const name = CRANE_PORTALS[airline].name;
+    try {
+      const cred = (await UserCredentialRepository.listByAirline(airline as never)).find((c) => c.encryptedUsername && c.encryptedPassword);
+      if (!cred) throw new Error(`No ${name} login is saved (Airline Connector)`);
+      const login = { username: decryptSecret(cred.encryptedUsername!), password: decryptSecret(cred.encryptedPassword!) };
+      const file = await inTurn(() => fetchCraneMcoFile(airline, login, day), 3 * 60_000, airline);
+      const hash = createHash("sha256").update(file.buffer).digest("hex");
+      const same = await checkExactFileDuplicate(hash);
+      if (same) {
+        reports.push({ airline, name, status: "SAVED", duplicate: true, balance: file.balance });
+        continue;
+      }
+      const r = await generateReport(airline as never, [{ name: file.name, buffer: file.buffer, mimeType: "application/vnd.ms-excel" }], { importedBy: "TDIS bot" });
+      reports.push({
+        airline,
+        name,
+        status: r.status,
+        reportDate: r.reportDate,
+        grandTotal: r.grandTotal,
+        ticketCount: r.ticketCount,
+        needsReview: r.needsReview,
+        unknownStaff: r.unknownStaff,
+        balance: file.balance,
+      });
+    } catch (err) {
+      const error = err instanceof Error ? err.message : String(err);
+      console.warn(`[daily-report] ${airline} ${day} failed: ${error}`);
+      reports.push({ airline, name, error });
+    }
+  }
+  return { day, reports };
+}
+
+/** Yesterday's date in Lagos (UTC+1, no summer time). */
+function yesterdayInLagos(): string {
+  const lagos = new Date(Date.now() + 60 * 60_000);
+  lagos.setUTCDate(lagos.getUTCDate() - 1);
+  return lagos.toISOString().slice(0, 10);
 }
 
 // POST — the booking desk, every few minutes: "<airline> needs a sign-in",

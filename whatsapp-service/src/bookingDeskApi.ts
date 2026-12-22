@@ -1,4 +1,5 @@
 import { MAIN_APP_URL } from "./config";
+import type { DailyReportResult } from "./dailyReport";
 import { getBookingJobStatus, getBookingScreenshot } from "./assistantClient";
 import { pdfToPngPages } from "./pdfHandler";
 import type { DeskApi, DeskLogin, ReadResult, RescheduleAsk } from "./bookingDesk";
@@ -147,6 +148,18 @@ export const bookingDeskApi: DeskApi = {
       body: JSON.stringify(input),
       signal: AbortSignal.timeout(20_000),
     });
+  },
+
+  async craneDailyReport(day) {
+    const res = await fetch(`${connectorBase()}/internal/crane/daily-report`, {
+      method: "POST",
+      headers: headers(),
+      body: JSON.stringify(day ? { day } : {}),
+      signal: AbortSignal.timeout(25 * 60_000), // four portals, each waiting its turn
+    });
+    const body = (await res.json().catch(() => null)) as (DailyReportResult & { error?: string }) | null;
+    if (!res.ok || !body) throw new Error(body?.error || `Daily Report returned HTTP ${res.status}`);
+    return body;
   },
 
   async craneSignInAlerts() {
