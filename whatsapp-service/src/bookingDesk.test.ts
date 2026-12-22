@@ -346,7 +346,7 @@ describe("R: reschedule (United, Enugu Air, XeJet, Rano)", () => {
     await roomSay("1");
     await vi.advanceTimersByTimeAsync(10);
     expect(api.reschedule).toHaveBeenCalledWith({ userId: "u-florence", airline: "UNITED", pnr: "AGXPDV", text: "R JOS-ABV 20th Dec 12:20pm", confirmFree: false });
-    expect(sent.find((s) => s.image)).toEqual({ chatId: GROUP, text: "Kindly advise issuance", image: true });
+    expect(sent.find((s) => s.image)).toEqual({ chatId: GROUP, text: "Amount payable: ₦984,000\nKindly advise issuance", image: true });
   });
 
   it("nothing to pay: the control room is asked Y/N; Y changes it and the group gets the itinerary", async () => {
@@ -410,7 +410,7 @@ describe("R: reschedule (United, Enugu Air, XeJet, Rano)", () => {
     await say("2");
     await vi.advanceTimersByTimeAsync(10);
     expect(api.reschedule).toHaveBeenLastCalledWith(expect.objectContaining({ userId: "u-florence", pnr: "AGXPDV", time: "16:25" }));
-    expect(sent.find((s) => s.image)).toEqual({ chatId: GROUP, text: "Kindly advise issuance", image: true });
+    expect(sent.find((s) => s.image)).toEqual({ chatId: GROUP, text: "Amount payable: ₦50,000\nKindly advise issuance", image: true });
   });
 
   it("a split keeps each infant with an adult and never gives an infant a seat", () => {

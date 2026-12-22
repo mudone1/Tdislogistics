@@ -16,7 +16,9 @@ import { searchTravelAtalForAssistant } from "./travelatal/travelatalAdapter";
 import { aeroFinalFare, airPeaceSearcher, airPeaceFinalFare, arikFinalFare, flyBroSearcher, flyBroRouteCheck, ibomFinalFare } from "./flybro/FlyBroSearch";
 import { craneAgentFirst } from "../../src/modules/travel-assistant/search/airpeace/AirPeaceAgentSearch";
 import { takeSignInAlert } from "../../src/modules/travel-assistant/booking/airpeace/sessionStore";
-import { CRANE_AIRLINES, CRANE_PORTALS, type CraneAirline } from "../../src/modules/travel-assistant/booking/crane/cranePortals";
+import { CRANE_AIRLINES, CRANE_PORTALS, isCraneAirline, type CraneAirline } from "../../src/modules/travel-assistant/booking/crane/cranePortals";
+import { inTurn } from "../../src/modules/travel-assistant/search/airpeace/AirPeaceAgentSearch";
+import { rescheduleCraneTicket } from "../../src/modules/travel-assistant/booking/crane/CraneReschedule";
 import { bookEnuguAirOnHold } from "../../src/modules/travel-assistant/booking/enugu/EnuguBookOnHold";
 import { bookUnitedNigeriaOnHold, bookUnitedUsfOnHold } from "../../src/modules/travel-assistant/booking/united/UnitedBookOnHold";
 import { bookRanoAirOnHold } from "../../src/modules/travel-assistant/booking/rano/RanoBookOnHold";
@@ -804,9 +806,14 @@ app.post("/internal/vars/reschedule", async (req, res) => {
     confirmFree?: boolean; // the control room said Y to a free change
     time?: string; // the flight time the group picked
   };
-  const portal = airline ? VARS_PORTALS[airline as keyof typeof VARS_PORTALS] : undefined;
+  const crane = isCraneAirline(airline) ? airline : null;
+  const portal = crane
+    ? { label: CRANE_PORTALS[crane].name }
+    : airline
+      ? VARS_PORTALS[airline as keyof typeof VARS_PORTALS]
+      : undefined;
   if (!userId || !pnr || !text || !portal) {
-    res.status(400).json({ error: "userId, airline (UNITED/ENUGU/XEJET/RANO), pnr and text are required" });
+    res.status(400).json({ error: "userId, airline (UNITED/ENUGU/XEJET/RANO/AIRPEACE/AERO/IBOM/ARIK), pnr and text are required" });
     return;
   }
   let change: ReturnType<typeof parseRescheduleText>;
@@ -835,7 +842,13 @@ app.post("/internal/vars/reschedule", async (req, res) => {
   let outcome = { ok: false, error: "not run" } as Outcome;
   const run = before.then(async () => {
     try {
-      outcome = { ok: true, result: await rescheduleVarsTicket(portal, credentials, pnr, change, confirmFree === true) };
+      // Crane (Air Peace, Aero, Ibom, Arik): one search per portal session, so in turn with the bookings and quotes.
+      outcome = {
+        ok: true,
+        result: crane
+          ? await inTurn(() => rescheduleCraneTicket(crane, credentials, pnr, change, confirmFree === true), 3 * 60_000, crane)
+          : await rescheduleVarsTicket(portal as (typeof VARS_PORTALS)[keyof typeof VARS_PORTALS], credentials, pnr, change, confirmFree === true),
+      };
     } catch (err) {
       outcome = { ok: false, error: err instanceof Error ? err.message : String(err) };
     }
@@ -856,7 +869,7 @@ app.post("/internal/vars/reschedule", async (req, res) => {
       let usfOutcome = { ok: false, error: "not run" } as Outcome;
       const usfRun = prior.then(async () => {
         try {
-          usfOutcome = { ok: true, result: await rescheduleVarsTicket(portal, usf.credentials, pnr, change, confirmFree === true) };
+          usfOutcome = { ok: true, result: await rescheduleVarsTicket(VARS_PORTALS.UNITED, usf.credentials, pnr, change, confirmFree === true) };
         } catch (err) {
           usfOutcome = { ok: false, error: err instanceof Error ? err.message : String(err) };
         }

@@ -360,7 +360,8 @@ export function airlineInText(text: string): DeskAirlineKey | null {
   return (named as DeskAirlineKey | undefined) ?? null;
 }
 
-const RESCHEDULE_AIRLINES = ["UNITED", "ENUGU", "XEJET", "RANO"];
+// Crane portals too (TDIS, 2026-12-22): Air Peace, Aero, Ibom, Arik.
+const RESCHEDULE_AIRLINES = ["UNITED", "ENUGU", "XEJET", "RANO", "AIRPEACE", "AERO", "IBOM", "ARIK"];
 
 export interface TicketRead {
   pnr: string;
@@ -1872,7 +1873,8 @@ export class BookingDesk {
         await this.io.sendText(req.chatId, say("desk.mail_sending"));
         return;
       }
-      const caption = done.status === "quote" ? say("desk.quote_caption") : say("desk.rescheduled");
+      // A change with a price: the amount to pay with the picture, for the group to advise (TDIS, 2026-12-22).
+      const caption = done.status === "quote" ? [...(done.amount > 0 ? [`Amount payable: ₦${done.amount.toLocaleString("en-NG", { maximumFractionDigits: 2 })}`] : []), say("desk.quote_caption")].join("\n") : say("desk.rescheduled");
       if (done.screenshot) await this.io.sendImage(req.chatId, done.screenshot, caption);
       else await this.io.sendText(req.chatId, caption);
     } catch (err) {

@@ -193,7 +193,7 @@ export function agentUserName(text: string): string | null {
  * kept with the session, else the header's "User Name" (Air Peace shows it;
  * Aero, Ibom and Arik show only the agent's full name).
  */
-async function botSessionFor(browser: Browser, airline: CraneAirline, username: string): Promise<Page | null> {
+export async function botSessionFor(browser: Browser, airline: CraneAirline, username: string): Promise<Page | null> {
   const saved = await storedSignIn(airline).catch(() => null);
   if (!saved) return null;
   const want = username.trim().toUpperCase();

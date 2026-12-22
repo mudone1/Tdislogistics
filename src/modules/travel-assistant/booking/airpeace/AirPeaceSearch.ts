@@ -121,15 +121,22 @@ export async function searchAirPeace(page: Page, q: AirPeaceQuery, airline: Cran
   await page.waitForLoadState("networkidle", { timeout: 20000 }).catch(() => {});
   requireSignedIn(await readPortalPage(page), name);
 
+  const flights = await readAvailability(page, q);
+  if (flights.length === 0 && !/Availability\.xhtml/.test(page.url())) {
+    const text = await page.locator("body").innerText();
+    throw new Error(`${name} didn't show results. ${noFlightsMessage(text) ?? "The search page stayed open."}`);
+  }
+  return flights;
+}
+
+/** The flights on the Availability page for this route and day (and the way back), each with its fare rows. */
+export async function readAvailability(page: Page, q: { from: string; to: string; dateISO: string; returnISO?: string }): Promise<AirPeaceFlight[]> {
   const text = (await page.locator("body").innerText()).replace(/[ \t]+/g, " ").replace(/\n{2,}/g, "\n");
   // Only this search's route and day (the page could show another search of the same session).
   const all = parseAvailability(text);
   const flights = all.filter((f) => f.from === q.from && f.to === q.to && f.departs.startsWith(q.dateISO));
   // A return search: the way back too, after the way out.
   if (q.returnISO) flights.push(...all.filter((f) => f.from === q.to && f.to === q.from && f.departs.startsWith(q.returnISO!)));
-  if (flights.length === 0 && !/Availability\.xhtml/.test(page.url())) {
-    throw new Error(`${name} didn't show results. ${noFlightsMessage(text) ?? "The search page stayed open."}`);
-  }
   // The fare rows are in the page already, folded away (seen 2026-12-22): read them all at once.
   const rows = await page
     .evaluate(() =>
