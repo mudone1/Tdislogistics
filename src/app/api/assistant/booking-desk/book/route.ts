@@ -2,7 +2,7 @@ import { prisma } from "@/lib/prisma";
 import { startBookOnHold } from "@/modules/travel-assistant/booking/startBookOnHold";
 import { bookingLoginsFor, toDeskAirline } from "@/modules/staff/airlineLogins";
 import { bookingDeskAuthorized, unauthorized } from "@/modules/booking-desk/internalAuth";
-import type { BookingRequest } from "@/modules/booking-desk/bookingRequest";
+import { futureFareClass, type BookingRequest } from "@/modules/booking-desk/bookingRequest";
 
 export const maxDuration = 60;
 export const dynamic = "force-dynamic";
@@ -43,7 +43,8 @@ export async function POST(req: Request) {
     departureDate: r.date,
     cabinClass: r.cabin ?? "ECONOMY",
     returnCabinClass: r.returnDate && r.returnCabin && r.returnCabin !== r.cabin ? r.returnCabin : null,
-    legs: multiCity,
+    // Future Fare: its class rides on the job's one journey entry (no new column).
+    legs: multiCity ?? (futureFareClass(r) ? [{ origin: r.origin, destination: r.destination, date: r.date, time: null, fareClass: futureFareClass(r)! }] : null),
     returnDate: r.returnDate ?? null,
     preferredReturnTime: r.returnDate ? (body.returnTime ?? null) : null,
     title: lead.title ?? undefined,

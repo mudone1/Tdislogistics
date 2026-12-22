@@ -133,6 +133,8 @@ export interface BookOnHoldRequest {
   // guess or fall back to Enugu's names, since picking the wrong classband
   // could silently select a more expensive fare.
   fareClassPreference: [string, string];
+  // Future Fare on the Crane airlines (TDIS, 2026-12-22): the one class to book, "Y" or "J".
+  fareClass?: string;
   // "PREMIUM" compares every Premium Economy/Premium Economy Flex/
   // Business/Business Flex classband found on the fare page (matched by
   // keyword, not exact name — see selectCheapestFare) and books the

@@ -1,6 +1,7 @@
 import type { Page } from "playwright";
 import { requireSignedIn, readPortalPage } from "./savedSession";
 import { CRANE_PORTALS, portalUrl, type CraneAirline } from "../crane/cranePortals";
+import { parseClassRow, type ClassRow } from "../crane/craneFares";
 
 /**
  * Air Peace agent portal search (look only: it never picks a flight).
@@ -29,6 +30,8 @@ export interface AirPeaceFlight {
   arrives: string;
   fare: number; // lowest fare shown for the flight, NGN
   currency: string;
+  /** Every fare row of the flight (class, seats, baggage, price), read without opening it. */
+  classes?: ClassRow[];
 }
 
 /** "24/12/2026 06:30" or "10/01/2027 05:20 PM" -> "2026-12-24T06:30" / "2027-01-10T17:20" */
@@ -126,6 +129,21 @@ export async function searchAirPeace(page: Page, q: AirPeaceQuery, airline: Cran
   if (q.returnISO) flights.push(...all.filter((f) => f.from === q.to && f.to === q.from && f.departs.startsWith(q.returnISO!)));
   if (flights.length === 0 && !/Availability\.xhtml/.test(page.url())) {
     throw new Error(`${name} didn't show results. ${noFlightsMessage(text) ?? "The search page stayed open."}`);
+  }
+  // The fare rows are in the page already, folded away (seen 2026-12-22): read them all at once.
+  const rows = await page
+    .evaluate(() =>
+      Array.from(document.querySelectorAll(".flight")).map((b) => ({
+        head: (b.textContent ?? "").replace(/\s+/g, " ").slice(0, 120),
+        rows: Array.from(b.querySelectorAll(".flight-detail-row")).map((r) => (r.textContent ?? "").replace(/\s+/g, " ")),
+      }))
+    )
+    .catch(() => [] as { head: string; rows: string[] }[]);
+  for (const block of rows) {
+    const m = /([A-Z]{3})\s*-\s*([A-Z]{3})\s+([A-Z0-9]{2}-\d{2,5})\s*\|/.exec(block.head);
+    if (!m) continue;
+    const f = flights.find((x) => x.from === m[1] && x.to === m[2] && x.flightNo === m[3]);
+    if (f && !f.classes) f.classes = block.rows.map(parseClassRow).filter((r): r is ClassRow => r != null);
   }
   return flights;
 }

@@ -13,6 +13,10 @@ import { StaffSignInNeeded, readPortalPage } from "./savedSession";
 import { storedSignIn } from "./sessionStore";
 import { inTurn } from "../../search/airpeace/AirPeaceAgentSearch";
 import { searchAirPeace, type AirPeaceFlight } from "./AirPeaceSearch";
+import { SeatsShortError, combinePlans, seatPlan } from "../SeatsShortError";
+import { businessLetters, cabinFares, parseClassRow, type ClassRow } from "../crane/craneFares";
+
+export { parseClassRow, type ClassRow };
 
 /**
  * Air Peace on hold through its agent portal (book-airpeace.crane.aero), in
@@ -34,44 +38,15 @@ import { searchAirPeace, type AirPeaceFlight } from "./AirPeaceSearch";
 
 const logTag = (airline: CraneAirline) => `${CRANE_PORTALS[airline].configModule}-book`;
 
-export interface ClassRow {
-  cls: string; // "T"
-  basis: string; // "TOWDOM"
-  seats: number; // 0 when closed ("C")
-  price: number; // 116400
-  priceText: string; // "116,400.00 NGN"
-}
-
-/**
- * Air Peace, Ibom: "Class T Fare Basis TOWDOM Seat Availability 9 Baggage Allowance 20KG from 116,400.00 NGN"
- * Aero, Arik:      "Class K Ref. Code KOWDWE GAV 7 Baggage Allowance 20KG from 153,888.00 NGN"
- * A class can have several rows (codes) at different prices.
- */
-export function parseClassRow(text: string): ClassRow | null {
-  const t = text.replace(/\s+/g, " ");
-  const m = /Class\s+([A-Z])\b.*?(?:Fare Basis|Ref\.? Code)\s+([A-Z0-9]+).*?(?:Seat Availability|GAV)\s+([0-9]+|[A-Z])\b.*?([\d,]+\.\d{2})\s*NGN/.exec(t);
-  if (!m) return null;
-  const seats = /^\d+$/.test(m[3]!) ? Number(m[3]) : 0;
-  return { cls: m[1]!, basis: m[2]!, seats, price: Number(m[4]!.replace(/,/g, "")), priceText: `${m[4]} NGN` };
-}
-
-/**
- * Business class letters (J, C, D on Air Peace, Aero and Arik; Ibom has none).
- * The results can list them beside the economy ones (seen 2026-12-21 on a
- * return: J, C, D above Y...X), so the cheapest class is only ever taken
- * within the asked cabin.
- */
-const BUSINESS_CLASSES = new Set(["J", "C", "D", "I", "Z"]);
-/** Ibom's return list showed W, P and R above its economy Y...Q (2026-12-21): never sold as economy. */
-const IBOM_BUSINESS_CLASSES = new Set([...BUSINESS_CLASSES, "W", "P", "R"]);
-export const businessClasses = (airline: CraneAirline) => (airline === "IBOM" ? IBOM_BUSINESS_CLASSES : BUSINESS_CLASSES);
+/** Business letters, by airline (kept for older callers; business is now told by the baggage, see craneFares). */
+export const businessClasses = businessLetters;
 
 /** The cheapest class in the cabin with a seat for everyone, or null. */
 export function cheapestOpenClass(
   rows: ClassRow[],
   seatsNeeded: number,
   cabin: "ECONOMY" | "BUSINESS" | "FIRST" = "ECONOMY",
-  businessLetters: ReadonlySet<string> = BUSINESS_CLASSES
+  businessLetters: ReadonlySet<string> = businessClasses("AIRPEACE")
 ): ClassRow | null {
   const business = cabin !== "ECONOMY";
   return rows.filter((r) => businessLetters.has(r.cls) === business && r.seats >= seatsNeeded).sort((a, b) => a.price - b.price)[0] ?? null;
@@ -314,14 +289,16 @@ export function planPassengers(request: BookOnHoldRequest, NAME = "Air Peace") {
   if (request.legs && request.legs.length > 1) {
     throw new Error(`${NAME} multi-city bookings aren't done by the bot yet. Please book this one by hand.`);
   }
-  if (request.cabinClass === "PREMIUM" || request.returnCabinClass === "PREMIUM") throw new Error(`${NAME} has no premium economy. Please choose economy or business.`);
-  const portalCabin = (c: BookOnHoldRequest["cabinClass"]): "ECONOMY" | "BUSINESS" | "FIRST" => (c === "BUSINESS" ? "BUSINESS" : c === "FIRST" ? "FIRST" : "ECONOMY");
+  // Premium, Biz and Business are all business class on these four (TDIS, 2026-12-22).
+  const portalCabin = (c: BookOnHoldRequest["cabinClass"]): "ECONOMY" | "BUSINESS" | "FIRST" => (c === "BUSINESS" || c === "PREMIUM" ? "BUSINESS" : c === "FIRST" ? "FIRST" : "ECONOMY");
   const cabin = portalCabin(request.cabinClass);
   if (request.returnDate && request.returnCabinClass && portalCabin(request.returnCabinClass) !== cabin) {
     throw new Error(`${NAME} searches one cabin for both ways, so a different cabin each way isn't done by the bot yet. Please book this one by hand.`);
   }
   const seats = adults.length + children.length; // infants sit on a lap
-  return { adults, children, infants, cabin, seats };
+  // Future Fare (TDIS, 2026-12-22): only Y (economy) or J (business), never another class.
+  const fareClass = request.fareClass ? request.fareClass.toUpperCase() : null;
+  return { adults, children, infants, cabin, seats, fareClass };
 
 }
 
@@ -338,7 +315,7 @@ export async function prepareAirPeaceHold(
 ): Promise<void> {
   const NAME = CRANE_PORTALS[airline].name;
   const LOG = logTag(airline);
-  const { adults, children, infants, cabin, seats } = plan;
+  const { adults, children, infants, cabin, seats, fareClass } = plan;
   const found = await searchAirPeace(page, {
     from: request.origin,
     to: request.destination,
@@ -358,6 +335,7 @@ export async function prepareAirPeaceHold(
       : []),
   ];
   const picks: { flight: AirPeaceFlight; chosen: ClassRow }[] = [];
+  const plans: ReturnType<typeof seatPlan>[] = [];
   for (const leg of legs) {
     const flights = found.filter((f) => f.from === leg.from && f.to === leg.to && f.departs.startsWith(leg.date));
     if (!flights.length) throw new Error(`No ${NAME} ${leg.from}-${leg.to} flight on ${leg.date} with ${seats} seat(s).`);
@@ -374,10 +352,15 @@ export async function prepareAirPeaceHold(
     await rowsLocator.first().waitFor({ state: "visible", timeout: 20_000 });
     const rows = (await rowsLocator.allInnerTexts()).map(parseClassRow).filter((r): r is ClassRow => r != null);
     console.log(`[${LOG}] ${flight.flightNo} ${hhmm(flight.departs)} ${cabin.toLowerCase()}: ${rows.map((r) => `${r.cls}${r.seats}=${r.price}`).join(" ")}`);
-    const chosen = cheapestOpenClass(rows, seats, cabin, businessClasses(airline));
-    if (!chosen) {
-      throw new Error(`${NAME} ${flight.flightNo} ${hhmm(flight.departs)} has no ${cabin.toLowerCase()} class with ${seats} seat(s) left.`);
-    }
+    // Economy: the cheapest fare first, as many passengers as it seats; the
+    // rest are booked next on the next fare (the desk splits the booking).
+    // Business: 25 kg first, then the cheapest 30 kg (TDIS, 2026-12-22).
+    const fares = cabinFares(rows, cabin, airline, fareClass);
+    const fit = seatPlan(fares, seats);
+    plans.push(fit);
+    console.log(`[${LOG}] ${flight.flightNo} order: ${fares.map((r) => `${r.cls}${r.seats}/${r.baggageKg ?? "?"}kg=${r.price}`).join(" ")} -> ${fit.kind}${fit.kind === "ok" ? " " + fares[fit.index]!.cls : " " + fit.count}`);
+    if (fit.kind !== "ok") continue; // nothing picked; said below, before anything is saved
+    const chosen = fares[fit.index]!;
     const row = rowsLocator.filter({ hasText: chosen.basis }).first();
     await row.locator("text=/NGN/").last().click();
     // Several rows can share a price (Aero: K at 153,888 three times): the button in the chosen row when it has one.
@@ -388,6 +371,13 @@ export async function prepareAirPeaceHold(
     await page.waitForTimeout(1_500);
     picks.push({ flight, chosen });
   }
+  const shortCabin = cabin === "ECONOMY" ? "ECONOMY" : "BUSINESS";
+  if (fareClass && plans.some((p) => p.kind !== "ok")) {
+    const p = plans.find((x) => x.kind !== "ok")!;
+    // Future Fare takes only its own class: never split onto another one.
+    throw new SeatsShortError("cabin", p.kind === "split" || p.kind === "cabin" ? Math.min(p.count, seats) : 0, shortCabin);
+  }
+  combinePlans(plans, shortCabin);
   await stage("FLIGHT_FOUND");
   await page.locator("#btnContinue").waitFor({ state: "visible", timeout: 15_000 });
   await Promise.all([page.waitForURL(/RezvPaxEntry/, { timeout: 45_000 }), page.locator("#btnContinue").click()]);

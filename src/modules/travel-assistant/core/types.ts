@@ -9,6 +9,9 @@ export interface FlightSearchQuery {
   // International search: the customer's message, so an airline they name
   // stays in the quote even when it isn't among the cheapest.
   airlineHint?: string;
+  // "booking": a B request being booked (Air Peace, Aero, Ibom and Arik then
+  // search their agent portals); anything else is a quote, from FlyBro (TDIS, 2026-12-22).
+  purpose?: "booking";
 }
 
 export interface FareClassOption {

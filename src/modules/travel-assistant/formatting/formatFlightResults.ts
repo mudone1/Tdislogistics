@@ -191,6 +191,8 @@ function arrivalMinutes(o: FlightOption): number | null {
   return m ? Number(m[1]) * 60 + Number(m[2]) : null;
 }
 
+const ALWAYS_SEATS = /air\s*peace|aero|ibom|arik/i;
+
 function formatCabinLines(option: FlightOption, longer = false, stopCity?: (code: string) => string): string[] {
   const stops = stopCity ? stopsLabel(option.seatStatus, stopCity) : null;
   const time = formatTime12h(option.departureTime);
@@ -207,7 +209,9 @@ function formatCabinLines(option: FlightOption, longer = false, stopCity?: (code
     let line = `${padHour(time)}${longer && !stops ? " +1" : ""} @${Math.round(fareClass.fare as number).toLocaleString("en-US")}`;
     if (bucket !== "Economy") line = `${bucket === "Premium Eco" ? "Premium Economy" : bucket} | ${line}`;
     if (stops) line += ` | ${stops}`;
-    if (fareClass.seatsLeft != null && fareClass.seatsLeft > 0 && fareClass.seatsLeft < 5) {
+    // Air Peace, Aero, Ibom and Arik: the seats left always, when known (TDIS, 2026-12-22).
+    const always = ALWAYS_SEATS.test(option.airline ?? "");
+    if (fareClass.seatsLeft != null && fareClass.seatsLeft > 0 && (always || fareClass.seatsLeft < 5)) {
       line += ` | ${fareClass.seatsLeft} seat${fareClass.seatsLeft === 1 ? "" : "s"} left`;
     }
     return line;

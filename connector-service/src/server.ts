@@ -193,6 +193,7 @@ app.get("/internal/connectors/:airline/history", async (req, res) => {
 
 app.post("/internal/travel-assistant/search", async (req, res) => {
   const { origin, destination, date, airline } = req.body || {};
+  const purpose: "booking" | undefined = req.body?.purpose === "booking" ? "booking" : undefined;
   const cabins: string[] | undefined = Array.isArray(req.body?.cabins)
     ? req.body.cabins.filter((c: unknown): c is string => typeof c === "string")
     : undefined;
@@ -218,7 +219,7 @@ app.post("/internal/travel-assistant/search", async (req, res) => {
   // everyone asking for the same route and date (they were keyed on the
   // whole message before, so two groups never shared a search).
   const hintKey = airlineKey === "GOOGLEFLIGHTS" && airlineHint ? `:${airlineHint.toLowerCase().replace(/\s+/g, " ").trim()}` : "";
-  const key = cacheKey(airlineKey, origin, destination, date) + (cabins?.length ? `:${[...cabins].sort().join("+")}` : "") + hintKey;
+  const key = cacheKey(airlineKey, origin, destination, date) + (cabins?.length ? `:${[...cabins].sort().join("+")}` : "") + hintKey + (purpose ? ":booking" : "");
   const cached = searchCache.get(key);
   if (cached && cached.expiresAt > Date.now()) {
     console.log(`[travel-assistant] cache HIT ${key}`);
@@ -234,7 +235,7 @@ app.post("/internal/travel-assistant/search", async (req, res) => {
     console.log(`[travel-assistant] search JOIN ${key}`);
   } else {
     console.log(`[travel-assistant] search START ${key}`);
-    running = search({ origin, destination, date, cabins, airlineHint }).then((result) => {
+    running = search({ origin, destination, date, cabins, airlineHint, ...(purpose ? { purpose } : {}) }).then((result) => {
       searchCache.set(key, { result, expiresAt: Date.now() + SEARCH_CACHE_TTL_MS });
       return result;
     });
@@ -273,6 +274,17 @@ app.get("/internal/travel-assistant/accounts/:airline", (req, res) => {
   const accounts = loadAccountsFromEnv(airline as Parameters<typeof loadAccountsFromEnv>[0]);
   res.json({ labels: accounts ? accounts.map((a) => a.label) : ["admin"] });
 });
+
+/**
+ * Future Fare (TDIS, 2026-12-22): the desk keeps the class to book ("Y" or
+ * "J") on the job's one journey entry (no new database column); a multi-city
+ * job has two or more entries and none of this.
+ */
+export function futureFareClass(legs: unknown): { fareClass?: string } {
+  if (!Array.isArray(legs) || legs.length !== 1) return {};
+  const c = (legs[0] as { fareClass?: unknown } | null)?.fareClass;
+  return typeof c === "string" && /^[A-Z]$/.test(c) ? { fareClass: c } : {};
+}
 
 const BOOK_ON_HOLD_HANDLERS: Record<string, typeof bookEnuguAirOnHold> = {
   ENUGU: bookEnuguAirOnHold,
@@ -376,6 +388,7 @@ async function executeBookingAutomation(
         fareClassPreference,
         cabinClass: job.cabinClass,
         ...(job.returnCabinClass ? { returnCabinClass: job.returnCabinClass } : {}),
+        ...futureFareClass(job.legs),
         ...(Array.isArray(job.legs) && job.legs.length > 1 ? { legs: job.legs as { origin: string; destination: string; date: string; time: string | null }[] } : {}),
         preferredDepartureTime: job.preferredDepartureTime ?? undefined,
         preferredReturnTime: job.preferredReturnTime ?? undefined,

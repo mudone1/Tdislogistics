@@ -33,7 +33,7 @@ export const bookingDeskApi: DeskApi = {
         method: "POST",
         headers: headers(),
         body: JSON.stringify({ text, departureTime, contactDefaults, changes, soldOutTimes, split }),
-        signal: AbortSignal.timeout(90_000),
+        signal: AbortSignal.timeout(170_000), // Air Peace, Aero, Ibom and Arik search their portals for a booking (2026-12-22)
       });
     // A website hiccup (HTTP 5xx, or no answer) is tried once more before the
     // control room hears of it (TDIS, 2026-12-18).
@@ -50,7 +50,7 @@ export const bookingDeskApi: DeskApi = {
       method: "POST",
       headers: headers(),
       body: JSON.stringify({ request, ...picked }),
-      signal: AbortSignal.timeout(90_000),
+      signal: AbortSignal.timeout(170_000), // Air Peace, Aero, Ibom and Arik search their portals for a booking (2026-12-22)
     });
     return json<ReadResult>(res, "Seat check");
   },

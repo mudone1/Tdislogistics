@@ -49,3 +49,15 @@ describe("booking desk fare in the asked cabin", () => {
     expect(fareForCabin(flight([fare("Economy", 90000, true)]), "ECONOMY")).toEqual({ price: null, offer: null, soldOut: true });
   });
 });
+
+describe("seats left and Future Fare on the portal fares (TDIS, 2026-12-22)", () => {
+  const opt = (classes: { name: string; fare: number | null; seatsLeft: number | null; soldOut?: boolean }[]) =>
+    ({ fareClasses: classes.map((c) => ({ currency: "NGN", refundPolicy: null, baggage: null, soldOut: false, ...c })) }) as never;
+  it("the asked cabin's fare with its seats; Y only for Future Fare", async () => {
+    const { fareForCabin } = await import("../cabinFare");
+    const o = opt([{ name: "Economy", fare: 122100, seatsLeft: 2 }, { name: "Economy Y", fare: 252200, seatsLeft: 9 }]);
+    expect(fareForCabin(o, "ECONOMY", "AIRPEACE")).toEqual({ price: "₦122,100", offer: null, seatsLeft: 2 });
+    expect(fareForCabin(o, "ECONOMY", "AIRPEACE", "Y")).toEqual({ price: "₦252,200", offer: null, seatsLeft: 9 });
+    expect(fareForCabin(opt([{ name: "Economy", fare: null, seatsLeft: 0, soldOut: true }, { name: "Business", fare: 300000, seatsLeft: 4 }]), "ECONOMY", "ARIK").offer).toMatchObject({ seatsLeft: 4 });
+  });
+});

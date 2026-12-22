@@ -11,6 +11,7 @@ export interface CabinOffer {
   cabin: DeskCabin;
   name: string; // "Premium", "Business class", "First class"
   price: string; // "₦140,000"
+  seatsLeft?: number | null; // when the airline shows it (TDIS, 2026-12-22: always said with an alternative)
 }
 
 const BUCKETS = ["Economy", "Premium Eco", "Business"] as const;
@@ -22,41 +23,52 @@ export function naira(amount: number): string {
 }
 
 /** The cheapest bookable fare per cabin bucket on this flight. */
-function cheapestByBucket(option: FlightOption): Map<string, { fare: number; name: string }> {
-  const out = new Map<string, { fare: number; name: string }>();
+function cheapestByBucket(option: FlightOption): Map<string, { fare: number; name: string; seatsLeft: number | null }> {
+  const out = new Map<string, { fare: number; name: string; seatsLeft: number | null }>();
   for (const c of option.fareClasses) {
     if (c.soldOut || c.fare == null) continue;
     const bucket = shortCabinClass(c.name);
     const seen = out.get(bucket);
-    if (!seen || c.fare < seen.fare) out.set(bucket, { fare: c.fare, name: c.name });
+    if (!seen || c.fare < seen.fare) out.set(bucket, { fare: c.fare, name: c.name, seatsLeft: c.seatsLeft ?? null });
   }
   return out;
 }
 
 /** Business and premium are the same thing to the customer here (TDIS, 2026-12-20); the booking takes the cheaper (VarsBookOnHold premiumFirst). */
-const PREMIUM_IS_BUSINESS = new Set(["UNITED", "UNITED_USF", "ENUGU"]);
+// Air Peace, Aero, Ibom, Arik: Premium, Biz and Business are all business class (TDIS, 2026-12-22).
+const PREMIUM_IS_BUSINESS = new Set(["UNITED", "UNITED_USF", "ENUGU", "AIRPEACE", "AERO", "IBOM", "ARIK"]);
 
 /**
  * price: the cheapest fare in the asked cabin, or null when it has no seats.
  * offer (only then): the next cabin up that has seats, else the nearest one
  * below, with its cheapest fare.
  */
-export function fareForCabin(option: FlightOption, cabin: DeskCabin, airline?: string): { price: string | null; offer: CabinOffer | null; soldOut?: boolean } {
+export function fareForCabin(
+  option: FlightOption,
+  cabin: DeskCabin,
+  airline?: string,
+  onlyClass?: "Y" | "J" | null
+): { price: string | null; offer: CabinOffer | null; soldOut?: boolean; seatsLeft?: number | null } {
+  // Future Fare: only that class's own fare ("Economy Y" / "Business J" from the portal).
+  if (onlyClass) {
+    const own = option.fareClasses.find((c) => c.name.endsWith(" " + onlyClass));
+    if (own) return own.soldOut || own.fare == null ? { price: null, offer: null, seatsLeft: 0 } : { price: naira(own.fare), offer: null, seatsLeft: own.seatsLeft ?? null };
+  }
   const byBucket = cheapestByBucket(option);
   // Fares listed, none bookable: the flight is sold out (no fares at all is
   // left alone: some searches don't give them).
   if (byBucket.size === 0 && option.fareClasses.length > 0) return { price: null, offer: null, soldOut: true };
   const asked = BUCKET_OF[cabin];
   const same = cabin !== "ECONOMY" && airline && PREMIUM_IS_BUSINESS.has(airline) ? (["Premium Eco", "Business"] as const) : [asked];
-  const own = same.flatMap((b) => byBucket.get(b)?.fare ?? []);
-  if (own.length > 0) return { price: naira(Math.min(...own)), offer: null };
+  const own = same.flatMap((b) => byBucket.get(b) ?? []).sort((a, b) => a.fare - b.fare);
+  if (own.length > 0) return { price: naira(own[0]!.fare), offer: null, ...(own[0]!.seatsLeft != null ? { seatsLeft: own[0]!.seatsLeft } : {}) };
   const i = BUCKETS.indexOf(asked);
   const order = [...BUCKETS.slice(i + 1), ...BUCKETS.slice(0, i).reverse()];
   for (const bucket of order) {
     const hit = byBucket.get(bucket);
     if (!hit) continue;
     const offered: DeskCabin = bucket === "Economy" ? "ECONOMY" : bucket === "Premium Eco" ? "PREMIUM" : /first/i.test(hit.name) ? "FIRST" : "BUSINESS";
-    return { price: null, offer: { cabin: offered, name: CABIN_NAMES[offered], price: naira(hit.fare) } };
+    return { price: null, offer: { cabin: offered, name: CABIN_NAMES[offered], price: naira(hit.fare), ...(hit.seatsLeft != null ? { seatsLeft: hit.seatsLeft } : {}) } };
   }
   return { price: null, offer: null };
 }

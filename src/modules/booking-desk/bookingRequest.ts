@@ -42,7 +42,30 @@ export interface BookingRequest {
   // A multi-city booking held as one PNR (Enugu Air, TDIS 2026-12-21): every
   // journey with the flight picked. origin/destination/date are the first one's.
   legs?: { origin: string; destination: string; date: string; time: string | null }[];
+  // "Future fare" (TDIS, 2026-12-22): travel 10 days from the booking day, only
+  // class Y (economy) or J (business).
+  futureFare?: boolean;
 }
+
+/** "Future Fare", "Future Full Fare", "future fare business", "Future Full Fare Economy"... */
+export const FUTURE_FARE_RE = /\bfuture\s*(?:full\s*)?fare\b/i;
+
+/** A day as YYYY-MM-DD, `days` after another. */
+export function addDays(iso: string, days: number): string {
+  const d = new Date(`${iso}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+
+/** Future Fare: the date (10 days after today), one way, economy or business by the words. */
+export function applyFutureFare(r: BookingRequest, text: string, today = lagosToday()): BookingRequest {
+  if (!FUTURE_FARE_RE.test(text) && !r.futureFare) return r;
+  const business = /\b(business|premium|biz|j\s*class)\b/i.test(text) || (r.futureFare === true && r.cabin !== "ECONOMY");
+  return { ...r, futureFare: true, date: addDays(today, 10), returnDate: null, returnTime: null, returnCabin: null, cabin: business ? "BUSINESS" : "ECONOMY" };
+}
+
+/** Future Fare's one class: Y for economy, J for business. */
+export const futureFareClass = (r: Pick<BookingRequest, "futureFare" | "cabin">): "Y" | "J" | null => (r.futureFare ? (r.cabin === "ECONOMY" ? "Y" : "J") : null);
 
 // ─── time ───────────────────────────────────────────────────────────────
 
@@ -202,7 +225,7 @@ export async function readBookingRequest(text: string): Promise<BookingRequest> 
   const { origin, destination } = airports;
   // "Enugu" alone, when the route doesn't go to or from Enugu: Enugu Air.
   const enuguAir = !airline && /\benugu\b/i.test(text) && origin !== "ENU" && destination !== "ENU" ? ("ENUGU" as const) : null;
-  return {
+  return applyFutureFare({
     airline: airline ?? enuguAir,
     airlineText: airline ?? enuguAir ? null : airlineText,
     origin,
@@ -215,7 +238,7 @@ export async function readBookingRequest(text: string): Promise<BookingRequest> 
     passengers: adultsFirst(passengers.map(({ gender, dob, ...p }) => withAge(fixRepeatedSurname(p), gender, dob, date ?? today))),
     phone: phoneRaw ? (normalizePhone(phoneRaw) ?? phoneRaw.trim()) : null,
     email: emailRaw ? emailRaw.trim().toLowerCase() : null,
-  };
+  }, text, today);
 }
 
 /**
@@ -297,9 +320,9 @@ export function honorificIntoName(p: { title: string | null; rawTitle: unknown; 
   return out;
 }
 
-const CABIN_WORD = /\b(economy|premium|business|first\s*class)\b/gi;
+const CABIN_WORD = /\b(economy|premium|business|biz|first\s*class)\b/gi;
 const cabinOfWord = (w: string): BookingRequest["cabin"] =>
-  /first/i.test(w) ? "FIRST" : /business/i.test(w) ? "BUSINESS" : /premium/i.test(w) ? "PREMIUM" : "ECONOMY";
+  /first/i.test(w) ? "FIRST" : /business|biz/i.test(w) ? "BUSINESS" : /premium/i.test(w) ? "PREMIUM" : "ECONOMY";
 
 /**
  * A cabin for each way (TDIS, 2026-12-17): when the words before "return"
@@ -330,7 +353,7 @@ export function cabinFrom(ai: unknown, text: string): BookingRequest["cabin"] {
   if (v === "premium") return "PREMIUM";
   if (v === "economy") return "ECONOMY";
   if (/\bfirst\s*class\b/i.test(text)) return "FIRST";
-  if (/\bbusiness\b/i.test(text)) return "BUSINESS";
+  if (/\b(business|biz)\b/i.test(text)) return "BUSINESS";
   if (/\bpremium\b/i.test(text)) return "PREMIUM";
   return "ECONOMY";
 }
@@ -457,12 +480,13 @@ export function mergeBookingRequest(base: BookingRequest, changes: BookingReques
     time: changes.time ?? base.time,
     returnDate: changes.returnDate ?? base.returnDate,
     returnTime: changes.returnTime ?? (changes.returnDate ? null : base.returnTime),
-    cabin: /\b(economy|premium|business|first\s*class)\b/i.test(changesText) ? changes.cabin : base.cabin,
+    cabin: /\b(economy|premium|business|biz|first\s*class)\b/i.test(changesText) ? changes.cabin : base.cabin,
     ...(base.returnCabin || changes.returnCabin
       ? { returnCabin: /\b(economy|premium|business|first\s*class)\b/i.test(changesText) ? (changes.returnCabin ?? null) : (base.returnCabin ?? null) }
       : {}),
     passengers: changes.passengers.length > 0 ? changes.passengers : base.passengers,
     phone: changes.phone ?? base.phone,
     email: changes.email ?? base.email,
+    ...(base.futureFare || changes.futureFare ? { futureFare: true } : {}),
   };
 }

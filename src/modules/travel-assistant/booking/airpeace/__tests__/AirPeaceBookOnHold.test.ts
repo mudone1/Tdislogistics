@@ -11,7 +11,7 @@ const rows = [
 
 describe("Air Peace book on hold", () => {
   it("reads the class rows; a closed class has no seats", () => {
-    expect(rows[1]).toEqual({ cls: "T", basis: "TOWDOM", seats: 9, price: 116400, priceText: "116,400.00 NGN" });
+    expect(rows[1]).toEqual({ cls: "T", basis: "TOWDOM", seats: 9, price: 116400, priceText: "116,400.00 NGN", baggageKg: 20 });
     expect(rows[3]?.seats).toBe(0);
   });
 
@@ -59,12 +59,11 @@ describe("Air Peace book on hold", () => {
   });
 
   it("Aero and Arik class rows; Ibom's W, P, R are not economy (2026-12-21)", () => {
-    expect(parseClassRow("Class K Ref. Code KOWDWE GAV 7 Baggage Allowance 20KG from 153,888.00 NGN")).toEqual({ cls: "K", basis: "KOWDWE", seats: 7, price: 153888, priceText: "153,888.00 NGN" });
+    expect(parseClassRow("Class K Ref. Code KOWDWE GAV 7 Baggage Allowance 20KG from 153,888.00 NGN")).toEqual({ cls: "K", basis: "KOWDWE", seats: 7, price: 153888, priceText: "153,888.00 NGN", baggageKg: 20 });
     expect(parseClassRow("Class N Ref. Code NOWDMC GAV C Baggage Allowance 20KG from 100,988.00 NGN")!.seats).toBe(0);
     const ibom = ["Class W Fare Basis WRTDOM Seat Availability 3 Baggage Allowance 30KG from 352,500.00 NGN", "Class Y Fare Basis YRTDOM Seat Availability 2 Baggage Allowance 20KG from 200,100.00 NGN"].map((t) => parseClassRow(t)!);
     expect(cheapestOpenClass(ibom, 3, "ECONOMY", businessClasses("IBOM"))).toBeNull();
     expect(cheapestOpenClass(ibom, 2, "ECONOMY", businessClasses("IBOM"))!.cls).toBe("Y");
-    expect(cheapestOpenClass(ibom, 3, "ECONOMY", businessClasses("AERO"))!.cls).toBe("W");
   });
 
   it("names the airline in its messages", () => {
@@ -116,5 +115,52 @@ describe("hold pages of Aero and Arik (2026-12-22)", () => {
     const aero = readHoldPage("Flight Detail ABDULLATEEF BELLOOLADAYO | MR | ADLT | 198483 From/To Carrier Code ... TOTAL 128,732.00 NGN ... Ticket time limit 23.12.2026 - 01:05 SSR BUTTONS Payment Method - Total Amount : 128732.0 NGN INVOICE");
     expect(aero).toEqual({ pnr: "198483", total: 128732, timeLimit: "2026-12-23T00:05:00.000Z" });
     expect(readHoldPage("ADA BELLO | MISS | CHLD | 198483").pnr).toBe("198483");
+  });
+});
+
+describe("which fare the Crane hold books (TDIS, 2026-12-22)", () => {
+  const row = (t: string) => parseClassRow(t)!;
+  // Arik LOS-ABV business, seen 2026-12-22
+  const arik = [
+    "Class J Ref. Code JOWDMLX GAV 9 Baggage Allowance 30KG from 577,611.00 NGN",
+    "Class J Ref. Code JOWDMFB GAV 9 Baggage Allowance 30KG from 286,310.00 NGN",
+    "Class C Ref. Code COWDMSB GAV 5 Baggage Allowance 30KG from 276,786.00 NGN",
+    "Class D Ref. Code DOWDMRB GAV 5 Baggage Allowance 25KG from 238,690.00 NGN",
+  ].map(row);
+  it("business: 25 kg first, then the cheapest 30 kg; one line per class", async () => {
+    const { cabinFares } = await import("../../crane/craneFares");
+    expect(cabinFares(arik, "BUSINESS", "ARIK").map((r) => `${r.cls}${r.price}`)).toEqual(["D238690", "C276786", "J286310"]);
+    const no25 = arik.map((r) => (r.cls === "D" ? { ...r, seats: 0 } : r));
+    const { seatPlan } = await import("../../SeatsShortError");
+    const fares = cabinFares(no25, "BUSINESS", "ARIK");
+    const p = seatPlan(fares, 1);
+    expect(p.kind === "ok" && fares[p.index]!.cls).toBe("C");
+  });
+  it("business is told by the baggage: Aero's R with 20 kg is economy", async () => {
+    const { isBusinessRow } = await import("../../crane/craneFares");
+    expect(isBusinessRow(row("Class R Ref. Code ROWDMC GAV 9 Baggage Allowance 20KG from 130,243.00 NGN"), "AERO")).toBe(false);
+    expect(isBusinessRow(row("Class D Ref. Code DOWDMRB GAV 5 Baggage Allowance 25KG from 238,690.00 NGN"), "ARIK")).toBe(true);
+    expect(isBusinessRow(row("Class W Fare Basis WRTDOM Seat Availability 3 from 352,500.00 NGN"), "IBOM")).toBe(true); // no baggage: the letter
+  });
+  it("economy: the cheapest fare seats as many as it can, then the next (5 on 2/4/6)", async () => {
+    const { cabinFares } = await import("../../crane/craneFares");
+    const { seatPlan } = await import("../../SeatsShortError");
+    const eco = ["Class K Fare Basis K GAV 6 Baggage Allowance 20KG from 150,000.00 NGN", "Class L Fare Basis L GAV 4 Baggage Allowance 20KG from 140,000.00 NGN", "Class M Fare Basis M GAV 2 Baggage Allowance 20KG from 130,000.00 NGN"]
+      .map((t) => t.replace("Fare Basis", "Ref. Code")).map(row);
+    expect(seatPlan(cabinFares(eco, "ECONOMY", "AERO"), 5)).toEqual({ kind: "split", count: 2 });
+    // after 2 are booked on M (closed now): the 3 left on L
+    const after = eco.map((r) => (r.cls === "M" ? { ...r, seats: 0 } : r));
+    const fares = cabinFares(after, "ECONOMY", "AERO");
+    const p = seatPlan(fares, 3);
+    expect(p.kind === "ok" && fares[p.index]!.cls).toBe("L");
+  });
+  it("Future Fare takes only its class", async () => {
+    const { cabinFares } = await import("../../crane/craneFares");
+    const rows = ["Class Y Fare Basis YOWDOM Seat Availability 9 Baggage Allowance 20KG from 240,200.00 NGN", "Class T Fare Basis TOWDOM Seat Availability 9 Baggage Allowance 20KG from 116,400.00 NGN"].map(row);
+    expect(cabinFares(rows, "ECONOMY", "AIRPEACE", "Y").map((r) => r.cls)).toEqual(["Y"]);
+  });
+  it("premium is business on these four", () => {
+    const p = planPassengers({ origin: "LOS", destination: "ABV", departureDate: "2027-01-20", cabinClass: "PREMIUM", passenger: { title: "Mr", firstName: "A", lastName: "B", mobileNumber: "", email: "" } } as never, "Aero");
+    expect(p.cabin).toBe("BUSINESS");
   });
 });

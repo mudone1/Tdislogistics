@@ -1,11 +1,13 @@
 import { callSearch, AIRLINE_TIMEOUT_MS } from "@/modules/travel-assistant/search/quoteSearch";
-import { fillContactDefaults, matchFlightTime, mergeBookingRequest, missingDetails, readBookingRequest, to12h, type BookingRequest } from "@/modules/booking-desk/bookingRequest";
+import { fillContactDefaults, futureFareClass, matchFlightTime, mergeBookingRequest, missingDetails, readBookingRequest, to12h, type BookingRequest } from "@/modules/booking-desk/bookingRequest";
 import { readCabinRequests } from "@/modules/booking-desk/cabinSplit";
 import { readLegRequests } from "@/modules/booking-desk/legSplit";
 import { bookingDeskAuthorized, unauthorized } from "@/modules/booking-desk/internalAuth";
 import { fareForCabin, type DeskCabin, type CabinOffer } from "@/modules/booking-desk/cabinFare";
 
-export const maxDuration = 60;
+// Air Peace, Aero, Ibom and Arik search their agent portals for a booking
+// (both cabins, sometimes a sign-in first): up to about 2 minutes.
+export const maxDuration = 180;
 export const dynamic = "force-dynamic";
 
 // POST { text } — reads a "B ..." booking message. Answers one of:
@@ -17,21 +19,26 @@ export const dynamic = "force-dynamic";
 //            complete request per booking, each searched by its own call
 // price: the cheapest fare in the asked cabin ("₦95,000"), null when that
 // cabin has no seats; offer: then the next cabin that has seats, with its fare.
-type Flight = { departureTime: string; label: string; seatStatus?: string | null; price?: string | null; offer?: CabinOffer | null; soldOut?: boolean };
+type Flight = { departureTime: string; label: string; seatStatus?: string | null; price?: string | null; offer?: CabinOffer | null; soldOut?: boolean; seatsLeft?: number | null };
 
 // Flights that can still be booked (TDIS, 2026-12-17: a sold-out flight is
 // said so, and only what's available is listed, with prices).
 const bookable = (flights: Flight[]) => flights.filter((f) => !f.soldOut);
 
-async function flightsOn(airline: string, from: string, to: string, date: string, cabin: DeskCabin): Promise<{ flights: Flight[]; error?: string }> {
-  const result = await callSearch(airline as never, from, to, date, AIRLINE_TIMEOUT_MS[airline] ?? 45000);
+// A booking in progress: Air Peace, Aero, Ibom and Arik search their agent
+// portals, both cabins (quotes stay on FlyBro; TDIS, 2026-12-22).
+const PORTAL_BOOKING = new Set(["AIRPEACE", "AERO", "IBOM", "ARIK"]);
+
+async function flightsOn(airline: string, from: string, to: string, date: string, cabin: DeskCabin, onlyClass?: "Y" | "J" | null): Promise<{ flights: Flight[]; error?: string }> {
+  const portal = PORTAL_BOOKING.has(airline);
+  const result = await callSearch(airline as never, from, to, date, portal ? 150_000 : (AIRLINE_TIMEOUT_MS[airline] ?? 45000), portal ? ["Economy", "Business"] : undefined, undefined, "booking");
   // A failed search comes back with its reason and no options at all.
   const options = result.options ?? [];
   if (result.error && options.length === 0) return { flights: [], error: result.error };
   const flights = options
     .filter((o) => o.departureTime)
     .sort((a, b) => a.departureTime.localeCompare(b.departureTime))
-    .map((o) => ({ departureTime: o.departureTime, label: to12h(o.departureTime), seatStatus: o.seatStatus, ...fareForCabin(o, cabin, airline) }));
+    .map((o) => ({ departureTime: o.departureTime, label: to12h(o.departureTime), seatStatus: o.seatStatus, ...fareForCabin(o, cabin, airline, onlyClass) }));
   // Same time listed twice: keep the one with a price in the asked cabin.
   const best = new Map<string, Flight>();
   for (const f of flights) {
@@ -105,12 +112,12 @@ async function readRequest(req: Request): Promise<Response> {
   const airline = request.airline!;
 
   // Both legs searched at once, to stay inside the time limit.
-  const backSearch = request.returnDate ? flightsOn(airline, request.destination!, request.origin!, request.returnDate, request.returnCabin ?? request.cabin) : null;
+  const backSearch = request.returnDate ? flightsOn(airline, request.destination!, request.origin!, request.returnDate, request.returnCabin ?? request.cabin, futureFareClass(request)) : null;
   let flight: Flight | null = null;
   if (departureTime) {
     flight = { departureTime, label: to12h(departureTime) };
   } else {
-    const out = await flightsOn(airline, request.origin!, request.destination!, request.date!, request.cabin);
+    const out = await flightsOn(airline, request.origin!, request.destination!, request.date!, request.cabin, futureFareClass(request));
     if (out.error) return Response.json({ status: "error", message: `Couldn't search ${airline}: ${out.error}`, request });
     out.flights = out.flights.map((f) => (gone.has(f.departureTime) ? { ...f, price: null, offer: null, soldOut: true } : f));
     if (out.flights.length === 0) return Response.json({ status: "none", request });

@@ -4,6 +4,7 @@ import { searchAirPeace, type AirPeaceFlight } from "../../booking/airpeace/AirP
 import { StaffSignInNeeded } from "../../booking/airpeace/savedSession";
 import { raiseSignInAlert, refreshSignIn, signInAlert, storeSignIn, storedSignIn } from "../../booking/airpeace/sessionStore";
 import { CRANE_PORTALS, craneBrowserChannel, type CraneAirline } from "../../booking/crane/cranePortals";
+import { firstOpenFare, type ClassRow } from "../../booking/crane/craneFares";
 import { craneSignIn, type CraneLogin } from "../../booking/crane/craneSignIn";
 import { withBrowserSlot } from "../browserSlots";
 
@@ -43,25 +44,32 @@ export function toFlightOptions(
   byCabin: { cabin: Cabin; flights: AirPeaceFlight[] }[],
   date: string,
   finalFare: (portalFare: number) => number,
-  airlineName = "Air Peace"
+  airlineName = "Air Peace",
+  airline: CraneAirline = "AIRPEACE"
 ): FlightOption[] {
   const byFlight = new Map<string, FlightOption>();
   for (const { cabin, flights } of byCabin) {
     for (const f of flights) {
       if (f.stops > 0) continue;
-      const fareClass: FareClassOption = {
-        name: cabin === "BUSINESS" ? "Business" : "Economy",
-        fare: finalFare(f.fare),
-        currency: f.currency,
-        soldOut: false,
-        seatsLeft: null,
-        refundPolicy: null,
-        baggage: null,
-      };
+      const name = cabin === "BUSINESS" ? "Business" : "Economy";
+      const classes: FareClassOption[] = [];
+      if (f.classes?.length) {
+        // The fare the booking would take (TDIS rules: cheapest economy;
+        // business 25 kg, then the cheapest 30 kg), with its seats left; and
+        // Future Fare's own class (Y or J), named apart (2026-12-22).
+        const row = firstOpenFare(f.classes, cabin, airline);
+        classes.push(row ? fareRow(name, row, finalFare, f.currency) : { ...fareRow(name, null, finalFare, f.currency), soldOut: true });
+        const only = cabin === "BUSINESS" ? "J" : "Y";
+        const own = f.classes.filter((r) => r.cls === only).sort((a, b) => a.price - b.price);
+        if (own.length) classes.push(fareRow(`${name} ${only}`, own.find((r) => r.seats > 0) ?? null, finalFare, f.currency));
+      } else {
+        classes.push({ name, fare: finalFare(f.fare), currency: f.currency, soldOut: false, seatsLeft: null, refundPolicy: null, baggage: null });
+      }
+      const fareClass = classes[0]!;
       const known = byFlight.get(f.flightNo);
       if (known) {
-        known.fareClasses.push(fareClass);
-        known.fare = Math.min(known.fare ?? Infinity, fareClass.fare as number);
+        known.fareClasses.push(...classes);
+        if (fareClass.fare != null) known.fare = Math.min(known.fare ?? Infinity, fareClass.fare);
         continue;
       }
       const minutes = (Date.parse(`${f.arrives}:00Z`) - Date.parse(`${f.departs}:00Z`)) / 60_000;
@@ -75,12 +83,25 @@ export function toFlightOptions(
         fare: fareClass.fare,
         currency: f.currency,
         seatStatus: null,
-        fareClasses: [fareClass],
+        fareClasses: classes,
         raw: `${airlineName} portal ${f.flightNo} ${f.departs.slice(11, 16)}`,
       });
     }
   }
   return [...byFlight.values()].sort((a, b) => a.departureTime.localeCompare(b.departureTime));
+}
+
+/** One fare line from a portal row; a closed class (or none) is sold out. */
+function fareRow(name: string, row: ClassRow | null, finalFare: (portalFare: number) => number, currency: string): FareClassOption {
+  return {
+    name,
+    fare: row ? finalFare(row.price) : null,
+    currency,
+    soldOut: !row,
+    seatsLeft: row ? row.seats : 0,
+    refundPolicy: null,
+    baggage: row?.baggageKg != null ? `${row.baggageKg}KG` : null,
+  };
 }
 
 let sharedBrowser: Browser | null = null;
@@ -173,15 +194,18 @@ async function searchPortal(
             lastRefresh.set(airline, Date.now());
             await refreshSignIn(await context.storageState(), airline).catch((e) => console.warn(`[${tag}] couldn't keep the sign-in: ${e}`));
           }
-          return { query, options: toFlightOptions(byCabin, query.date, finalFare, CRANE_PORTALS[airline].name), searchedAt: new Date().toISOString() };
+          return { query, options: toFlightOptions(byCabin, query.date, finalFare, CRANE_PORTALS[airline].name, airline), searchedAt: new Date().toISOString() };
         } finally {
           await context.close().catch(() => {});
         }
       }),
-    MAX_TURN_WAIT_MS,
+    // A booking's search (a return's two ways run at once) waits its turn longer than a quote would.
+    query.purpose === "booking" ? BOOKING_SEARCH_WAIT_MS : MAX_TURN_WAIT_MS,
     airline
   );
 }
+
+const BOOKING_SEARCH_WAIT_MS = 100_000;
 
 type Portal = (airline: CraneAirline, query: FlightSearchQuery, cabins: Cabin[], finalFare: (fare: number) => number, loginFor: LoginSource) => Promise<FlightSearchResult>;
 
@@ -195,6 +219,9 @@ export function craneAgentFirst(
 ): (query: FlightSearchQuery) => Promise<FlightSearchResult> {
   const tag = `${CRANE_PORTALS[airline].configModule}-agent`;
   return async (query) => {
+    // Quotes (Q) come from FlyBro: the portals are signed in to only for a
+    // booking in progress (TDIS, 2026-12-22).
+    if (query.purpose !== "booking") return fallback(query);
     const cabins = portalCabins(query);
     if (!cabins) return fallback(query);
     // Stopped until someone signs in or saves a new login (a refused login is never retried on its own).

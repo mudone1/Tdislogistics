@@ -1374,3 +1374,12 @@ describe("multi-city: a one-way booking per journey (TDIS, 2026-12-21)", () => {
     expect(s.books().map((b) => [b.request.origin, b.request.legs])).toEqual([["QRW", undefined], ["LOS", undefined]]);
   });
 });
+
+describe("seats left on alternatives (TDIS, 2026-12-22)", () => {
+  it("said with the price, never guessed", async () => {
+    const { flightChoiceLine } = await import("./bookingDesk");
+    expect(flightChoiceLine({ departureTime: "10:30", label: "10:30am", price: "₦450,000", seatsLeft: 2 }, "BUSINESS")).toBe("10:30am – ₦450,000 – 2 seats left");
+    expect(flightChoiceLine({ departureTime: "10:30", label: "10:30am", price: "₦450,000" }, "BUSINESS")).toBe("10:30am – ₦450,000");
+    expect(flightChoiceLine({ departureTime: "14:15", label: "2:15pm", price: null, offer: { cabin: "BUSINESS", name: "Business class", price: "₦480,000", seatsLeft: 1 } }, "ECONOMY")).toBe("2:15pm – no economy, Business class ₦480,000 – 1 seat left");
+  });
+});

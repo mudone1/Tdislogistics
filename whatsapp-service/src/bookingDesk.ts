@@ -70,12 +70,20 @@ export interface DeskFlight {
   /** When the asked cabin has no seats: the next cabin that has, with its fare. */
   offer?: CabinOffer | null;
   seatStatus?: string | null; // "Sold out" when the airline says so
+  /** Seats left on that fare, when the airline shows it. */
+  seatsLeft?: number | null;
 }
 
 export interface CabinOffer {
   cabin: "ECONOMY" | "PREMIUM" | "BUSINESS" | "FIRST";
   name: string; // "Premium", "Business class"
   price: string; // "₦140,000"
+  seatsLeft?: number | null;
+}
+
+/** " – 2 seats left", or nothing when the airline doesn't show it (never guessed; TDIS, 2026-12-22). */
+export function seatsLeftText(n: number | null | undefined): string {
+  return n != null && n > 0 ? ` – ${n} seat${n === 1 ? "" : "s"} left` : "";
 }
 
 const CABIN_WORDS: Record<string, string> = { ECONOMY: "economy", PREMIUM: "premium", BUSINESS: "business class", FIRST: "first class" };
@@ -116,8 +124,8 @@ export function cabinLabel(c: string | undefined | null): string {
 }
 
 export function flightChoiceLine(f: DeskFlight, cabin: string | undefined): string {
-  if (f.price) return `${f.label} – ${f.price}`;
-  if (f.offer) return `${f.label} – no ${CABIN_WORDS[cabin ?? "ECONOMY"] ?? "economy"}, ${f.offer.name} ${f.offer.price}`;
+  if (f.price) return `${f.label} – ${f.price}${seatsLeftText(f.seatsLeft)}`;
+  if (f.offer) return `${f.label} – no ${CABIN_WORDS[cabin ?? "ECONOMY"] ?? "economy"}, ${f.offer.name} ${f.offer.price}${seatsLeftText(f.offer.seatsLeft)}`;
   return f.label;
 }
 
@@ -1285,7 +1293,7 @@ export class BookingDesk {
     }
     // One way, asked class sold out: offer the next class.
     if (f && !d.returnDate && f.price === null && f.offer) {
-      await this.offer(req, { kind: "class", cabin: f.offer }, say("desk.cabin_offer", { asked, time: f.label, offer: f.offer.name, price: f.offer.price }));
+      await this.offer(req, { kind: "class", cabin: f.offer }, say("desk.cabin_offer", { asked, time: f.label, offer: f.offer.name, price: `${f.offer.price}${seatsLeftText(f.offer.seatsLeft)}` }));
       return;
     }
     await this.askControlRoom(req);

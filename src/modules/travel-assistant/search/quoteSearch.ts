@@ -300,14 +300,15 @@ export async function callSearch(
   date: string,
   timeoutMs: number = PER_AIRLINE_SEARCH_TIMEOUT_MS,
   cabins?: CabinBucket[],
-  airlineHint?: string
+  airlineHint?: string,
+  purpose?: "booking"
 ): Promise<FlightSearchResult & { error?: string }> {
   const startedAt = Date.now();
   try {
     const res = await fetch(`${BASE_URL}/internal/travel-assistant/search`, {
       method: "POST",
       headers: { "content-type": "application/json", "x-internal-api-key": API_KEY! },
-      body: JSON.stringify({ origin, destination, date, airline, cabins, airlineHint: airline === "GOOGLEFLIGHTS" ? airlineHint : undefined }),
+      body: JSON.stringify({ origin, destination, date, airline, cabins, airlineHint: airline === "GOOGLEFLIGHTS" ? airlineHint : undefined, ...(purpose ? { purpose } : {}) }),
       cache: "no-store",
       signal: AbortSignal.timeout(timeoutMs),
     });

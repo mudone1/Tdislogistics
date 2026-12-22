@@ -12,7 +12,7 @@ import { airPeaceAgentFirst, portalCabins, toFlightOptions } from "../AirPeaceAg
 import { StaffSignInNeeded } from "../../../booking/airpeace/savedSession";
 import type { FlightSearchQuery, FlightSearchResult } from "../../../core/types";
 
-const q = (over: Partial<FlightSearchQuery> = {}): FlightSearchQuery => ({ origin: "LOS", destination: "ABV", date: "2026-12-24", ...over }) as FlightSearchQuery;
+const q = (over: Partial<FlightSearchQuery> = {}): FlightSearchQuery => ({ origin: "LOS", destination: "ABV", date: "2026-12-24", purpose: "booking", ...over }) as FlightSearchQuery;
 const flight = (flightNo: string, departs: string, fare: number, stops = 0) => ({
   flightNo, from: "LOS", to: "ABV", stops, departs: `2026-12-24T${departs}`, arrives: `2026-12-24T${departs.replace(/^(\d\d)/, (h) => String(+h + 1).padStart(2, "0"))}`, fare, currency: "NGN",
 });
@@ -46,6 +46,14 @@ describe("Air Peace quotes from the agent portal", () => {
       ["P4-7124", "07:00", 116401, ["Economy 116401"]],
     ]);
     expect(options[0]).toMatchObject({ airline: "Air Peace", arrivalTime: "07:30", durationMinutes: 60, currency: "NGN" });
+  });
+
+  it("a quote (Q) never signs in to the portal: FlyBro (TDIS, 2026-12-22)", async () => {
+    const fallback = jest.fn(async (query: FlightSearchQuery) => fallbackResult(query));
+    const portal = jest.fn();
+    const result = await airPeaceAgentFirst(fallback, (f) => f, portal as never)(q({ purpose: undefined }));
+    expect(result.searchedAt).toBe("flybro");
+    expect(portal).not.toHaveBeenCalled();
   });
 
   it("portal fares when it answers", async () => {

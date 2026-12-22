@@ -161,3 +161,22 @@ describe("ANA written as a code (TDIS, 2026-12-21)", () => {
     expect((await readBookingRequest("B QI 556 LOS ABV 03 JAN\nMr John Okafor")).airline).toBe("IBOM");
   });
 });
+
+describe("Future Fare and Biz (TDIS, 2026-12-22)", () => {
+  const base = { airline: "AIRPEACE", airlineText: null, origin: "LOS", destination: "ABV", date: "2027-02-01", time: null, returnDate: "2027-02-05", returnTime: null, cabin: "ECONOMY", passengers: [], phone: null, email: null } as never;
+  it("travels 10 days after the booking day, Y or J only", async () => {
+    const { applyFutureFare, futureFareClass } = await import("../bookingRequest");
+    const eco = applyFutureFare(base, "B Air Peace Future Full Fare Economy LOS-ABV Mr Ade BELLO", "2026-12-22");
+    expect(eco).toMatchObject({ futureFare: true, date: "2027-01-01", returnDate: null, cabin: "ECONOMY" });
+    expect(futureFareClass(eco)).toBe("Y");
+    const biz = applyFutureFare(base, "B Arik future fare business LOS-ABV", "2026-12-22");
+    expect(biz).toMatchObject({ futureFare: true, cabin: "BUSINESS" });
+    expect(futureFareClass(biz)).toBe("J");
+    expect(applyFutureFare(base, "B Arik future full fare business", "2026-12-25").date).toBe("2027-01-04");
+    expect(applyFutureFare(base, "B Arik LOS-ABV fare for the future trip", "2026-12-22")).toBe(base);
+  });
+  it("Biz is business", async () => {
+    const { cabinFrom } = await import("../bookingRequest");
+    expect(cabinFrom(null, "B Air Peace biz LOS ABV")).toBe("BUSINESS");
+  });
+});

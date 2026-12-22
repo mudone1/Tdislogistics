@@ -5,7 +5,7 @@ import type { FareClassOption, FlightOption, FlightSearchResult } from "../../co
 const fare = (name: string, amount: number, seatsLeft: number | null = null, soldOut = false): FareClassOption => ({
   name, fare: amount, currency: "NGN", soldOut, seatsLeft, refundPolicy: null, baggage: null,
 });
-const flight = (dep: string, arr: string | null, fareClasses: FareClassOption[], airline = "Air Peace"): FlightOption => ({
+const flight = (dep: string, arr: string | null, fareClasses: FareClassOption[], airline = "United Nigeria"): FlightOption => ({
   airline, flightNumber: null, departureTime: dep, arrivalTime: arr, date: "2026-12-16", durationMinutes: 90,
   fare: null, currency: "NGN", seatStatus: null, fareClasses, raw: "",
 });
@@ -19,6 +19,10 @@ const lines = (r: FlightSearchResult) => formatLeg(r, { boldAirlineNames: true }
 describe("quote lines", () => {
   it("economy: departure time and price only, no cabin name", () => {
     expect(lines(leg([flight("08:30", "10:00", [fare("Economy", 145000, 12)])]))).toEqual(["08:30 AM @145,000"]);
+  });
+
+  it("Air Peace, Aero, Ibom and Arik: the seats left always (TDIS, 2026-12-22)", () => {
+    expect(lines(leg([flight("08:30", "10:00", [fare("Economy", 145000, 9)], "Arik Air")]))).toEqual(["08:30 AM @145,000 | 9 seats left"]);
   });
 
   it("seats shown only when fewer than 5", () => {
