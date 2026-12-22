@@ -2,6 +2,7 @@ import "dotenv/config";
 import express from "express";
 import { requireInternalApiKey } from "./auth";
 import { startScheduler } from "./scheduler";
+import cron from "node-cron";
 import { runSync, testConnection } from "../../src/modules/airline-connectors/services/SyncService";
 import { AirlineWalletRepository } from "../../src/modules/airline-connectors/storage/AirlineWalletRepository";
 import { ConnectorRegistry } from "../../src/modules/airline-connectors/services/ConnectorRegistry";
@@ -771,6 +772,31 @@ async function dailyReport(day: string, airlines: CraneAirline[]): Promise<{ day
   return { day, reports };
 }
 
+// The deposit group, "TDIS Airline deposits and More": only the second
+// number is in it. The bot's outbox sends these rows (as it sent the first
+// ones by hand, 22 Dec 2026).
+const DEPOSIT_GROUP = "120363199297503558@g.us";
+
+/** Every night at 00:15 Lagos (TDIS, 2026-12-22): yesterday's sales records for the four Crane airlines to the deposit group. */
+async function postSalesReports(): Promise<void> {
+  const day = yesterdayInLagos();
+  try {
+    const { reports } = await dailyReport(day, CRANE_AIRLINES.filter(isCraneAirline));
+    for (const [i, r] of reports.entries()) {
+      const text =
+        typeof r.reportText === "string" && r.reportText.trim()
+          ? r.reportText.trim()
+          : `❌ *${r.name}* sales report for ${day} couldn't be made${r.error ? `: ${r.error}` : "."}`;
+      await reportsDb.waOutbox.create({
+        data: { channelId: "second", chatJid: DEPOSIT_GROUP, workflow: "REPORTS", payload: { kind: "text", text }, dedupeKey: `sales-${day}-${i}`, priority: 5 },
+      });
+    }
+    console.log(`[daily-report] ${day}: ${reports.length} sales reports queued for the deposit group`);
+  } catch (err) {
+    console.error(`[daily-report] ${day} nightly run failed:`, err);
+  }
+}
+
 /** Yesterday's date in Lagos (UTC+1, no summer time). */
 function yesterdayInLagos(): string {
   const lagos = new Date(Date.now() + 60 * 60_000);
@@ -1044,4 +1070,5 @@ const SEARCH_ONLY = process.env.SEARCH_ONLY === "true";
 app.listen(PORT, () => {
   console.log(`[connector-service] listening on :${PORT}${SEARCH_ONLY ? " (SEARCH_ONLY — scheduler disabled)" : ""}`);
   if (!SEARCH_ONLY) startScheduler();
+  if (!SEARCH_ONLY) cron.schedule("15 0 * * *", () => void postSalesReports(), { timezone: "Africa/Lagos" });
 });
