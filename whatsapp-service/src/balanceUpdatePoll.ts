@@ -6,22 +6,8 @@ const POLL_MS = 5000;
 const MAX_ATTEMPTS = 18; // ~90s — several airlines' Playwright syncs can run concurrently, but a
 // connector that's down or slow shouldn't hold everyone else's numbers hostage indefinitely.
 
-function formatDateTime(date: Date): string {
-  // Nigerian business, Nigerian time zone — matters for a "date and time"
-  // a reader in Lagos is going to read literally.
-  return date.toLocaleString("en-GB", {
-    timeZone: "Africa/Lagos",
-    day: "2-digit",
-    month: "2-digit",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  });
-}
-
 function formatBalanceMessage(balances: BalanceUpdateStatus["balances"]): string {
-  const header = `Balance update -(${formatDateTime(new Date())})`;
+  const header = "*BALANCE UPDATE*\n"; // no date or time (TDIS, 2026-12-22)
   const lines = balances.map((b, i) => {
     const amount = Math.round(b.balance).toLocaleString();
     return `${b.displayName} - ${amount}${i === balances.length - 1 ? "." : ""}`;

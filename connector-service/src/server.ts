@@ -803,7 +803,8 @@ async function postSalesReports(): Promise<void> {
 
 // "Balance update" (TDIS, 2026-12-22): each Crane portal's TOTAL BALANCE on
 // its Invoice List, in the deposit group's usual layout:
-//   Balance update -(22/12/2026, 06:29)
+//   *BALANCE UPDATE*
+//
 //   Air Peace - 1,883,612
 //   ...
 //   Arik Air - 1,894,533.
@@ -848,9 +849,9 @@ function balanceUpdateText(): Promise<string> {
         lines.push(`${name} - couldn't read`);
       }
     }
-    const when = new Date().toLocaleString("en-GB", { timeZone: "Africa/Lagos", day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit", hour12: false });
     if (lines.length) lines[lines.length - 1] += ".";
-    return [`Balance update -(${when})`, ...lines].join("\n");
+    // No date or time (TDIS, 2026-12-22): the heading bold in capitals, then a blank line.
+    return ["*BALANCE UPDATE*", "", ...lines].join("\n");
   })().finally(() => {
     balanceRun = null;
   });
