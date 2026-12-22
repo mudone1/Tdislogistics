@@ -29,6 +29,7 @@ let liveGroupName: ((chatId: string) => Promise<string>) | null = null;
 let liveGroupDescription: ((chatId: string) => Promise<string>) | null = null;
 import { BookingDesk, bookingDeskEnabled, setDeskWording, fileControlRoomStore, filePickStore, isBareTrigger, isBookingTrigger, isOpenTicketTrigger, isRescheduleTrigger } from "./bookingDesk";
 import { bookingDeskApi } from "./bookingDeskApi";
+import { DEPOSIT_GROUP, isBalanceUpdateRequest } from "./dailyReport";
 import { alertNumber } from "./opsAlerts";
 import { getLastImage, setLastImage } from "./lastImageCache";
 
@@ -741,6 +742,21 @@ export async function connectWhatsApp(): Promise<void> {
         }
         if (!raw.trim()) {
           markInbound(inboundId, "IGNORED", "not_text");
+          continue;
+        }
+        // "bal update" in the deposit group (TDIS, 2026-12-22): the four Crane
+        // portals' balances, whatever the number's other switches.
+        if (isGroup && chatId === DEPOSIT_GROUP && isBalanceUpdateRequest(raw) && bookingDeskApi.craneBalanceUpdate) {
+          workflow = "BALANCE";
+          markInbound(inboundId, "ANSWERED", "balance_update");
+          await sender.sendText(chatId, "Copy");
+          void bookingDeskApi
+            .craneBalanceUpdate()
+            .then((text) => sender.sendText(chatId, text))
+            .catch((err) => {
+              console.error("[balance-update] failed:", err);
+              return sender.sendText(chatId, "Balance update failed, please try again in a few minutes.");
+            });
           continue;
         }
         if (!featureOn("QUOTES")) {

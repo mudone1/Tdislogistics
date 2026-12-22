@@ -1,4 +1,4 @@
-import { chromium, type Page } from "playwright";
+import { chromium, type Browser, type Page } from "playwright";
 import { botSessionFor } from "../../travel-assistant/booking/airpeace/AirPeaceBookOnHold";
 import { requireSignedIn, readPortalPage, StaffSignInNeeded } from "../../travel-assistant/booking/airpeace/savedSession";
 import { CRANE_PORTALS, craneBrowserChannel, portalUrl, type CraneAirline } from "../../travel-assistant/booking/crane/cranePortals";
@@ -34,29 +34,47 @@ export function readTotalBalance(text: string): number | null {
 
 const dmy = (iso: string) => iso.split("-").reverse().join("/");
 
+/** Signs in (or reuses the bot's session) and opens the Invoice List; the balance shown there. */
+async function openInvoiceList(browser: Browser, airline: CraneAirline, login: CraneLogin, LOG: string): Promise<{ page: Page; balance: number | null }> {
+  let page: Page | null = await botSessionFor(browser, airline, login.username);
+  if (!page) {
+    const context = await browser.newContext({ viewport: { width: 1400, height: 1000 }, acceptDownloads: true });
+    page = await craneSignIn(context, airline, login).catch((err) => {
+      throw err instanceof StaffSignInNeeded ? new Error(err.message) : err;
+    });
+  }
+  page.on("dialog", (d) => {
+    console.log(`[${LOG}] dialog: "${d.message()}" — closed`);
+    d.dismiss().catch(() => {});
+  });
+  await page.goto(portalUrl(airline, "InvManagement.jsp?resetErrors=T"), { waitUntil: "domcontentloaded", timeout: 30_000 });
+  await page.waitForLoadState("networkidle", { timeout: 20_000 }).catch(() => {});
+  requireSignedIn(await readPortalPage(page), CRANE_PORTALS[airline].name);
+  return { page, balance: readTotalBalance(await page.locator("body").innerText()) };
+}
+
+/** The agency's TOTAL BALANCE on the Invoice List ("balance update", TDIS 2026-12-22). Reads only. */
+export async function fetchCraneBalance(airline: CraneAirline, login: CraneLogin): Promise<number> {
+  const LOG = `${CRANE_PORTALS[airline].configModule}-balance`;
+  const browser = await chromium.launch({ channel: craneBrowserChannel(), headless: true });
+  try {
+    const { balance } = await openInvoiceList(browser, airline, login, LOG);
+    if (balance == null) throw new Error(`${CRANE_PORTALS[airline].name}'s Invoice List shows no TOTAL BALANCE.`);
+    console.log(`[${LOG}] ${balance}`);
+    return balance;
+  } finally {
+    await browser.close().catch(() => {});
+  }
+}
+
 export async function fetchCraneMcoFile(airline: CraneAirline, login: CraneLogin, day: string): Promise<CraneMcoFile> {
   const NAME = CRANE_PORTALS[airline].name;
   const LOG = `${CRANE_PORTALS[airline].configModule}-mco`;
   if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) throw new Error(`Bad day "${day}"`);
   const browser = await chromium.launch({ channel: craneBrowserChannel(), headless: true });
   try {
-    let page: Page | null = await botSessionFor(browser, airline, login.username);
-    if (!page) {
-      const context = await browser.newContext({ viewport: { width: 1400, height: 1000 }, acceptDownloads: true });
-      page = await craneSignIn(context, airline, login).catch((err) => {
-        throw err instanceof StaffSignInNeeded ? new Error(err.message) : err;
-      });
-    }
-    page.on("dialog", (d) => {
-      console.log(`[${LOG}] dialog: "${d.message()}" — closed`);
-      d.dismiss().catch(() => {});
-    });
-
     // --- Invoice List: the balance and the agency's invoice ---
-    await page.goto(portalUrl(airline, "InvManagement.jsp?resetErrors=T"), { waitUntil: "domcontentloaded", timeout: 30_000 });
-    await page.waitForLoadState("networkidle", { timeout: 20_000 }).catch(() => {});
-    requireSignedIn(await readPortalPage(page), NAME);
-    const balance = readTotalBalance(await page.locator("body").innerText());
+    const { page, balance } = await openInvoiceList(browser, airline, login, LOG);
     const invoice = page.locator("a[href*='ManageMCO']", { hasText: /INV\d+/ }).first();
     if (!(await invoice.count())) throw new Error(`${NAME}'s Invoice List shows no invoice.`);
     await Promise.all([page.waitForURL(/ManageMCO/i, { timeout: 30_000 }), invoice.click()]);

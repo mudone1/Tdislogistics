@@ -162,6 +162,17 @@ export const bookingDeskApi: DeskApi = {
     return body;
   },
 
+  async craneBalanceUpdate() {
+    const res = await fetch(`${connectorBase()}/internal/crane/balance-update`, {
+      method: "POST",
+      headers: headers(),
+      signal: AbortSignal.timeout(10 * 60_000), // four portals, each waiting its turn
+    });
+    const body = (await res.json().catch(() => null)) as { text?: string; error?: string } | null;
+    if (!res.ok || !body?.text) throw new Error(body?.error || `Balance update returned HTTP ${res.status}`);
+    return body.text;
+  },
+
   async craneSignInAlerts() {
     const res = await fetch(`${connectorBase()}/internal/crane/signin-alerts`, { method: "POST", headers: headers(), signal: AbortSignal.timeout(20_000) });
     const body = (await res.json().catch(() => null)) as { error?: string; alerts?: { name: string; since: string; reason: string }[] } | null;

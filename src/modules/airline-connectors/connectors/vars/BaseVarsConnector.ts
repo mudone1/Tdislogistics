@@ -33,6 +33,7 @@ import type { VarsConnectorConfig } from "./VarsConnectorConfig";
 const LOGGED_IN_MARKER = "text=/Logged in as:/i";
 const CREDIT_LIMIT_TEXT = "text=/Agent Credit Limit\\s*=\\s*[\\d,]+/i";
 const CREDIT_LIMIT_PATTERN = /Agent Credit Limit\s*=\s*([\d,]+(?:\.\d+)?)\s*([A-Z]{2,4})/i;
+const DASHBOARD_CREDIT_PATTERN = /Credit Limit\s*:?\s*(-?[\d,]+(?:\.\d+)?)\s*([A-Z]{3})\b/i;
 
 export abstract class BaseVarsConnector extends BaseConnector {
   readonly airline: AirlineKey;
@@ -111,8 +112,16 @@ export abstract class BaseVarsConnector extends BaseConnector {
   async syncBalance(): Promise<BalanceReading> {
     const page = this.getPage();
 
-    await page.locator('role=link[name="Account"]').click();
-    await page.locator('role=link[name="Replenish Account"]').click();
+    try {
+      await page.locator('role=link[name="Account"]').click({ timeout: 10000 });
+      await page.locator('role=link[name="Replenish Account"]').click({ timeout: 10000 });
+    } catch (err) {
+      // Enugu Air (22 Dec 2026): that menu doesn't open, but the dashboard's
+      // "My Company" box shows "Credit Limit 2047172 NGN".
+      const shown = DASHBOARD_CREDIT_PATTERN.exec((await page.locator("body").innerText().catch(() => "")).replace(/\s+/g, " "));
+      if (shown) return { totalBalance: parseFloat(shown[1].replace(/,/g, "")), currency: shown[2].toUpperCase() };
+      throw err;
+    }
 
     const creditLimitLocator = page.locator(CREDIT_LIMIT_TEXT).first();
     await creditLimitLocator.waitFor({ state: "visible", timeout: 15000 });

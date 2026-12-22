@@ -74,7 +74,9 @@ export function chooseCabin(
 }
 
 const LOGGED_IN_MARKER = "text=/Logged in as:/i";
-const BOOKING_NOT_FOUND_MARKER = /booking not found/i;
+// "Booking error no itinerary!" (XeJet, AAQZGC, 22 Dec 2026): the PNR
+// exists but holds no flight, so it isn't a booking either.
+const BOOKING_NOT_FOUND_MARKER = /booking not found|no itinerary/i;
 
 export interface BookOnHoldCredentials {
   username: string;

@@ -26,6 +26,18 @@ export interface DailyReportResult {
   repeat?: boolean;
 }
 
+// The deposit group, "TDIS Airline deposits and More" (second number only).
+export const DEPOSIT_GROUP = "120363199297503558@g.us";
+
+/**
+ * "bal update", "balance update", "balance update please", "bal update pls"
+ * (TDIS, 2026-12-22). One line only: staff's own "Balance update -(…)"
+ * posts, with the balances under it, are not a request.
+ */
+export function isBalanceUpdateRequest(text: string): boolean {
+  return /^\s*(?:@\S+\s+)?bal(?:ance)?\s*update\s*(?:please|pls|plz|now)?\s*[.!?]*\s*$/i.test(text);
+}
+
 const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 
 /** "daily report", "daily report 21 Dec", "daily report yesterday", "daily report 21/12". */

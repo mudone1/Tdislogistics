@@ -21,7 +21,7 @@ import { CRANE_AIRLINES, CRANE_PORTALS, isCraneAirline, type CraneAirline } from
 import { inTurn } from "../../src/modules/travel-assistant/search/airpeace/AirPeaceAgentSearch";
 import { createHash } from "crypto";
 import { rescheduleCraneTicket } from "../../src/modules/travel-assistant/booking/crane/CraneReschedule";
-import { fetchCraneMcoFile } from "../../src/modules/sales-reporting/fetch/craneMcoFile";
+import { fetchCraneBalance, fetchCraneMcoFile } from "../../src/modules/sales-reporting/fetch/craneMcoFile";
 import { generateReport } from "../../src/modules/sales-reporting/reporting/ReportGenerator";
 import { checkExactFileDuplicate } from "../../src/modules/sales-reporting/services/DuplicateCheckService";
 import { prisma as reportsDb } from "../../src/modules/airline-connectors/storage/prismaClient";
@@ -797,6 +797,82 @@ async function postSalesReports(): Promise<void> {
   }
 }
 
+// "Balance update" (TDIS, 2026-12-22): each Crane portal's TOTAL BALANCE on
+// its Invoice List, in the deposit group's usual layout:
+//   Balance update -(22/12/2026, 06:29)
+//   Air Peace - 1,883,612
+//   ...
+//   Arik Air - 1,894,533.
+let balanceRun: Promise<string> | null = null;
+// USF: United's second login, read with the United reader.
+const VARS_BALANCE_AIRLINES = [
+  { login: "UNITED", reader: "UNITED", name: "United" },
+  { login: "UNITED_USF", reader: "UNITED", name: "United (USF)" },
+  { login: "RANO", reader: "RANO", name: "Rano Air" },
+  { login: "ENUGU", reader: "ENUGU", name: "Enugu Air" },
+  { login: "XEJET", reader: "XEJET", name: "XeJet" },
+] as const;
+function balanceUpdateText(): Promise<string> {
+  // Asked twice while it runs: one run, the same answer.
+  balanceRun ??= (async () => {
+    const lines: string[] = [];
+    for (const airline of CRANE_AIRLINES.filter(isCraneAirline)) {
+      const name = CRANE_PORTALS[airline].name;
+      try {
+        const cred = (await UserCredentialRepository.listByAirline(airline as never)).find((c) => c.encryptedUsername && c.encryptedPassword);
+        if (!cred) throw new Error("no login saved");
+        const login = { username: decryptSecret(cred.encryptedUsername!), password: decryptSecret(cred.encryptedPassword!) };
+        const balance = await inTurn(() => fetchCraneBalance(airline, login), 2 * 60_000, airline);
+        lines.push(`${name} - ${Math.round(balance).toLocaleString("en-US")}`);
+      } catch (err) {
+        console.warn(`[balance-update] ${airline} failed: ${err instanceof Error ? err.message : String(err)}`);
+        lines.push(`${name} - couldn't read`);
+      }
+    }
+    // United, Rano, Enugu Air and XeJet (TDIS, 2026-12-22): "Agent Credit
+    // Limit" in Account → Replenish Account, closed with Cancel.
+    for (const { login: airline, reader, name } of VARS_BALANCE_AIRLINES) {
+      const connector = ConnectorRegistry.create(reader);
+      try {
+        const cred = (await UserCredentialRepository.listByAirline(airline as never)).find((c) => c.encryptedUsername && c.encryptedPassword);
+        if (!cred) throw new Error("no login saved");
+        const login = { username: decryptSecret(cred.encryptedUsername!), password: decryptSecret(cred.encryptedPassword!) };
+        const result = await inTurn(() => connector.runFullSync(login, `balance-${Date.now()}`), 3 * 60_000, reader);
+        if (result.status !== "SUCCESS" || !result.balance) throw new Error(result.error ?? "no balance");
+        lines.push(`${name} - ${Math.round(result.balance.totalBalance).toLocaleString("en-US")}`);
+      } catch (err) {
+        console.warn(`[balance-update] ${airline} failed: ${err instanceof Error ? err.message : String(err)}`);
+        lines.push(`${name} - couldn't read`);
+      }
+    }
+    const when = new Date().toLocaleString("en-GB", { timeZone: "Africa/Lagos", day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit", hour12: false });
+    if (lines.length) lines[lines.length - 1] += ".";
+    return [`Balance update -(${when})`, ...lines].join("\n");
+  })().finally(() => {
+    balanceRun = null;
+  });
+  return balanceRun;
+}
+
+// POST — "bal update" in the deposit group: { text }.
+app.post("/internal/crane/balance-update", async (_req, res) => {
+  res.json({ text: await balanceUpdateText() });
+});
+
+/** Every night at 00:05 Lagos (TDIS, 2026-12-22): the balance update to the deposit group. */
+async function postBalanceUpdate(): Promise<void> {
+  try {
+    const text = await balanceUpdateText();
+    const day = new Date(Date.now() + 60 * 60_000).toISOString().slice(0, 10);
+    await reportsDb.waOutbox.create({
+      data: { channelId: "second", chatJid: DEPOSIT_GROUP, workflow: "BALANCE", payload: { kind: "text", text }, dedupeKey: `balance-${day}`, priority: 5 },
+    });
+    console.log("[balance-update] nightly balance update queued for the deposit group");
+  } catch (err) {
+    console.error("[balance-update] nightly run failed:", err);
+  }
+}
+
 /** Yesterday's date in Lagos (UTC+1, no summer time). */
 function yesterdayInLagos(): string {
   const lagos = new Date(Date.now() + 60 * 60_000);
@@ -1071,4 +1147,5 @@ app.listen(PORT, () => {
   console.log(`[connector-service] listening on :${PORT}${SEARCH_ONLY ? " (SEARCH_ONLY — scheduler disabled)" : ""}`);
   if (!SEARCH_ONLY) startScheduler();
   if (!SEARCH_ONLY) cron.schedule("15 0 * * *", () => void postSalesReports(), { timezone: "Africa/Lagos" });
+  if (!SEARCH_ONLY) cron.schedule("5 0 * * *", () => void postBalanceUpdate(), { timezone: "Africa/Lagos" });
 });

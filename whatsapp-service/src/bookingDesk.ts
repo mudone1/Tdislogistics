@@ -176,6 +176,8 @@ export interface DeskApi {
   craneSignInAlerts?(): Promise<{ name: string; since: string; reason: string }[]>;
   /** The Daily Report for Air Peace, Aero, Ibom and Arik: that day's MCO files into the site's Daily Report (null: yesterday). */
   craneDailyReport?(day: string | null): Promise<DailyReportResult>;
+  /** "bal update" in the deposit group: Air Peace, Aero, Ibom and Arik's balances, as the message to send. */
+  craneBalanceUpdate?(): Promise<string>;
   /** "Q USF ...": fares on the United USF login, one line per flight. */
   usfQuote?(input: { text: string; quoted?: string }): Promise<{ legs: { route: string; date: string; lines: string[]; noPromo: boolean }[] }>;
   reschedule(input: { userId: string; airline: string; pnr: string; text: string; confirmFree?: boolean; time?: string }): Promise<

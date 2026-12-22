@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dailyReportMessage, isDailyReportCommand, readReportDay } from "./dailyReport";
+import { dailyReportMessage, isBalanceUpdateRequest, isDailyReportCommand, readReportDay } from "./dailyReport";
 
 const now = new Date("2026-12-22T05:00:00Z"); // 06:00 in Lagos
 
@@ -40,5 +40,16 @@ describe("daily report (TDIS, 2026-12-22)", () => {
         "❌ *Arik Air*: couldn't get the report. No Arik Air login is saved (Airline Connector)",
       ].join("\n")
     );
+  });
+});
+
+describe("balance update request (TDIS, 2026-12-22)", () => {
+  it("knows the ways staff ask", () => {
+    for (const t of ["bal update", "Balance update", "balance update please", "Bal update pls", "balance update...", "BALANCE UPDATE!", "balupdate"]) expect(isBalanceUpdateRequest(t)).toBe(true);
+  });
+  it("is not staff's own balance post or other talk", () => {
+    expect(isBalanceUpdateRequest("Balance update -(22/12/2026, 06:29)\nAir Peace - 1,883,612")).toBe(false);
+    expect(isBalanceUpdateRequest("what is the balance")).toBe(false);
+    expect(isBalanceUpdateRequest("send balance update to the group")).toBe(false);
   });
 });
