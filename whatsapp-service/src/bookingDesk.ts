@@ -173,7 +173,7 @@ export interface DeskApi {
   /** "reset": the login's saved airline sessions are dropped (a fresh login next time). */
   forgetSessions?(input: { userId: string; airline: string }): Promise<void>;
   /** "Air Peace (Aero, Ibom, Arik) didn't accept the bot's sign-in", once each, for the control room. */
-  craneSignInAlerts?(): Promise<{ name: string; since: string; reason: string }[]>;
+  craneSignInAlerts?(): Promise<{ name: string; since: string; reason: string; message?: string }[]>;
   /** The Daily Report for Air Peace, Aero, Ibom and Arik: that day's MCO files into the site's Daily Report (null: yesterday). */
   craneDailyReport?(day: string | null): Promise<DailyReportResult>;
   /** "bal update" in the deposit group: Air Peace, Aero, Ibom and Arik's balances, as the message to send. */
@@ -681,7 +681,7 @@ export class BookingDesk {
       return [];
     });
     for (const alert of alerts ?? []) {
-      await this.toControlRoom(say("desk.airpeace_signin", { airline: alert.name, since: lagosTime(new Date(alert.since)), reason: alert.reason }));
+      await this.toControlRoom(alert.message ?? say("desk.airpeace_signin", { airline: alert.name, since: lagosTime(new Date(alert.since)), reason: alert.reason }));
     }
   }
 

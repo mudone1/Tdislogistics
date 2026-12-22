@@ -175,7 +175,7 @@ export const bookingDeskApi: DeskApi = {
 
   async craneSignInAlerts() {
     const res = await fetch(`${connectorBase()}/internal/crane/signin-alerts`, { method: "POST", headers: headers(), signal: AbortSignal.timeout(20_000) });
-    const body = (await res.json().catch(() => null)) as { error?: string; alerts?: { name: string; since: string; reason: string }[] } | null;
+    const body = (await res.json().catch(() => null)) as { error?: string; alerts?: { name: string; since: string; reason: string; message?: string }[] } | null;
     if (!res.ok) throw new Error(body?.error || `Airline sign-in check returned HTTP ${res.status}`);
     return body?.alerts ?? [];
   },

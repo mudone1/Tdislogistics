@@ -1,5 +1,6 @@
 import type { BrowserContext, Dialog, Page } from "playwright";
-import { StaffSignInNeeded, readPortalPage } from "../airpeace/savedSession";
+import { PasswordRefused, StaffSignInNeeded, readPortalPage } from "../airpeace/savedSession";
+import { markRefusedLogin, refusedLogin } from "../airpeace/sessionStore";
 import { CRANE_PORTALS, portalUrl, type CraneAirline } from "./cranePortals";
 
 export interface CraneLogin {
@@ -32,6 +33,9 @@ export const isActiveSessionQuestion = (message: string) => /active session exis
  */
 export async function craneSignIn(context: BrowserContext, airline: CraneAirline, login: CraneLogin): Promise<Page> {
   const { name } = CRANE_PORTALS[airline];
+  // A password the portal refused before is not tried again (TDIS, 2026-12-22).
+  const refused = await refusedLogin(airline, login.username).catch(() => null);
+  if (refused) throw new PasswordRefused(refusedText(name));
   const page = await context.newPage();
   await page.goto(portalUrl(airline), { waitUntil: "domcontentloaded", timeout: 30_000 });
   await page.waitForSelector("#USERNAME", { timeout: 20_000 }).catch(() => {});
@@ -59,7 +63,7 @@ export async function craneSignIn(context: BrowserContext, airline: CraneAirline
   };
   context.on("page", onPage);
   try {
-    return await submitSignIn(context, page, name, login, said);
+    return await submitSignIn(context, airline, page, name, login, said);
   } finally {
     // Off every window, the signed-in one too: left on, it pressed Cancel on the
     // reschedule's "Are you sure You want to change selected flight ?" (2026-12-22).
@@ -69,7 +73,15 @@ export async function craneSignIn(context: BrowserContext, airline: CraneAirline
   }
 }
 
-async function submitSignIn(context: BrowserContext, page: Page, name: string, login: CraneLogin, said: string[]): Promise<Page> {
+/** The portal's words mean the username or password is wrong (or the account is locked). */
+export function isPasswordRefusal(words: string): boolean {
+  return /password|invalid|incorrect|wrong|locked|authenticat/i.test(words);
+}
+
+const refusedText = (name: string) =>
+  `${name} refused this login's password, so I've stopped using it. The staff member needs to reset their ${name} password on the Airline Connector page.`;
+
+async function submitSignIn(context: BrowserContext, airline: CraneAirline, page: Page, name: string, login: CraneLogin, said: string[]): Promise<Page> {
   await page.locator("#USERNAME").fill(login.username);
   await page.locator("#PASSWORD").fill(login.password);
   const popup = context.waitForEvent("page", { timeout: 15_000 }).catch(() => null);
@@ -89,5 +101,9 @@ async function submitSignIn(context: BrowserContext, page: Page, name: string, l
   }
   const text = page.isClosed() ? "" : await page.locator("body").innerText().catch(() => "");
   const words = said.filter((m) => m.trim()).slice(-1)[0]?.replace(/^\*+/, "").trim() ?? signInMessage(text);
+  if (words && isPasswordRefusal(words)) {
+    await markRefusedLogin(airline, login.username, words).catch((err) => console.warn(`[crane-signin] couldn't save the refused login: ${err}`));
+    throw new PasswordRefused(`${refusedText(name)} The page says: "${words}"`);
+  }
   throw new StaffSignInNeeded("sign-in", `${name} didn't accept the saved login${words ? `. The page says: "${words}"` : ""}.`);
 }

@@ -73,6 +73,51 @@ export async function raiseSignInAlert(reason: string, airline: CraneAirline = "
   await write(airline, ALERT_KEY, JSON.stringify({ since: now.toISOString(), reason, announced: false } satisfies SignInAlert));
 }
 
+// A login whose password the portal refused (TDIS, 2026-12-22): never tried
+// again (a retry can lock the account) until the staff member saves a new
+// password on the Airline Connector page. One row per login:
+// "refused-login:<USERNAME>".
+const REFUSED_PREFIX = "refused-login:";
+
+export interface RefusedLogin {
+  username: string;
+  since: string;
+  reason: string;
+  announced: boolean;
+}
+
+const refusedKey = (username: string) => `${REFUSED_PREFIX}${username.trim().toUpperCase()}`;
+
+export async function refusedLogin(airline: CraneAirline, username: string): Promise<RefusedLogin | null> {
+  const raw = await read(airline, refusedKey(username));
+  return raw ? (JSON.parse(raw) as RefusedLogin) : null;
+}
+
+/** Kept from the first time, like the airline's own alert. */
+export async function markRefusedLogin(airline: CraneAirline, username: string, reason: string, now: Date = new Date()): Promise<void> {
+  if (await refusedLogin(airline, username)) return;
+  const row: RefusedLogin = { username: username.trim().toUpperCase(), since: now.toISOString(), reason, announced: false };
+  await write(airline, refusedKey(username), JSON.stringify(row));
+}
+
+/** The staff member saved a new password for this login. */
+export async function clearRefusedLogin(airline: CraneAirline, username: string): Promise<void> {
+  await remove(airline, refusedKey(username));
+}
+
+/** Refused logins not yet told to the control room; each is marked told. */
+export async function takeRefusedLogins(airline: CraneAirline): Promise<RefusedLogin[]> {
+  const rows = await prisma.appConfig.findMany({ where: { module: CRANE_PORTALS[airline].configModule, key: { startsWith: REFUSED_PREFIX } } });
+  const out: RefusedLogin[] = [];
+  for (const row of rows) {
+    const r = JSON.parse(row.value ?? "{}") as RefusedLogin;
+    if (r.announced) continue;
+    await write(airline, row.key, JSON.stringify({ ...r, announced: true }));
+    out.push(r);
+  }
+  return out;
+}
+
 /** The alert once, for the control room; null when there's none or it was already posted. */
 export async function takeSignInAlert(airline: CraneAirline = "AIRPEACE"): Promise<SignInAlert | null> {
   const alert = await signInAlert(airline);

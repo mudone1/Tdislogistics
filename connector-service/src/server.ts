@@ -22,6 +22,7 @@ import { inTurn } from "../../src/modules/travel-assistant/search/airpeace/AirPe
 import { createHash } from "crypto";
 import { rescheduleCraneTicket } from "../../src/modules/travel-assistant/booking/crane/CraneReschedule";
 import { fetchCraneBalance, fetchCraneMcoFile } from "../../src/modules/sales-reporting/fetch/craneMcoFile";
+import { refusedLogin, takeRefusedLogins } from "../../src/modules/travel-assistant/booking/airpeace/sessionStore";
 import { generateReport } from "../../src/modules/sales-reporting/reporting/ReportGenerator";
 import { checkExactFileDuplicate } from "../../src/modules/sales-reporting/services/DuplicateCheckService";
 import { prisma as reportsDb } from "../../src/modules/airline-connectors/storage/prismaClient";
@@ -51,11 +52,15 @@ import { randomUUID } from "node:crypto";
 import { browserQueueStats, containerMemory } from "../../src/modules/travel-assistant/search/browserSlots";
 
 // A staff member's saved login for a Crane airline (airline connector page):
-// the most recently saved one. Never logged.
+// the most recently saved one whose password the portal hasn't refused
+// (TDIS, 2026-12-22). Never logged.
 async function craneLogin(airline: CraneAirline): Promise<{ username: string; password: string } | null> {
   const creds = (await UserCredentialRepository.listByAirline(airline)).filter((c) => c.encryptedUsername && c.encryptedPassword);
-  const latest = creds.sort((a, b) => +b.updatedAt - +a.updatedAt)[0];
-  return latest ? { username: decryptSecret(latest.encryptedUsername), password: decryptSecret(latest.encryptedPassword) } : null;
+  for (const c of creds.sort((a, b) => +b.updatedAt - +a.updatedAt)) {
+    const login = { username: decryptSecret(c.encryptedUsername), password: decryptSecret(c.encryptedPassword) };
+    if (!(await refusedLogin(airline, login.username).catch(() => null))) return login;
+  }
+  return null;
 }
 
 const TRAVEL_ASSISTANT_SEARCHERS: Record<string, (query: FlightSearchQuery) => Promise<FlightSearchResult>> = {
@@ -739,9 +744,8 @@ async function dailyReport(day: string, airlines: CraneAirline[]): Promise<{ day
   for (const airline of airlines) {
     const name = CRANE_PORTALS[airline].name;
     try {
-      const cred = (await UserCredentialRepository.listByAirline(airline as never)).find((c) => c.encryptedUsername && c.encryptedPassword);
-      if (!cred) throw new Error(`No ${name} login is saved (Airline Connector)`);
-      const login = { username: decryptSecret(cred.encryptedUsername!), password: decryptSecret(cred.encryptedPassword!) };
+      const login = await craneLogin(airline);
+      if (!login) throw new Error(`No usable ${name} login is saved (Airline Connector)`);
       const file = await inTurn(() => fetchCraneMcoFile(airline, login, day), 3 * 60_000, airline);
       const hash = createHash("sha256").update(file.buffer).digest("hex");
       const same = await checkExactFileDuplicate(hash);
@@ -819,9 +823,8 @@ function balanceUpdateText(): Promise<string> {
     for (const airline of CRANE_AIRLINES.filter(isCraneAirline)) {
       const name = CRANE_PORTALS[airline].name;
       try {
-        const cred = (await UserCredentialRepository.listByAirline(airline as never)).find((c) => c.encryptedUsername && c.encryptedPassword);
-        if (!cred) throw new Error("no login saved");
-        const login = { username: decryptSecret(cred.encryptedUsername!), password: decryptSecret(cred.encryptedPassword!) };
+        const login = await craneLogin(airline);
+        if (!login) throw new Error("no usable login saved");
         const balance = await inTurn(() => fetchCraneBalance(airline, login), 2 * 60_000, airline);
         lines.push(`${name} - ${Math.round(balance).toLocaleString("en-US")}`);
       } catch (err) {
@@ -880,6 +883,34 @@ function yesterdayInLagos(): string {
   return lagos.toISOString().slice(0, 10);
 }
 
+/** The staff member whose saved login this is ("Muhammed"), or null. */
+async function staffForLogin(airline: CraneAirline, username: string): Promise<string | null> {
+  for (const c of await UserCredentialRepository.listByAirline(airline as never)) {
+    if (!c.encryptedUsername) continue;
+    let name: string;
+    try {
+      name = decryptSecret(c.encryptedUsername);
+    } catch {
+      continue;
+    }
+    if (name.trim().toUpperCase() !== username) continue;
+    const staff = await reportsDb.staffAccount.findUnique({ where: { id: c.userId }, select: { firstName: true, lastName: true } }).catch(() => null);
+    return staff ? `${staff.firstName} ${staff.lastName}`.trim() : null;
+  }
+  return null;
+}
+
+export function refusedLoginMessage(airline: string, staff: string | null, said: string): string {
+  const whose = staff ? `${staff}'s` : "A saved";
+  return [
+    `🔐 *${airline}: ${whose} password was refused*`,
+    `${airline} said: "${said}"`,
+    "",
+    `I've stopped using ${staff ? `${staff}'s` : "this"} ${airline} login and won't try it again.`,
+    `${staff ? `${staff}, please` : "Please"} reset your ${airline} password and save the new one on the Airline Connector page.`,
+  ].join("\n");
+}
+
 // POST — the booking desk, every few minutes: "<airline> needs a sign-in",
 // once each, for the control room. { alerts: [{ airline, name, since, reason }] }.
 app.post("/internal/crane/signin-alerts", async (_req, res) => {
@@ -888,6 +919,11 @@ app.post("/internal/crane/signin-alerts", async (_req, res) => {
     for (const airline of CRANE_AIRLINES) {
       const alert = await takeSignInAlert(airline);
       if (alert) alerts.push({ airline, name: CRANE_PORTALS[airline].name, since: alert.since, reason: alert.reason });
+      // A refused password (TDIS, 2026-12-22): whose login, and what to do.
+      for (const refused of await takeRefusedLogins(airline)) {
+        const staff = await staffForLogin(airline, refused.username);
+        alerts.push({ airline, name: CRANE_PORTALS[airline].name, since: refused.since, reason: refused.reason, staff, message: refusedLoginMessage(CRANE_PORTALS[airline].name, staff, refused.reason) });
+      }
     }
     res.json({ alerts });
   } catch (err) {

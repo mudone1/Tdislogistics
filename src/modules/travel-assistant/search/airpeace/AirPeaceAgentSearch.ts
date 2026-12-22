@@ -242,7 +242,8 @@ export function craneAgentFirst(
       } else if (err instanceof StaffSignInNeeded) {
         portalProblem = err.message;
         console.warn(`[${tag}] sign-in needed: ${err.message}`);
-        await raiseSignInAlert(err.message, airline).catch((e) => console.warn(`[${tag}] couldn't save the alert: ${e}`));
+        // A refused password is that one login's (its own alert): the airline stays open to other logins.
+        if (err.name !== "PasswordRefused") await raiseSignInAlert(err.message, airline).catch((e) => console.warn(`[${tag}] couldn't save the alert: ${e}`));
       } else {
         portalProblem = err instanceof Error ? err.message : String(err);
         console.warn(`[${tag}] ${query.origin}-${query.destination} ${query.date} failed after ${Date.now() - started}ms, using FlyBro: ${err instanceof Error ? err.message : err}`);

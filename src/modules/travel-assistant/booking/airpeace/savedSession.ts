@@ -29,6 +29,14 @@ export class StaffSignInNeeded extends Error {
   }
 }
 
+/** The portal refused the login's password: that login isn't tried again until a new one is saved. */
+export class PasswordRefused extends StaffSignInNeeded {
+  constructor(detail: string) {
+    super("sign-in", detail);
+    this.name = "PasswordRefused";
+  }
+}
+
 const SECURITY_COOKIE = /^(?:cf_|__cf|_cf)/i;
 
 export function withoutSecurityCookies(state: StorageState): StorageState {

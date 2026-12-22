@@ -4,7 +4,7 @@ import { UserCredentialRepository } from "@/modules/airline-connectors/storage/U
 import { STAFF_LOGIN_AIRLINES, STAFF_LOGIN_AIRLINE_NAMES, toStaffLoginAirline } from "@/modules/staff/airlineLogins";
 import { requireStaff, staffErrorResponse } from "@/modules/staff/staffAuth";
 import { isCraneAirline } from "@/modules/travel-assistant/booking/crane/cranePortals";
-import { clearSignInAlert, forgetSignIn } from "@/modules/travel-assistant/booking/airpeace/sessionStore";
+import { clearRefusedLogin, clearSignInAlert, forgetSignIn } from "@/modules/travel-assistant/booking/airpeace/sessionStore";
 
 export const dynamic = "force-dynamic";
 
@@ -60,6 +60,7 @@ export async function POST(req: Request) {
     if (isCraneAirline(airline)) {
       await forgetSignIn(airline);
       await clearSignInAlert(airline);
+      await clearRefusedLogin(airline, username); // a new password: the bot may use this login again
     }
     console.log(`[staff] ${staff.email} saved a ${airline} login`);
     return Response.json({ ok: true });
