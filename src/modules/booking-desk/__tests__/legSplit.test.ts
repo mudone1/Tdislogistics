@@ -68,3 +68,18 @@ describe("multi-city requests (TDIS, 2026-12-21)", () => {
     ]);
   });
 });
+
+describe("a return to somewhere else is two journeys (TDIS, 2026-12-22)", () => {
+  it("one line or two; a real round trip stays one", async () => {
+    const { splitLegs } = await import("../legSections");
+    const one = splitLegs("B Airpeace\nMr. BELLOOLADAYO ABDULLATEEF\nLos-abv 26th 8am return abv to phc 27th 1pm\n08052273637 mohys@gmail.com");
+    expect(one?.legs.map((l) => `${l.origin}-${l.destination}`)).toEqual(["LOS-ABV", "ABV-PHC"]);
+    expect(one?.shared).toContain("BELLOOLADAYO");
+    expect(one?.shared).not.toMatch(/return/i);
+    const two = splitLegs("B Air Peace\nMr Ade Bello\nLOS-ABV 26 Dec 8am\nreturn to PHC 27 Dec 1pm");
+    expect(two?.legs.map((l) => `${l.origin}-${l.destination}`)).toEqual(["LOS-ABV", "ABV-PHC"]);
+    expect(splitLegs("B Air Peace Mr Ade Bello LOS-ABV 26 Dec 8am return 27 Dec 1pm")).toBeNull();
+    expect(splitLegs("B Air Peace Mr Ade Bello LOS-ABV 26 Dec 8am return abv-los 27 Dec 1pm")).toBeNull();
+    expect(splitLegs("B Air Peace Mr Ade Bello LOS-ABV 26 Dec 8am return to Lagos 27 Dec")).toBeNull();
+  });
+});
