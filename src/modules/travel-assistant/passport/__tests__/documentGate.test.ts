@@ -7,6 +7,7 @@ jest.mock("../TicketParser", () => ({
 jest.mock("../NoteParser", () => ({ parseNoteImage: jest.fn(async () => ({ isNote: true, readable: true, passengers: [] })) }));
 
 import { parseUnknownDocumentImage } from "../DocumentParser";
+import { parseTicketImage } from "../TicketParser";
 
 describe("names from a ticket only on X", () => {
   it("a ticket without X: silent, and never read as a name list", async () => {
@@ -15,5 +16,13 @@ describe("names from a ticket only on X", () => {
 
   it("a ticket with X: names read", async () => {
     expect((await parseUnknownDocumentImage(Buffer.from(""), "image/jpeg", { checkTicket: true, checkNote: true })).kind).toBe("TICKET");
+  });
+});
+
+describe("a booking on hold (TDIS, 2026-12-22)", () => {
+  it("its PNR is read without X", async () => {
+    (parseTicketImage as jest.Mock).mockImplementationOnce((async () => ({ isTicket: true, readable: true, passengerNames: [], pnr: "1980JM", ticketNumber: null, onHold: true })) as never);
+    const result = await parseUnknownDocumentImage(Buffer.from(""), "image/jpeg", { checkTicket: false, checkNote: true });
+    expect(result.kind).toBe("TICKET");
   });
 });

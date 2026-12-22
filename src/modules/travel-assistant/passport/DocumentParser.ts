@@ -47,7 +47,8 @@ export async function parseUnknownDocumentImage(
   const ticket = ticketResult.status === "fulfilled" ? ticketResult.value : null;
 
   if (id?.isIdDocument) return { kind: "ID", id };
-  if (ticket?.isTicket) return opts.checkTicket ? { kind: "TICKET", ticket } : { kind: "NONE" };
+  // A booking on hold: its PNR is given without "X" (TDIS, 2026-12-22).
+  if (ticket?.isTicket) return opts.checkTicket || (ticket.onHold && ticket.pnr) ? { kind: "TICKET", ticket } : { kind: "NONE" };
 
   // Both checks came back with a real (non-throwing) answer, neither found
   // anything — genuinely not an ID or a ticket, stay silent as before.

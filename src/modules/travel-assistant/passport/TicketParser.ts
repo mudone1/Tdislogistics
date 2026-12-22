@@ -6,6 +6,7 @@ export interface TicketParseResult {
   passengerNames: string[]; // every passenger listed, in printed order — a booking can hold several
   pnr: string | null; // validated 5-6 alphanumeric — never a 13-digit ticket number, see validatePnr
   ticketNumber: string | null; // validated ~10-14 digit ticket/e-ticket number, when a real PNR isn't shown
+  onHold?: boolean; // a booking on hold, not yet ticketed: only its PNR is given, without X (TDIS, 2026-12-22)
 }
 
 // A ticket counts here when it has at least one passenger name AND at
@@ -21,6 +22,12 @@ Determine whether it is an ISSUED AIRLINE TICKET or BOOKING/RESERVATION CONFIRMA
 
 This includes NOT JUST a classic e-ticket/boarding-pass design — it very often looks like a screenshot of a booking engine's own webpage, e.g. a green-branded "Manage My Booking" page (Enugu Air and similar carriers on the shared VARS/Videcom booking platform) showing the PNR in large text near the top, a "Manage My Booking" heading with the PNR repeated beside it, flight route/date/time, one or more passenger rows (name, "Adult"/"Child", check-in status), and possibly a "TTL Payment Instructions" / "Outstanding payment" / "Payment Summary" section below — that whole page counts as a ticket/booking confirmation for this purpose (it doesn't need to already be paid/issued — a held booking with a visible PNR and passenger name(s) still counts).
 
+BOOKING ON HOLD (not yet paid or ticketed) — this ALSO counts, even when no passenger name is visible, as long as the PNR is legible:
+- An airline website page saying "Reservation Completed Successfully!" with a "PNR: XXXXXX" button and "You have to confirm your reservation and purchase your tickets until <date>" (Aero, Arik, Air Peace, Ibom and similar Crane booking pages).
+- An airline email titled "Reservation Notification" / "Passenger Itinerary Not Valid for Travel" / "PNR option has been set", with a "Your PNR No" box.
+- Any booking page or email showing a payment time limit / "pay before" / "not valid for travel", with no ticket number issued.
+For these set "onHold": true. For an issued, paid ticket (a ticket number shown, "e-ticket", "ticket issued"), set "onHold": false.
+
 A single booking/PNR very often covers MULTIPLE passengers travelling together — list every one shown, not just the first.
 
 CAREFULLY DISTINGUISH these two DIFFERENT identifiers — do not confuse one for the other:
@@ -32,7 +39,7 @@ It is NOT a ticket for this purpose if:
 - It's a government-issued photo ID card (passport, National ID, driver's license, voter's card) — that's a different document type, handled elsewhere.
 - It's a payment/bank transfer receipt, invoice, or transaction confirmation.
 - It's a flight SEARCH RESULTS page (flight times/prices being compared, no confirmed booking/PNR yet).
-- No passenger name is legible, or neither a PNR nor a ticket number is legible.
+- No passenger name is legible (except a BOOKING ON HOLD with a legible PNR, above), or neither a PNR nor a ticket number is legible.
 - Any other unrelated image.
 
 If it is NOT a ticket (by this strict definition), return exactly: {"isTicket": false}
@@ -42,6 +49,7 @@ If it IS a ticket, extract:
 - "passengerNames": an array of every passenger's full name exactly as printed, in the order they're listed on the page. A single-passenger booking still returns a one-element array.
 - "pnr": the PNR/booking reference exactly as printed, ONLY if it matches one of the PNR shapes above — otherwise null. Do not guess or force-fit a longer value into this field.
 - "ticketNumber": the ticket/e-ticket number exactly as printed, ONLY if it matches one of the long shapes above — otherwise null.
+- "onHold": true for a BOOKING ON HOLD (above), false otherwise.
 
 Rules:
 - Never invent or guess a value. If you are not genuinely confident a field is correct and clearly legible, return null for it rather than a low-confidence guess — accuracy matters more than filling every field.
@@ -54,6 +62,7 @@ interface VisionResult {
   passengerNames?: unknown;
   pnr?: unknown;
   ticketNumber?: unknown;
+  onHold?: unknown;
 }
 
 function str(v: unknown): string | null {
@@ -147,6 +156,11 @@ export async function parseTicketImage(buffer: Buffer, mimeType: string, opts: {
   // "7252108185858" returned as PNR).
   if (!pnr && !ticketNumber) {
     ticketNumber = validateTicketNumber(str(parsed.pnr));
+  }
+
+  // On hold: a PNR and no ticket number. Names aren't needed, only the PNR is given.
+  if (parsed.onHold === true && pnr && !ticketNumber) {
+    return { isTicket: true, readable: true, passengerNames, pnr, ticketNumber: null, onHold: true };
   }
 
   const hasIdentifier = pnr != null || ticketNumber != null;

@@ -117,7 +117,8 @@ export async function POST(req: Request) {
     // ticket number takes the top line instead (readable guarantees one of
     // the two exists).
     const reference = ticket.pnr ?? (ticket.ticketNumber ? `Ticket Number: ${ticket.ticketNumber}` : "PNR not found");
-    const reply = [reference, ...ticket.passengerNames].join("\n");
+    // A booking on hold: the PNR only (TDIS, 2026-12-22).
+    const reply = ticket.onHold && ticket.pnr ? ticket.pnr : [reference, ...ticket.passengerNames].join("\n");
     await ChatMemoryRepository.appendMessage(session.id, "USER", "[ticket image uploaded]");
     await ChatMemoryRepository.appendMessage(session.id, "ASSISTANT", reply);
     return NextResponse.json({
