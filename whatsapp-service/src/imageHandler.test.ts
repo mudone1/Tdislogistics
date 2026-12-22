@@ -14,9 +14,9 @@ function run(hasExplicitCommand: boolean) {
 }
 
 describe("X on a picture with nothing to read", () => {
-  it("says so, instead of staying silent", async () => {
+  it("stays silent (TDIS, 2026-12-22)", async () => {
     const sendText = await run(true);
-    expect(sendText).toHaveBeenCalledWith("g@g.us", "doc.photo_nothing_found");
+    expect(sendText).not.toHaveBeenCalled();
   });
   it("stays silent on an ordinary group picture", async () => {
     const sendText = await run(false);
