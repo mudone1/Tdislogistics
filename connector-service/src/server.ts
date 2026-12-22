@@ -23,6 +23,7 @@ import { rescheduleCraneTicket } from "../../src/modules/travel-assistant/bookin
 import { fetchCraneMcoFile } from "../../src/modules/sales-reporting/fetch/craneMcoFile";
 import { generateReport } from "../../src/modules/sales-reporting/reporting/ReportGenerator";
 import { checkExactFileDuplicate } from "../../src/modules/sales-reporting/services/DuplicateCheckService";
+import { prisma as reportsDb } from "../../src/modules/airline-connectors/storage/prismaClient";
 import { bookEnuguAirOnHold } from "../../src/modules/travel-assistant/booking/enugu/EnuguBookOnHold";
 import { bookUnitedNigeriaOnHold, bookUnitedUsfOnHold } from "../../src/modules/travel-assistant/booking/united/UnitedBookOnHold";
 import { bookRanoAirOnHold } from "../../src/modules/travel-assistant/booking/rano/RanoBookOnHold";
@@ -744,7 +745,8 @@ async function dailyReport(day: string, airlines: CraneAirline[]): Promise<{ day
       const hash = createHash("sha256").update(file.buffer).digest("hex");
       const same = await checkExactFileDuplicate(hash);
       if (same) {
-        reports.push({ airline, name, status: "SAVED", duplicate: true, balance: file.balance });
+        const text = await reportsDb.salesReport.findFirst({ where: { id: same.id }, select: { reportText: true } });
+        reports.push({ airline, name, status: "SAVED", duplicate: true, balance: file.balance, reportText: text?.reportText });
         continue;
       }
       const r = await generateReport(airline as never, [{ name: file.name, buffer: file.buffer, mimeType: "application/vnd.ms-excel" }], { importedBy: "TDIS bot" });
@@ -758,6 +760,7 @@ async function dailyReport(day: string, airlines: CraneAirline[]): Promise<{ day
         needsReview: r.needsReview,
         unknownStaff: r.unknownStaff,
         balance: file.balance,
+        reportText: r.reportText,
       });
     } catch (err) {
       const error = err instanceof Error ? err.message : String(err);

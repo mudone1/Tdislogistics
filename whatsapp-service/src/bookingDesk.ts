@@ -8,7 +8,6 @@ import { dirname, join } from "node:path";
 import { cabinsIn } from "../../src/modules/booking-desk/cabinSections";
 import { splitLegs } from "../../src/modules/booking-desk/legSections";
 import { resolveTemplate } from "../../src/modules/whatsapp-ops/templates/catalog";
-import cron from "node-cron";
 import { dailyReportMessage, isDailyReportCommand, readReportDay, type DailyReportResult } from "./dailyReport";
 
 // The desk's fixed messages, editable in the ops dashboard (Settings →
@@ -655,13 +654,7 @@ export class BookingDesk {
       this.alertTimer = setInterval(() => void this.checkCraneSignIns(), CRANE_ALERT_EVERY_MS);
       this.alertTimer.unref?.();
     }
-    // The Daily Report every night for the day before (TDIS, 2026-12-22).
-    if (this.api.craneDailyReport && !this.dailyReportTask) {
-      this.dailyReportTask = cron.schedule("45 0 * * *", () => void this.dailyReport(null, true), { timezone: "Africa/Lagos" });
-    }
   }
-
-  private dailyReportTask: ReturnType<typeof cron.schedule> | null = null;
 
   /** Fetches the day's reports and tells the control room; the nightly run only from the connected desk. */
   async dailyReport(day: string | null, nightly: boolean): Promise<void> {

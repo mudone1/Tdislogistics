@@ -16,6 +16,8 @@ export interface DailyReportLine {
   balance?: number | null;
   duplicate?: boolean;
   error?: string;
+  /** The site's report ("*AIR PEACE SALES RECORD FOR …*"), as posted to the deposit group. */
+  reportText?: string;
 }
 
 export interface DailyReportResult {
@@ -76,6 +78,13 @@ const naira = (n: number) => `₦${n.toLocaleString("en-NG", { maximumFractionDi
 function longDate(iso: string): string {
   const [y, m, d] = iso.split("-").map(Number);
   return `${d} ${MONTHS[m! - 1]![0]!.toUpperCase()}${MONTHS[m! - 1]!.slice(1)} ${y}`;
+}
+
+/** The deposit group's messages (TDIS, 2026-12-22): each airline's sales record, or why it's missing. */
+export function salesReportMessages(r: DailyReportResult): string[] {
+  return r.reports.map((x) =>
+    x.reportText?.trim() ? x.reportText.trim() : `❌ *${x.name}* sales report for ${longDate(r.day)} couldn't be made${x.error ? `: ${x.error}` : "."}`
+  );
 }
 
 /** The control room's message: one line per airline. */

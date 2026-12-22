@@ -2,6 +2,12 @@ import cron from "node-cron";
 import { isPaused, opsEvent } from "./monitoring";
 import type { Workflow } from "./monitoring/types";
 import { getDepositReport, triggerBalanceUpdate, getBalanceUpdateStatus, type BalanceUpdateStatus } from "./assistantClient";
+import { bookingDeskApi } from "./bookingDeskApi";
+import { salesReportMessages } from "./dailyReport";
+
+// Air Peace, Aero, Ibom and Arik's sales records for the day before, from
+// their portals' MCO files, to the deposit group at 00:15 (TDIS, 2026-12-22).
+const SALES_REPORT_CRON = "15 0 * * *";
 
 const REPORT_CRON = "30 0 * * *";
 // Paused overnight — 6am through 10pm inclusive fires the hourly balance
@@ -105,6 +111,28 @@ export function startDepositScheduler(sendText: (chatId: string, text: string, w
         } catch (err) {
           console.error(`[deposit-scheduler] daily report failed for ${chatId}:`, err);
         }
+      }
+    },
+    { timezone: TIMEZONE }
+  );
+
+  cron.schedule(
+    SALES_REPORT_CRON,
+    async () => {
+      if (isPaused("REPORTS")) {
+        opsEvent("SCHEDULED_JOB_SKIPPED_PAUSED", "INFO", { workflow: "REPORTS", detail: { job: "daily_sales_report" } });
+        return;
+      }
+      try {
+        const result = await bookingDeskApi.craneDailyReport!(yesterdayLagosDateISO());
+        for (const text of salesReportMessages(result)) {
+          for (const chatId of chatIds) {
+            await sendText(chatId, text, "REPORTS").catch((err) => console.error(`[deposit-scheduler] sales report to ${chatId} failed:`, err));
+          }
+        }
+        console.log(`[deposit-scheduler] posted sales reports for ${result.day}`);
+      } catch (err) {
+        console.error("[deposit-scheduler] daily sales report failed:", err);
       }
     },
     { timezone: TIMEZONE }
