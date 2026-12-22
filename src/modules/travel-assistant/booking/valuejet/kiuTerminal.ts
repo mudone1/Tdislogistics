@@ -179,6 +179,19 @@ export function emailCommand(email: string): string {
 }
 
 /**
+ * On every ValueJet booking (TDIS, 2026-12-22): "40THS/PURGE/" and the date
+ * exactly a year after the booking day (Lagos), e.g. booked 22 Dec 2026 →
+ * "40THS/PURGE/22DEC27". 29 Feb → 28 Feb the next year.
+ */
+export function purgeCommand(now: Date = new Date()): string {
+  const lagos = new Date(now.getTime() + 60 * 60_000); // Lagos is UTC+1
+  const y = lagos.getUTCFullYear() + 1;
+  const m = lagos.getUTCMonth();
+  const d = Math.min(lagos.getUTCDate(), new Date(Date.UTC(y, m + 1, 0)).getUTCDate());
+  return `40THS/PURGE/${String(d).padStart(2, "0")}${MONTHS[m]}${String(y % 100).padStart(2, "0")}`;
+}
+
+/**
  * Ticket time limit. A flight on a later day: 23:00 today. A flight today:
  * one hour from now (Lagos time), never past 23:59.
  */

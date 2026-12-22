@@ -6,6 +6,7 @@ import {
   childNameCommand,
   infantNameCommand,
   infantSsrCommand,
+  purgeCommand,
   nameCommand,
   parseAvailability,
   phoneCommand,
@@ -155,5 +156,13 @@ ABV.ABV1000-01 1635/10DEC26   *SJZYUR -H`;
     expect(bookingSegments(after)).toEqual([]);
     expect(issuedTicketNumbers(after)).toEqual(["6880300225988"]);
     expect(issuedTicketNumbers("  1 TX ABV 2300/12DEC-SAT")).toEqual([]); // a hold: never opened
+  });
+});
+
+describe("purge date (TDIS, 2026-12-22)", () => {
+  it("is exactly a year after the booking day in Lagos", () => {
+    expect(purgeCommand(new Date("2026-12-22T05:00:00Z"))).toBe("40THS/PURGE/22DEC27");
+    expect(purgeCommand(new Date("2026-12-31T23:30:00Z"))).toBe("40THS/PURGE/01JAN28"); // already 1 Jan in Lagos
+    expect(purgeCommand(new Date("2028-02-29T10:00:00Z"))).toBe("40THS/PURGE/28FEB29");
   });
 });

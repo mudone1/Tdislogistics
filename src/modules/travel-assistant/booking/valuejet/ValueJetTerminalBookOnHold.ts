@@ -21,6 +21,7 @@ import {
   childNameCommand,
   infantNameCommand,
   infantSsrCommand,
+  purgeCommand,
   readPnr,
   receivedFromCommand,
   sellCommand,
@@ -160,6 +161,7 @@ async function bookOnce(
     // Leaving within the hour: plain 8X (about 10 minutes) instead of a time limit.
     const shortHold = forceShortHold || leavesWithinAnHour(request.departureDate, firstDeparture);
     await terminal.run(shortHold ? "8X" : timeLimitCommand(request.departureDate));
+    await terminal.run(purgeCommand());
     await terminal.expectOk(receivedFromCommand(request.receivedFrom ?? "TDIS"));
 
     // --- Save ---
