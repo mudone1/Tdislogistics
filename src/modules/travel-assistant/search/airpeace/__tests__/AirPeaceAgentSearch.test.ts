@@ -114,6 +114,21 @@ describe("Air Peace quotes from the agent portal", () => {
     });
     await expect(airPeaceAgentFirst(wrong, (f) => f, elsewhere as never)(q())).rejects.toThrow(/^Air Peace says this login is already signed in somewhere else\. FlyBro, the backup, also failed: Air Peace doesn't fly/);
   });
+
+  it("MB's seat check: the portal only, never FlyBro (TDIS, 2026-12-22)", async () => {
+    const fallback = jest.fn(async (query: FlightSearchQuery) => ({ ...fallbackResult(query), options: [{ flightNumber: "P4 7120" }] as never }));
+    const portal = jest.fn(async (query: FlightSearchQuery) => ({ query, options: [{ flightNumber: "P4-7120" }], searchedAt: "portal" }) as unknown as FlightSearchResult);
+    expect((await airPeaceAgentFirst(fallback, (f) => f, portal as never)(q({ purpose: "watch" }))).searchedAt).toBe("portal");
+    const broken = jest.fn(async () => {
+      throw new Error("page didn't load");
+    });
+    await expect(airPeaceAgentFirst(fallback, (f) => f, broken as never)(q({ purpose: "watch" }))).rejects.toThrow("page didn't load");
+    const empty = jest.fn(async (query: FlightSearchQuery) => ({ query, options: [], searchedAt: "portal" }));
+    expect((await airPeaceAgentFirst(fallback, (f) => f, empty as never)(q({ purpose: "watch" }))).searchedAt).toBe("portal");
+    store.alert = { since: "x", reason: "Invalid password", announced: true };
+    await expect(airPeaceAgentFirst(fallback, (f) => f, portal as never)(q({ purpose: "watch" }))).rejects.toThrow(/needs a sign-in: Invalid password/);
+    expect(fallback).not.toHaveBeenCalled();
+  });
 });
 
 describe("portal searches take turns", () => {

@@ -29,9 +29,10 @@ const bookable = (flights: Flight[]) => flights.filter((f) => !f.soldOut);
 // portals, both cabins (quotes stay on FlyBro; TDIS, 2026-12-22).
 const PORTAL_BOOKING = new Set(["AIRPEACE", "AERO", "IBOM", "ARIK"]);
 
-async function flightsOn(airline: string, from: string, to: string, date: string, cabin: DeskCabin, onlyClass?: "Y" | "J" | null): Promise<{ flights: Flight[]; error?: string }> {
+async function flightsOn(airline: string, from: string, to: string, date: string, cabin: DeskCabin, onlyClass?: "Y" | "J" | null, watch = false): Promise<{ flights: Flight[]; error?: string }> {
   const portal = PORTAL_BOOKING.has(airline);
-  const result = await callSearch(airline as never, from, to, date, portal ? 150_000 : (AIRLINE_TIMEOUT_MS[airline] ?? 45000), portal ? ["Economy", "Business"] : undefined, undefined, "booking");
+  // MB (watch): the portal only, never FlyBro's guess at seats (TDIS, 2026-12-22).
+  const result = await callSearch(airline as never, from, to, date, portal ? 150_000 : (AIRLINE_TIMEOUT_MS[airline] ?? 45000), portal ? ["Economy", "Business"] : undefined, undefined, watch ? "watch" : "booking");
   // A failed search comes back with its reason and no options at all.
   const options = result.options ?? [];
   if (result.error && options.length === 0) return { flights: [], error: result.error };
@@ -71,18 +72,21 @@ export async function POST(req: Request) {
 }
 
 async function readRequest(req: Request): Promise<Response> {
-  const { text, departureTime, contactDefaults, changes, soldOutTimes, request: given, split } = (await req.json().catch(() => ({}))) as {
+  const body = (await req.json().catch(() => ({}))) as {
     text?: string;
     departureTime?: string;
     contactDefaults?: string;
     changes?: string; // a reply's new details: they replace the earlier request's
     request?: BookingRequest; // monitor & book: a request read before, only searched again
     soldOutTimes?: string[]; // outbound times found sold out while booking ("07:10")
+    watch?: boolean; // MB's seat check (TDIS, 2026-12-22)
     // The message names two cabins: the request as first sent, and what the
     // group answered since, apart (TDIS, 2026-12-20).
     split?: { text: string; changes?: string; answers?: string };
   };
+  const { text, departureTime, contactDefaults, changes, soldOutTimes, request: given, split } = body;
   const gone = new Set(Array.isArray(soldOutTimes) ? soldOutTimes : []);
+  const watch = body.watch === true;
   const again = given && typeof given === "object" && Array.isArray(given.passengers) ? given : null;
   if (!again && !text?.trim()) return Response.json({ error: "text is required" }, { status: 400 });
 
@@ -112,12 +116,12 @@ async function readRequest(req: Request): Promise<Response> {
   const airline = request.airline!;
 
   // Both legs searched at once, to stay inside the time limit.
-  const backSearch = request.returnDate ? flightsOn(airline, request.destination!, request.origin!, request.returnDate, request.returnCabin ?? request.cabin, futureFareClass(request)) : null;
+  const backSearch = request.returnDate ? flightsOn(airline, request.destination!, request.origin!, request.returnDate, request.returnCabin ?? request.cabin, futureFareClass(request), watch) : null;
   let flight: Flight | null = null;
   if (departureTime) {
     flight = { departureTime, label: to12h(departureTime) };
   } else {
-    const out = await flightsOn(airline, request.origin!, request.destination!, request.date!, request.cabin, futureFareClass(request));
+    const out = await flightsOn(airline, request.origin!, request.destination!, request.date!, request.cabin, futureFareClass(request), watch);
     if (out.error) return Response.json({ status: "error", message: `Couldn't search ${airline}: ${out.error}`, request });
     out.flights = out.flights.map((f) => (gone.has(f.departureTime) ? { ...f, price: null, offer: null, soldOut: true } : f));
     if (out.flights.length === 0) return Response.json({ status: "none", request });

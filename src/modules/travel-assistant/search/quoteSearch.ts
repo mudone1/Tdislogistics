@@ -301,7 +301,7 @@ export async function callSearch(
   timeoutMs: number = PER_AIRLINE_SEARCH_TIMEOUT_MS,
   cabins?: CabinBucket[],
   airlineHint?: string,
-  purpose?: "booking"
+  purpose?: "booking" | "watch"
 ): Promise<FlightSearchResult & { error?: string }> {
   const startedAt = Date.now();
   try {

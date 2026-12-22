@@ -200,7 +200,7 @@ async function searchPortal(
         }
       }),
     // A booking's search (a return's two ways run at once) waits its turn longer than a quote would.
-    query.purpose === "booking" ? BOOKING_SEARCH_WAIT_MS : MAX_TURN_WAIT_MS,
+    query.purpose ? BOOKING_SEARCH_WAIT_MS : MAX_TURN_WAIT_MS, // a booking or an MB check
     airline
   );
 }
@@ -221,12 +221,22 @@ export function craneAgentFirst(
   return async (query) => {
     // Quotes (Q) come from FlyBro: the portals are signed in to only for a
     // booking in progress (TDIS, 2026-12-22).
-    if (query.purpose !== "booking") return fallback(query);
+    if (query.purpose !== "booking" && query.purpose !== "watch") return fallback(query);
+    // MB (watch): only the portal's own seats count. FlyBro can't see seats,
+    // so when the portal can't be read the check fails and is tried again
+    // later, rather than "a seat opened" from a guess (TDIS, 2026-12-22).
+    const watch = query.purpose === "watch";
     const cabins = portalCabins(query);
-    if (!cabins) return fallback(query);
+    if (!cabins) {
+      if (watch) throw new Error(`${CRANE_PORTALS[airline].name}'s portal can't search this cabin`);
+      return fallback(query);
+    }
     // Stopped until someone signs in or saves a new login (a refused login is never retried on its own).
     const alert = await signInAlert(airline).catch(() => null);
-    if (alert) return fallback(query);
+    if (alert) {
+      if (watch) throw new Error(`${CRANE_PORTALS[airline].name} needs a sign-in: ${alert.reason}`);
+      return fallback(query);
+    }
     const started = Date.now();
     let portalProblem: string | null = null; // why the portal couldn't be searched
     try {
@@ -235,6 +245,7 @@ export function craneAgentFirst(
         console.log(`[${tag}] ${query.origin}-${query.destination} ${query.date} ${cabins.join("+")}: ${result.options.length} flight(s) in ${Date.now() - started}ms`);
         return result;
       }
+      if (watch) return result; // no flights listed: nothing open
       console.log(`[${tag}] ${query.origin}-${query.destination} ${query.date}: no flights on the portal, asking FlyBro`);
     } catch (err) {
       if (err instanceof StaffSignInNeeded && err.reason === "no-session") {
@@ -249,6 +260,7 @@ export function craneAgentFirst(
         console.warn(`[${tag}] ${query.origin}-${query.destination} ${query.date} failed after ${Date.now() - started}ms, using FlyBro: ${err instanceof Error ? err.message : err}`);
       }
     }
+    if (watch) throw new Error(portalProblem ?? `${CRANE_PORTALS[airline].name}'s portal couldn't be searched`);
     if (!portalProblem) return fallback(query);
     // FlyBro is only the backup here, and has wrongly said "doesn't fly"
     // before: if it fails or finds nothing too, staff hear the portal's reason

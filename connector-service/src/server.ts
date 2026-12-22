@@ -206,7 +206,7 @@ app.get("/internal/connectors/:airline/history", async (req, res) => {
 
 app.post("/internal/travel-assistant/search", async (req, res) => {
   const { origin, destination, date, airline } = req.body || {};
-  const purpose: "booking" | undefined = req.body?.purpose === "booking" ? "booking" : undefined;
+  const purpose: "booking" | "watch" | undefined = req.body?.purpose === "booking" || req.body?.purpose === "watch" ? req.body.purpose : undefined;
   const cabins: string[] | undefined = Array.isArray(req.body?.cabins)
     ? req.body.cabins.filter((c: unknown): c is string => typeof c === "string")
     : undefined;
@@ -232,7 +232,7 @@ app.post("/internal/travel-assistant/search", async (req, res) => {
   // everyone asking for the same route and date (they were keyed on the
   // whole message before, so two groups never shared a search).
   const hintKey = airlineKey === "GOOGLEFLIGHTS" && airlineHint ? `:${airlineHint.toLowerCase().replace(/\s+/g, " ").trim()}` : "";
-  const key = cacheKey(airlineKey, origin, destination, date) + (cabins?.length ? `:${[...cabins].sort().join("+")}` : "") + hintKey + (purpose ? ":booking" : "");
+  const key = cacheKey(airlineKey, origin, destination, date) + (cabins?.length ? `:${[...cabins].sort().join("+")}` : "") + hintKey + (purpose ? `:${purpose}` : "");
   const cached = searchCache.get(key);
   if (cached && cached.expiresAt > Date.now()) {
     console.log(`[travel-assistant] cache HIT ${key}`);

@@ -11,7 +11,7 @@ export interface FlightSearchQuery {
   airlineHint?: string;
   // "booking": a B request being booked (Air Peace, Aero, Ibom and Arik then
   // search their agent portals); anything else is a quote, from FlyBro (TDIS, 2026-12-22).
-  purpose?: "booking";
+  purpose?: "booking" | "watch"; // watch: MB's seat check, the airline's own seats only
 }
 
 export interface FareClassOption {

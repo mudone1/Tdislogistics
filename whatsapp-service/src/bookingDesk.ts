@@ -154,7 +154,7 @@ export interface DeskApi {
   /** contactDefaults: the group's description (default phone/email for what the request leaves out). */
   read(text: string, departureTime?: string, contactDefaults?: string, changes?: string, soldOutTimes?: string[], split?: { text: string; changes?: string; answers?: string }): Promise<ReadResult>;
   /** This request's flights searched, nothing read from text: monitor & book, and each booking of a split request. */
-  check?(request: DeskRequestDetails, picked?: { departureTime?: string; soldOutTimes?: string[] }): Promise<ReadResult>;
+  check?(request: DeskRequestDetails, picked?: { departureTime?: string; soldOutTimes?: string[]; watch?: boolean }): Promise<ReadResult>;
   /** The passengers on a ticket / itinerary / ID card picture, one line each ("Mr John OKAFOR"). */
   readNames?(media: { buffer: Buffer; mimeType: string }): Promise<string[]>;
   logins(airline: string): Promise<DeskLogin[]>;
@@ -637,7 +637,8 @@ export class BookingDesk {
     this.watcher =
       watches && check
         ? new SeatWatcher(watches, {
-            check,
+            // MB: the airline's own seats only, never a backup source (TDIS, 2026-12-22).
+            check: (details) => check(details, { watch: true }),
             active: () => this.io.active?.() ?? true,
             onOpen: (w, seat) => this.bookWatch(w, seat),
             onExpired: async (w) => void (await this.io.sendText(w.chatId, say("desk.mb_ended", { flight: watchLine(w) }))),
