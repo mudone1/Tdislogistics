@@ -41,6 +41,7 @@ export const AIRPORT_ALIASES: Record<string, string> = {
   bauchi: "BCU",
   gombe: "GMO",
   katsina: "DKA",
+  gusau: "QUS", // Zamfara (XeJet), TDIS 2026-12-22
   yenagoa: "BIA",
   ekiti: "EKK",
   anambra: "ANA",
@@ -52,7 +53,7 @@ export const AIRPORT_ALIASES: Record<string, string> = {
   qow: "QOW", bni: "BNI", cbq: "CBQ", quo: "QUO", akr: "AKR", yol: "YOL",
   miu: "MIU", sko: "SKO", kad: "KAD", mxj: "MXJ", qrw: "QRW", abb: "ABB",
   bcu: "BCU", gmo: "GMO", dka: "DKA", bia: "BIA", ekk: "EKK", iba: "IBA",
-  acc: "ACC",
+  acc: "ACC", qus: "QUS",
 
   // International (searched via Google Flights). Recognising these here keeps
   // "Lagos to Dubai 20th Dec" on the fast no-AI path — the AI step can take
