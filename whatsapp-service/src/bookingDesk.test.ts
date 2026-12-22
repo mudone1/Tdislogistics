@@ -156,7 +156,7 @@ describe("booking desk", () => {
     expect(api.book).toHaveBeenCalledWith(expect.objectContaining({ departureTime: "07:10", returnTime: "16:00" }));
   });
 
-  it("not enough seats on the cheapest fare: books those first, then the rest", async () => {
+  it("not enough seats on the cheapest fare: books those first, then the rest, each picture with its count (TDIS, 2026-12-22)", async () => {
     const four = { ...details, passengers: ["A", "B", "C", "D"].map((n) => ({ title: "Mr", firstName: n, lastName: "Okafor" })) };
     const { sent, say, roomSay, api } = setup([{ status: "ready", request: four, flight: { departureTime: "07:10", label: "07:10 AM" } }]);
     const jobs: Record<string, { status: string; result?: unknown; error?: unknown }> = {
@@ -175,10 +175,9 @@ describe("booking desk", () => {
     const group = sent.filter((s) => s.chatId === GROUP).map((s) => s.text);
     expect(group).toEqual([
       "Copy",
-      "Only 2 passengers available on the cheapest fare, booking the 2 first.",
-      "100,000\n*Kindly confirm the itinerary before advising issuance*",
+      "100,000\n2 pax booked\n*Kindly confirm the itinerary before advising issuance*",
       "AAA111",
-      "120,000\n*Kindly confirm the itinerary before advising issuance*",
+      "120,000\n2 pax booked\n*Kindly confirm the itinerary before advising issuance*",
       "BBB222",
     ]);
     expect(sent.filter((s) => s.chatId === ROOM && s.text.includes("❌"))).toEqual([]);

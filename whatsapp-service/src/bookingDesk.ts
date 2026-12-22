@@ -1629,8 +1629,9 @@ export class BookingDesk {
    */
   private async bookAll(req: DeskRequest, login: DeskLogin): Promise<void> {
     let rest = req.details!.passengers;
+    let split = false; // once split, every screenshot says how many it holds (TDIS, 2026-12-22)
     while (rest.length > 0) {
-      const outcome = await this.bookGroup(req, login, rest);
+      const outcome = await this.bookGroup(req, login, rest, split);
       if (outcome === "done" || outcome === "failed") {
         // Failed for another reason: the control room has it, nothing is tried again by itself.
         if (req.watch) this.watcher?.remove(req.watch.id);
@@ -1652,10 +1653,11 @@ export class BookingDesk {
         return;
       }
       // split: book the ones that fit on the cheapest fare, then go on with the rest.
+      // No "booking the N first" message any more (TDIS, 2026-12-22): the bookings
+      // go on until everyone is booked, each screenshot with its own count.
       const { group, left } = takeSeats(rest, outcome.count);
-      const k = group.filter((p) => p.type !== "INFANT").length;
-      await this.tell(req, say("desk.split", { count: k, passengers: k === 1 ? "passenger" : "passengers" }));
-      const first = await this.bookGroup(req, login, group);
+      split = true;
+      const first = await this.bookGroup(req, login, group, true);
       if (first !== "done") {
         if (req.watch) {
           if (first === "failed") this.watcher?.remove(req.watch.id);
@@ -1930,7 +1932,8 @@ export class BookingDesk {
   private async bookGroup(
     req: DeskRequest,
     login: DeskLogin,
-    passengers: DeskRequestDetails["passengers"]
+    passengers: DeskRequestDetails["passengers"],
+    split = false
   ): Promise<"done" | "failed" | "gone" | SeatsShort> {
     const airline = AIRLINE_NAMES[req.details!.airline!] ?? req.details!.airline;
     let started: { jobId: string; status: string; error?: string };
@@ -1982,6 +1985,11 @@ export class BookingDesk {
           );
         }
         if (req.watch) lines.unshift(say("desk.mb_booked", { flight: watchLine(req.watch, req.flight?.label) }));
+        // A split booking: how many passengers this hold has (infants ride on an adult's seat).
+        if (split) {
+          const pax = passengers.filter((p) => p.type !== "INFANT").length;
+          lines.push(`${pax} pax booked`);
+        }
         lines.push("*Kindly confirm the itinerary before advising issuance*");
         const caption = lines.join("\n");
         let sent = false;
