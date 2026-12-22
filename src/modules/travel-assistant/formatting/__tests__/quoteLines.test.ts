@@ -18,17 +18,23 @@ const lines = (r: FlightSearchResult) => formatLeg(r, { boldAirlineNames: true }
 
 describe("quote lines", () => {
   it("economy: departure time and price only, no cabin name", () => {
-    expect(lines(leg([flight("08:30", "10:00", [fare("Economy", 145000, 12)])]))).toEqual(["08:30 AM @145,000"]);
+    expect(lines(leg([flight("08:30", "10:00", [fare("Economy", 145000, 12)], "Overland")]))).toEqual(["08:30 AM @145,000"]);
   });
 
   it("Air Peace, Aero, Ibom and Arik: the seats left always (TDIS, 2026-12-22)", () => {
     expect(lines(leg([flight("08:30", "10:00", [fare("Economy", 145000, 9)], "Arik Air")]))).toEqual(["08:30 AM @145,000 | 9 seats left"]);
   });
 
-  it("seats shown only when fewer than 5", () => {
+  it("United, Enugu, XeJet, ValueJet and Rano too (TDIS, 2026-12-22)", () => {
+    for (const airline of ["United Nigeria", "Enugu Air", "XeJet", "ValueJet", "Rano Air"]) {
+      expect(lines(leg([flight("08:30", "10:00", [fare("Economy", 145000, 12)], airline)]))).toEqual(["08:30 AM @145,000 | 12 seats left"]);
+    }
+  });
+
+  it("other airlines: seats shown only when fewer than 5", () => {
     expect(lines(leg([flight("08:30", "10:00", [fare("Economy", 145000, 3)])]))).toEqual(["08:30 AM @145,000 | 3 seats left"]);
     expect(lines(leg([flight("08:30", "10:00", [fare("Economy", 145000, 1)])]))).toEqual(["08:30 AM @145,000 | 1 seat left"]);
-    expect(lines(leg([flight("08:30", "10:00", [fare("Economy", 145000, 5)])]))).toEqual(["08:30 AM @145,000"]);
+    expect(lines(leg([flight("08:30", "10:00", [fare("Economy", 145000, 5)], "Overland")]))).toEqual(["08:30 AM @145,000"]);
   });
 
   it("no seat count when the airline gives none", () => {
