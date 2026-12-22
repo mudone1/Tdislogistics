@@ -153,6 +153,15 @@ export function infantNameCommand(lastName: string, firstName: string, title: st
   return `-I/${kiuText(lastName)}/${kiuText(firstName)} ${youngTitle(title)}*P${adult}`;
 }
 
+/**
+ * The infant's date of birth on the saved booking (TDIS, 2026-12-22), after
+ * the first ER: "4INFT/ONUMAEGBU/KINGDAVID26APR26/P1", then 6, then ER.
+ */
+export function infantSsrCommand(lastName: string, firstName: string, dateOfBirth: string, adult: number): string {
+  const [y, m, d] = dateOfBirth.split("-").map(Number);
+  return `4INFT/${kiuText(lastName)}/${kiuText(firstName)}${String(d).padStart(2, "0")}${MONTHS[m - 1]}${String(y % 100).padStart(2, "0")}/P${adult}`;
+}
+
 /** "+234 803 123 4567", "2348031234567", "8031234567" → "08031234567". */
 export function localPhone(phone: string): string {
   let d = phone.replace(/\D/g, "");

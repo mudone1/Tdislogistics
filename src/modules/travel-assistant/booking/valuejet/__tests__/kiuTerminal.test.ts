@@ -5,6 +5,7 @@ import {
   emailCommand,
   childNameCommand,
   infantNameCommand,
+  infantSsrCommand,
   nameCommand,
   parseAvailability,
   phoneCommand,
@@ -73,6 +74,8 @@ describe("KIU terminal commands", () => {
     expect(childNameCommand("Bello", "Musa", "Mstr")).toBe("-BELLO/MUSA MSTR CHD");
     // The desk sends an infant boy's title as "Mr".
     expect(infantNameCommand("Onumaegbu", "Kingdavid", "Mr", 1)).toBe("-I/ONUMAEGBU/KINGDAVID MSTR*P1");
+    expect(infantSsrCommand("Onumaegbu", "Kingdavid", "2026-04-26", 1)).toBe("4INFT/ONUMAEGBU/KINGDAVID26APR26/P1");
+    expect(infantSsrCommand("Bello", "Amina", "2025-01-05", 2)).toBe("4INFT/BELLO/AMINA05JAN25/P2");
     expect(infantNameCommand("Bello", "Amina", "Miss", 2)).toBe("-I/BELLO/AMINA MISS*P2");
   });
 

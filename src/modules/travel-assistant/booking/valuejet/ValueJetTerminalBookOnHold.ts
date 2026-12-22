@@ -20,6 +20,7 @@ import {
   readPerPassengerPrice,
   childNameCommand,
   infantNameCommand,
+  infantSsrCommand,
   readPnr,
   receivedFromCommand,
   sellCommand,
@@ -175,6 +176,17 @@ async function bookOnce(
     if (!pnr) throw new Error(`The booking didn't save: ${tidy(record)}`);
     saved = true;
     console.log(`[${LOG}] saved, PNR ${pnr}`);
+
+    // Infants (TDIS, 2026-12-22): on the saved booking, each infant's date of
+    // birth on its adult ("4INFT/LAST/FIRST26APR26/P1"), then 6, then ER.
+    const dated = infants.filter((p) => /^\d{4}-\d{2}-\d{2}$/.test(p.dateOfBirth ?? ""));
+    if (dated.length) {
+      for (const p of dated) await terminal.run(infantSsrCommand(p.lastName, p.firstName, p.dateOfBirth!, infants.indexOf(p) + 1));
+      await terminal.run("6");
+      const again = await terminal.run("ER", 30000);
+      if (!readPnr(again)) console.warn(`[${LOG}] ${pnr}: ER after the infant's date of birth didn't show the booking: ${tidy(again)}`);
+    }
+    if (dated.length < infants.length) console.warn(`[${LOG}] ${pnr}: ${infants.length - dated.length} infant(s) without a date of birth, no 4INFT`);
 
     await stage("REVIEWING_ITINERARY");
     let screenshot: Buffer | null = null;
