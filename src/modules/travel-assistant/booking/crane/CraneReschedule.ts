@@ -126,7 +126,9 @@ export async function rescheduleCraneTicket(
     page.on("dialog", (d) => {
       said.push(d.message());
       // "Are you sure?" on the reissue, once the control room said Y; anything else is closed.
-      if (confirmFree && /sure|confirm|continue|proceed/i.test(d.message())) d.accept().catch(() => {});
+      // "Are you sure You want to change selected flight ?": only opens the Change Flight search (nothing is changed yet).
+      if (/want to change selected flight/i.test(d.message())) d.accept().catch(() => {});
+      else if (confirmFree && /sure|confirm|continue|proceed/i.test(d.message())) d.accept().catch(() => {});
       else d.dismiss().catch(() => {});
     });
 
@@ -134,7 +136,8 @@ export async function rescheduleCraneTicket(
     await openPnr(page, pnr, NAME, LOG);
     const bookingText = await page.locator("body").innerText();
     if (/Status\s*:?\s*Option PNR/i.test(bookingText)) throw new Error(`${pnr} is on hold, not ticketed: nothing to reschedule.`);
-    const legs = readTicketLegs(await flightRows(page));
+    const rawRows = await flightRows(page);
+    const legs = readTicketLegs(rawRows);
     if (!legs.length) throw new Error(`${pnr}: no flights listed on the booking.`);
     const describe = (l: CraneTicketLeg) => `${l.flight} ${l.route} ${l.date} ${l.time} (${l.cls})`;
     const legIndex = pickLegToChange(legs, request);
@@ -151,19 +154,15 @@ export async function rescheduleCraneTicket(
     console.log(`[${LOG}] ${pnr}: changing ${describe(leg)} to ${from}-${to} ${request.date} ${request.time ?? ""} (${seats} seat(s))`);
 
     // --- Change Flight ---
-    await tickFlight(page, legIndex);
-    // "Reason :" under Flight Options: "voluntary", as staff type it.
-    await page.evaluate(() => {
-      const label = Array.from(document.querySelectorAll<HTMLElement>("label, span, td, div")).find((e) => /^\s*Reason\s*:?\s*$/i.test(e.textContent ?? ""));
-      const input = label?.parentElement?.querySelector<HTMLInputElement>("input[type=text], input:not([type])");
-      if (input && !input.value) {
-        input.value = "voluntary";
-        input.dispatchEvent(new Event("change", { bubbles: true }));
-      }
-    });
+    // One flight: not ticked, as staff do it (ticking it made Air Peace reload the booking, 2026-12-22).
+    if (legs.length > 1) await tickFlight(page, legIndex);
+    // "Reason :" under Flight Options (#cancelReason): always "voluntary" (TDIS, 2026-12-22).
+    const reason = page.locator("#cancelReason");
+    if (await reason.count()) await reason.fill("voluntary").catch(() => {});
     await clickText(page, /^\s*Change Flight\s*$/i, `${NAME}'s Change Flight button`);
-    await page.waitForURL(/SegChangeSearch/i, { timeout: 30_000 }).catch(() => {});
-    await page.getByText(/^\s*Change Flight\s*$/i).first().waitFor({ state: "visible", timeout: 20_000 });
+    const opened = await page.waitForURL(/SegChangeSearch/i, { timeout: 30_000 }).then(() => true, () => false);
+    if (!opened) throw new Error(`${NAME} didn't open Change Flight for ${pnr}${said.length ? `: ${said.join(" ")}` : "."}`);
+    await page.waitForLoadState("domcontentloaded").catch(() => {});
     await fillChangeSearch(page, from, to, request.date, NAME);
     await Promise.all([page.waitForURL(/Availability/i, { timeout: 45_000 }).catch(() => {}), clickText(page, /^\s*Search\s*$/i, "the Search button", true)]);
     await page.waitForLoadState("networkidle", { timeout: 20_000 }).catch(() => {});
@@ -261,10 +260,10 @@ async function openPnr(page: Page, pnr: string, NAME: string, LOG: string): Prom
   console.log(`[${LOG}] ${pnr}: booking open`);
 }
 
-/** The rows of the Flight Details table, as text cells, with whether each has a usable tick box. */
+/** The rows of the Flight Details table, as text cells, with whether each has a usable tick box. Innermost rows only: Air Peace nests the table in another one. */
 async function flightRows(page: Page): Promise<{ cells: string[]; hasBox: boolean }[]> {
   return page.evaluate(() =>
-    Array.from(document.querySelectorAll("tr"))
+    Array.from(document.querySelectorAll("tr")).filter((tr) => !tr.querySelector("tr"))
       .map((tr) => {
         const box = tr.querySelector<HTMLInputElement>("input[type=checkbox]");
         return {
@@ -278,7 +277,7 @@ async function flightRows(page: Page): Promise<{ cells: string[]; hasBox: boolea
 
 async function tickFlight(page: Page, index: number): Promise<void> {
   const ok = await page.evaluate((i) => {
-    const rows = Array.from(document.querySelectorAll("tr")).filter((tr) => {
+    const rows = Array.from(document.querySelectorAll("tr")).filter((tr) => !tr.querySelector("tr")).filter((tr) => {
       const cells = Array.from(tr.querySelectorAll("td")).map((td) => (td.textContent ?? "").trim());
       return cells.some((c) => /^[A-Z0-9]{2}\d{2,5}$/.test(c)) && cells.some((c) => /^\d{2}\/\d{2}\/\d{4}$/.test(c));
     });
@@ -290,9 +289,10 @@ async function tickFlight(page: Page, index: number): Promise<void> {
   if (!ok) throw new Error("Couldn't tick the flight to change.");
 }
 
+/** A link or button by its words; the portal's own buttons are <div onclick> with a picture and a label (Air Peace, 2026-12-22). */
 async function clickText(page: Page, text: RegExp, what: string, inMain = false): Promise<void> {
   const scope = inMain ? page.locator("form, main, body").last() : page.locator("body");
-  const el = scope.locator("a, button, input[type=button], input[type=submit]", { hasText: text }).filter({ visible: true }).last();
+  const el = scope.locator("a, button, input[type=button], input[type=submit], div[onclick]", { hasText: text }).filter({ visible: true }).last();
   if (await el.count()) {
     await el.click({ timeout: 15_000 });
     return;
@@ -300,7 +300,7 @@ async function clickText(page: Page, text: RegExp, what: string, inMain = false)
   const clicked = await page.evaluate(
     ({ src, last }) => {
       const re = new RegExp(src, "i");
-      const all = Array.from(document.querySelectorAll<HTMLElement>("a, button, input[type=button], input[type=submit]")).filter(
+      const all = Array.from(document.querySelectorAll<HTMLElement>("a, button, input[type=button], input[type=submit], div[onclick]")).filter(
         (e) => re.test((e.textContent || (e as HTMLInputElement).value || "").trim()) && e.offsetParent !== null
       );
       const match = last ? all[all.length - 1] : all[0];
@@ -314,40 +314,43 @@ async function clickText(page: Page, text: RegExp, what: string, inMain = false)
 
 /** The Change Flight form: From, To ("ABV - Abuja"), One way, Departure Date (dd/mm/yyyy). */
 async function fillChangeSearch(page: Page, from: string, to: string, dateISO: string, NAME: string): Promise<void> {
+  // No helper functions inside: the page code stays one plain function (a bundler's name helpers don't exist in the page).
   const set = await page.evaluate(
     ({ from, to, date }) => {
-      const $ = (window as unknown as { jQuery?: (el: Element) => { val: (v?: string) => unknown; trigger: (e: string) => unknown } }).jQuery;
-      const fire = (el: HTMLElement) => {
-        el.dispatchEvent(new Event("input", { bubbles: true }));
-        el.dispatchEvent(new Event("change", { bubbles: true }));
-        if ($) $(el).trigger("change");
-      };
+      const jq = (window as unknown as { jQuery?: (el: Element) => { trigger: (e: string) => unknown } }).jQuery;
       const selects = Array.from(document.querySelectorAll<HTMLSelectElement>("select")).filter((s) =>
         Array.from(s.options).some((o) => /^[A-Z]{3}\s*-\s*\S/.test(o.text.trim()))
       );
-      const choose = (s: HTMLSelectElement | undefined, code: string) => {
-        if (!s) return null;
-        const opt = Array.from(s.options).find((o) => o.value.toUpperCase() === code || o.text.trim().toUpperCase().startsWith(`${code} `) || o.text.trim().toUpperCase().startsWith(`${code}-`));
-        if (!opt) return null;
-        s.value = opt.value;
-        fire(s);
-        return opt.text.trim();
-      };
-      const gotFrom = choose(selects[0], from);
-      const gotTo = choose(selects[1], to);
+      const got: (string | null)[] = [null, null];
+      const codes = [from, to];
+      for (let k = 0; k < 2; k++) {
+        const sel = selects[k];
+        if (!sel) continue;
+        const code = codes[k]!;
+        const opt = Array.from(sel.options).find((o) => {
+          const t = o.text.trim().toUpperCase();
+          return o.value.toUpperCase() === code || t.startsWith(code + " ") || t.startsWith(code + "-");
+        });
+        if (!opt) continue;
+        sel.value = opt.value;
+        sel.dispatchEvent(new Event("change", { bubbles: true }));
+        if (jq) jq(sel).trigger("change");
+        got[k] = opt.text.trim();
+      }
       const oneWay = Array.from(document.querySelectorAll<HTMLInputElement>("input[type=radio]")).find((r) =>
         /one\s*way/i.test((r.parentElement?.textContent ?? "") + (r.nextSibling?.textContent ?? "") + r.value)
       );
       if (oneWay && !oneWay.checked) oneWay.click();
-      const dates = Array.from(document.querySelectorAll<HTMLInputElement>("input[type=text], input:not([type])")).filter(
-        (i) => /^\d{2}\/\d{2}\/\d{4}$/.test(i.value) && i.offsetParent !== null
+      const dep = Array.from(document.querySelectorAll<HTMLInputElement>("input[type=text], input:not([type])")).find(
+        (inp) => /^\d{2}\/\d{2}\/\d{4}$/.test(inp.value) && inp.offsetParent !== null
       );
-      const dep = dates[0];
       if (dep) {
         dep.value = date;
-        fire(dep);
+        dep.dispatchEvent(new Event("input", { bubbles: true }));
+        dep.dispatchEvent(new Event("change", { bubbles: true }));
+        if (jq) jq(dep).trigger("change");
       }
-      return { gotFrom, gotTo, date: dep?.value ?? null, selects: selects.length };
+      return { gotFrom: got[0], gotTo: got[1], date: dep?.value ?? null, selects: selects.length };
     },
     { from, to, date: isoToDmy(dateISO) }
   );

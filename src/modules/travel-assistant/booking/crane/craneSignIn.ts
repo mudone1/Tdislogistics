@@ -52,12 +52,19 @@ export async function craneSignIn(context: BrowserContext, airline: CraneAirline
     d.dismiss().catch(() => {});
   };
   page.on("dialog", onDialog);
-  const onPage = (p: Page) => p.on("dialog", onDialog); // a window the sign-in opens
+  const opened: Page[] = [];
+  const onPage = (p: Page) => {
+    opened.push(p);
+    p.on("dialog", onDialog); // a window the sign-in opens
+  };
   context.on("page", onPage);
   try {
     return await submitSignIn(context, page, name, login, said);
   } finally {
+    // Off every window, the signed-in one too: left on, it pressed Cancel on the
+    // reschedule's "Are you sure You want to change selected flight ?" (2026-12-22).
     page.off("dialog", onDialog);
+    for (const p of opened) p.off("dialog", onDialog);
     context.off("page", onPage);
   }
 }
