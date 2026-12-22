@@ -235,7 +235,7 @@ export async function readBookingRequest(text: string): Promise<BookingRequest> 
     returnDate,
     returnTime: returnTimeParsed ? toHHMM(returnTimeParsed) : null,
     ...legCabins(cabinFrom(ai.cabin, text), text, returnDate),
-    passengers: adultsFirst(passengers.map(({ gender, dob, ...p }) => withAge(fixRepeatedSurname(p), gender, dob, date ?? today))),
+    passengers: adultsFirst(sharedSurname(passengers.map((p) => fixRepeatedSurname(p))).map(({ gender, dob, ...p }) => withAge(p, gender, dob, date ?? today))),
     phone: phoneRaw ? (normalizePhone(phoneRaw) ?? phoneRaw.trim()) : null,
     email: emailRaw ? emailRaw.trim().toLowerCase() : null,
   }, text, today);
@@ -356,6 +356,31 @@ export function cabinFrom(ai: unknown, text: string): BookingRequest["cabin"] {
   if (/\b(business|biz)\b/i.test(text)) return "BUSINESS";
   if (/\bpremium\b/i.test(text)) return "PREMIUM";
   return "ECONOMY";
+}
+
+/**
+ * A name two or more passengers on the booking share is their surname (TDIS,
+ * 2026-12-22): "Ibrahim Keshinro, Keshinro Gafar" → both KESHINRO. The name
+ * most passengers share wins; on a tie, one already read as a surname.
+ */
+export function sharedSurname<T extends { firstName: string; lastName: string }>(passengers: T[]): T[] {
+  if (passengers.length < 2) return passengers;
+  const words = (p: T) => `${p.firstName} ${p.lastName}`.split(/\s+/).filter((w) => w.length > 1 && !/^(?:dr|mr|mrs|ms|miss|mstr|master|chd|inf)\.?$/i.test(w));
+  const count = new Map<string, number>();
+  for (const p of passengers) for (const w of new Set(words(p).map((x) => x.toLowerCase()))) count.set(w, (count.get(w) ?? 0) + 1);
+  const isSurname = (w: string) => passengers.some((p) => p.lastName.toLowerCase() === w);
+  const best = Array.from(count.entries())
+    .filter(([, n]) => n >= 2)
+    .sort((a, b) => b[1] - a[1] || Number(isSurname(b[0])) - Number(isSurname(a[0])))[0]?.[0];
+  if (!best) return passengers;
+  return passengers.map((p) => {
+    const all = words(p);
+    const shared = all.find((w) => w.toLowerCase() === best);
+    if (!shared || p.lastName.toLowerCase() === best) return p;
+    const rest = all.filter((w) => w !== shared);
+    if (!rest.length) return p;
+    return { ...p, lastName: shared, firstName: rest.join(" ") };
+  });
 }
 
 /** The surname written into the first name too ("AFE Efemesan Theresa" / "Theresa"): keep it in one place. */

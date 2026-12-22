@@ -3,7 +3,7 @@ import { describe, it, expect, jest } from "@jest/globals";
 jest.mock("@/modules/travel-assistant/ai/llmClient", () => ({ jsonCompletion: jest.fn() }));
 jest.mock("@/lib/prisma", () => ({ prisma: {} }));
 
-import { matchFlightTime, missingDetails, parseClockTime, to12h, type BookingRequest, fixRepeatedSurname, honorificIntoName } from "../bookingRequest";
+import { matchFlightTime, missingDetails, parseClockTime, to12h, type BookingRequest, fixRepeatedSurname, honorificIntoName, sharedSurname } from "../bookingRequest";
 
 describe("parseClockTime", () => {
   it.each([
@@ -178,5 +178,21 @@ describe("Future Fare and Biz (TDIS, 2026-12-22)", () => {
   it("Biz is business", async () => {
     const { cabinFrom } = await import("../bookingRequest");
     expect(cabinFrom(null, "B Air Peace biz LOS ABV")).toBe("BUSINESS");
+  });
+});
+
+describe("shared surname (TDIS, 2026-12-22)", () => {
+  const p = (firstName: string, lastName: string) => ({ firstName, lastName });
+  it("a name the passengers share is everyone's surname", () => {
+    expect(sharedSurname([p("Ibrahim", "Keshinro"), p("Keshinro", "Gafar")])).toEqual([p("Ibrahim", "Keshinro"), p("Gafar", "Keshinro")]);
+    expect(sharedSurname([p("Ada Bello", "Okafor"), p("Chidi", "Bello"), p("Bello", "Ngozi")])).toEqual([p("Ada Okafor", "Bello"), p("Chidi", "Bello"), p("Ngozi", "Bello")]);
+  });
+  it("changes nothing when no name is shared, or for one passenger", () => {
+    const two = [p("Musa", "Ali"), p("John", "Okoro")];
+    expect(sharedSurname(two)).toEqual(two);
+    expect(sharedSurname([p("Keshinro", "Gafar")])).toEqual([p("Keshinro", "Gafar")]);
+  });
+  it("only the passengers who have the name", () => {
+    expect(sharedSurname([p("Ibrahim", "Keshinro"), p("Keshinro", "Gafar"), p("Musa", "Ali")])).toEqual([p("Ibrahim", "Keshinro"), p("Gafar", "Keshinro"), p("Musa", "Ali")]);
   });
 });
