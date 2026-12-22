@@ -94,3 +94,23 @@ describe("an adult's date of birth when none is given (TDIS, 2026-12-22)", () =>
     for (let i = 0; i < 200; i++) expect(adultBirthDate()).toMatch(/^19(8\d|90)-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/);
   });
 });
+
+describe("the hold picture waits for the page (TDIS, 2026-12-22)", () => {
+  it("settled is exported for the picture and the results", async () => {
+    const mod = await import("../AirPeaceBookOnHold");
+    expect(typeof mod.settled).toBe("function");
+  });
+});
+
+describe("hold pages of Aero and Arik (2026-12-22)", () => {
+  it("time limit with the month as a number, small letters", async () => {
+    const { readHoldPage } = await import("../AirPeaceBookOnHold");
+    expect(readHoldPage("Ticket time limit 23.12.2026 - 00:57").timeLimit).toBe("2026-12-22T23:57:00.000Z");
+    expect(readHoldPage("Ticket Time Limit 21.Dec.2026 - 22:59").timeLimit).toBe("2026-12-21T21:59:00.000Z");
+  });
+  it("a PNR beside ADULT or after PNR:", async () => {
+    const { readHoldPage } = await import("../AirPeaceBookOnHold");
+    expect(readHoldPage("BELLO ADA | MRS | ADULT | QXKZTB").pnr).toBe("QXKZTB");
+    expect(readHoldPage("Booking done. PNR : AB12CD").pnr).toBe("AB12CD");
+  });
+});

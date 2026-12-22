@@ -108,15 +108,22 @@ export interface HoldPage {
   timeLimit: string | null;
 }
 
-/** Reads the TicketPreview page: "TDIS TEST | MR | Adult | 1M2DH6", "TOTAL 122,100.00 NGN", "Ticket Time Limit 21.Dec.2026 - 22:59". */
+/**
+ * Reads the TicketPreview page: "TDIS TEST | MR | Adult | 1M2DH6", "TOTAL
+ * 122,100.00 NGN", "Ticket Time Limit 21.Dec.2026 - 22:59" (Air Peace) or
+ * "Ticket time limit 23.12.2026 - 00:57" (Arik, 2026-12-22).
+ */
 export function readHoldPage(text: string): HoldPage {
-  const pnr = /\|\s*(?:Adult|Child|Infant)\s*\|\s*(?:(?:CHLD|INFT?)\s*\|\s*)?([A-Z0-9]{5,8})\b/i.exec(text)?.[1]?.toUpperCase() ?? null;
+  const pnr =
+    (/\|\s*(?:Adult|Child|Infant|ADT|CHD|INF)\b[^|\n]*\|\s*(?:(?:CHLD|INFT?)\s*\|\s*)?([A-Z0-9]{5,8})\b/i.exec(text)?.[1] ??
+      /\b(?:PNR|Reservation (?:Code|Number|No\.?)|Booking Reference)\s*(?:No\.?|Number|Code)?\s*[:#]?\s*([A-Z0-9]{5,8})\b/i.exec(text)?.[1])
+      ?.toUpperCase() ?? null;
   const totalText = /Total Amount\s*:\s*([\d,]+(?:\.\d+)?)/i.exec(text)?.[1] ?? /\bTOTAL\s+([\d,]+\.\d{2})\s*NGN/.exec(text)?.[1];
   const total = totalText ? Number(totalText.replace(/,/g, "")) : null;
-  const tl = /Ticket Time Limit\s+(\d{1,2})\.([A-Za-z]{3})\.(\d{4})\s*-\s*(\d{1,2}):(\d{2})/.exec(text);
+  const tl = /Ticket Time Limit\s*:?\s*(\d{1,2})[./-]([A-Za-z]{3}|\d{1,2})[./-](\d{4})\s*-?\s*(\d{1,2}):(\d{2})/i.exec(text);
   let timeLimit: string | null = null;
   if (tl) {
-    const month = MONTHS.indexOf(tl[2]!.toUpperCase());
+    const month = /^\d+$/.test(tl[2]!) ? Number(tl[2]) - 1 : MONTHS.indexOf(tl[2]!.toUpperCase());
     if (month >= 0) timeLimit = new Date(Date.UTC(Number(tl[3]), month, Number(tl[1]), Number(tl[4]) - 1, Number(tl[5]))).toISOString();
   }
   return { pnr, total: Number.isFinite(total) ? total : null, timeLimit };
@@ -262,9 +269,13 @@ async function bookInTurn(
       throw new Error(`${NAME} didn't save the booking${why || dialogs.length ? `: ${[...dialogs, why].filter(Boolean).join(" ")}` : "."}`);
     }
     await page.waitForLoadState("networkidle", { timeout: 20_000 }).catch(() => {});
-    await page.getByText(/Ticket Time Limit/).first().waitFor({ state: "visible", timeout: 20_000 }).catch(() => {});
+    await page.getByText(/Ticket Time Limit/i).first().waitFor({ state: "visible", timeout: 20_000 }).catch(() => {});
+    await settled(page); // the passengers and PNR come in after "Please Wait..." (Aero, Arik: read too early, 2026-12-22)
     const text = await page.locator("body").innerText();
     const hold = readHoldPage(text);
+    if (!hold.pnr) {
+      console.warn(`[${logTag(airline)}] no PNR read on ${page.url()}; the page said: ${text.replace(/\s+/g, " ").slice(0, 2500)}`);
+    }
     if (!hold.pnr) throw new Error(`${NAME} moved on to payment but I couldn't read the PNR. Please check the portal before booking again.`);
     console.log(`[${logTag(airline)}] saved, PNR ${hold.pnr}, total ${hold.total}, time limit ${hold.timeLimit}`);
 
@@ -355,6 +366,7 @@ export async function prepareAirPeaceHold(
     }
 
     // --- The flight's classes; the cheapest with a seat for everyone ---
+    await settled(page, 20_000); // the portal's "Please Wait..." layer can cover the results (a click timed out under it, 2026-12-22)
     const block = page.locator(`.flight.${leg.grid}`).filter({ hasText: `${flight.flightNo} |` }).first();
     await block.locator("[id^=flightDetail_][id$=_collapsed]").first().click();
     const rowsLocator = block.locator(".flight-detail-row");
@@ -520,11 +532,45 @@ async function pageErrors(page: Page): Promise<string> {
  * payment below. As TDIS cropped it (2026-12-21).
  */
 async function holdPicture(page: Page): Promise<Buffer> {
-  const bottom = await box(page.getByText(/Ticket Time Limit/).first());
+  await settled(page);
+  const bottom = await box(page.getByText(/Ticket Time Limit/i).first());
   await page.evaluate(() => window.scrollTo(0, 0));
   if (!bottom) return page.screenshot({ fullPage: true });
   const width = page.viewportSize()?.width ?? 1400;
   return page.screenshot({ fullPage: true, clip: { x: 0, y: 0, width, height: bottom.y + bottom.height + 14 } });
+}
+
+/**
+ * The portal greys the page and shows "Please Wait..." while it works; a
+ * picture taken then came out dark (TDIS, 2026-12-22, PNR 1M2ESM). Waits until
+ * the words are gone, nothing dims the page, and the network is quiet (up to
+ * 30 seconds; then the picture is taken anyway).
+ */
+export async function settled(page: Page, timeoutMs = 30_000): Promise<boolean> {
+  await page.waitForLoadState("networkidle", { timeout: timeoutMs }).catch(() => {});
+  const clear = await page
+    .waitForFunction(
+      () => {
+        if (/please\s*wait/i.test(document.body?.innerText ?? "")) return false;
+        const w = window.innerWidth;
+        const h = window.innerHeight;
+        // Anything fixed over most of the screen with a see-through dark or white layer.
+        return !Array.from(document.querySelectorAll("body *")).some((e) => {
+          const cs = getComputedStyle(e);
+          if ((cs.position !== "fixed" && cs.position !== "absolute") || cs.display === "none" || cs.visibility === "hidden" || Number(cs.opacity) === 0) return false;
+          const r = e.getBoundingClientRect();
+          if (r.width < w * 0.8 || r.height < h * 0.8) return false;
+          const bg = cs.backgroundColor;
+          const alpha = /rgba\([^)]*,\s*([\d.]+)\)/.exec(bg)?.[1];
+          return (alpha != null && Number(alpha) > 0 && Number(alpha) < 1) || (Number(cs.opacity) > 0 && Number(cs.opacity) < 1 && bg !== "rgba(0, 0, 0, 0)");
+        });
+      },
+      undefined,
+      { timeout: timeoutMs, polling: 500 }
+    )
+    .then(() => true, () => false);
+  await page.waitForTimeout(800); // the fade-out
+  return clear;
 }
 
 async function box(l: Locator): Promise<{ x: number; y: number; width: number; height: number } | null> {
