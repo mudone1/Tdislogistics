@@ -45,6 +45,7 @@ export const AIRPORT_ALIASES: Record<string, string> = {
   jalingo: "JAL", // Taraba
   gateway: "GWI", // Ogun's Gateway airport
   ogun: "GWI",
+  iperu: "GWI", // the Gateway airport's town
   yenagoa: "BIA",
   ekiti: "EKK",
   anambra: "ANA",
