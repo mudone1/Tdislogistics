@@ -22,11 +22,10 @@ Determine whether it is an ISSUED AIRLINE TICKET or BOOKING/RESERVATION CONFIRMA
 
 This includes NOT JUST a classic e-ticket/boarding-pass design — it very often looks like a screenshot of a booking engine's own webpage, e.g. a green-branded "Manage My Booking" page (Enugu Air and similar carriers on the shared VARS/Videcom booking platform) showing the PNR in large text near the top, a "Manage My Booking" heading with the PNR repeated beside it, flight route/date/time, one or more passenger rows (name, "Adult"/"Child", check-in status), and possibly a "TTL Payment Instructions" / "Outstanding payment" / "Payment Summary" section below — that whole page counts as a ticket/booking confirmation for this purpose (it doesn't need to already be paid/issued — a held booking with a visible PNR and passenger name(s) still counts).
 
-BOOKING ON HOLD (not yet paid or ticketed) — this ALSO counts, even when no passenger name is visible, as long as the PNR is legible:
-- An airline website page saying "Reservation Completed Successfully!" with a "PNR: XXXXXX" button and "You have to confirm your reservation and purchase your tickets until <date>" (Aero, Arik, Air Peace, Ibom and similar Crane booking pages).
-- An airline email titled "Reservation Notification" / "Passenger Itinerary Not Valid for Travel" / "PNR option has been set", with a "Your PNR No" box.
-- Any booking page or email showing a payment time limit / "pay before" / "not valid for travel", with no ticket number issued.
-For these set "onHold": true. For an issued, paid ticket (a ticket number shown, "e-ticket", "ticket issued"), set "onHold": false.
+BOOKING ON HOLD — ONLY these two exact designs (Aero, Arik, Air Peace, Ibom booking sites) count, even when no passenger name is visible, as long as the PNR is legible:
+1. A booking website page with the heading "Reservation Completed Successfully!" (or "Succesfully"), a tick in a circle above it, a "PNR: XXXXXX" button with a copy icon, and the line "You have to confirm your reservation and purchase your tickets until <date>".
+2. An email headed "Reservation Notification" with the subtitle "Passenger Itinerary Not Valid for Travel", the line "Your reservation has been completed PNR option has been set", and the PNR in a "Your PNR No" box.
+For exactly these two designs set "onHold": true. For EVERYTHING else set "onHold": false, including any other held booking, payment page, Manage My Booking page or issued ticket.
 
 A single booking/PNR very often covers MULTIPLE passengers travelling together — list every one shown, not just the first.
 
@@ -39,7 +38,7 @@ It is NOT a ticket for this purpose if:
 - It's a government-issued photo ID card (passport, National ID, driver's license, voter's card) — that's a different document type, handled elsewhere.
 - It's a payment/bank transfer receipt, invoice, or transaction confirmation.
 - It's a flight SEARCH RESULTS page (flight times/prices being compared, no confirmed booking/PNR yet).
-- No passenger name is legible (except a BOOKING ON HOLD with a legible PNR, above), or neither a PNR nor a ticket number is legible.
+- No passenger name is legible (except the two BOOKING ON HOLD designs above with a legible PNR), or neither a PNR nor a ticket number is legible.
 - Any other unrelated image.
 
 If it is NOT a ticket (by this strict definition), return exactly: {"isTicket": false}
@@ -49,7 +48,7 @@ If it IS a ticket, extract:
 - "passengerNames": an array of every passenger's full name exactly as printed, in the order they're listed on the page. A single-passenger booking still returns a one-element array.
 - "pnr": the PNR/booking reference exactly as printed, ONLY if it matches one of the PNR shapes above — otherwise null. Do not guess or force-fit a longer value into this field.
 - "ticketNumber": the ticket/e-ticket number exactly as printed, ONLY if it matches one of the long shapes above — otherwise null.
-- "onHold": true for a BOOKING ON HOLD (above), false otherwise.
+- "onHold": true ONLY for the two BOOKING ON HOLD designs above, false otherwise.
 
 Rules:
 - Never invent or guess a value. If you are not genuinely confident a field is correct and clearly legible, return null for it rather than a low-confidence guess — accuracy matters more than filling every field.
