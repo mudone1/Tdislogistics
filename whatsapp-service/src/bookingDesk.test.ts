@@ -370,6 +370,22 @@ describe("R: reschedule (United, Enugu Air, XeJet, Rano)", () => {
     expect(sent.find((s) => s.image)).toEqual({ chatId: GROUP, text: "Ticket rescheduled as requested", image: true });
   });
 
+  it("no seat left in the ticket's cabin: the group is told, nothing else happens", async () => {
+    for (const [cabin, seats, text] of [
+      ["ECONOMY", 1, "No economy seat available on ABV-LOS, 24 December, 12:05.\n\nKindly advise another date or time."],
+      ["BUSINESS", 2, "No business class seat available on ABV-LOS, 24 December, 12:05 for 2 passengers.\n\nKindly advise another date or time."],
+    ] as const) {
+      const { sent, say, roomSay, api } = setup([]);
+      api.reschedule = vi.fn(async () => ({ status: "noseat" as const, cabin, seats, flight: "ABV - LOS 2026-12-24 12:05" })) as never;
+      await say("R 24 Dec 12pm", { quoted: ticket });
+      await roomSay("1");
+      await vi.advanceTimersByTimeAsync(10);
+      expect(sent.filter((x) => x.chatId === GROUP).map((x) => x.text)).toEqual(["Copy", text]);
+      expect(sent.some((x) => x.image)).toBe(false);
+      expect(api.reschedule).toHaveBeenCalledTimes(1);
+    }
+  });
+
   it("free change, N: 'Aborted' in the control room, nothing to the group", async () => {
     const { sent, say, roomSay, api } = setup([]);
     api.reschedule = vi.fn(async () => ({ status: "free" as const, oldFlight: "UN0595 ABV - LOS", newFlight: "ABV - LOS 2026-12-20" })) as never;

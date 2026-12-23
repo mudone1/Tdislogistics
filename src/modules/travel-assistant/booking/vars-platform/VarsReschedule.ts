@@ -73,6 +73,8 @@ export type RescheduleResult =
   | { status: "free"; oldFlight: string; newFlight: string }
   // No time given (or no flight at the time given) and several flights that day: the group picks one.
   | { status: "choose"; times: string[]; date: string; route: string }
+  // Crane: no seat for everyone in the ticket's cabin on that flight. The group is told.
+  | { status: "noseat"; cabin: "ECONOMY" | "BUSINESS"; flight: string; seats: number }
   | { status: "mail"; lastName: string | null; lastNames: string[]; flights: string[]; route: string | null; time: string | null };
 
 interface TicketLeg {

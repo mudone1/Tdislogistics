@@ -1234,6 +1234,10 @@ app.post("/internal/vars/reschedule", async (req, res) => {
     res.json({ status: "choose", times: r.times, date: r.date, route: r.route });
     return;
   }
+  if (r.status === "noseat") {
+    res.json({ status: "noseat", cabin: r.cabin, flight: r.flight, seats: r.seats });
+    return;
+  }
   if (r.status === "free") {
     res.json({ status: "free", oldFlight: r.oldFlight, newFlight: r.newFlight });
     return;

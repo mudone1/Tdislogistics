@@ -1,12 +1,12 @@
 import { chromium, type Page } from "playwright";
 import { pickLegToChange, type RescheduleRequest } from "../../../booking-desk/rescheduleRequest";
 import { parseFlightQuery } from "../../parser/parseFlightQuery";
-import { botSessionFor, pickFlight, settled } from "../airpeace/AirPeaceBookOnHold";
+import { botSessionFor, settled } from "../airpeace/AirPeaceBookOnHold";
 import { readAvailability } from "../airpeace/AirPeaceSearch";
 import { requireSignedIn, readPortalPage, StaffSignInNeeded } from "../airpeace/savedSession";
 import type { RescheduleResult } from "../vars-platform/VarsReschedule";
 import { CRANE_PORTALS, craneBrowserChannel, type CraneAirline } from "./cranePortals";
-import { parseClassRow, type ClassRow } from "./craneFares";
+import { businessLetters, isBusinessRow, parseClassRow, type ClassRow } from "./craneFares";
 import { craneSignIn, type CraneLogin } from "./craneSignIn";
 
 // Rescheduling a ticket on the Crane agent portals (Air Peace, Aero, Ibom,
@@ -17,13 +17,18 @@ import { craneSignIn, type CraneLogin } from "./craneSignIn";
 //   the flights that day: the flight, its class row, the price, CONTINUE
 //   TicketPreview: the Exchanged / New table and its TOTAL, "I accepted",
 //     "Approve changes and retrieve PNR" / "Buy and Complete Reissue"
-// The class (TDIS, 2026-12-22): the ticket's own class when it has seats,
-// else the next class above it; never a lower one (that downgrades the ticket).
+// The class (TDIS, 2026-12-22 and 2026-12-23): the ticket's own fare when it has
+// seats, else the next cheapest class above it in the same cabin; never a lower
+// one (that downgrades the ticket), never business for economy or the reverse.
+// No seat left in the ticket's cabin: the group is told so.
 // With an amount to pay the bot stops at that table: the picture goes to the
 // group for advice with the amount. With nothing to pay it stops too and the
 // control room is asked Y/N; only after a Y is the whole thing run again with
 // confirmFree, ticking "I accepted" and pressing "Buy and Complete Reissue"
 // (TDIS video 3), and only when the TOTAL still reads 0.00.
+//
+// Arik (TDIS recording, 2026-12-23) goes the same way; its last page says "read
+// and accept" and "Buy and Reissue" instead.
 //
 // Not run against the live portal yet: the steps and words come from the
 // recordings; elements are found by their visible text.
@@ -68,19 +73,60 @@ export function readTicketLegs(rows: { cells: string[]; hasBox: boolean }[]): Cr
 }
 
 /**
- * The fare for the new flight: the ticket's own class when it has a seat for
- * everyone, else the cheapest open fare above that class's price. Never a
- * cheaper one: that would downgrade the ticket (TDIS, 2026-12-22). Null when
- * nothing at or above the class is open.
+ * The ticket's fare code, from the top of the Change Flight page:
+ * "23-DEC-26 W3-725-Y ABV-LOS 12:05-13:20 HK YOWDMPK". Null when not shown.
  */
-export function rescheduleFare(rows: ClassRow[], ticketClass: string, seats: number): ClassRow | null {
-  const sorted = [...rows].sort((a, b) => a.price - b.price);
-  const own = sorted.filter((r) => r.cls === ticketClass);
-  const openOwn = own.find((r) => r.seats >= seats);
-  if (openOwn) return openOwn;
-  if (own.length === 0) throw new Error(`Class ${ticketClass} isn't sold on that flight, so I didn't pick another one. Please check it.`);
-  const floor = own[0]!.price;
-  return sorted.find((r) => r.cls !== ticketClass && r.price > floor && r.seats >= seats) ?? null;
+export function readTicketBasis(text: string, leg: Pick<CraneTicketLeg, "flight" | "cls" | "date">): string | null {
+  const lines = text.matchAll(/\b(\d{2})-[A-Z]{3}-\d{2}\s+([A-Z0-9]{2})-?(\d{2,5})-([A-Z])\s+[A-Z]{3}-[A-Z]{3}\s+[\d:]+\s*-\s*[\d:]+\S*\s+[A-Z]{2}\s+([A-Z0-9]{3,})/g);
+  const hit = Array.from(lines).find((m) => `${m[2]}${m[3]}` === leg.flight && m[4] === leg.cls && m[1] === leg.date.slice(0, 2));
+  return hit?.[5] ?? null;
+}
+
+export type FareChoice =
+  | { kind: "ok"; row: ClassRow }
+  | { kind: "none"; cabin: "ECONOMY" | "BUSINESS" } // nothing open for everyone in the ticket's cabin
+  | { kind: "lower"; cabin: "ECONOMY" | "BUSINESS"; row: ClassRow }; // only cheaper classes than the ticket's are open
+
+/**
+ * The fare for the new flight, always in the ticket's own cabin (TDIS,
+ * 2026-12-22 and 2026-12-23): the ticket's own fare code (Arik lists class Y six
+ * times), else its class, else the next cheapest open class above it. A lower
+ * class is never taken by itself: that would downgrade the ticket.
+ */
+export function rescheduleFare(rows: ClassRow[], ticket: { cls: string; basis?: string | null }, seats: number, airline: CraneAirline): FareChoice {
+  const own = rows.find((r) => !!ticket.basis && r.basis === ticket.basis && r.cls === ticket.cls) ?? null;
+  const sameClass = rows.filter((r) => r.cls === ticket.cls).sort((a, b) => a.price - b.price);
+  const known = own ?? sameClass[0] ?? null;
+  const business = known ? isBusinessRow(known, airline) : businessLetters(airline).has(ticket.cls);
+  const cabin = business ? "BUSINESS" : "ECONOMY";
+  if (own && own.seats >= seats) return { kind: "ok", row: own };
+  const open = rows.filter((r) => r.seats >= seats && isBusinessRow(r, airline) === business).sort((a, b) => a.price - b.price);
+  if (!open.length) return { kind: "none", cabin };
+  // The class isn't listed on that flight: the cabin's cheapest.
+  if (!known) return { kind: "ok", row: open[0]! };
+  const same = own ? undefined : open.find((r) => r.cls === ticket.cls);
+  const next = same ?? open.find((r) => r.price > known.price);
+  return next ? { kind: "ok", row: next } : { kind: "lower", cabin, row: open[open.length - 1]! };
+}
+
+/**
+ * The flight(s) at the asked time: the exact time, else the only time in that
+ * hour ("12pm" is the 12:05). Two flights can leave at the same minute (Arik
+ * W3-734 and W3-736, 18:05), so all of them come back. Empty: ask the group.
+ */
+export function flightsAtTime<T extends { departs: string }>(flights: T[], time: string | null): T[] {
+  const at = (f: T) => f.departs.slice(11, 16);
+  const times = Array.from(new Set(flights.map(at)));
+  if (!time) return times.length === 1 ? flights : [];
+  if (times.includes(time)) return flights.filter((f) => at(f) === time);
+  const sameHour = times.filter((t) => t.slice(0, 2) === time.slice(0, 2));
+  return sameHour.length === 1 ? flights.filter((f) => at(f) === sameHour[0]) : [];
+}
+
+/** "Payment Method - Total Amount : 15000.0 NGN" -> 15000; null when not shown. */
+export function readPaymentAmount(text: string): number | null {
+  const m = /Payment Method\s*-\s*Total Amount\s*:\s*([\d,]+(?:\.\d+)?)/i.exec(text);
+  return m ? Number(m[1]!.replace(/,/g, "")) : null;
 }
 
 /**
@@ -100,6 +146,9 @@ export function bookingSeats(text: string): number {
   const children = Number(/(\d+)\s*Child/i.exec(text)?.[1] ?? 0);
   return Math.max(1, adults + children);
 }
+
+/** The last button: "Buy and Complete Reissue" (Air Peace), "Buy and Reissue" (Arik). */
+const REISSUE = /Buy and (?:Complete )?Reissue/i;
 
 const isoToDmy = (iso: string) => iso.split("-").reverse().join("/");
 
@@ -163,6 +212,8 @@ export async function rescheduleCraneTicket(
     const opened = await page.waitForURL(/SegChangeSearch/i, { timeout: 30_000 }).then(() => true, () => false);
     if (!opened) throw new Error(`${NAME} didn't open Change Flight for ${pnr}${said.length ? `: ${said.join(" ")}` : "."}`);
     await page.waitForLoadState("domcontentloaded").catch(() => {});
+    const basis = readTicketBasis(await page.locator("body").innerText(), leg);
+    console.log(`[${LOG}] ${pnr}: ticket fare ${basis ?? "not shown"}`);
     await fillChangeSearch(page, from, to, request.date, NAME);
     await Promise.all([page.waitForURL(/Availability/i, { timeout: 45_000 }).catch(() => {}), clickText(page, /^\s*Search\s*$/i, "the Search button", true)]);
     await page.waitForLoadState("networkidle", { timeout: 20_000 }).catch(() => {});
@@ -172,22 +223,47 @@ export async function rescheduleCraneTicket(
     // --- The flight and its class ---
     const flights = await readAvailability(page, { from, to, dateISO: request.date });
     if (!flights.length) throw new Error(`No ${NAME} ${from}-${to} flight on ${request.date}.`);
-    const times = flights.map((f) => f.departs.slice(11, 16));
-    let flight = request.time ? pickFlight(flights, request.time) : flights.length === 1 ? flights[0]! : null;
-    if (!flight) {
+    const candidates = flightsAtTime(flights, request.time);
+    if (!candidates.length) {
+      const times = Array.from(new Set(flights.map((f) => f.departs.slice(11, 16))));
       console.log(`[${LOG}] ${pnr}: ${request.time ? `no flight at ${request.time}` : "no time given"} — asking the group (${times.join(", ")})`);
       return { status: "choose", times, date: request.date, route: `${from}-${to}` };
     }
+    // Usually one flight; two at the same minute are both looked at before saying there's no seat.
+    let flight = candidates[0]!;
+    let choice: FareChoice | null = null;
+    let rowIndex = -1;
+    for (const f of candidates) {
+      const listed = page.locator(".flight").filter({ hasText: `${f.flightNo} |` }).first();
+      await listed.locator("[id^=flightDetail_][id$=_collapsed]").first().click().catch(() => {});
+      const lines = listed.locator(".flight-detail-row");
+      await lines.first().waitFor({ state: "attached", timeout: 20_000 });
+      const read = (await lines.allTextContents()).map(parseClassRow);
+      const rows = read.filter((r): r is ClassRow => r != null);
+      console.log(`[${LOG}] ${f.flightNo}: ${rows.map((r) => `${r.cls}${r.seats}=${r.price}`).join(" ")} (ticket ${leg.cls} ${basis ?? ""})`);
+      // Nothing readable isn't "no seat": the group must not be told that.
+      if (!rows.length) throw new Error(`Couldn't read the classes of ${f.flightNo} on ${NAME}, so I stopped.`);
+      const c = rescheduleFare(rows, { cls: leg.cls, basis }, seats, airline);
+      if (!choice || c.kind === "ok" || (choice.kind === "none" && c.kind === "lower")) {
+        choice = c;
+        flight = f;
+        rowIndex = c.kind === "ok" ? read.indexOf(c.row) : -1;
+      }
+      if (c.kind === "ok") break;
+    }
+    const newRoute = `${from} - ${to} ${request.date} ${flight.departs.slice(11, 16)}`;
+    if (!choice || choice.kind === "none") {
+      console.log(`[${LOG}] ${pnr}: no ${choice?.cabin ?? ""} seat on ${flight.flightNo}`);
+      return { status: "noseat", cabin: choice?.cabin ?? "ECONOMY", flight: newRoute, seats };
+    }
+    if (choice.kind === "lower") {
+      throw new Error(`Class ${leg.cls} and the ${choice.cabin.toLowerCase()} classes above it are full on ${flight.flightNo} ${flight.departs.slice(11, 16)}. Only cheaper ones are open (up to ${choice.row.cls}, ${choice.row.priceText}), which would downgrade the ticket, so I stopped.`);
+    }
+    const chosen = choice.row;
     const block = page.locator(".flight").filter({ hasText: `${flight.flightNo} |` }).first();
-    await block.locator("[id^=flightDetail_][id$=_collapsed]").first().click().catch(() => {});
-    const rowsLocator = block.locator(".flight-detail-row");
-    await rowsLocator.first().waitFor({ state: "attached", timeout: 20_000 });
-    const rows = (await rowsLocator.allTextContents()).map(parseClassRow).filter((r): r is ClassRow => r != null);
-    console.log(`[${LOG}] ${flight.flightNo}: ${rows.map((r) => `${r.cls}${r.seats}=${r.price}`).join(" ")} (ticket class ${leg.cls})`);
-    const chosen = rescheduleFare(rows, leg.cls, seats);
-    if (!chosen) throw new Error(`No seat in class ${leg.cls} or any class above it on ${flight.flightNo} ${flight.departs.slice(11, 16)}.`);
-    const row = rowsLocator.filter({ hasText: chosen.basis }).first();
-    await row.locator("text=/NGN/").last().click();
+    const row = block.locator(".flight-detail-row").nth(rowIndex);
+    // The visible price opens the row; its fare button may already be there, hidden.
+    await row.locator("text=/NGN/").filter({ visible: true }).last().click({ timeout: 15_000 });
     const inRow = row.locator(`input[type=submit][value='${chosen.priceText}']`);
     const pick = (await inRow.count()) ? inRow.first() : block.locator(`input[type=submit][value='${chosen.priceText}']`).first();
     await pick.waitFor({ state: "visible", timeout: 15_000 });
@@ -202,9 +278,13 @@ export async function rescheduleCraneTicket(
     if (/RezvPaxEntry/.test(page.url())) throw new Error(`${NAME} asked for the passengers again instead of the change's price, so I stopped.`);
     await page.getByText(/Exchanged/i).first().waitFor({ state: "visible", timeout: 30_000 });
     await settled(page);
-    const total = readExchangeTotal(await page.locator("body").innerText());
+    const priceText = await page.locator("body").innerText();
+    const table = readExchangeTotal(priceText);
+    // The page's own "Total Amount" to pay wins when the table says nothing is due.
+    const total = table === 0 ? readPaymentAmount(priceText) ?? 0 : table;
     console.log(`[${LOG}] ${pnr}: change total ${total ?? "not shown"}`);
     if (total == null) throw new Error(`${pnr}: couldn't read the change's TOTAL, so I stopped. ${said.join(" ")}`.trim());
+    if (total < 0) throw new Error(`${pnr}: the change shows a refund (${total.toLocaleString("en-US")} NGN), so I stopped. Please check it.`);
     if (total > 0) return { status: "quote", amount: total, screenshot: await changePicture(page), flight: flightLine };
 
     const newFlight = `${from} - ${to} ${flightLine}`;
@@ -216,24 +296,25 @@ export async function rescheduleCraneTicket(
     // --- Nothing to pay and the control room said Y: reissue ---
     const accepted = await page.evaluate(() => {
       const holder = Array.from(document.querySelectorAll<HTMLElement>("label, div, span")).find(
-        (e) => /I accepted/i.test(e.textContent ?? "") && e.querySelector("input[type=checkbox]") && (e.textContent ?? "").length < 120
+        (e) => /I accepted|read and accept/i.test(e.textContent ?? "") && e.querySelector("input[type=checkbox]") && (e.textContent ?? "").length < 120
       );
       const box = holder?.querySelector<HTMLInputElement>("input[type=checkbox]");
       if (!box) return false;
       if (!box.checked) box.click();
       return box.checked;
     });
-    if (!accepted) throw new Error(`${pnr}: couldn't tick "I accepted" on the change page, so I stopped.`);
-    const reissue = page.locator("a, button, input[type=submit], input[type=button]", { hasText: /Buy and Complete Reissue/i }).first();
-    const reissueInput = page.locator("input[value*='Complete Reissue' i]").first();
+    if (!accepted) throw new Error(`${pnr}: couldn't tick "I accepted" / "read and accept" on the change page, so I stopped.`);
+    const reissue = page.locator("a, button, input[type=submit], input[type=button]", { hasText: REISSUE }).first();
+    const reissueInput = page.locator("input[value*='Complete Reissue' i], input[value*='Buy and Reissue' i]").first();
     const button = (await reissue.count()) ? reissue : reissueInput;
-    if (!(await button.count())) throw new Error(`${pnr}: no "Buy and Complete Reissue" button, so I stopped.`);
-    if (readExchangeTotal(await page.locator("body").innerText()) !== 0) throw new Error(`${pnr}: the change no longer shows 0.00, so I stopped.`);
+    if (!(await button.count())) throw new Error(`${pnr}: no "Buy and Reissue" button, so I stopped.`);
+    const lastLook = await page.locator("body").innerText();
+    if (readExchangeTotal(lastLook) !== 0 || (readPaymentAmount(lastLook) ?? 0) !== 0) throw new Error(`${pnr}: the change no longer shows 0.00, so I stopped.`);
     await button.click();
     await page.waitForLoadState("networkidle", { timeout: 45_000 }).catch(() => {});
     await settled(page);
     const after = await page.locator("body").innerText();
-    if (/Buy and Complete Reissue/i.test(after) && /Exchanged/i.test(after)) {
+    if (REISSUE.test(after) && /Exchanged/i.test(after)) {
       throw new Error(`${pnr}: ${NAME} didn't complete the reissue. ${said.join(" ")}`.trim());
     }
     console.log(`[${LOG}] ${pnr}: reissued on ${flight.flightNo} ${flightLine}`);
@@ -361,12 +442,23 @@ async function fillChangeSearch(page: Page, from: string, to: string, dateISO: s
   await page.waitForTimeout(800);
 }
 
-/** The change's price page from the top down to the end of the TOTAL table: what the group needs to advise. */
+/**
+ * The change's price page from the top down to "Payment Method - Total Amount"
+ * (TDIS's own picture, 2026-12-23), or to the end of the TOTAL table when that
+ * line isn't there. The payment choices below it stay out.
+ */
 async function changePicture(page: Page): Promise<Buffer> {
   await page.evaluate(() => window.scrollTo(0, 0));
   const bottom = await page.evaluate(() => {
     const tables = Array.from(document.querySelectorAll("table")).filter((t) => /Exchanged/i.test(t.textContent ?? ""));
-    const t = tables[tables.length - 1];
+    const amounts = Array.from(document.querySelectorAll<HTMLElement>("h1, h2, h3, h4, h5, h6, p, span, label, div")).filter(
+      (e) => /^\s*Payment Method\s*-\s*Total Amount\s*:[^\n]*NGN\s*$/i.test(e.innerText ?? "") && e.offsetParent !== null
+    );
+    // The portal's footer is stuck to the window: it would cover part of the picture.
+    for (const e of Array.from(document.querySelectorAll<HTMLElement>("body *"))) {
+      if (getComputedStyle(e).position === "fixed" && e.getBoundingClientRect().top > window.innerHeight / 2) e.style.visibility = "hidden";
+    }
+    const t = amounts[amounts.length - 1] ?? tables[tables.length - 1];
     if (!t) return null;
     const r = t.getBoundingClientRect();
     return r.bottom + window.scrollY;

@@ -184,6 +184,7 @@ export interface DeskApi {
     | { status: "quote" | "done"; amount: number; screenshot: Buffer | null }
     | { status: "mail"; lastName: string | null; lastNames?: string[]; flights: string[]; route: string | null; time: string | null }
     | { status: "free"; oldFlight: string; newFlight: string }
+    | { status: "noseat"; cabin: "ECONOMY" | "BUSINESS"; flight: string; seats: number }
     | { status: "choose"; times: string[]; date: string; route: string }
   >;
 }
@@ -1874,6 +1875,12 @@ export class BookingDesk {
           req.chatId,
           [`Available flights, ${done.route}, ${shortDate(done.date)}:`, ...done.times.map((t, i) => `${i + 1}. ${t}`), "", say("desk.r_times_footer")].join("\n")
         );
+        return;
+      }
+      if (done.status === "noseat") {
+        // The ticket's cabin is full on that flight: the group is told (TDIS, 2026-12-23).
+        const flight = `${newFlightLine(done.flight)}${done.seats > 1 ? ` for ${done.seats} passengers` : ""}`;
+        await this.io.sendText(req.chatId, say(done.cabin === "BUSINESS" ? "desk.r_no_business" : "desk.r_no_economy", { flight }));
         return;
       }
       if (done.status === "free") {

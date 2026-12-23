@@ -201,7 +201,10 @@ export const bookingDeskApi: DeskApi = {
     });
     const body = (await res.json().catch(() => null)) as {
       error?: string;
-      status?: "quote" | "done" | "mail" | "free" | "choose";
+      status?: "quote" | "done" | "mail" | "free" | "choose" | "noseat";
+      cabin?: "ECONOMY" | "BUSINESS";
+      flight?: string;
+      seats?: number;
       times?: string[];
       date?: string;
       oldFlight?: string;
@@ -216,6 +219,7 @@ export const bookingDeskApi: DeskApi = {
     } | null;
     if (!res.ok || !body?.status) throw new Error(body?.error || `Reschedule returned HTTP ${res.status}`);
     if (body.status === "choose") return { status: "choose", times: body.times ?? [], date: body.date ?? "", route: body.route ?? "" };
+    if (body.status === "noseat") return { status: "noseat", cabin: body.cabin ?? "ECONOMY", flight: body.flight ?? "", seats: body.seats ?? 1 };
     if (body.status === "free") return { status: "free", oldFlight: body.oldFlight ?? "", newFlight: body.newFlight ?? "" };
     if (body.status === "mail") return { status: "mail", lastName: body.lastName ?? null, lastNames: body.lastNames ?? [], flights: body.flights ?? [], route: body.route ?? null, time: body.time ?? null };
     return { status: body.status, amount: body.amount ?? 0, screenshot: body.screenshot ? Buffer.from(body.screenshot, "base64") : null };
