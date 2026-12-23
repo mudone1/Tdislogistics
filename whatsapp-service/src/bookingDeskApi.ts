@@ -162,13 +162,17 @@ export const bookingDeskApi: DeskApi = {
     return body;
   },
 
-  async craneBalanceUpdate() {
+  async craneBalanceUpdate(chatJid?: string, channelId?: string) {
+    // With the chat: the connector answers at once and sends the message to
+    // the chat itself when every airline is read (TDIS, 2026-12-23).
     const res = await fetch(`${connectorBase()}/internal/crane/balance-update`, {
       method: "POST",
-      headers: headers(),
-      signal: AbortSignal.timeout(10 * 60_000), // four portals, each waiting its turn
+      headers: { ...headers(), "content-type": "application/json" },
+      body: JSON.stringify(chatJid ? { chatJid, channelId } : {}),
+      signal: AbortSignal.timeout(chatJid ? 30_000 : 10 * 60_000),
     });
-    const body = (await res.json().catch(() => null)) as { text?: string; error?: string } | null;
+    const body = (await res.json().catch(() => null)) as { text?: string; queued?: boolean; error?: string } | null;
+    if (body?.queued) return null;
     if (!res.ok || !body?.text) throw new Error(body?.error || `Balance update returned HTTP ${res.status}`);
     return body.text;
   },

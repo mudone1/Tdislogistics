@@ -8,6 +8,7 @@ import makeWASocket, {
   proto,
 } from "@whiskeysockets/baileys";
 import qrcode from "qrcode-terminal";
+import { CHANNEL_ID } from "./monitoring";
 import { LoginPool, filePoolStore } from "./loginPool";
 import { fileWatchStore, isBareMonitorTrigger, isMonitorTrigger } from "./seatWatch";
 import P from "pino";
@@ -817,9 +818,11 @@ export async function connectWhatsApp(): Promise<void> {
           workflow = "BALANCE";
           markInbound(inboundId, "ANSWERED", "balance_update");
           await sender.sendText(chatId, "Copy");
+          // The connector sends the message to this chat itself once every
+          // airline is read (TDIS, 2026-12-23); text back only from an older connector.
           void bookingDeskApi
-            .craneBalanceUpdate()
-            .then((text) => sender.sendText(chatId, text))
+            .craneBalanceUpdate(chatId, CHANNEL_ID)
+            .then((text) => (text ? sender.sendText(chatId, text) : undefined))
             .catch((err) => {
               console.error("[balance-update] failed:", err);
               return sender.sendText(chatId, "Balance update failed, please try again in a few minutes.");

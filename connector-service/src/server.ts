@@ -871,6 +871,15 @@ const VARS_BALANCE_AIRLINES = [
  * office Airlines tab (TDIS, 2026-12-23). United (USF) is read but not saved:
  * the tab has no tile for it.
  */
+/** One airline's read may take at most this long, so a slow site can't hold up the others (TDIS, 2026-12-23). */
+const BALANCE_READ_LIMIT_MS = 2 * 60_000;
+function withinLimit<T>(work: Promise<T>, airline: string): Promise<T> {
+  return Promise.race([
+    work,
+    new Promise<T>((_, reject) => setTimeout(() => reject(new Error(`${airline}'s site took over 2 minutes`)), BALANCE_READ_LIMIT_MS).unref?.()),
+  ]);
+}
+
 async function readAndSaveBalance(airline: string): Promise<number> {
   const started = Date.now();
   const runId = `balance-${started}`;
@@ -880,14 +889,14 @@ async function readAndSaveBalance(airline: string): Promise<number> {
     if (isCraneAirline(airline)) {
       const login = await craneLogin(airline);
       if (!login) throw new Error("no usable login saved");
-      amount = await inTurn(() => fetchCraneBalance(airline, login), 2 * 60_000, airline);
+      amount = await withinLimit(inTurn(() => fetchCraneBalance(airline, login), 2 * 60_000, airline), airline);
     } else {
       const v = VARS_BALANCE_AIRLINES.find((a) => a.login === airline);
       if (!v) throw new Error(`no balance reader for ${airline}`);
       const cred = (await UserCredentialRepository.listByAirline(airline as never)).find((c) => c.encryptedUsername && c.encryptedPassword);
       if (!cred) throw new Error("no login saved");
       const login = { username: decryptSecret(cred.encryptedUsername!), password: decryptSecret(cred.encryptedPassword!) };
-      const result = await inTurn(() => ConnectorRegistry.create(v.reader).runFullSync(login, runId), 3 * 60_000, v.reader);
+      const result = await withinLimit(inTurn(() => ConnectorRegistry.create(v.reader).runFullSync(login, runId), 3 * 60_000, v.reader), airline);
       if (result.status !== "SUCCESS" || !result.balance) throw new Error(result.error ?? "no balance");
       amount = result.balance.totalBalance;
     }
@@ -967,9 +976,30 @@ app.post("/internal/balance/refresh", (req, res) => {
   })();
 });
 
-// POST — "bal update" in the deposit group: { text }.
-app.post("/internal/crane/balance-update", async (_req, res) => {
-  res.json({ text: await balanceUpdateText() });
+// POST — "bal update" in the deposit group.
+// { chatJid, channelId } (TDIS, 2026-12-23): answered at once with
+// { queued: true }; the message is sent to that chat through the outbox when
+// every airline has been read. Reading takes several minutes, and a request
+// held that long was cut off (HTTP 502) and staff got "Balance update failed".
+// Without chatJid (older bots): { text } when done, as before.
+app.post("/internal/crane/balance-update", async (req, res) => {
+  const { chatJid, channelId } = (req.body ?? {}) as { chatJid?: string; channelId?: string };
+  if (!chatJid) {
+    res.json({ text: await balanceUpdateText() });
+    return;
+  }
+  res.status(202).json({ queued: true });
+  const send = (text: string, kind: string) =>
+    reportsDb.waOutbox.create({
+      data: { channelId: channelId || "second", chatJid, workflow: "BALANCE", payload: { kind: "text", text }, dedupeKey: `balance-${kind}-${Date.now()}`, priority: 5 },
+    });
+  try {
+    await send(await balanceUpdateText(), "req");
+    console.log("[balance-update] requested balance update queued");
+  } catch (err) {
+    console.error("[balance-update] requested run failed:", err);
+    await send("Balance update failed, please try again in a few minutes.", "failed").catch(() => {});
+  }
 });
 
 /**
