@@ -47,7 +47,9 @@ export default function AirlinesSection() {
 
   useEffect(() => {
     let cancelled = false;
-    fetch("/api/balances", { cache: "no-store" })
+    // Every minute too: the bot reads an airline's balance again after each
+    // issuance, and the tile shows it without a reload (TDIS, 2026-12-23).
+    const load = () => fetch("/api/balances", { cache: "no-store" })
       .then((res) => res.json())
       .then((data) => {
         if (!cancelled && Array.isArray(data.balances)) {
@@ -68,8 +70,11 @@ export default function AirlinesSection() {
       .catch(() => {
         /* tiles just show "Not yet synced" — no separate error state needed here */
       });
+    load();
+    const timer = setInterval(load, 60_000);
     return () => {
       cancelled = true;
+      clearInterval(timer);
     };
   }, []);
 

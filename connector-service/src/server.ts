@@ -866,33 +866,61 @@ const VARS_BALANCE_AIRLINES = [
   { login: "ENUGU", reader: "ENUGU", name: "Enugu Air" },
   { login: "XEJET", reader: "XEJET", name: "XeJet" },
 ] as const;
+/**
+ * One airline's balance, read from its agent site and saved to the back
+ * office Airlines tab (TDIS, 2026-12-23). United (USF) is read but not saved:
+ * the tab has no tile for it.
+ */
+async function readAndSaveBalance(airline: string): Promise<number> {
+  const started = Date.now();
+  const runId = `balance-${started}`;
+  let amount: number | null = null;
+  let error: string | undefined;
+  try {
+    if (isCraneAirline(airline)) {
+      const login = await craneLogin(airline);
+      if (!login) throw new Error("no usable login saved");
+      amount = await inTurn(() => fetchCraneBalance(airline, login), 2 * 60_000, airline);
+    } else {
+      const v = VARS_BALANCE_AIRLINES.find((a) => a.login === airline);
+      if (!v) throw new Error(`no balance reader for ${airline}`);
+      const cred = (await UserCredentialRepository.listByAirline(airline as never)).find((c) => c.encryptedUsername && c.encryptedPassword);
+      if (!cred) throw new Error("no login saved");
+      const login = { username: decryptSecret(cred.encryptedUsername!), password: decryptSecret(cred.encryptedPassword!) };
+      const result = await inTurn(() => ConnectorRegistry.create(v.reader).runFullSync(login, runId), 3 * 60_000, v.reader);
+      if (result.status !== "SUCCESS" || !result.balance) throw new Error(result.error ?? "no balance");
+      amount = result.balance.totalBalance;
+    }
+    return amount;
+  } catch (err) {
+    error = err instanceof Error ? err.message : String(err);
+    throw err;
+  } finally {
+    if (airline !== "UNITED_USF") {
+      await AirlineWalletRepository.recordSyncResult(
+        { airline: airline as never, status: amount != null ? "SUCCESS" : "FAILED", ...(amount != null ? { balance: { totalBalance: amount, currency: "NGN" } } : {}), error, durationMs: Date.now() - started, runId, initiatedBy: "bot" },
+        "BotBalanceRead",
+        "SCHEDULED"
+      ).catch((e) => console.warn(`[balance] couldn't save ${airline}'s balance: ${e}`));
+    }
+  }
+}
+
 function balanceUpdateText(): Promise<string> {
   // Asked twice while it runs: one run, the same answer.
   balanceRun ??= (async () => {
     const lines: string[] = [];
-    for (const airline of CRANE_AIRLINES.filter(isCraneAirline)) {
-      const name = CRANE_PORTALS[airline].name;
+    // Air Peace, Aero, Ibom, Arik; then United, United (USF), Rano, Enugu Air
+    // and XeJet ("Agent Credit Limit", closed with Cancel). Each is saved to
+    // the Airlines tab as it's read.
+    const all = [
+      ...CRANE_AIRLINES.filter(isCraneAirline).map((a) => ({ airline: a as string, name: CRANE_PORTALS[a].name })),
+      ...VARS_BALANCE_AIRLINES.map((v) => ({ airline: v.login as string, name: v.name })),
+    ];
+    for (const { airline, name } of all) {
       try {
-        const login = await craneLogin(airline);
-        if (!login) throw new Error("no usable login saved");
-        const balance = await inTurn(() => fetchCraneBalance(airline, login), 2 * 60_000, airline);
+        const balance = await readAndSaveBalance(airline);
         lines.push(`${name} - ${Math.round(balance).toLocaleString("en-US")}`);
-      } catch (err) {
-        console.warn(`[balance-update] ${airline} failed: ${err instanceof Error ? err.message : String(err)}`);
-        lines.push(`${name} - couldn't read`);
-      }
-    }
-    // United, Rano, Enugu Air and XeJet (TDIS, 2026-12-22): "Agent Credit
-    // Limit" in Account → Replenish Account, closed with Cancel.
-    for (const { login: airline, reader, name } of VARS_BALANCE_AIRLINES) {
-      const connector = ConnectorRegistry.create(reader);
-      try {
-        const cred = (await UserCredentialRepository.listByAirline(airline as never)).find((c) => c.encryptedUsername && c.encryptedPassword);
-        if (!cred) throw new Error("no login saved");
-        const login = { username: decryptSecret(cred.encryptedUsername!), password: decryptSecret(cred.encryptedPassword!) };
-        const result = await inTurn(() => connector.runFullSync(login, `balance-${Date.now()}`), 3 * 60_000, reader);
-        if (result.status !== "SUCCESS" || !result.balance) throw new Error(result.error ?? "no balance");
-        lines.push(`${name} - ${Math.round(result.balance.totalBalance).toLocaleString("en-US")}`);
       } catch (err) {
         console.warn(`[balance-update] ${airline} failed: ${err instanceof Error ? err.message : String(err)}`);
         lines.push(`${name} - couldn't read`);
@@ -906,6 +934,38 @@ function balanceUpdateText(): Promise<string> {
   });
   return balanceRun;
 }
+
+// POST { airline } — a ticket was issued on this airline (TDIS, 2026-12-23):
+// its balance is read again and saved to the Airlines tab, nothing posted to
+// any group. Answers at once; several issuances close together share one read.
+const balanceRefresh = new Map<string, { running: boolean; again: boolean }>();
+app.post("/internal/balance/refresh", (req, res) => {
+  const airline = String((req.body ?? {}).airline ?? "").toUpperCase();
+  if (!isCraneAirline(airline) && !VARS_BALANCE_AIRLINES.some((v) => v.login === airline)) {
+    res.status(400).json({ error: `no balance reader for "${airline}"` });
+    return;
+  }
+  const state = balanceRefresh.get(airline) ?? { running: false, again: false };
+  balanceRefresh.set(airline, state);
+  res.status(202).json({ ok: true });
+  if (state.running) {
+    state.again = true;
+    return;
+  }
+  state.running = true;
+  void (async () => {
+    do {
+      state.again = false;
+      try {
+        const amount = await readAndSaveBalance(airline);
+        console.log(`[balance] ${airline} after issuance: ${Math.round(amount).toLocaleString("en-US")}`);
+      } catch (err) {
+        console.warn(`[balance] ${airline} after issuance failed: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    } while (state.again);
+    state.running = false;
+  })();
+});
 
 // POST — "bal update" in the deposit group: { text }.
 app.post("/internal/crane/balance-update", async (_req, res) => {

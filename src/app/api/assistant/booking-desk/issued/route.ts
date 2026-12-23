@@ -1,4 +1,5 @@
 import { bookingDeskAuthorized, unauthorized } from "@/modules/booking-desk/internalAuth";
+import { prisma } from "@/modules/airline-connectors/storage/prismaClient";
 import { airlineOfPnr, chatHasOpenDeskBookings, readIssuedTicket, recordIssuedTicket } from "@/modules/booking-desk/issuedTicket";
 
 export const maxDuration = 60;
@@ -20,6 +21,24 @@ export async function GET(req: Request) {
 // POST { image: data URL } — reads the picture; when it is an issued ticket
 // whose PNR the desk booked, records it. Returns { status, pnr? }:
 // recorded | already | no_match | not_ticket. Silent on the WhatsApp side.
+async function refreshBalanceAfterIssuance(jobId: string): Promise<void> {
+  try {
+    const job = await prisma.bookingJob.findUnique({ where: { id: jobId }, select: { airline: true } });
+    const base = process.env.CONNECTOR_SERVICE_URL;
+    if (!job?.airline || !base) return;
+    // The connector answers at once and reads the balance on its own time.
+    const res = await fetch(`${base}/internal/balance/refresh`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-internal-api-key": process.env.CONNECTOR_SERVICE_API_KEY ?? "" },
+      body: JSON.stringify({ airline: job.airline }),
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!res.ok && res.status !== 400) console.warn(`[booking-desk] balance refresh for ${job.airline}: HTTP ${res.status}`);
+  } catch (err) {
+    console.warn("[booking-desk] balance refresh after issuance failed:", err);
+  }
+}
+
 export async function POST(req: Request) {
   if (!bookingDeskAuthorized(req)) return unauthorized();
   // readOnly: just the PNR on the ticket ("open tkt" replying to a ticket picture); nothing recorded.
@@ -35,7 +54,11 @@ export async function POST(req: Request) {
         surnames: ticket.surnames ?? [],
         flights: ticket.flights ?? [],
       });
-    return Response.json(await recordIssuedTicket(ticket));
+    const recorded = await recordIssuedTicket(ticket);
+    // A new issuance: that airline's balance is read again for the back
+    // office Airlines tab, never posted to a group (TDIS, 2026-12-23).
+    if (recorded.status === "recorded") await refreshBalanceAfterIssuance(recorded.jobId);
+    return Response.json(recorded);
   } catch (err) {
     console.error("[booking-desk] issued-ticket read failed:", err);
     return Response.json({ status: "error", error: err instanceof Error ? err.message : String(err) }, { status: 502 });
