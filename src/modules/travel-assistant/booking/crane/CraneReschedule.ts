@@ -214,7 +214,7 @@ export async function rescheduleCraneTicket(
     await page.waitForLoadState("domcontentloaded").catch(() => {});
     const basis = readTicketBasis(await page.locator("body").innerText(), leg);
     console.log(`[${LOG}] ${pnr}: ticket fare ${basis ?? "not shown"}`);
-    await fillChangeSearch(page, from, to, request.date, NAME);
+    await fillChangeSearch(page, from, to, request.date, NAME, [oldFrom!, oldTo!]);
     await Promise.all([page.waitForURL(/Availability/i, { timeout: 45_000 }).catch(() => {}), clickText(page, /^\s*Search\s*$/i, "the Search button", true)]);
     await page.waitForLoadState("networkidle", { timeout: 20_000 }).catch(() => {});
     requireSignedIn(await readPortalPage(page), NAME);
@@ -393,52 +393,90 @@ async function clickText(page: Page, text: RegExp, what: string, inMain = false)
   if (!clicked) throw new Error(`Couldn't find ${what}`);
 }
 
-/** The Change Flight form: From, To ("ABV - Abuja"), One way, Departure Date (dd/mm/yyyy). */
-async function fillChangeSearch(page: Page, from: string, to: string, dateISO: string, NAME: string): Promise<void> {
+/**
+ * Chooses an airport in the Change Flight form's From or To list. The page can
+ * hold other airport lists too (Air Peace has three, 2026-12-23), so the list is
+ * told by its name, by showing the ticket's own airport, by being visible and by
+ * its place; one that is clearly the other end's is never used. Returns the text
+ * chosen (null: not offered there) and what every list held, for the log.
+ */
+async function chooseAirport(page: Page, end: 0 | 1, code: string, was: [string, string]): Promise<{ got: string | null; lists: string[] }> {
   // No helper functions inside: the page code stays one plain function (a bundler's name helpers don't exist in the page).
-  const set = await page.evaluate(
-    ({ from, to, date }) => {
+  return page.evaluate(
+    ({ end, code, was }) => {
       const jq = (window as unknown as { jQuery?: (el: Element) => { trigger: (e: string) => unknown } }).jQuery;
-      const selects = Array.from(document.querySelectorAll<HTMLSelectElement>("select")).filter((s) =>
+      const names = [/dep|from|orig/i, /arr|dest|(^|[^a-z])to([^a-z]|$)|toPort/i];
+      const all = Array.from(document.querySelectorAll<HTMLSelectElement>("select")).filter((s) =>
         Array.from(s.options).some((o) => /^[A-Z]{3}\s*-\s*\S/.test(o.text.trim()))
       );
-      const got: (string | null)[] = [null, null];
-      const codes = [from, to];
-      for (let k = 0; k < 2; k++) {
-        const sel = selects[k];
-        if (!sel) continue;
-        const code = codes[k]!;
+      const lists: string[] = [];
+      let best: { sel: HTMLSelectElement; opt: HTMLOptionElement; score: number } | null = null;
+      for (let i = 0; i < all.length; i++) {
+        const sel = all[i]!;
+        const shown = (sel.options[sel.selectedIndex]?.text ?? "").trim().toUpperCase();
         const opt = Array.from(sel.options).find((o) => {
           const t = o.text.trim().toUpperCase();
           return o.value.toUpperCase() === code || t.startsWith(code + " ") || t.startsWith(code + "-");
         });
-        if (!opt) continue;
-        sel.value = opt.value;
-        sel.dispatchEvent(new Event("change", { bubbles: true }));
-        if (jq) jq(sel).trigger("change");
-        got[k] = opt.text.trim();
+        const name = sel.id + " " + sel.name;
+        const visible = sel.offsetParent !== null;
+        const score =
+          (names[end]!.test(name) ? 4 : 0) - (names[1 - end]!.test(name) && !names[end]!.test(name) ? 6 : 0) +
+          (visible ? 2 : 0) + (shown.startsWith(was[end]!) ? 2 : 0) - (shown.startsWith(was[1 - end]!) ? 4 : 0) + (i === end ? 1 : 0);
+        lists.push(`${name.trim() || "list " + (i + 1)}${visible ? "" : " (hidden)"} shows "${shown}", ${sel.options.length} options${opt ? "" : `, no ${code}`}: ${Array.from(sel.options).slice(0, 25).map((o) => o.text.trim().slice(0, 3)).join(" ")}`);
+        if (opt && score >= 3 && (!best || score > best.score)) best = { sel, opt, score };
       }
-      const oneWay = Array.from(document.querySelectorAll<HTMLInputElement>("input[type=radio]")).find((r) =>
-        /one\s*way/i.test((r.parentElement?.textContent ?? "") + (r.nextSibling?.textContent ?? "") + r.value)
-      );
-      if (oneWay && !oneWay.checked) oneWay.click();
-      const dep = Array.from(document.querySelectorAll<HTMLInputElement>("input[type=text], input:not([type])")).find(
-        (inp) => /^\d{2}\/\d{2}\/\d{4}$/.test(inp.value) && inp.offsetParent !== null
-      );
-      if (dep) {
-        dep.value = date;
-        dep.dispatchEvent(new Event("input", { bubbles: true }));
-        dep.dispatchEvent(new Event("change", { bubbles: true }));
-        if (jq) jq(dep).trigger("change");
+      if (!best) return { got: null, lists };
+      if (best.sel.value !== best.opt.value || !best.opt.selected) {
+        best.sel.value = best.opt.value;
+        best.sel.dispatchEvent(new Event("change", { bubbles: true }));
+        if (jq) jq(best.sel).trigger("change");
       }
-      return { gotFrom: got[0], gotTo: got[1], date: dep?.value ?? null, selects: selects.length };
+      return { got: best.opt.text.trim(), lists };
     },
-    { from, to, date: isoToDmy(dateISO) }
+    { end, code, was }
   );
-  if (!set.gotFrom || !set.gotTo) {
-    throw new Error(`${NAME}'s Change Flight page didn't take ${!set.gotFrom ? from : to} (found ${set.selects} airport lists), so I stopped.`);
+}
+
+/** The Change Flight form: From, To ("ABV - Abuja"), One way, Departure Date (dd/mm/yyyy). */
+async function fillChangeSearch(page: Page, from: string, to: string, dateISO: string, NAME: string, was: [string, string]): Promise<void> {
+  for (const [end, code] of [[0, from], [1, to]] as const) {
+    let pick = await chooseAirport(page, end, code, was);
+    // The To list is rebuilt for the chosen From: it can take a moment to offer the airport.
+    for (let i = 0; !pick.got && i < 6; i++) {
+      await page.waitForTimeout(1_000);
+      pick = await chooseAirport(page, end, code, was);
+    }
+    if (!pick.got) {
+      console.log(`[crane-reschedule] ${NAME} Change Flight lists: ${pick.lists.join(" | ")}`);
+      throw new Error(`${NAME}'s Change Flight page doesn't offer ${code} under ${end === 0 ? "From" : "To"} (ticket ${was.join("-")}), so I stopped. Nothing was changed.`);
+    }
+    if (code !== was[end]) await page.waitForTimeout(1_500);
   }
-  if (set.date !== isoToDmy(dateISO)) throw new Error(`${NAME}'s Change Flight page didn't take the date, so I stopped.`);
+  // Filling To mustn't have put From back.
+  const fromNow = await page.evaluate(
+    (code) => Array.from(document.querySelectorAll<HTMLSelectElement>("select")).some((s) => (s.options[s.selectedIndex]?.text ?? "").trim().toUpperCase().startsWith(code)),
+    from
+  );
+  if (!fromNow) throw new Error(`${NAME}'s Change Flight page didn't keep ${from} under From, so I stopped. Nothing was changed.`);
+  const date = await page.evaluate((date) => {
+    const jq = (window as unknown as { jQuery?: (el: Element) => { trigger: (e: string) => unknown } }).jQuery;
+    const oneWay = Array.from(document.querySelectorAll<HTMLInputElement>("input[type=radio]")).find((r) =>
+      /one\s*way/i.test((r.parentElement?.textContent ?? "") + (r.nextSibling?.textContent ?? "") + r.value)
+    );
+    if (oneWay && !oneWay.checked) oneWay.click();
+    const dep = Array.from(document.querySelectorAll<HTMLInputElement>("input[type=text], input:not([type])")).find(
+      (inp) => /^\d{2}\/\d{2}\/\d{4}$/.test(inp.value) && inp.offsetParent !== null
+    );
+    if (dep) {
+      dep.value = date;
+      dep.dispatchEvent(new Event("input", { bubbles: true }));
+      dep.dispatchEvent(new Event("change", { bubbles: true }));
+      if (jq) jq(dep).trigger("change");
+    }
+    return dep?.value ?? null;
+  }, isoToDmy(dateISO));
+  if (date !== isoToDmy(dateISO)) throw new Error(`${NAME}'s Change Flight page didn't take the date, so I stopped.`);
   await page.waitForTimeout(800);
 }
 
