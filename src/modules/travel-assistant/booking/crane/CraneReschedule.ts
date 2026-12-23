@@ -394,71 +394,131 @@ async function clickText(page: Page, text: RegExp, what: string, inMain = false)
 }
 
 /**
- * Chooses an airport in the Change Flight form's From or To list. The page can
- * hold other airport lists too (Air Peace has three, 2026-12-23), so the list is
+ * Which of the page's lists are From and To. The page can hold other airport
+ * lists too (Air Peace: depPort, arrPort and depPortExt, 2026-12-23), so each is
  * told by its name, by showing the ticket's own airport, by being visible and by
- * its place; one that is clearly the other end's is never used. Returns the text
- * chosen (null: not offered there) and what every list held, for the log.
+ * its place. Read before anything is changed. -1: not found.
  */
-async function chooseAirport(page: Page, end: 0 | 1, code: string, was: [string, string]): Promise<{ got: string | null; lists: string[] }> {
+async function findAirportLists(page: Page, was: [string, string]): Promise<[number, number]> {
   // No helper functions inside: the page code stays one plain function (a bundler's name helpers don't exist in the page).
-  return page.evaluate(
-    ({ end, code, was }) => {
-      const jq = (window as unknown as { jQuery?: (el: Element) => { trigger: (e: string) => unknown } }).jQuery;
-      const names = [/dep|from|orig/i, /arr|dest|(^|[^a-z])to([^a-z]|$)|toPort/i];
-      const all = Array.from(document.querySelectorAll<HTMLSelectElement>("select")).filter((s) =>
-        Array.from(s.options).some((o) => /^[A-Z]{3}\s*-\s*\S/.test(o.text.trim()))
-      );
-      const lists: string[] = [];
-      let best: { sel: HTMLSelectElement; opt: HTMLOptionElement; score: number } | null = null;
-      for (let i = 0; i < all.length; i++) {
-        const sel = all[i]!;
+  return page.evaluate((was) => {
+    const names = [/dep|from|orig/i, /arr|dest|toPort/i];
+    const all = Array.from(document.querySelectorAll<HTMLSelectElement>("select"));
+    const lists = all.filter((s) => Array.from(s.options).some((o) => /^[A-Z]{3}\s*-\s*\S/i.test(o.text.trim())));
+    const found: [number, number] = [-1, -1];
+    for (let end = 0; end < 2; end++) {
+      let top = 2; // at least two signs that it is this one
+      for (let i = 0; i < lists.length; i++) {
+        const sel = lists[i]!;
+        const at = all.indexOf(sel);
+        if (end === 1 && at === found[0]) continue;
         const shown = (sel.options[sel.selectedIndex]?.text ?? "").trim().toUpperCase();
-        const opt = Array.from(sel.options).find((o) => {
-          const t = o.text.trim().toUpperCase();
-          return o.value.toUpperCase() === code || t.startsWith(code + " ") || t.startsWith(code + "-");
-        });
         const name = sel.id + " " + sel.name;
-        const visible = sel.offsetParent !== null;
         const score =
           (names[end]!.test(name) ? 4 : 0) - (names[1 - end]!.test(name) && !names[end]!.test(name) ? 6 : 0) +
-          (visible ? 2 : 0) + (shown.startsWith(was[end]!) ? 2 : 0) - (shown.startsWith(was[1 - end]!) ? 4 : 0) + (i === end ? 1 : 0);
-        lists.push(`${name.trim() || "list " + (i + 1)}${visible ? "" : " (hidden)"} shows "${shown}", ${sel.options.length} options${opt ? "" : `, no ${code}`}: ${Array.from(sel.options).slice(0, 25).map((o) => o.text.trim().slice(0, 3)).join(" ")}`);
-        if (opt && score >= 3 && (!best || score > best.score)) best = { sel, opt, score };
+          (sel.offsetParent !== null ? 2 : 0) + (shown.startsWith(was[end]!) ? 2 : 0) - (shown.startsWith(was[1 - end]!) ? 4 : 0) + (i === end ? 1 : 0);
+        if (score > top) {
+          top = score;
+          found[end] = at;
+        }
       }
-      if (!best) return { got: null, lists };
-      if (best.sel.value !== best.opt.value || !best.opt.selected) {
-        best.sel.value = best.opt.value;
-        best.sel.dispatchEvent(new Event("change", { bubbles: true }));
-        if (jq) jq(best.sel).trigger("change");
-      }
-      return { got: best.opt.text.trim(), lists };
-    },
-    { end, code, was }
-  );
+    }
+    return found;
+  }, was);
 }
+
+/** The airport a list has chosen now, as its code. */
+const chosenAirport = (page: Page, index: number): Promise<string> =>
+  page.evaluate((i) => {
+    const sel = document.querySelectorAll<HTMLSelectElement>("select")[i];
+    const text = (sel?.options[sel.selectedIndex]?.text ?? "").trim().toUpperCase();
+    return /^[A-Z]{3}\b/.test(text) ? text.slice(0, 3) : (sel?.value ?? "").trim().toUpperCase();
+  }, index);
+
+/**
+ * Chooses an airport in one list. A plain list has every airport in it; Air
+ * Peace's are styled boxes whose real list is hidden and holds only the airport
+ * chosen (2026-12-23), so the box's own list is asked, and failing that the box
+ * is opened, typed in and clicked as a person does.
+ */
+async function chooseAirport(page: Page, index: number, code: string): Promise<boolean> {
+  if ((await chosenAirport(page, index)) === code) return true;
+  await page.evaluate(
+    ({ index, code }) => {
+      type Box = { options?: Record<string, Record<string, unknown>>; setValue?: (v: string) => void };
+      const sel = document.querySelectorAll<HTMLSelectElement>("select")[index] as (HTMLSelectElement & { selectize?: Box; tomselect?: Box }) | undefined;
+      if (!sel) return;
+      const jq = (window as unknown as { jQuery?: (el: Element) => { trigger: (e: string) => unknown } }).jQuery;
+      const opt = Array.from(sel.options).find((o) => o.value.toUpperCase() === code || new RegExp("^" + code + "\\b", "i").test(o.text.trim()));
+      const box = sel.selectize ?? sel.tomselect;
+      if (box?.options && box.setValue) {
+        const key = Object.keys(box.options).find((k) => k.toUpperCase() === code || Object.values(box.options![k] ?? {}).some((v) => typeof v === "string" && new RegExp("^" + code + "\\s*-", "i").test(v.trim())));
+        if (key) box.setValue(key);
+      } else if (opt) {
+        sel.value = opt.value;
+        sel.dispatchEvent(new Event("change", { bubbles: true }));
+        if (jq) jq(sel).trigger("change");
+      }
+    },
+    { index, code }
+  );
+  if ((await chosenAirport(page, index)) === code) return true;
+
+  const box = page.locator("select").nth(index).locator("xpath=following-sibling::*[1]");
+  if (!(await box.isVisible().catch(() => false))) return false;
+  await box.click({ timeout: 5_000 }).catch(() => {});
+  await page.waitForTimeout(500);
+  const option = page
+    .locator("li, [role=option], [data-value], .option, .dropdown-item")
+    .filter({ hasText: new RegExp(`^\\s*${code}\\s*-`, "i") })
+    .filter({ visible: true })
+    // Not the airport already shown in the other box.
+    .and(page.locator(":not(.item):not(.select2-selection__choice)"))
+    .first();
+  if (!(await option.isVisible().catch(() => false))) {
+    await page.keyboard.type(code, { delay: 80 }); // some boxes fetch the airports as you type
+    await option.waitFor({ state: "visible", timeout: 4_000 }).catch(() => {});
+  }
+  if (await option.isVisible().catch(() => false)) await option.click({ timeout: 5_000 }).catch(() => {});
+  else await page.keyboard.press("Escape").catch(() => {});
+  await page.waitForTimeout(500);
+  return (await chosenAirport(page, index)) === code;
+}
+
+/** What the lists and the boxes over them look like, for the log when an airport can't be chosen. */
+const describeLists = (page: Page): Promise<string> =>
+  page.evaluate(() =>
+    Array.from(document.querySelectorAll<HTMLSelectElement>("select"))
+      .map((s, i) => {
+        const b = s as HTMLSelectElement & { selectize?: { options?: object }; tomselect?: { options?: object } };
+        const own = b.selectize ?? b.tomselect;
+        return `#${i} ${s.id || s.name} class="${s.className}" shows "${s.options[s.selectedIndex]?.text.trim() ?? ""}" (${s.options.length}) box=${b.selectize ? "selectize" : b.tomselect ? "tomselect" : "other"} ${own ? Object.keys(own.options ?? {}).slice(0, 30).join(",") : ""} next=${(s.nextElementSibling?.outerHTML ?? "").replace(/\s+/g, " ").slice(0, 350)}`;
+      })
+      .join(" | ")
+      .slice(0, 3500)
+  );
 
 /** The Change Flight form: From, To ("ABV - Abuja"), One way, Departure Date (dd/mm/yyyy). */
 async function fillChangeSearch(page: Page, from: string, to: string, dateISO: string, NAME: string, was: [string, string]): Promise<void> {
-  for (const [end, code] of [[0, from], [1, to]] as const) {
-    let pick = await chooseAirport(page, end, code, was);
+  const lists = await findAirportLists(page, was);
+  const codes = [from, to];
+  for (let end = 0; end < 2; end++) {
+    const code = codes[end]!;
+    let ok = lists[end]! >= 0 && (await chooseAirport(page, lists[end]!, code));
     // The To list is rebuilt for the chosen From: it can take a moment to offer the airport.
-    for (let i = 0; !pick.got && i < 6; i++) {
+    for (let i = 0; !ok && lists[end]! >= 0 && i < 3; i++) {
       await page.waitForTimeout(1_000);
-      pick = await chooseAirport(page, end, code, was);
+      ok = await chooseAirport(page, lists[end]!, code);
     }
-    if (!pick.got) {
-      console.log(`[crane-reschedule] ${NAME} Change Flight lists: ${pick.lists.join(" | ")}`);
-      throw new Error(`${NAME}'s Change Flight page doesn't offer ${code} under ${end === 0 ? "From" : "To"} (ticket ${was.join("-")}), so I stopped. Nothing was changed.`);
+    if (!ok) {
+      console.log(`[crane-reschedule] ${NAME} Change Flight lists (${lists.join(",")}): ${await describeLists(page).catch(() => "unreadable")}`);
+      throw new Error(`${NAME}'s Change Flight page didn't let me choose ${code} under ${end === 0 ? "From" : "To"} (ticket ${was.join("-")}), so I stopped. Nothing was changed.`);
     }
     if (code !== was[end]) await page.waitForTimeout(1_500);
   }
-  // Filling To mustn't have put From back.
-  const fromNow = await page.evaluate(
-    (code) => Array.from(document.querySelectorAll<HTMLSelectElement>("select")).some((s) => (s.options[s.selectedIndex]?.text ?? "").trim().toUpperCase().startsWith(code)),
-    from
-  );
-  if (!fromNow) throw new Error(`${NAME}'s Change Flight page didn't keep ${from} under From, so I stopped. Nothing was changed.`);
+  // Filling To mustn't have put From back, or the other way round.
+  const now = [await chosenAirport(page, lists[0]), await chosenAirport(page, lists[1])];
+  if (now[0] !== from || now[1] !== to) throw new Error(`${NAME}'s Change Flight page shows ${now.join("-")} instead of ${from}-${to}, so I stopped. Nothing was changed.`);
   const date = await page.evaluate((date) => {
     const jq = (window as unknown as { jQuery?: (el: Element) => { trigger: (e: string) => unknown } }).jQuery;
     const oneWay = Array.from(document.querySelectorAll<HTMLInputElement>("input[type=radio]")).find((r) =>
