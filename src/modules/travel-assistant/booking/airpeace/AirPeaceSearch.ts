@@ -116,7 +116,10 @@ export async function searchAirPeace(page: Page, q: AirPeaceQuery, airline: Cran
 
   await Promise.all([
     page.waitForURL(/Availability\.xhtml/, { timeout: 45000 }).catch(() => {}),
-    page.locator("input.form__search_submit").click(),
+    // The 45s wait above is the limit: the click itself must not also wait
+    // for the next page, or a slow Crane site fails it at 30s (Arik, TDIS,
+    // 2026-12-23 13:12: "waiting for scheduled navigations to finish").
+    page.locator("input.form__search_submit").click({ noWaitAfter: true }),
   ]);
   await page.waitForLoadState("networkidle", { timeout: 20000 }).catch(() => {});
   requireSignedIn(await readPortalPage(page), name);

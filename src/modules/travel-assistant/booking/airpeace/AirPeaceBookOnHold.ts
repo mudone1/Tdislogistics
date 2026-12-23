@@ -380,7 +380,7 @@ export async function prepareAirPeaceHold(
   combinePlans(plans, shortCabin);
   await stage("FLIGHT_FOUND");
   await page.locator("#btnContinue").waitFor({ state: "visible", timeout: 15_000 });
-  await Promise.all([page.waitForURL(/RezvPaxEntry/, { timeout: 45_000 }), page.locator("#btnContinue").click()]);
+  await Promise.all([page.waitForURL(/RezvPaxEntry/, { timeout: 45_000 }), page.locator("#btnContinue").click({ noWaitAfter: true })]);
   await page.waitForLoadState("networkidle", { timeout: 20_000 }).catch(() => {});
 
   // --- Passengers: adults, then children, then infants, numbered 1, 2, 3... ---
