@@ -29,6 +29,7 @@ import { cityOf } from "@/flights/lib/airports";
 import { directBookingLinksBlock, airlinesServingRoute, DIRECT_LINK_AIRLINES, FLYBRO_AIRLINES, LINK_CHECK_AIRLINES } from "../search/directBookingLinks";
 import { airlinesForChosen, airlinesToQuery, chosenWithoutFares, looksInternational, keepChosenAirlines, searchAllAirlines, callSearchWithRetry, type FailedAirline } from "../search/quoteSearch";
 import { airlineChoice, airlinesNamedIn } from "@/flights/lib/airlines";
+import { craneCabins, craneQuoteAirlines, craneQuoteText } from "./craneQuote";
 import {
   AIRLINE_NAME_MATCHERS,
   BOOKABLE_AIRLINE_KEYS,
@@ -72,6 +73,8 @@ export interface OrchestratorInput {
   // Epoch ms by which the airline searches must be done (the caller's own
   // time limit, less room for the reply); see searchAllAirlines.
   deadlineAt?: number;
+  // "Q crane": the Crane agent portals only (craneQuote.ts).
+  crane?: boolean;
 }
 
 // What the return-leg call needs (see splitRoundTrip).
@@ -83,11 +86,18 @@ export interface ReturnLegFollowUp {
   airline: string | null;
   // The customer's words: cabin ("biz") and airline names are read from it.
   message: string;
+  // "Q crane". waitingFor: this call is for that one airline, whose portal was
+  // in use; label: the header's prefix ("Outbound — ") it was asked under.
+  crane?: boolean;
+  waitingFor?: string;
+  label?: string;
 }
 
 export interface OrchestratorOutput {
   reply: string;
   followUp?: ReturnLegFollowUp;
+  // "Q crane": airlines whose portal was in use, each to be asked again with handleReturnLeg.
+  craneWaiting?: ReturnLegFollowUp[];
   outbound?: FlightSearchResult;
   return?: FlightSearchResult;
   result?: FlightSearchResult;
@@ -455,12 +465,13 @@ export async function handleAssistantMessage(input: OrchestratorInput): Promise<
       timeOfDay: tod.return,
       airline: slots.airline,
       message: input.message,
+      ...(input.crane ? { crane: true } : {}),
     };
     const outboundSlots: ConversationSlots = { ...slots, isRoundTrip: false, returnDate: null, timeOfDay: { outbound: tod.outbound, return: null } };
-    const out = await runFlightQuote(session.id, outboundSlots, input.message, { legLabel: "Outbound — ", deadlineAt: input.deadlineAt });
+    const out = await (input.crane ? runCraneQuote : runFlightQuote)(session.id, outboundSlots, input.message, { legLabel: "Outbound — ", deadlineAt: input.deadlineAt });
     return { ...out, followUp };
   }
-  return runFlightQuote(session.id, slots, input.message, { deadlineAt: input.deadlineAt });
+  return (input.crane && !slots.isRoundTrip ? runCraneQuote : runFlightQuote)(session.id, slots, input.message, { deadlineAt: input.deadlineAt });
 }
 
 // The return half of a split round trip: a one-way search of the return
@@ -482,7 +493,45 @@ export async function handleReturnLeg(
     airline: followUp.airline,
     timeOfDay: { outbound: followUp.timeOfDay, return: null },
   };
+  if (followUp.crane) {
+    return runCraneQuote(session.id, slots, followUp.message, { legLabel: followUp.waitingFor ? followUp.label : "Return — ", deadlineAt: input.deadlineAt, waitingFor: followUp.waitingFor });
+  }
   return runFlightQuote(session.id, slots, followUp.message, { legLabel: "Return — ", deadlineAt: input.deadlineAt });
+}
+
+// A waiting airline's call waits this long for its portal, leaving about a minute to search it.
+const CRANE_WAIT_MS = 90_000;
+
+// "Q crane": one direction, from the Crane agent portals only.
+async function runCraneQuote(
+  sessionId: string,
+  slots: ConversationSlots,
+  message: string,
+  opts: { legLabel?: string; deadlineAt?: number; waitingFor?: string } = {}
+): Promise<OrchestratorOutput> {
+  const [from, to, date] = [slots.origin!, slots.destination!, slots.date!];
+  const inMessage = airlinesNamedIn(message);
+  const airlines = craneQuoteAirlines(opts.waitingFor ? [opts.waitingFor] : inMessage.length > 0 ? inMessage : airlinesNamedIn(slots.airline));
+  const pref = (slots.timeOfDay ?? timePreferences(message)).outbound;
+  const startedAt = Date.now();
+  const all = await searchAllAirlines(airlines, from, to, date, false, craneCabins(message), {
+    deadlineAt: opts.deadlineAt,
+    portal: opts.waitingFor ? { waitMs: CRANE_WAIT_MS } : {},
+  });
+  logSearchTiming("crane", airlines, startedAt, [all]);
+  if (all.failedAirlines.length > 0) console.warn(`[travel-assistant] crane: ${all.failedAirlines.map((f) => `${f.airline}: ${f.error}`).join("; ")}`);
+  const { result: leg, hidden } = applyTimePreference(all, pref);
+  const { text, waiting } = craneQuoteText(airlines, leg, all);
+  const window = pref ? `${timeWindowLabel(pref)}\n${leg.options.length === 0 && hidden > 0 ? "No flights depart in this window. Ask without the time to see the others that day.\n" : ""}` : "";
+  const reply = `${opts.legLabel ?? ""}${formatRouteHeader(from, to, date)}\nCrane sites only\n${window}\n${text}`.trim();
+  if (leg.options.length > 0) await FlightSearchHistoryRepository.saveSearch(sessionId, leg, airlines);
+  resetRouteSlots(slots);
+  await ChatMemoryRepository.updateSlots(sessionId, slots);
+  await ChatMemoryRepository.appendMessage(sessionId, "ASSISTANT", reply);
+  const craneWaiting = waiting.map((airline): ReturnLegFollowUp => ({
+    origin: from, destination: to, date, timeOfDay: pref, airline: null, message, crane: true, waitingFor: airline, label: opts.legLabel,
+  }));
+  return { reply, result: leg, ...(craneWaiting.length > 0 ? { craneWaiting } : {}) };
 }
 
 // Searches the route in `slots` (one-way, or both legs of a round trip in

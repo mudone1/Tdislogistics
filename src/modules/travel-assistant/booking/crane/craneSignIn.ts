@@ -1,5 +1,5 @@
 import type { BrowserContext, Dialog, Page } from "playwright";
-import { loginKey, releaseLogin } from "../heldChange";
+import { loginKey, releaseLogin, type Borrower } from "../heldChange";
 import { PasswordRefused, StaffSignInNeeded, readPortalPage } from "../airpeace/savedSession";
 import { markRefusedLogin, refusedLogin } from "../airpeace/sessionStore";
 import { CRANE_PORTALS, portalUrl, type CraneAirline } from "./cranePortals";
@@ -26,18 +26,32 @@ export function signInMessage(text: string): string | null {
  */
 export const isActiveSessionQuestion = (message: string) => /active session exist/i.test(message);
 
+/** Someone is signed in with this login, and the caller asked not to end their session. */
+export class LoginInUse extends Error {
+  constructor(name: string) {
+    super(`This ${name} login is signed in somewhere else.`);
+    this.name = "LoginInUse";
+  }
+}
+
+export interface SignInOptions {
+  /** A quote on a login of someone who may be at work: Cancel to "an active session exists" (LoginInUse). */
+  leaveOthers?: boolean;
+  borrower?: Borrower;
+}
+
 /**
  * Signs in with a staff member's saved login, the way a person does: the
  * fields, then Login. The portal may open the signed-in pages in a new window.
  * Returns the signed-in page. A security check, or a refused login, stops it
  * (StaffSignInNeeded, with the page's own words): the control room is asked.
  */
-export async function craneSignIn(context: BrowserContext, airline: CraneAirline, login: CraneLogin): Promise<Page> {
+export async function craneSignIn(context: BrowserContext, airline: CraneAirline, login: CraneLogin, options: SignInOptions = {}): Promise<Page> {
   const { name } = CRANE_PORTALS[airline];
   // A password the portal refused before is not tried again (TDIS, 2026-12-22).
   const refused = await refusedLogin(airline, login.username).catch(() => null);
   if (refused) throw new PasswordRefused(refusedText(name));
-  await releaseLogin(loginKey(airline, login.username)); // signing in ends its other session
+  await releaseLogin(loginKey(airline, login.username), options.borrower); // signing in ends its other session
   const page = await context.newPage();
   await page.goto(portalUrl(airline), { waitUntil: "domcontentloaded", timeout: 30_000 });
   await page.waitForSelector("#USERNAME", { timeout: 20_000 }).catch(() => {});
@@ -48,7 +62,13 @@ export async function craneSignIn(context: BrowserContext, airline: CraneAirline
   // The portal answers in pop-ups: "an active session exists" gets OK (see
   // isActiveSessionQuestion); any other (a wrong password) is read and closed.
   const said: string[] = [];
+  let inUse = false;
   const onDialog = (d: Dialog) => {
+    if (isActiveSessionQuestion(d.message()) && options.leaveOthers) {
+      inUse = true;
+      d.dismiss().catch(() => {});
+      return;
+    }
     if (isActiveSessionQuestion(d.message())) {
       console.log(`[${CRANE_PORTALS[airline].configModule}-signin] ${name}: the login was signed in elsewhere; pressed OK to end that session`);
       d.accept().catch(() => {});
@@ -65,7 +85,7 @@ export async function craneSignIn(context: BrowserContext, airline: CraneAirline
   };
   context.on("page", onPage);
   try {
-    return await submitSignIn(context, airline, page, name, login, said);
+    return await submitSignIn(context, airline, page, name, login, said, () => inUse);
   } finally {
     // Off every window, the signed-in one too: left on, it pressed Cancel on the
     // reschedule's "Are you sure You want to change selected flight ?" (2026-12-22).
@@ -90,7 +110,7 @@ export function windowsToWatch<P extends { isClosed(): boolean }>(all: P[], sign
   return [...all.filter((p) => p !== signInPage).reverse(), signInPage].filter((p) => !p.isClosed());
 }
 
-async function submitSignIn(context: BrowserContext, airline: CraneAirline, page: Page, name: string, login: CraneLogin, said: string[]): Promise<Page> {
+async function submitSignIn(context: BrowserContext, airline: CraneAirline, page: Page, name: string, login: CraneLogin, said: string[], inUse: () => boolean): Promise<Page> {
   await page.locator("#USERNAME").fill(login.username);
   await page.locator("#PASSWORD").fill(login.password);
   await page.locator(".login_button, button:has-text('Login'), input[type=submit][value='Login']").first().click();
@@ -102,6 +122,7 @@ async function submitSignIn(context: BrowserContext, airline: CraneAirline, page
   // refusal in a pop-up ends the wait at once.
   const deadline = Date.now() + SIGN_IN_WAIT_MS;
   while (Date.now() < deadline) {
+    if (inUse()) throw new LoginInUse(name);
     if (said.some((m) => isPasswordRefusal(m))) break;
     for (const p of windowsToWatch(context.pages(), page)) {
       const kind = await readPortalPage(p);

@@ -26,6 +26,8 @@ interface PendingRoundTrip {
 // 85s (TDIS, 2026-12-15: quotes in about a minute and a half, every airline
 // searched); was 170s.
 const SEARCH_ONLY_DEADLINE_MS = 85_000;
+// "Q crane" signs in to the airlines' portals, two at a time, so it gets longer.
+const CRANE_DEADLINE_MS = 155_000;
 
 export async function POST(req: Request) {
   const receivedAt = Date.now();
@@ -37,6 +39,7 @@ export async function POST(req: Request) {
     isAuthenticated?: boolean;
     searchOnly?: boolean;
     splitRoundTrip?: boolean;
+    crane?: boolean;
     returnLeg?: ReturnLegFollowUp;
   };
 
@@ -55,7 +58,7 @@ export async function POST(req: Request) {
           displayName: body.displayName ?? null,
           isAuthenticated: body.isAuthenticated ?? false,
           searchOnly: body.searchOnly === true,
-          deadlineAt: body.searchOnly === true ? receivedAt + SEARCH_ONLY_DEADLINE_MS : undefined,
+          deadlineAt: leg.crane === true ? receivedAt + CRANE_DEADLINE_MS : body.searchOnly === true ? receivedAt + SEARCH_ONLY_DEADLINE_MS : undefined,
         },
         { ...leg, timeOfDay: leg.timeOfDay ?? null, airline: leg.airline ?? null }
       );
@@ -97,7 +100,8 @@ export async function POST(req: Request) {
         message,
         searchOnly: body.searchOnly === true,
         splitRoundTrip: body.splitRoundTrip === true,
-        deadlineAt: body.searchOnly === true ? receivedAt + SEARCH_ONLY_DEADLINE_MS : undefined,
+        crane: body.crane === true,
+        deadlineAt: body.crane === true ? receivedAt + CRANE_DEADLINE_MS : body.searchOnly === true ? receivedAt + SEARCH_ONLY_DEADLINE_MS : undefined,
       });
       // Search-only bot: staff-facing error details ("Please tell Muhammed
       // the reason...") are replaced with one plain message. The real reason

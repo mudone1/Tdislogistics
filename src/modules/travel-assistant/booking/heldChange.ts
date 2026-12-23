@@ -48,11 +48,35 @@ export async function holdChange<T>(id: string, login: string, finish: () => Pro
   held.set(id, { login, finish, close, timer });
 }
 
-/** The login is about to be used: its waiting pages are closed. `login` ending in ":" means every login of that portal. */
-export async function releaseLogin(login: string): Promise<void> {
+// A quote ("Q crane") borrows a login nobody is using. A booking or reschedule
+// that needs that login takes it at once: the quote's page is closed, and the
+// quote moves to another login.
+export interface Borrower {
+  close: () => Promise<void>;
+  taken: boolean;
+}
+const borrowed = new Map<string, Borrower>();
+
+export async function whileBorrowed<T>(login: string, borrower: Borrower, work: () => Promise<T>): Promise<T> {
+  borrowed.set(login, borrower);
+  try {
+    return await work();
+  } finally {
+    if (borrowed.get(login) === borrower) borrowed.delete(login);
+  }
+}
+
+/** The login is about to be used: its waiting pages are closed. `login` ending in ":" means every login of that portal. `by`: the borrower itself signing in. */
+export async function releaseLogin(login: string, by?: Borrower): Promise<void> {
   const mine = (l: string) => (login.endsWith(":") ? l.startsWith(login) : l === login);
   for (const [l, run] of Array.from(finishing)) if (mine(l)) await run.catch(() => {});
   for (const [id, h] of Array.from(held)) if (mine(h.login)) await drop(id);
+  for (const [l, b] of Array.from(borrowed)) {
+    if (!mine(l) || b === by) continue;
+    borrowed.delete(l);
+    b.taken = true;
+    await b.close().catch(() => {});
+  }
 }
 
 /** After the Y: finishes the waiting page, or null when there is none. An error is final: it is not run again. */

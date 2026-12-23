@@ -189,3 +189,62 @@ describe("a sign-in alert with no refusal is tried again after 15 minutes (Arik,
     expect(fallback).not.toHaveBeenCalled();
   });
 });
+
+describe("Q crane: the portal only (TDIS, 2026-12-23)", () => {
+  beforeEach(() => {
+    store.alert = null;
+    store.raised = [];
+  });
+  const portalQ = q({ purpose: "portal" });
+  it("the portal's fares, or a plain failure: never FlyBro", async () => {
+    const fallback = jest.fn(async (query: FlightSearchQuery) => fallbackResult(query));
+    const found = { query: portalQ, options: [{}], searchedAt: "portal" } as unknown as FlightSearchResult;
+    expect(await airPeaceAgentFirst(fallback, (f) => f, async () => found)(portalQ)).toBe(found);
+    const none = { query: portalQ, options: [], searchedAt: "portal" } as FlightSearchResult;
+    expect(await airPeaceAgentFirst(fallback, (f) => f, async () => none)(portalQ)).toBe(none);
+    const { PortalBusyError } = await import("../AirPeaceAgentSearch");
+    await expect(airPeaceAgentFirst(fallback, (f) => f, async () => { throw new PortalBusyError(); })(portalQ)).rejects.toThrow(/portal is busy/);
+    expect(fallback).not.toHaveBeenCalled();
+    expect(store.raised).toEqual([]);
+  });
+  it("waits for the booking ahead without taking a place in the line", async () => {
+    const { inTurn, laneFree, PortalBusyError } = await import("../AirPeaceAgentSearch");
+    const order: string[] = [];
+    let endFirst!: () => void;
+    const first = inTurn(() => new Promise<void>((r) => (endFirst = r)).then(() => void order.push("booking 1")), 1000, "LANE-T");
+    await expect(laneFree("LANE-T", 20)).rejects.toBeInstanceOf(PortalBusyError);
+    const quote = laneFree("LANE-T", 1000).then(() => void order.push("quote"));
+    const second = inTurn(async () => { await new Promise((r) => setTimeout(r, 20)); order.push("booking 2"); }, 1000, "LANE-T");
+    endFirst();
+    await Promise.all([first, second, quote]);
+    expect(order).toEqual(["booking 1", "booking 2", "quote"]);
+    await laneFree("LANE-NEVER-USED", 1);
+  });
+});
+
+describe("Q crane on a login nobody is using (TDIS, 2026-12-23)", () => {
+  const login = (username: string, off = false) => ({ username, password: "x", off });
+  it("in the order given; in use, refused or busy ones are passed over", async () => {
+    const { onFreeLogin } = await import("../AirPeaceAgentSearch");
+    const { LoginInUse } = await import("../../../booking/crane/craneSignIn");
+    const { whileBusy } = await import("../../../booking/airpeace/busyLogins");
+    const tried: string[] = [];
+    const run = async (l: { username: string }) => {
+      tried.push(l.username);
+      if (l.username === "B") throw new LoginInUse("Air Peace");
+      if (l.username === "C") throw new StaffSignInNeeded("sign-in");
+      return l.username;
+    };
+    const got = await whileBusy("AIRPEACE", "a", () => onFreeLogin("AIRPEACE", [login("A", true), login("B"), login("C"), login("D")], run, async () => "in line"));
+    expect(got).toBe("D");
+    expect(tried).toEqual(["B", "C", "D"]);
+  });
+  it("none left: in line with the bookings; a security check or a missing route stops it", async () => {
+    const { onFreeLogin } = await import("../AirPeaceAgentSearch");
+    const inLine = jest.fn(async () => "in line");
+    expect(await onFreeLogin("ARIK", [], async () => "x", inLine)).toBe("in line");
+    await expect(onFreeLogin("ARIK", [login("A"), login("B")], async () => { throw new StaffSignInNeeded("security-check"); }, inLine)).rejects.toThrow();
+    await expect(onFreeLogin("ARIK", [login("A"), login("B")], async () => { throw new Error("Arik Air doesn't offer X to Y"); }, inLine)).rejects.toThrow(/doesn't offer/);
+    expect(inLine).toHaveBeenCalledTimes(1);
+  });
+});

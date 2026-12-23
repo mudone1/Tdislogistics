@@ -149,6 +149,15 @@ export const bookingDeskApi: DeskApi = {
       signal: AbortSignal.timeout(20_000),
     });
   },
+  async offShift(input) {
+    const res = await fetch(`${connectorBase()}/internal/logins/off-shift`, {
+      method: "POST",
+      headers: headers(),
+      body: JSON.stringify(input),
+      signal: AbortSignal.timeout(20_000),
+    });
+    if (!res.ok) throw new Error(`Off-shift returned HTTP ${res.status}`);
+  },
 
   async craneDailyReport(day) {
     const res = await fetch(`${connectorBase()}/internal/crane/daily-report`, {

@@ -5,9 +5,10 @@ import { StaffSignInNeeded } from "../../booking/airpeace/savedSession";
 import { clearSignInAlert, raiseSignInAlert, refreshSignIn, signInAlert, storeSignIn, storedSignIn, type SignInAlert } from "../../booking/airpeace/sessionStore";
 import { CRANE_PORTALS, craneBrowserChannel, type CraneAirline } from "../../booking/crane/cranePortals";
 import { firstOpenFare, type ClassRow } from "../../booking/crane/craneFares";
-import { craneSignIn, type CraneLogin } from "../../booking/crane/craneSignIn";
+import { craneSignIn, LoginInUse, type CraneLogin } from "../../booking/crane/craneSignIn";
+import { isLoginBusy, whileBusy } from "../../booking/airpeace/busyLogins";
 import { withBrowserSlot } from "../browserSlots";
-import { loginKey, releaseLogin } from "../../booking/heldChange";
+import { loginKey, releaseLogin, whileBorrowed, type Borrower } from "../../booking/heldChange";
 
 /**
  * Air Peace, Aero, Ibom and Arik quotes from TDIS's own agent portals (all on
@@ -150,6 +151,40 @@ export function inTurn<T>(run: () => Promise<T>, maxWaitMs = MAX_TURN_WAIT_MS, l
   return mine;
 }
 
+/** Waits until nobody has the airline's portal, without taking a place in its line: bookings go first. */
+export async function laneFree(lane: string, maxWaitMs: number): Promise<void> {
+  const until = Date.now() + maxWaitMs;
+  for (;;) {
+    const current = queues.get(lane);
+    if (!current) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const free = await Promise.race([
+      current.then(() => true, () => true),
+      new Promise<false>((r) => (timer = setTimeout(() => r(false), Math.max(0, until - Date.now())))),
+    ]);
+    clearTimeout(timer);
+    if (!free) throw new PortalBusyError();
+    if (queues.get(lane) === current) return; // nobody joined the line meanwhile
+  }
+}
+
+// "Q crane" searches up to four portals. Two at a time, so the other browser
+// slots stay free for ordinary quotes (browserSlots.ts).
+const MAX_PORTAL_QUOTES = 2;
+let portalQuotes = 0;
+const portalQuoteLine: (() => void)[] = [];
+async function withPortalQuote<T>(run: () => Promise<T>): Promise<T> {
+  if (portalQuotes >= MAX_PORTAL_QUOTES) await new Promise<void>((r) => portalQuoteLine.push(r));
+  else portalQuotes++;
+  try {
+    return await run();
+  } finally {
+    const next = portalQuoteLine.shift();
+    if (next) next(); // hands its place on
+    else portalQuotes--;
+  }
+}
+
 /** A staff member's saved login for this airline (airline connector page), or null. */
 export type LoginSource = (airline: CraneAirline) => Promise<CraneLogin | null>;
 
@@ -169,14 +204,16 @@ async function searchPortal(
   finalFare: (fare: number) => number,
   loginFor: LoginSource
 ): Promise<FlightSearchResult> {
-  const saved = await storedSignIn(airline).catch((err) => {
+  const savedSignIn = () => storedSignIn(airline).catch((err) => {
     if (err instanceof StaffSignInNeeded) return null;
     throw err;
   });
   const tag = `${CRANE_PORTALS[airline].configModule}-agent`;
-  return inTurn(
+  const search = () => inTurn(
     () =>
       withBrowserSlot(`${tag} ${query.origin}-${query.destination} ${query.date}`, async () => {
+        // Read now, not before the wait: a booking ahead may have signed in again.
+        const saved = await savedSignIn();
         // This search shares the saved session: a free change waiting on it is let go.
         if (saved) await releaseLogin(loginKey(airline, saved.username ?? ""));
         const context: BrowserContext = await (await browser()).newContext({ ...(saved ? { storageState: saved.state } : {}), viewport: { width: 1400, height: 1000 } });
@@ -206,8 +243,103 @@ async function searchPortal(
         }
       }),
     // A booking's search (a return's two ways run at once) waits its turn longer than a quote would.
-    query.purpose ? BOOKING_SEARCH_WAIT_MS : MAX_TURN_WAIT_MS, // a booking or an MB check
+    query.purpose === "booking" || query.purpose === "watch" ? BOOKING_SEARCH_WAIT_MS : PORTAL_QUOTE_WAIT_MS,
     airline
+  );
+  if (query.purpose !== "portal") return search();
+  await laneFree(airline, query.waitMs ?? PORTAL_QUOTE_WAIT_MS);
+  return withPortalQuote(search);
+}
+
+const PORTAL_QUOTE_WAIT_MS = 10_000;
+
+// ---- "Q crane" on a login nobody is using (TDIS, 2026-12-23) ----
+
+/** A saved login for a quote. off: its owner signed out, so any session left open on it may be ended. */
+export type FreeLogin = CraneLogin & { off: boolean };
+export type FreeLoginSource = (airline: CraneAirline) => Promise<FreeLogin[]>;
+
+class LoginTaken extends Error {
+  constructor() {
+    super("The login was needed for a booking");
+    this.name = "LoginTaken";
+  }
+}
+
+const MAX_LOGIN_TRIES = 3;
+
+/**
+ * The quote on the first login that works, in the order given; one that is in
+ * use, taken by a booking or refused is followed by the next. None left:
+ * `otherwise` (the bot's own session, in turn with the bookings).
+ */
+export async function onFreeLogin<T>(airline: CraneAirline, logins: FreeLogin[], run: (login: FreeLogin) => Promise<T>, otherwise: () => Promise<T>): Promise<T> {
+  const tag = `${CRANE_PORTALS[airline].configModule}-agent`;
+  let tries = 0;
+  for (const login of logins) {
+    if (tries >= MAX_LOGIN_TRIES) break;
+    if (isLoginBusy(airline, login.username)) continue;
+    tries++;
+    try {
+      return await run(login);
+    } catch (err) {
+      const next = err instanceof LoginInUse || err instanceof LoginTaken || (err instanceof StaffSignInNeeded && err.reason !== "security-check");
+      if (!next) throw err;
+      console.log(`[${tag}] quote: ${login.off ? "a signed-out person's" : "a free"} login couldn't be used (${(err as Error).name}), trying the next`);
+    }
+  }
+  return otherwise();
+}
+
+type SavedState = Awaited<ReturnType<BrowserContext["storageState"]>>;
+const QUOTE_SESSION_MS = 10 * 60_000;
+const quoteSessions = new Map<string, { state: SavedState; at: number }>(); // a login's last quote sign-in, used again for 10 minutes
+
+function searchOnLogin(airline: CraneAirline, query: FlightSearchQuery, cabins: Cabin[], finalFare: (fare: number) => number, login: FreeLogin): Promise<FlightSearchResult> {
+  const tag = `${CRANE_PORTALS[airline].configModule}-agent`;
+  const key = loginKey(airline, login.username);
+  return withPortalQuote(() =>
+    withBrowserSlot(`${tag} quote ${query.origin}-${query.destination} ${query.date}`, async () => {
+      if (isLoginBusy(airline, login.username)) throw new LoginTaken(); // while this waited for a place
+      return whileBusy(airline, login.username, async () => {
+        const contexts: BrowserContext[] = [];
+        const closeAll = async () => void (await Promise.all(contexts.map((c) => c.close().catch(() => {}))));
+        const borrower: Borrower = { close: closeAll, taken: false };
+        const open = async (state?: SavedState) => {
+          const context = await (await browser()).newContext({ ...(state ? { storageState: state } : {}), viewport: { width: 1400, height: 1000 } });
+          contexts.push(context);
+          if (borrower.taken) await closeAll();
+          return context;
+        };
+        try {
+          return await whileBorrowed(key, borrower, async () => {
+            let byCabin: { cabin: Cabin; flights: AirPeaceFlight[] }[] | null = null;
+            const last = quoteSessions.get(key);
+            quoteSessions.delete(key);
+            let context: BrowserContext | null = null;
+            if (last && Date.now() - last.at < QUOTE_SESSION_MS) {
+              context = await open(last.state);
+              byCabin = await searchCabins(await context.newPage(), airline, query, cabins).catch((err) => {
+                if (err instanceof StaffSignInNeeded && err.reason !== "security-check") return null; // signed out since
+                throw err;
+              });
+            }
+            if (!byCabin) {
+              console.log(`[${tag}] quote: signing in with ${login.off ? "a signed-out person's" : "a free"} login`);
+              context = await open();
+              const page = await craneSignIn(context, airline, login, { leaveOthers: !login.off, borrower });
+              byCabin = await searchCabins(page, airline, query, cabins);
+            }
+            quoteSessions.set(key, { state: await context!.storageState(), at: Date.now() });
+            return { query, options: toFlightOptions(byCabin, query.date, finalFare, CRANE_PORTALS[airline].name, airline), searchedAt: new Date().toISOString() };
+          });
+        } catch (err) {
+          throw borrower.taken ? new LoginTaken() : err;
+        } finally {
+          await closeAll();
+        }
+      });
+    })
   );
 }
 
@@ -239,17 +371,19 @@ export function craneAgentFirst(
   fallback: (query: FlightSearchQuery) => Promise<FlightSearchResult>,
   finalFare: (portalFare: number, query: FlightSearchQuery) => number,
   loginFor: LoginSource = async () => null,
-  portal: Portal = searchPortal
+  portal: Portal = searchPortal,
+  freeLogins?: FreeLoginSource // "Q crane" only
 ): (query: FlightSearchQuery) => Promise<FlightSearchResult> {
   const tag = `${CRANE_PORTALS[airline].configModule}-agent`;
   return async (query) => {
     // Quotes (Q) come from FlyBro: the portals are signed in to only for a
-    // booking in progress (TDIS, 2026-12-22).
-    if (query.purpose !== "booking" && query.purpose !== "watch") return fallback(query);
+    // booking in progress (TDIS, 2026-12-22), or when staff ask for them ("Q crane").
+    if (!query.purpose) return fallback(query);
     // MB (watch): only the portal's own seats count. FlyBro can't see seats,
     // so when the portal can't be read the check fails and is tried again
     // later, rather than "a seat opened" from a guess (TDIS, 2026-12-22).
-    const watch = query.purpose === "watch";
+    // "Q crane" (portal) is the same: the portal's fares or a plain failure, never FlyBro's.
+    const watch = query.purpose === "watch" || query.purpose === "portal";
     const cabins = portalCabins(query);
     if (!cabins) {
       if (watch) throw new Error(`${CRANE_PORTALS[airline].name}'s portal can't search this cabin`);
@@ -270,7 +404,11 @@ export function craneAgentFirst(
     const started = Date.now();
     let portalProblem: string | null = null; // why the portal couldn't be searched
     try {
-      const result = await portal(airline, query, cabins, (fare) => finalFare(fare, query), loginFor);
+      const fare = (f: number) => finalFare(f, query);
+      const inLine = () => portal(airline, query, cabins, fare, loginFor);
+      const result = query.purpose === "portal" && freeLogins
+        ? await onFreeLogin(airline, await freeLogins(airline), (login) => searchOnLogin(airline, query, cabins, fare, login), inLine)
+        : await inLine();
       if (alert) {
         // The portal answered: the alert was wrong (or is out of date).
         await clearSignInAlert(airline).catch((e) => console.warn(`[${tag}] couldn't clear the alert: ${e}`));

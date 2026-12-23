@@ -173,6 +173,8 @@ export interface DeskApi {
   /** Reschedules a United/Enugu/XeJet/Rano ticket: "quote" stops at the amount to pay; "done" went through (nothing to pay). */
   /** "reset": the login's saved airline sessions are dropped (a fresh login next time). */
   forgetSessions?(input: { userId: string; airline: string }): Promise<void>;
+  /** A staff member signed out (until: the end of the shift) or in again (null): their logins go first for "Q crane" and balances. */
+  offShift?(input: { userId: string; until: number | null }): Promise<void>;
   /** "Air Peace (Aero, Ibom, Arik) didn't accept the bot's sign-in", once each, for the control room. */
   craneSignInAlerts?(): Promise<{ name: string; since: string; reason: string; message?: string }[]>;
   /** The Daily Report for Air Peace, Aero, Ibom and Arik: that day's MCO files into the site's Daily Report (null: yesterday). */
@@ -300,6 +302,7 @@ export interface PickStore {
 }
 const LOGIN_KEYS = ["UNITED", "UNITED_USF", "VALUEJET", "ENUGU", "XEJET", "RANO", "AIRPEACE", "AERO", "IBOM", "ARIK"];
 const SIGN_OUT_ASK_TTL_MS = 3 * 60 * 60_000;
+const SECOND_SIGN_OUT_TTL_MS = 15 * 60_000; // "And who else?": a number long after is for something else
 interface StaffLogins {
   name: string;
   logins: Map<string, DeskLogin>; // login key -> their login
@@ -716,7 +719,10 @@ export class BookingDesk {
     const out = isSignOut(msg.text);
     if (who) pool.mark(who.number, out);
     // Signing in changes nothing: the login in use stays until someone signs out.
-    if (!out) return true;
+    if (!out) {
+      if (who) await this.backOnShift(who.name);
+      return true;
+    }
     // Signing out (TDIS, 2026-12-18): the person going off shift's logins are
     // used for bookings until the end of the next shift. A number on the
     // staff list is known; otherwise the control room says who it was.
@@ -731,7 +737,14 @@ export class BookingDesk {
       await this.toControlRoom("🔑 Someone signed out, but no airline logins are saved on the staff accounts.");
       return true;
     }
-    this.signOutAsk = { people, at: Date.now() };
+    // Two people often sign out together (TDIS, 2026-12-23): each is asked for.
+    const asking = this.signOutAsk && Date.now() < this.signOutAsk.until ? this.signOutAsk.senders : [];
+    const sender = msg.senderIds.find((id) => !!id) ?? "";
+    this.signOutAsk = { people, until: Date.now() + SIGN_OUT_ASK_TTL_MS, senders: [...asking.filter((s) => s !== sender), sender] };
+    if (this.signOutAsk.senders.length > 1) {
+      await this.toControlRoom(`🔑 Another person signed out (${this.signOutAsk.senders.length} so far). Reply with a number for each of them, for example *1 3*.\n${people.map((p, i) => `${i + 1}. ${p.name}`).join("\n")}`);
+      return true;
+    }
     await this.toControlRoom(
       `🔑 Someone just signed out. Who was it?\n${people.map((p, i) => `${i + 1}. ${p.name}`).join("\n")}\n\nReply with the number. Their logins are used for bookings until the end of the shift.`
     );
@@ -740,7 +753,19 @@ export class BookingDesk {
   }
 
   // "Who just signed out?" waiting for the control room's number.
-  private signOutAsk: { people: StaffLogins[]; at: number } | null = null;
+  private signOutAsk: { people: StaffLogins[]; until: number; senders: string[] } | null = null;
+
+  /** Tells the connector whose logins are free; never holds up the desk. */
+  private tellOffShift(userId: string | undefined, until: number | null): void {
+    if (!userId || !this.api.offShift) return;
+    void this.api.offShift({ userId, until }).catch((err) => console.error("[login-pool] couldn't save who signed out:", err));
+  }
+
+  private async backOnShift(name: string): Promise<void> {
+    if (!this.api.offShift) return;
+    const person = (await this.staffLogins()).find((p) => firstName(p.name) === firstName(name));
+    this.tellOffShift(person && [...person.logins.values()][0]?.userId, null);
+  }
 
   /** Everyone with a saved airline login, with their login for each airline. */
   private async staffLogins(): Promise<StaffLogins[]> {
@@ -766,16 +791,21 @@ export class BookingDesk {
   private async answerSignOut(msg: DeskMessage): Promise<boolean> {
     const ask = this.signOutAsk;
     if (!ask) return false;
-    if (Date.now() - ask.at > SIGN_OUT_ASK_TTL_MS) {
+    if (Date.now() > ask.until) {
       this.signOutAsk = null;
       return false;
     }
-    const n = chosenNumber(msg.text, ask.people.length);
     const typed = firstName(msg.text);
-    const person = n ? ask.people[n - 1] : ask.people.find((p) => typed && firstName(p.name) === typed);
-    if (!person) return false;
-    this.signOutAsk = null;
-    await this.useLoginsOf(person);
+    const named = ask.people.find((p) => typed && firstName(p.name) === typed);
+    // "1", or one for each: "1 3", "1, 3", "1 and 3".
+    const listed = ask.senders.length > 1 && /^\s*\d{1,2}(?:\s*(?:,|&|and|\s)\s*\d{1,2})+\s*$/i.test(msg.text) ? msg.text.match(/\d+/g)! : [msg.text];
+    const numbers = [...new Set(listed.map((t) => chosenNumber(t, ask.people.length)))];
+    const chosen = numbers.every((n): n is number => n !== null) ? numbers.map((n) => ask.people[n - 1]) : named ? [named] : [];
+    if (chosen.length === 0) return false;
+    const left = ask.senders.slice(chosen.length);
+    this.signOutAsk = left.length > 0 ? { ...ask, senders: left, until: Date.now() + SECOND_SIGN_OUT_TTL_MS } : null;
+    for (const person of chosen) await this.useLoginsOf(person);
+    if (left.length > 0) await this.toControlRoom("🔑 And who was the other person that signed out? Reply with their number.");
     return true;
   }
 
@@ -788,6 +818,7 @@ export class BookingDesk {
     for (const key of LOGIN_KEYS) (person.logins.has(key) ? used : none).push(keyName(key));
     const userId = [...person.logins.values()][0]?.userId;
     if (userId) this.shiftPicks = [{ userId, name: person.name, until }];
+    this.tellOffShift(userId, until);
     this.airlinePicks.clear();
     this.savePicks();
     console.log(`[booking-desk] ${person.name}'s logins used until ${lagosTime(until)}: ${used.join(", ")}`);

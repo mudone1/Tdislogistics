@@ -51,6 +51,7 @@ import { AirlineWorkerPool, loadAccountsFromEnv } from "./AirlineWorkerPool";
 import { AirlineWorkerSlotRepository } from "../../src/modules/travel-assistant/storage/AirlineWorkerSlotRepository";
 import type { BookingJob, BookingStage } from "@prisma/client";
 import { randomUUID } from "node:crypto";
+import { offShiftUsers, setOffShift } from "../../src/modules/travel-assistant/booking/offShift";
 import { browserQueueStats, containerMemory } from "../../src/modules/travel-assistant/search/browserSlots";
 
 // A staff member's saved login for a Crane airline (airline connector page):
@@ -64,6 +65,10 @@ async function craneLogin(airline: CraneAirline): Promise<{ username: string; pa
   }
   return null;
 }
+
+/** "Q crane": the logins nobody is using, those of staff who signed out first. */
+const freeCraneLogins = async (airline: CraneAirline) =>
+  (await loginsInOrder(airline)).filter((l) => l.free).map((l) => ({ ...l.login, off: l.off }));
 
 const TRAVEL_ASSISTANT_SEARCHERS: Record<string, (query: FlightSearchQuery) => Promise<FlightSearchResult>> = {
   ENUGU: searchEnuguAirFlights,
@@ -82,10 +87,10 @@ const TRAVEL_ASSISTANT_SEARCHERS: Record<string, (query: FlightSearchQuery) => P
   GOOGLEFLIGHTS: searchTravelAtalForAssistant,
   // Air Peace, Aero, Arik, Ibom: TDIS's own agent portals in Edge, signed in
   // with a staff member's saved login; FlyBro when the portal can't be used.
-  AIRPEACE: craneAgentFirst("AIRPEACE", airPeaceSearcher(), airPeaceFinalFare, craneLogin),
-  AERO: craneAgentFirst("AERO", flyBroSearcher("AERO"), aeroFinalFare, craneLogin),
-  ARIK: craneAgentFirst("ARIK", flyBroSearcher("ARIK"), arikFinalFare, craneLogin),
-  IBOM: craneAgentFirst("IBOM", flyBroSearcher("IBOM"), ibomFinalFare, craneLogin),
+  AIRPEACE: craneAgentFirst("AIRPEACE", airPeaceSearcher(), airPeaceFinalFare, craneLogin, undefined, freeCraneLogins),
+  AERO: craneAgentFirst("AERO", flyBroSearcher("AERO"), aeroFinalFare, craneLogin, undefined, freeCraneLogins),
+  ARIK: craneAgentFirst("ARIK", flyBroSearcher("ARIK"), arikFinalFare, craneLogin, undefined, freeCraneLogins),
+  IBOM: craneAgentFirst("IBOM", flyBroSearcher("IBOM"), ibomFinalFare, craneLogin, undefined, freeCraneLogins),
 };
 
 // Short-lived, in-memory, single-process cache — fine for this workload
@@ -208,7 +213,9 @@ app.get("/internal/connectors/:airline/history", async (req, res) => {
 
 app.post("/internal/travel-assistant/search", async (req, res) => {
   const { origin, destination, date, airline } = req.body || {};
-  const purpose: "booking" | "watch" | undefined = req.body?.purpose === "booking" || req.body?.purpose === "watch" ? req.body.purpose : undefined;
+  const purpose: FlightSearchQuery["purpose"] = ["booking", "watch", "portal"].includes(req.body?.purpose) ? req.body.purpose : undefined;
+  // "Q crane": how long to wait for a booking on that airline.
+  const waitMs = purpose === "portal" && Number(req.body?.waitMs) > 0 ? Math.min(Number(req.body.waitMs), 120_000) : undefined;
   const cabins: string[] | undefined = Array.isArray(req.body?.cabins)
     ? req.body.cabins.filter((c: unknown): c is string => typeof c === "string")
     : undefined;
@@ -245,20 +252,21 @@ app.post("/internal/travel-assistant/search", async (req, res) => {
   const startedAt = Date.now();
   // The same search already running (another group, the same moment): wait
   // for it instead of opening a second browser tab.
-  let running = inFlightSearches.get(key);
+  const runKey = waitMs ? `${key}:wait` : key; // a patient search isn't joined by one that wants a quick answer
+  let running = inFlightSearches.get(runKey) ?? (waitMs ? inFlightSearches.get(key) : undefined);
   if (running) {
     console.log(`[travel-assistant] search JOIN ${key}`);
   } else {
     console.log(`[travel-assistant] search START ${key}`);
-    running = search({ origin, destination, date, cabins, airlineHint, ...(purpose ? { purpose } : {}) }).then((result) => {
+    running = search({ origin, destination, date, cabins, airlineHint, ...(purpose ? { purpose } : {}), ...(waitMs ? { waitMs } : {}) }).then((result) => {
       searchCache.set(key, { result, expiresAt: Date.now() + SEARCH_CACHE_TTL_MS });
       return result;
     });
     const mine = running;
-    inFlightSearches.set(key, mine);
+    inFlightSearches.set(runKey, mine);
     mine.then(
-      () => inFlightSearches.delete(key),
-      () => inFlightSearches.delete(key)
+      () => inFlightSearches.delete(runKey),
+      () => inFlightSearches.delete(runKey)
     );
   }
 
@@ -748,7 +756,7 @@ async function dailyReport(day: string, airlines: CraneAirline[]): Promise<{ day
     try {
       const login = await craneLogin(airline);
       if (!login) throw new Error(`No usable ${name} login is saved (Airline Connector)`);
-      const file = await inTurn(() => fetchCraneMcoFile(airline, login, day), 3 * 60_000, airline);
+      const file = await inTurn(() => whileBusy(airline, login.username, () => fetchCraneMcoFile(airline, login, day)), 3 * 60_000, airline);
       const hash = createHash("sha256").update(file.buffer).digest("hex");
       const same = await checkExactFileDuplicate(hash);
       if (same) {
@@ -891,21 +899,23 @@ async function readAndSaveBalance(airline: string): Promise<number> {
     // agency balance. A login busy with a booking, or holding the bot's
     // search session, goes last, so the read doesn't wait for it or throw
     // anyone off the portal; a login that fails is followed by the next.
-    const logins = await balanceLogins(airline);
+    // Staff who signed out come first.
+    const logins = await loginsInOrder(airline);
     if (!logins.length) throw new Error("no usable login saved");
     let lastErr: unknown;
-    for (const { login, free } of logins) {
+    for (const { login, free, off } of logins) {
       try {
         if (isCraneAirline(airline)) {
           // A free login runs beside bookings; a busy one waits its turn.
           const lane = free ? `${airline}:balance:${login.username.toUpperCase()}` : airline;
-          amount = await withinLimit(inTurn(() => fetchCraneBalance(airline, login), 2 * 60_000, lane), airline);
+          amount = await withinLimit(inTurn(() => whileBusy(airline, login.username, () => fetchCraneBalance(airline, login)), 2 * 60_000, lane), airline);
         } else {
           const v = VARS_BALANCE_AIRLINES.find((a) => a.login === airline)!;
           const result = await withinLimit(inTurn(() => ConnectorRegistry.create(v.reader).runFullSync(login, runId), 3 * 60_000, `${v.reader}:balance`), airline);
           if (result.status !== "SUCCESS" || !result.balance) throw new Error(result.error ?? "no balance");
           amount = result.balance.totalBalance;
         }
+        console.log(`[balance] ${airline} read with ${off ? "a signed-out person's" : free ? "a free" : "a busy"} login`);
         return amount;
       } catch (err) {
         lastErr = err;
@@ -927,21 +937,32 @@ async function readAndSaveBalance(airline: string): Promise<number> {
   }
 }
 
-/** An airline's saved logins for a balance read: free ones first, newest first; refused ones left out. */
-async function balanceLogins(airline: string): Promise<{ login: { username: string; password: string }; free: boolean }[]> {
+/**
+ * An airline's saved logins for a balance read or a "Q crane": free ones first,
+ * and of those the staff who signed out (TDIS, 2026-12-23), then newest first;
+ * refused ones left out.
+ */
+interface OrderedLogin {
+  login: { username: string; password: string };
+  free: boolean;
+  off: boolean; // its owner signed out
+}
+async function loginsInOrder(airline: string): Promise<OrderedLogin[]> {
   if (!isCraneAirline(airline) && !VARS_BALANCE_AIRLINES.some((a) => a.login === airline)) throw new Error(`no balance reader for ${airline}`);
   const creds = (await UserCredentialRepository.listByAirline(airline as never))
     .filter((c) => c.encryptedUsername && c.encryptedPassword)
     .sort((a, b) => +b.updatedAt - +a.updatedAt);
   const sessionUser = isCraneAirline(airline) ? (await storedSignIn(airline).catch(() => null))?.username ?? null : null;
-  const out: { login: { username: string; password: string }; free: boolean }[] = [];
+  const signedOut = await offShiftUsers();
+  const out: OrderedLogin[] = [];
   for (const c of creds) {
     const login = { username: decryptSecret(c.encryptedUsername!), password: decryptSecret(c.encryptedPassword!) };
     if (isCraneAirline(airline) && (await refusedLogin(airline, login.username).catch(() => null))) continue;
     const free = !isCraneAirline(airline) || (!isLoginBusy(airline, login.username) && login.username.trim().toUpperCase() !== sessionUser);
-    out.push({ login, free });
+    out.push({ login, free, off: signedOut.has(c.userId) });
   }
-  return [...out.filter((l) => l.free), ...out.filter((l) => !l.free)];
+  const rank = (l: OrderedLogin) => (l.free ? 0 : 2) + (l.off ? 0 : 1);
+  return out.sort((a, b) => rank(a) - rank(b)); // the sort keeps newest first within each
 }
 
 function balanceUpdateText(): Promise<string> {
@@ -1104,6 +1125,23 @@ app.post("/internal/crane/signin-alerts", async (_req, res) => {
       }
     }
     res.json({ alerts });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+// POST { userId, until } — this staff member signed out (until: when the shift
+// ends, epoch ms), or in again (until: null). See offShift.ts.
+app.post("/internal/logins/off-shift", async (req, res) => {
+  const { userId, until } = (req.body ?? {}) as { userId?: string; until?: number | null };
+  if (!userId || !(until === null || Number.isFinite(until))) {
+    res.status(400).json({ error: "userId and until (epoch ms, or null) are required" });
+    return;
+  }
+  try {
+    await setOffShift(userId, until as number | null);
+    console.log(`[off-shift] a staff member signed ${until === null ? "in" : `out, until ${new Date(until as number).toISOString()}`}`);
+    res.json({ ok: true });
   } catch (err) {
     res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
   }

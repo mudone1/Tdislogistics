@@ -35,12 +35,16 @@ export interface ReturnLegFollowUp {
   timeOfDay: string | null;
   airline: string | null;
   message: string;
+  crane?: boolean; // "Q crane"
+  waitingFor?: string; // the one airline this is for: its site was in use
+  label?: string;
 }
 
 export interface QuoteResponse {
   reply: string;
   isFlightSearch?: boolean; // the reply carries flight search results
   followUp?: ReturnLegFollowUp;
+  craneWaiting?: ReturnLegFollowUp[]; // "Q crane": airlines whose site was in use, to ask again
   bookingJobId?: string;
   balanceUpdateTriggeredAt?: string;
 }
@@ -54,7 +58,7 @@ export async function askAssistant(
   sessionKey: string,
   displayName: string | null,
   message: string,
-  options: { searchOnly?: boolean; splitRoundTrip?: boolean } = {}
+  options: { searchOnly?: boolean; splitRoundTrip?: boolean; crane?: boolean } = {}
 ): Promise<QuoteResponse> {
   const res = await fetch(`${MAIN_APP_URL}/api/assistant/quote`, {
     method: "POST",
@@ -66,6 +70,7 @@ export async function askAssistant(
       isAuthenticated: false,
       searchOnly: options.searchOnly === true,
       splitRoundTrip: options.splitRoundTrip === true,
+      ...(options.crane ? { crane: true } : {}),
     }),
   });
 
@@ -78,6 +83,7 @@ export async function askAssistant(
     reply: data.reply ?? replyText("assistant.no_reply"),
     isFlightSearch: !!(data.result || data.outbound),
     followUp: data.followUp,
+    craneWaiting: data.craneWaiting,
     bookingJobId: data.bookingJobId,
     balanceUpdateTriggeredAt: data.balanceUpdateTriggeredAt,
   };
@@ -90,16 +96,16 @@ export async function askReturnLeg(
   displayName: string | null,
   returnLeg: ReturnLegFollowUp,
   options: { searchOnly?: boolean } = {}
-): Promise<string> {
+): Promise<Pick<QuoteResponse, "reply" | "craneWaiting">> {
   const res = await fetch(`${MAIN_APP_URL}/api/assistant/quote`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ sessionKey, displayName, isAuthenticated: false, searchOnly: options.searchOnly === true, returnLeg }),
   });
   if (!res.ok) throw new Error(`Assistant API returned HTTP ${res.status} for the return leg`);
-  const data = (await res.json()) as { reply?: string };
+  const data = (await res.json()) as Partial<QuoteResponse>;
   if (!data.reply) throw new Error("Assistant API returned no reply for the return leg");
-  return data.reply;
+  return { reply: data.reply, craneWaiting: data.craneWaiting };
 }
 
 export interface PassportResponse {

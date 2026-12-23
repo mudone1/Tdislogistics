@@ -789,6 +789,32 @@ describe("login pool: sign out frees logins (TDIS, 2026-12-17)", () => {
     expect(api.book).toHaveBeenCalledWith(expect.objectContaining({ userId: "u-florence" }));
   });
 
+  it("two people sign out together: each is asked for, and both are saved as off shift (TDIS, 2026-12-23)", async () => {
+    const run = async (answers: string[]) => {
+      const { sent, say, staffSays, api } = poolSetup([]);
+      const off = vi.fn(async (_: { userId: string; until: number | null }) => {});
+      api.offShift = off;
+      await staffSays("sign out", ["2348099999999@s.whatsapp.net"]);
+      await staffSays("sign out", ["2348088888888@s.whatsapp.net"]);
+      expect(sent.at(-1)!.text).toContain("Another person signed out (2 so far)");
+      for (const text of answers) await say(text, { chatId: ROOM });
+      expect(off.mock.calls.map(([o]) => o.userId)).toEqual(["u-florence", "u-mohammed"]);
+      expect(off.mock.calls.every(([o]) => o.until! > Date.now())).toBe(true);
+      return sent;
+    };
+    await run(["1 and 2"]);
+    expect((await run(["1", "2"])).some((m) => /who was the other person/.test(m.text))).toBe(true);
+  });
+
+  it("someone on the staff list signs in again: no longer off shift", async () => {
+    const { staffSays, api, sent } = poolSetup([]);
+    const off = vi.fn(async (_: { userId: string; until: number | null }) => {});
+    api.offShift = off;
+    await staffSays("sign in");
+    expect(off).toHaveBeenCalledWith({ userId: "u-florence", until: null });
+    expect(sent).toEqual([]);
+  });
+
   it("signing in says nothing and changes nothing", async () => {
     const { sent, staffSays } = poolSetup([]);
     expect(await staffSays("Sign in", ["2348099999999@s.whatsapp.net"])).toBe(true);

@@ -6,7 +6,7 @@
 import { ALL_AIRLINES, AIRLINE_NAME_MATCHERS } from "../core/airlines";
 import { flyBroAirlinesForRoute, FLYBRO_AIRLINES, LINK_CHECK_AIRLINES } from "./directBookingLinks";
 import { filterResultByCabins, filterResultByCabinsWithFallback, type CabinBucket } from "../formatting/formatFlightResults";
-import type { FlightOption, FlightSearchResult } from "../core/types";
+import type { FlightOption, FlightSearchResult, SearchPurpose } from "../core/types";
 import { airlineChoice, offerMatchesAny } from "@/flights/lib/airlines";
 import { airlinesForDomesticRoute, noteRouteSeen } from "../routes/domesticRoutes";
 
@@ -115,12 +115,14 @@ export async function searchAllAirlines(
     // its own AIRLINE_TIMEOUT_MS, capped by the time left; without it, the
     // fixed waits below apply as before.
     deadlineAt?: number;
+    // "Q crane": the agent portals only, each with all the time there is.
+    portal?: { waitMs?: number };
   } = {}
 ): Promise<FlightSearchResult & { failedAirlines: FailedAirline[] }> {
   const startedAt = Date.now();
   const { deadlineAt } = extra;
   const waitFor = (airline: string, fallbackMs: number) =>
-    deadlineAt ? Math.max(5000, Math.min(AIRLINE_TIMEOUT_MS[airline] ?? fallbackMs, deadlineAt - Date.now())) : fallbackMs;
+    deadlineAt ? Math.max(5000, Math.min(extra.portal ? Infinity : AIRLINE_TIMEOUT_MS[airline] ?? fallbackMs, deadlineAt - Date.now())) : fallbackMs;
   const { onAirline } = extra;
   const reported = new Set<number>();
   const report = (i: number, outcome: PromiseSettledResult<AirlineSearchResult | null>) => {
@@ -146,7 +148,7 @@ export async function searchAllAirlines(
   const flyBroSettled = Promise.allSettled(
     airlines.map((airline, i) =>
       isFlyBro(airline)
-        ? callSearch(airline, origin, destination, date, waitFor(airline, FLYBRO_TIMEOUT_MS), cabins, extra.airlineHint).then((r) => {
+        ? callSearch(airline, origin, destination, date, waitFor(airline, FLYBRO_TIMEOUT_MS), cabins, extra.airlineHint, extra.portal && "portal", extra.portal?.waitMs).then((r) => {
             report(i, { status: "fulfilled", value: r });
             return r;
           })
@@ -301,14 +303,15 @@ export async function callSearch(
   timeoutMs: number = PER_AIRLINE_SEARCH_TIMEOUT_MS,
   cabins?: CabinBucket[],
   airlineHint?: string,
-  purpose?: "booking" | "watch"
+  purpose?: SearchPurpose,
+  waitMs?: number
 ): Promise<FlightSearchResult & { error?: string }> {
   const startedAt = Date.now();
   try {
     const res = await fetch(`${BASE_URL}/internal/travel-assistant/search`, {
       method: "POST",
       headers: { "content-type": "application/json", "x-internal-api-key": API_KEY! },
-      body: JSON.stringify({ origin, destination, date, airline, cabins, airlineHint: airline === "GOOGLEFLIGHTS" ? airlineHint : undefined, ...(purpose ? { purpose } : {}) }),
+      body: JSON.stringify({ origin, destination, date, airline, cabins, airlineHint: airline === "GOOGLEFLIGHTS" ? airlineHint : undefined, ...(purpose ? { purpose } : {}), ...(waitMs ? { waitMs } : {}) }),
       cache: "no-store",
       signal: AbortSignal.timeout(timeoutMs),
     });

@@ -1,5 +1,5 @@
 import { describe, expect, it, jest } from "@jest/globals";
-import { changeId, finishHeldChange, holdChange, loginKey, releaseLogin } from "../heldChange";
+import { whileBorrowed, changeId, finishHeldChange, holdChange, loginKey, releaseLogin } from "../heldChange";
 
 const ask = { origin: "LOS", destination: "QOW", date: "2026-12-25", time: "08:00", sameTime: false, leg: null } as never;
 const id = changeId("AIRPEACE", "1m340a", ask);
@@ -58,5 +58,20 @@ describe("a free change waiting for the Y", () => {
     await expect(finishHeldChange(id)).rejects.toThrow("didn't complete");
     expect(close).toHaveBeenCalled();
     expect(await finishHeldChange(id)).toBeNull();
+  });
+});
+
+describe("a login lent to a quote", () => {
+  it("a booking on it closes the quote; the quote's own sign-in and other logins don't", async () => {
+    const close = jest.fn(async () => {});
+    const quote = { close, taken: false };
+    await whileBorrowed(login, quote, async () => {
+      await releaseLogin(login, quote);
+      await releaseLogin(loginKey("AIRPEACE", "B2"));
+      expect(quote.taken).toBe(false);
+      await releaseLogin(login);
+    });
+    expect(quote.taken).toBe(true);
+    expect(close).toHaveBeenCalledTimes(1);
   });
 });
