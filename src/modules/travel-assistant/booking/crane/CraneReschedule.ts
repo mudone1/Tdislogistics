@@ -294,19 +294,17 @@ export async function rescheduleCraneTicket(
     }
 
     // --- Nothing to pay and the control room said Y: reissue ---
-    const accepted = await page.evaluate(() => {
-      const holder = Array.from(document.querySelectorAll<HTMLElement>("label, div, span")).find(
-        (e) => /I accepted|read and accept/i.test(e.textContent ?? "") && e.querySelector("input[type=checkbox]") && (e.textContent ?? "").length < 120
-      );
-      const box = holder?.querySelector<HTMLInputElement>("input[type=checkbox]");
-      if (!box) return false;
-      if (!box.checked) box.click();
-      return box.checked;
-    });
-    if (!accepted) throw new Error(`${pnr}: couldn't tick "I accepted" / "read and accept" on the change page, so I stopped.`);
-    const reissue = page.locator("a, button, input[type=submit], input[type=button]", { hasText: REISSUE }).first();
-    const reissueInput = page.locator("input[value*='Complete Reissue' i], input[value*='Buy and Reissue' i]").first();
-    const button = (await reissue.count()) ? reissue : reissueInput;
+    if (!(await acceptTerms(page))) {
+      console.log(`[${LOG}] ${pnr}: accept box not ticked. ${await describeTerms(page).catch(() => "unreadable")}`);
+      throw new Error(`${pnr}: couldn't tick "I accepted" / "read and accept" on the change page, so I stopped. Nothing was changed.`);
+    }
+    await settled(page); // the page can answer the tick
+    // The portal's own buttons can be <div onclick>, and a hidden copy can come first.
+    const buttons = page
+      .locator("a, button, input[type=submit], input[type=button], div[onclick]", { hasText: REISSUE })
+      .or(page.locator("input[value*='Complete Reissue' i], input[value*='Buy and Reissue' i]"));
+    const seen = buttons.filter({ visible: true });
+    const button = (await seen.count()) ? seen.last() : buttons.first();
     if (!(await button.count())) throw new Error(`${pnr}: no "Buy and Reissue" button, so I stopped.`);
     const lastLook = await page.locator("body").innerText();
     if (readExchangeTotal(lastLook) !== 0 || (readPaymentAmount(lastLook) ?? 0) !== 0) throw new Error(`${pnr}: the change no longer shows 0.00, so I stopped.`);
@@ -340,6 +338,84 @@ async function openPnr(page: Page, pnr: string, NAME: string, LOG: string): Prom
   }
   console.log(`[${LOG}] ${pnr}: booking open`);
 }
+
+/**
+ * Ticks the change page's "I accepted" / "read and accept" box; true once it is
+ * ticked. The portal draws some boxes itself and hides the real one, and the
+ * words can sit apart from it (Air Peace, 1M340A, 2026-12-23), so the box is
+ * the one nearest the words, pressed on what a person sees first.
+ */
+export async function acceptTerms(page: Page): Promise<boolean> {
+  let found = false;
+  for (let i = 0; !found && i < 10; i++) {
+    if (i) await page.waitForTimeout(1_000);
+    found = await page.evaluate(() => {
+      const words = /\bI\s+(?:have\s+)?(?:read\s+and\s+)?accept|read\s+and\s+accept/i;
+      const holders = Array.from(document.querySelectorAll<HTMLElement>("body *")).filter(
+        (e) => !/^(SCRIPT|STYLE)$/.test(e.tagName) && words.test(e.textContent ?? "") && !Array.from(e.children).some((k) => words.test(k.textContent ?? ""))
+      );
+      for (const holder of holders) {
+        const label = holder.closest("label");
+        const named = label?.htmlFor ? document.getElementById(label.htmlFor) : null;
+        let box = named instanceof HTMLInputElement && named.type === "checkbox" ? named : null;
+        // Up from the words to the first part that holds a tick box; the closest one to the words.
+        for (let up: HTMLElement | null = holder, n = 0; !box && up && up !== document.body && n < 6; up = up.parentElement, n++) {
+          const at = holder.getBoundingClientRect();
+          const near = Array.from(up.querySelectorAll<HTMLInputElement>("input[type=checkbox]"))
+            .filter((b) => !b.disabled)
+            .map((b) => {
+              // A hidden box has no place of its own: the part drawn around it does.
+              let shown: HTMLElement = b;
+              while (shown.parentElement && shown !== up && shown.getBoundingClientRect().width === 0) shown = shown.parentElement;
+              const r = shown.getBoundingClientRect();
+              return { b, far: Math.abs(r.top + r.height / 2 - (at.top + at.height / 2)) * 3 + Math.abs(r.left - at.left) };
+            })
+            .sort((x, y) => x.far - y.far);
+          box = near[0]?.b ?? null;
+        }
+        if (!box) continue;
+        box.setAttribute("data-tdis-accept", "1");
+        const drawn = box.closest(".ui-chkbox")?.querySelector(".ui-chkbox-box") ?? box.parentElement?.querySelector(".iCheck-helper") ?? null;
+        drawn?.setAttribute("data-tdis-drawn", "1");
+        const text = (box.id ? document.querySelector(`label[for="${CSS.escape(box.id)}"]`) : null) ?? box.closest("label");
+        text?.setAttribute("data-tdis-label", "1");
+        return true;
+      }
+      return false;
+    });
+  }
+  if (!found) return false;
+
+  const ticked = () => page.evaluate(() => !!document.querySelector<HTMLInputElement>("[data-tdis-accept]")?.checked);
+  const quick = { timeout: 3_000 };
+  const presses = [
+    () => page.locator("[data-tdis-drawn]").first().click(quick),
+    () => page.locator("[data-tdis-accept]").first().click(quick),
+    // At its left edge: the words can hold a link to the terms.
+    () => page.locator("[data-tdis-label]").first().click({ ...quick, position: { x: 3, y: 5 } }),
+    () => page.evaluate(() => document.querySelector<HTMLInputElement>("[data-tdis-accept]")?.click()),
+  ];
+  const there = ["[data-tdis-drawn]", "[data-tdis-accept]", "[data-tdis-label]", "[data-tdis-accept]"];
+  for (let i = 0; i < presses.length; i++) {
+    if (await ticked()) return true;
+    if (!(await page.locator(there[i]!).count())) continue;
+    await presses[i]!().catch(() => {});
+    await page.waitForTimeout(400);
+  }
+  return ticked();
+}
+
+/** What the change page's boxes, words and buttons look like, for the log when the box can't be ticked. */
+const describeTerms = (page: Page): Promise<string> =>
+  page.evaluate(() => {
+    const clean = (html: string) => html.replace(/\s+/g, " ").slice(0, 700);
+    const boxes = Array.from(document.querySelectorAll<HTMLInputElement>("input[type=checkbox], [role=checkbox], [class*=chkbox], [class*=checkbox]")).slice(0, 6);
+    const words = Array.from(document.querySelectorAll<HTMLElement>("body *")).filter(
+      (e) => /accept|terms|conditions/i.test(e.textContent ?? "") && !/^(SCRIPT|STYLE)$/.test(e.tagName) && !Array.from(e.children).some((k) => /accept|terms|conditions/i.test(k.textContent ?? ""))
+    ).slice(0, 5);
+    const buttons = Array.from(document.querySelectorAll<HTMLElement>("a, button, input[type=submit], input[type=button], div[onclick]")).filter((e) => /reissue|buy|complete/i.test((e.textContent ?? "") + ((e as HTMLInputElement).value ?? ""))).slice(0, 5);
+    return `frames ${window.frames.length} | boxes: ${boxes.map((e) => clean(e.parentElement?.outerHTML ?? e.outerHTML)).join(" ## ") || "none"} | words: ${words.map((e) => clean(e.parentElement?.outerHTML ?? e.outerHTML)).join(" ## ") || "none"} | buttons: ${buttons.map((e) => clean(e.outerHTML).slice(0, 250)).join(" ## ") || "none"}`.slice(0, 7000);
+  });
 
 /** The rows of the Flight Details table, as text cells, with whether each has a usable tick box. Innermost rows only: Air Peace nests the table in another one. */
 async function flightRows(page: Page): Promise<{ cells: string[]; hasBox: boolean }[]> {
