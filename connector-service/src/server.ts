@@ -781,7 +781,7 @@ async function dailyReport(day: string, airlines: CraneAirline[]): Promise<{ day
 // ones by hand, 22 Dec 2026).
 const DEPOSIT_GROUP = "120363199297503558@g.us";
 
-/** Every night at 00:15 Lagos (TDIS, 2026-12-22): yesterday's sales records for the four Crane airlines to the deposit group. */
+/** Every night at 00:10 Lagos (TDIS, 2026-12-23): yesterday's sales records for the four Crane airlines to the deposit group. */
 async function postSalesReports(): Promise<void> {
   const day = yesterdayInLagos();
   try {
@@ -1179,10 +1179,17 @@ const PORT = Number(process.env.PORT) || 4100;
 // credentials are needed. Sync/book-hold endpoints still exist but will
 // fail without them.
 const SEARCH_ONLY = process.env.SEARCH_ONLY === "true";
+// The nightly posts to the deposit group. Production runs with
+// SEARCH_ONLY=true (no balance-sync scheduler) but has the database and the
+// airline logins, so there they run anyway; a local SEARCH_ONLY copy never posts.
+const NIGHTLY_POSTS = !SEARCH_ONLY || process.env.RAILWAY_ENVIRONMENT_NAME === "production";
 
 app.listen(PORT, () => {
   console.log(`[connector-service] listening on :${PORT}${SEARCH_ONLY ? " (SEARCH_ONLY — scheduler disabled)" : ""}`);
   if (!SEARCH_ONLY) startScheduler();
-  if (!SEARCH_ONLY) cron.schedule("15 0 * * *", () => void postSalesReports(), { timezone: "Africa/Lagos" });
-  if (!SEARCH_ONLY) cron.schedule("5 0 * * *", () => void postBalanceUpdate(), { timezone: "Africa/Lagos" });
+  if (NIGHTLY_POSTS) {
+    cron.schedule("5 0 * * *", () => void postBalanceUpdate(), { timezone: "Africa/Lagos" });
+    cron.schedule("10 0 * * *", () => void postSalesReports(), { timezone: "Africa/Lagos" });
+    console.log("[nightly-posts] on: balance update 00:05, sales reports 00:10 (Lagos)");
+  }
 });
