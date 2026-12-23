@@ -43,6 +43,10 @@ const ATTEMPT_TIMEOUT_MS: Record<Kind, number> = { text: 20_000, vision: 30_000 
 const CHAIN_BUDGET_MS = 48_000;
 const RESERVE_PER_LATER_STEP_MS = 8_000;
 const RETRY_DELAY_MS = 1500;
+// One picture: time kept back for each Gemini model after the one running, so
+// a slow model can't use up the turn of the others (TDIS, 2026-12-23). Most
+// pictures are read in under 10 s.
+const RESERVE_PER_LATER_MODEL_MS = 8_000;
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const dedupe = (list: string[]) => [...new Set(list)];
@@ -87,11 +91,13 @@ async function tryModels(
   models: string[],
   deadline: Deadline,
   request: (model: string, signal: AbortSignal) => Promise<Response>,
-  extractText: (data: unknown, model: string) => string
+  extractText: (data: unknown, model: string) => string,
+  everyModelGetsATurn = false
 ): Promise<string> {
   const failures: string[] = [];
 
-  for (const model of models) {
+  for (const [i, model] of models.entries()) {
+    const keptBack = everyModelGetsATurn ? (models.length - 1 - i) * RESERVE_PER_LATER_MODEL_MS : 0;
     // Leave a little time for the next provider in the chain.
     if (deadline.remaining() < 3_000) {
       failures.push(`${model}: skipped (time budget used up)`);
@@ -100,7 +106,9 @@ async function tryModels(
 
     const send = async (): Promise<Response | null> => {
       try {
-        const timeout = Math.max(1_000, Math.min(ATTEMPT_TIMEOUT_MS[kind], deadline.remaining()));
+        const left = deadline.remaining();
+        const turn = keptBack ? Math.min(left, Math.max(RESERVE_PER_LATER_MODEL_MS, left - keptBack)) : left;
+        const timeout = Math.max(1_000, Math.min(ATTEMPT_TIMEOUT_MS[kind], turn));
         return await request(model, AbortSignal.timeout(timeout));
       } catch (err) {
         failures.push(`${model}: ${err instanceof Error && err.name === "TimeoutError" ? "timed out" : describe(err)}`);
@@ -244,7 +252,8 @@ async function callGemini(
   system: string | null,
   contents: GeminiContent[],
   temperature: number,
-  deadline: Deadline
+  deadline: Deadline,
+  everyModelGetsATurn = false
 ): Promise<string> {
   const apiKey = process.env.GEMINI_API_KEY!;
   const body = JSON.stringify({
@@ -280,7 +289,8 @@ async function callGemini(
         throw new Error(`Gemini ${kind} response had no text (${model}, reason: ${reason})`);
       }
       return text;
-    }
+    },
+    everyModelGetsATurn
   );
 }
 
@@ -357,7 +367,8 @@ export async function visionJsonCompletion(prompt: string, imageDataUrls: string
             return { inline_data: { mime_type: mime, data } };
           }),
         ];
-        return callGemini("vision", null, [{ role: "user", parts }], 0.1, deadline);
+        // Several pictures at once (a sales report) can need a model's full time.
+        return callGemini("vision", null, [{ role: "user", parts }], 0.1, deadline, imageDataUrls.length === 1);
       },
     },
     {

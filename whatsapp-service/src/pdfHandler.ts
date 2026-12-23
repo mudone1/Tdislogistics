@@ -56,8 +56,10 @@ export async function handleIncomingPdf(msg: IncomingPdf, sender: MessageSender)
     pages = await pdfToPngPages(msg.buffer);
   } catch (err) {
     console.error(`[whatsapp] PDF render failed for chat ${msg.chatId}:`, err);
-    sender.recordExtraction?.({ source: "PDF", deliberate, result: null, error: `PDF could not be opened: ${err instanceof Error ? err.message : String(err)}`, replied: deliberate, durationMs: 0 }, msg.hasExplicitCommand);
-    if (deliberate) await sender.sendText(msg.chatId, replyText("doc.pdf_open_failed"));
+    sender.recordExtraction?.({ source: "PDF", deliberate, result: null, error: `PDF could not be opened: ${err instanceof Error ? err.message : String(err)}`, replied: !msg.isGroup, durationMs: 0 }, msg.hasExplicitCommand);
+    // A group: only the control room is told. A private chat is asked for a screenshot.
+    if (!msg.isGroup) await sender.sendText(msg.chatId, replyText("doc.pdf_open_failed"));
+    else if (deliberate) await sender.reportReadFailure?.("PDF", msg.senderName, `the PDF could not be opened: ${err instanceof Error ? err.message : String(err)}`);
     return;
   }
   if (pages.length === 0) {
@@ -97,10 +99,12 @@ export async function handleIncomingPdf(msg: IncomingPdf, sender: MessageSender)
   }
   if (!recordedAny) sender.recordExtraction?.({ source: "PDF", deliberate, result: { kind: "NONE" }, replied: false, durationMs: 0 }, msg.hasExplicitCommand);
 
+  // Told even when other pages were read: the failed page may hold a name.
+  if (failure) await sender.reportReadFailure?.("PDF", msg.senderName, failure);
   if (replies.length > 0) {
     await sender.sendText(msg.chatId, replies.join("\n\n"));
   } else if (failure) {
-    await sender.sendText(msg.chatId, replyText("doc.pdf_error", { reason: failure }));
+    // Nothing in the chat.
   } else if (deliberate) {
     await sender.sendText(msg.chatId, replyText("doc.pdf_nothing_found"));
   }

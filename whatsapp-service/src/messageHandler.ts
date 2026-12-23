@@ -37,6 +37,9 @@ export interface MessageSender {
   // Ops dashboard: one document read (photo, PDF page). commanded = the
   // customer used Extract / X / "use this name".
   recordExtraction?: (report: ExtractionReport, commanded: boolean) => void;
+  // A picture or PDF couldn't be read: the control room is told, never the
+  // chat it came from (TDIS, 2026-12-23).
+  reportReadFailure?: (what: "picture" | "PDF", from: string | null, reason: string) => Promise<void>;
 }
 
 // Strips a leading/embedded "@tdisbot" (case-insensitive, trailing word

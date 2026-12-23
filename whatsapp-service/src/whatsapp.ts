@@ -36,6 +36,8 @@ import { getLastImage, setLastImage } from "./lastImageCache";
 // One booking desk per process: its requests and reminders outlive both a
 // single message and a reconnect.
 const controlRoom = fileControlRoomStore(alertNumber);
+// "BOT_TDIS CONTROL ROOM", for a number whose own control room was never set.
+const CONTROL_ROOM_GROUP = "120363429076598802@g.us";
 const bookingDesk = new BookingDesk(
   bookingDeskApi,
   {
@@ -419,6 +421,15 @@ export async function connectWhatsApp(): Promise<void> {
         markInbound: (outcome: "IGNORED" | "FILTERED" | "FAILED" | "DEFERRED", reason: string, errorDetail?: string) =>
           markInbound(inboundId, outcome, reason, errorDetail ?? null),
         recordExtraction: (report: ExtractionReport, commanded: boolean) => recordExtraction(report, { chatJid: chatId, waMessageId: inboundId, commanded }),
+        reportReadFailure: async (what: "picture" | "PDF", from: string | null, reason: string) => {
+          try {
+            const group = isGroup ? (await liveGroupName?.(chatId).catch(() => "")) || "a group" : "a private chat";
+            const text = replyText("doc.read_failed", { what, group, sender: from ?? "someone", reason: reason.slice(0, 700) });
+            await gateway.send(controlRoom.get() ?? CONTROL_ROOM_GROUP, { kind: "text", text }, { workflow: "OCR", inReplyToId: null });
+          } catch (err) {
+            console.error(`[whatsapp] couldn't tell the control room about an unread ${what} from ${chatId}:`, err);
+          }
+        },
         // WhatsApp's "typing…" indicator — makes a multi-second (or
         // multi-minute, for a Book-on-Hold/balance sync) wait feel like
         // the bot is actually working rather than just gone silent. The

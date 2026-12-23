@@ -28,21 +28,20 @@ export const TEMPLATE_MAX_LENGTH = 4000;
 
 export const TEMPLATES: TemplateDef[] = [
   {
-    key: "doc.photo_error",
+    key: "doc.read_failed",
     group: "Documents & photos",
-    audience: "Customers & staff",
-    label: "Photo couldn't be read (error)",
-    description: "Reading a photo failed for a technical reason.",
+    audience: "Staff",
+    label: "Photo or PDF couldn't be read (control room)",
+    description:
+      "Control room only: reading a photo or PDF failed for a technical reason. The chat it came from is told nothing.",
     placeholders: [
-      {
-        name: "reason",
-        required: false,
-        sample: "connection timed out",
-        description: "the technical reason, so staff can report it",
-      },
+      { name: "what", required: true, sample: "picture", description: "picture or PDF" },
+      { name: "group", required: true, sample: "Mike Travels", description: "the group it was sent in" },
+      { name: "sender", required: false, sample: "Kingsley", description: "who sent it" },
+      { name: "reason", required: false, sample: "connection timed out", description: "the technical reason" },
     ],
     defaultText:
-      "I couldn't read that photo just now — mind trying again in a moment? ({reason})",
+      "⚠️ *Couldn't read a {what}*\n\nGroup: {group}\n\nFrom: {sender}\n\nPlease check it by hand. The sender was not told.\n\nReason: {reason}",
   },
   {
     key: "doc.id_unreadable",
@@ -96,23 +95,6 @@ export const TEMPLATES: TemplateDef[] = [
     placeholders: [],
     defaultText:
       "That PDF looks empty — could you send a screenshot of the page instead?",
-  },
-  {
-    key: "doc.pdf_error",
-    group: "Documents & photos",
-    audience: "Customers & staff",
-    label: "PDF couldn't be read (error)",
-    description: "Reading a PDF failed for a technical reason.",
-    placeholders: [
-      {
-        name: "reason",
-        required: false,
-        sample: "connection timed out",
-        description: "the technical reason, so staff can report it",
-      },
-    ],
-    defaultText:
-      "I couldn't read that PDF just now — mind trying again in a moment? ({reason})",
   },
   {
     key: "doc.photo_nothing_found",

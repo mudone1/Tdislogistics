@@ -64,8 +64,8 @@ describe("reply template catalogue", () => {
     // Optional placeholders may be dropped.
     expect(
       validateTemplate(
-        TEMPLATE_BY_KEY["doc.photo_error"],
-        "Couldn't read that photo, please resend.",
+        TEMPLATE_BY_KEY["doc.read_failed"],
+        "Couldn't read a {what} in {group}.",
       ),
     ).toEqual([]);
   });

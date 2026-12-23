@@ -48,6 +48,23 @@ describe("AI provider order", () => {
     expect(asked).toEqual(["Mistral", "Groq", "Gemini gemini-flash-latest"]);
   });
 
+  it("one picture: a slow Gemini model leaves a turn for all four", async () => {
+    let now = 1_000_000;
+    jest.spyOn(Date, "now").mockImplementation(() => now);
+    const waits: number[] = [];
+    jest.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
+      waits.push(ms);
+      return new AbortController().signal;
+    });
+    global.fetch = jest.fn(async (url: unknown) => {
+      if (String(url).includes("mistral")) return new Response("{}", { status: 402 });
+      now += waits[waits.length - 1];
+      throw new DOMException("slow", "TimeoutError");
+    }) as unknown as typeof fetch;
+    await expect(visionJsonCompletion("x", ["data:image/png;base64,AAAA"])).rejects.toThrow("Every AI provider failed");
+    expect(waits.slice(0, 4)).toEqual([16_000, 8_000, 8_000, 8_000]);
+  });
+
   it("pictures: Gemini reads them, Mistral only when it can't, Groq never", async () => {
     const call = () => visionJsonCompletion("x", ["data:image/png;base64,AAAA"]);
     answer(["Mistral", "Groq", "Gemini"]);
