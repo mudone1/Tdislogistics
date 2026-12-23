@@ -18,6 +18,7 @@ export interface EmailTemplateConfig {
   name: string;
   requestType:
     | "OPEN"
+    | "SUSPEND"
     | "REFUND"
     | "VOID"
     | "RESCHEDULE"
@@ -39,6 +40,22 @@ export const EMAIL_TEMPLATES: Record<string, EmailTemplateConfig> = {
     bodyTemplate: `Dear Trade Partners,
 
 Kindly open ticket:
+{PNR}
+{PASSENGER_NAME}
+`,
+    isActive: true,
+  },
+
+  // Asked for by TDIS on 2026-12-23; worded like the open ticket mail.
+  SUSPEND: {
+    id: "SUSPEND",
+    name: "Suspend Ticket",
+    requestType: "SUSPEND",
+    subject: "URGENT REQUEST TO SUSPEND A TICKET",
+    greeting: "Dear Trade Partners",
+    bodyTemplate: `Dear Trade Partners,
+
+Kindly suspend ticket:
 {PNR}
 {PASSENGER_NAME}
 `,
@@ -68,7 +85,7 @@ Kindly refund ticket voluntarily.
     greeting: "Dear Trade Partners",
     bodyTemplate: `Dear Trade Partners,
 
-Kindly refund ticket voluntarily.
+Kindly refund ticket due to disruption:
 {PNR}
 {PASSENGER_NAME}
 `,

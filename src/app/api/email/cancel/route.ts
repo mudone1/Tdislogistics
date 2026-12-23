@@ -13,6 +13,7 @@
  */
 
 import { NextRequest } from "next/server";
+import { bookingDeskAuthorized, unauthorized } from "@/modules/booking-desk/internalAuth";
 import { getEmailCase, cancelEmailCase } from "@/modules/email-management/services/emailTemplateService";
 import { sendErrorNotification } from "@/modules/email-management/integrations/whatsappIntegration";
 import { CancelCaseRequest, CancelCaseResponse } from "@/modules/email-management/types/email.types";
@@ -25,6 +26,7 @@ import {
 } from "@/modules/email-management/api/errorHandler";
 
 export async function POST(request: NextRequest): Promise<Response> {
+  if (!bookingDeskAuthorized(request)) return unauthorized();
   try {
     const body = await request.json() as CancelCaseRequest;
 

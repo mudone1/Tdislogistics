@@ -18,6 +18,8 @@ export interface AirlineEmailConfig {
   isActive: boolean;
 }
 
+// The list TDIS sent on 2026-12-23. Air Peace's last address was written
+// "@flairpeace.com", a domain that doesn't exist; read as @flyairpeace.com.
 export const AIRLINE_EMAIL_CONFIG: Record<string, AirlineEmailConfig> = {
   XEJET: {
     code: "XEJET",
@@ -33,6 +35,9 @@ export const AIRLINE_EMAIL_CONFIG: Record<string, AirlineEmailConfig> = {
     recipients: [
       { email: "tmcaccounts@ibomair.com", isPrimary: true },
       { email: "Emem.inyang@ibomair.com" },
+      { email: "Blessing.eddie@ibomair.com" },
+      { email: "uyaiabasi.jimmy@ibomair.com" },
+      { email: "marycollete.christopher@ibomair.com" },
     ],
     isActive: true,
   },
@@ -41,8 +46,12 @@ export const AIRLINE_EMAIL_CONFIG: Record<string, AirlineEmailConfig> = {
     name: "AIR PEACE",
     recipients: [
       { email: "commercialhelpdesk@flyairpeace.com", isPrimary: true },
-      { email: "sale@flyairpeace.com" },
-      { email: "oluebubechukwu.ewoh@airpeace.onmicrosoft.com" },
+      { email: "sales@flyairpeace.com" },
+      { email: "anne.oluoma@flyairpeace.com" },
+      { email: "adekunle.aileru@flyairpeace.com" },
+      { email: "nowel.ngala@flyairpeace.com" },
+      { email: "Gladys.iroha@flyairpeace.com" },
+      { email: "oluebubechukwu.ewoh@flyairpeace.com" },
     ],
     isActive: true,
   },
@@ -54,6 +63,10 @@ export const AIRLINE_EMAIL_CONFIG: Record<string, AirlineEmailConfig> = {
       { email: "monsur.Ojelabi@arikair.com" },
       { email: "offiong.aquaisua@arikair.com" },
       { email: "folarin.oyelami@arikair.com" },
+      { email: "olaniran.ayegbusi@arikair.com" },
+      { email: "jonathan.sani@arikair.com" },
+      { email: "callcentre@arikair.com" },
+      { email: "Talktous@arikair.com" },
     ],
     isActive: true,
   },
@@ -73,6 +86,7 @@ export const AIRLINE_EMAIL_CONFIG: Record<string, AirlineEmailConfig> = {
     name: "UNITED NIGERIA",
     recipients: [
       { email: "travelagencydesk@flyunitednigeria.com", isPrimary: true },
+      { email: "Nnonyelum.ibemere@flyunitednigeria.com" },
     ],
     isActive: true,
   },
@@ -109,11 +123,24 @@ export const AIRLINE_EMAIL_CONFIG: Record<string, AirlineEmailConfig> = {
     code: "ENUGU",
     name: "ENUGU AIR",
     recipients: [
-      { email: "travelagents@enuguairlines.com", isPrimary: true },
+      { email: "callcenter@enuguairlines.ng", isPrimary: true },
+    ],
+    isActive: true,
+  },
+  OVERLAND: {
+    code: "OVERLAND",
+    name: "OVERLAND",
+    recipients: [
+      { email: "fly@overlandairways.com", isPrimary: true },
+      { email: "refunds@overlandairways.com" },
+      { email: "agencydesk@overlandairways.com" },
     ],
     isActive: true,
   },
 };
+
+/** Copied on every mail TDIS sends (TDIS, 2026-12-23). */
+export const ALWAYS_COPY = "contactus@tdislogistics.com";
 
 /**
  * Get all active airlines

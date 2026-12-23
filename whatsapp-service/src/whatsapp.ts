@@ -15,7 +15,7 @@ import { readFileSync, readdirSync, rmSync } from "fs";
 import { join } from "path";
 import { handleIncomingMessage, type IncomingMessage } from "./messageHandler";
 import { handleIncomingImage, isExtractCommand } from "./imageHandler";
-import { handleIncomingPdf } from "./pdfHandler";
+import { handleIncomingPdf, pdfToPngPages } from "./pdfHandler";
 import { confirmStatuses } from "./statusAck";
 import { UnopenedMessages, closeReason, hasContent, shouldRead, skipAskingOwnPhone } from "./missedMessages";
 import { isAlertsOnCommand, registerAlertChat, saveAdminChatIfNew, startOpsAlerts } from "./opsAlerts";
@@ -93,7 +93,8 @@ const paymentSlips = new PaymentSlips(
 import { isPaymentTagReply, handlePaymentTagReply } from "./depositTracking";
 import { isBalanceUpdateMessage, handleBalanceUpdateMessage } from "./balanceUpdateTracking";
 import { startDepositScheduler } from "./depositScheduler";
-import { BOT_MENTION_TRIGGER, SEARCH_ONLY_MODE } from "./config";
+import { BOT_MENTION_TRIGGER, MAIN_APP_URL, SEARCH_ONLY_MODE } from "./config";
+import { answerDraft, fetchDraft, fileMailGroupStore, isDraftRequest, isSetMailGroup } from "./mailGroup";
 import { handleSearchOnlyMessage } from "./searchOnly";
 import { checkIssuedTicket } from "./issuedTickets";
 import { deleteBotMessage, isDeleteCommand } from "./deleteCommand";
@@ -106,6 +107,11 @@ const deskOn = () => featureOn("BOOKING_DESK", bookingDeskEnabled());
 // The desk's fixed messages follow the dashboard's edited wording.
 setDeskWording(replyText);
 bookingDesk.startWatching();
+
+// Where "draft ..." writes airline mails, besides the control room: the mail
+// group, and TDIS TICKETERS, where staff first asked for one (2026-12-23).
+const TICKETERS_GROUP = "120363411036125264@g.us";
+const mailGroup = fileMailGroupStore(alertNumber);
 
 // "2348012345678:12@s.whatsapp.net" / "123456789@lid" -> "2348012345678" / "123456789"
 function jidUser(jid: string): string {
@@ -225,7 +231,7 @@ export async function connectWhatsApp(): Promise<void> {
   // Every automated send goes through the monitoring gateway (see
   // monitoring/gateway.ts) — this is the only place the socket itself sends.
   // Set here, not at load: "./monitoring" isn't ready while this file loads.
-  gateway.setNoPause((chatJid) => chatJid === controlRoom.get());
+  gateway.setNoPause((chatJid) => chatJid === controlRoom.get() || chatJid === mailGroup.get());
   bindSocketSend(async (jid, payload) => {
     const sent =
       payload.kind === "text"
@@ -500,6 +506,47 @@ export async function connectWhatsApp(): Promise<void> {
             .map((c) => c?.conversation || c?.extendedTextMessage?.text || c?.imageMessage?.caption || c?.documentMessage?.caption || "")
             .join(" ")
         );
+      }
+
+      // "draft ..." in one of the staff groups above: an airline mail to
+      // copy. Only the booking desk's number, so two numbers never both answer.
+      if (deskOn() && isGroup) {
+        const said = normalizeMessageContent(m.message);
+        const text = said?.conversation || said?.extendedTextMessage?.text || said?.imageMessage?.caption || said?.documentMessage?.caption || "";
+        if (isSetMailGroup(text) || (isDraftRequest(text) && [TICKETERS_GROUP, mailGroup.get(), controlRoom.get() ?? CONTROL_ROOM_GROUP].includes(chatId))) {
+          if (isPaused("GENERAL")) {
+            markInbound(inboundId, "DEFERRED", "paused_general");
+            continue;
+          }
+          const info = (said?.extendedTextMessage ?? said?.imageMessage ?? said?.documentMessage)?.contextInfo;
+          const quoted = normalizeMessageContent(info?.quotedMessage ?? undefined);
+          const own = said?.imageMessage || said?.documentMessage ? said : null;
+          const withTicket = own ?? (quoted?.imageMessage || quoted?.documentMessage ? quoted : null);
+          const ticket = async (): Promise<string | null> => {
+            const media = withTicket?.imageMessage ?? withTicket?.documentMessage;
+            if (!withTicket || !media) return null;
+            const from = own ? m.key : { remoteJid: chatId, id: info?.stanzaId ?? undefined, participant: info?.participant ?? undefined };
+            const buffer = (await downloadMediaMessage({ key: from, message: withTicket } as never, "buffer", {})) as Buffer;
+            const pdf = /pdf/i.test(media.mimetype ?? "");
+            const image = pdf ? (await pdfToPngPages(buffer, 1))[0] : buffer;
+            return image ? `data:${pdf ? "image/png" : media.mimetype || "image/jpeg"};base64,${image.toString("base64")}` : null;
+          };
+          markInbound(inboundId, "ANSWERED", "mail_draft");
+          const sendText = (to: string, reply: string) => gateway.send(to, { kind: "text", text: reply }, { workflow: "GENERAL", inReplyToId: m.key.id ?? null });
+          if (isSetMailGroup(text)) {
+            const key = m.key as typeof m.key & { senderPn?: string; participantPn?: string };
+            const ok = mailGroup.set(chatId, [m.key.remoteJid, m.key.participant, key.senderPn, key.participantPn]);
+            void sendText(chatId, ok ? "✅ This group is now the TDIS mail group." : "Only the admin number can set the mail group.").catch((err) => console.error("[mail-group] reply failed:", err));
+            continue;
+          }
+          // Not awaited: reading a ticket takes a while, and other chats shouldn't wait.
+          void answerDraft(
+            { chatId, text, quotedText: quoted?.conversation || quoted?.extendedTextMessage?.text || quoted?.imageMessage?.caption || quoted?.documentMessage?.caption || "", ticket },
+            { sendText, tellControlRoom: (note) => sendText(controlRoom.get() ?? CONTROL_ROOM_GROUP, note) },
+            (input) => fetchDraft(MAIN_APP_URL, input)
+          );
+          continue;
+        }
       }
 
       // Issued tickets: a picture or PDF in a group or private chat where the

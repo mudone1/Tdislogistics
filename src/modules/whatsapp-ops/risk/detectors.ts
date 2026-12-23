@@ -161,7 +161,7 @@ export function evaluate(i: RiskInput): Indicator[] {
   }
   add(
     "FOLLOW_UPS",
-    tier(longest, 10, 20),
+    tier(longest, 12, 20), // an airline mail draft is up to 10: the mail and its addresses
     longest ? `${longest} in a row` : "None",
     [`Up to ${msgs(longest)} in a row to one chat, with no reply in between.`],
     "One chat is getting more messages than people read.",

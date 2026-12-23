@@ -7,6 +7,7 @@
  */
 
 import { NextRequest } from "next/server";
+import { bookingDeskAuthorized, unauthorized } from "@/modules/booking-desk/internalAuth";
 import { initializeEmailManagementSystem, verifyEmailSystemSetup } from "@/modules/email-management/services/emailSystemInit";
 import {
   errorResponse,
@@ -14,6 +15,7 @@ import {
 } from "@/modules/email-management/api/errorHandler";
 
 export async function POST(request: NextRequest): Promise<Response> {
+  if (!bookingDeskAuthorized(request)) return unauthorized();
   try {
     console.log("[Email API] Initializing email management system");
 
@@ -52,6 +54,7 @@ export async function POST(request: NextRequest): Promise<Response> {
  * Verify email system setup
  */
 export async function GET(request: NextRequest): Promise<Response> {
+  if (!bookingDeskAuthorized(request)) return unauthorized();
   try {
     console.log("[Email API] Verifying email system setup");
 

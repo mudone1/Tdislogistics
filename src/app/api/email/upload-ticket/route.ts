@@ -14,6 +14,7 @@
  */
 
 import { NextRequest } from "next/server";
+import { bookingDeskAuthorized, unauthorized } from "@/modules/booking-desk/internalAuth";
 import { extractTicketFromImage } from "@/modules/email-management/services/ticketParser";
 import { createEmailCaseDraft } from "@/modules/email-management/services/emailTemplateService";
 import { sendDraftPreview } from "@/modules/email-management/integrations/whatsappIntegration";
@@ -33,6 +34,7 @@ import {
 } from "@/modules/email-management/api/errorHandler";
 
 export async function POST(request: NextRequest): Promise<Response> {
+  if (!bookingDeskAuthorized(request)) return unauthorized();
   try {
     // Parse request body
     const body = await request.json() as UploadTicketRequest;

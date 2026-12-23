@@ -12,6 +12,7 @@
  */
 
 import { NextRequest } from "next/server";
+import { bookingDeskAuthorized, unauthorized } from "@/modules/booking-desk/internalAuth";
 import { getEmailCase, approveAndSendEmail } from "@/modules/email-management/services/emailTemplateService";
 import { sendEmail } from "@/modules/email-management/services/emailSendingService";
 import { sendEmailConfirmation } from "@/modules/email-management/integrations/whatsappIntegration";
@@ -25,6 +26,7 @@ import {
 } from "@/modules/email-management/api/errorHandler";
 
 export async function POST(request: NextRequest): Promise<Response> {
+  if (!bookingDeskAuthorized(request)) return unauthorized();
   try {
     const body = await request.json() as SendEmailRequest;
 

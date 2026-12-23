@@ -8,6 +8,7 @@ import { dirname, join } from "node:path";
 import { cabinsIn } from "../../src/modules/booking-desk/cabinSections";
 import { splitLegs } from "../../src/modules/booking-desk/legSections";
 import { resolveTemplate } from "../../src/modules/whatsapp-ops/templates/catalog";
+import { AIRLINE_EMAIL_CONFIG, ALWAYS_COPY } from "../../src/modules/email-management/config/airlineEmailConfig";
 import { dailyReportMessage, isDailyReportCommand, readReportDay, type DailyReportResult } from "./dailyReport";
 
 // The desk's fixed messages, editable in the ops dashboard (Settings →
@@ -467,14 +468,11 @@ export function flightsInText(text: string): TicketRead["flights"] {
 }
 
 /** The reschedule mail, the way TDIS staff write it. */
-// Where staff send a reschedule mail, per airline (from TDIS, 2026-12-13),
+// Where staff send a reschedule mail, per airline: the mail group's own list,
 // comma-separated so the whole line pastes into the mail's "To".
-export const RESCHEDULE_EMAILS: Record<string, string> = {
-  XEJET: "commercial@xejet.com, contactus@tdislogistics.com",
-  UNITED: "travelagencydesk@flyunitednigeria.com, Nnonyelum.ibemere@flyunitednigeria.com, contactus@tdislogistics.com",
-  RANO: "travelagency@ranoair.com, customercare@ranoair.com, contactus@tdislogistics.com",
-  ENUGU: "callcenter@enuguairlines.ng, contactus@tdislogistics.com",
-};
+export const RESCHEDULE_EMAILS: Record<string, string> = Object.fromEntries(
+  Object.values(AIRLINE_EMAIL_CONFIG).map((a) => [a.code, [...a.recipients.map((r) => r.email), ALWAYS_COPY].join(", ")])
+);
 
 export function rescheduleMail(m: { pnr: string; surnames: string[]; route: string | null; date: string | null; time: string | null }): string {
   return say("desk.mail", {

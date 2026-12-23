@@ -7,6 +7,7 @@
  */
 
 import { NextRequest } from "next/server";
+import { bookingDeskAuthorized, unauthorized } from "@/modules/booking-desk/internalAuth";
 import { generateSummaryReport } from "@/modules/email-management/services/reportService";
 import {
   errorResponse,
@@ -14,6 +15,7 @@ import {
 } from "@/modules/email-management/api/errorHandler";
 
 export async function GET(request: NextRequest): Promise<Response> {
+  if (!bookingDeskAuthorized(request)) return unauthorized();
   try {
     console.log("[Email API] Generating manual status update report");
     

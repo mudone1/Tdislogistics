@@ -6,6 +6,7 @@
  */
 
 import { NextRequest } from "next/server";
+import { bookingDeskAuthorized, unauthorized } from "@/modules/booking-desk/internalAuth";
 import { getEmailCase } from "@/modules/email-management/services/emailTemplateService";
 import { EmailCaseDetail } from "@/modules/email-management/types/email.types";
 import {
@@ -19,6 +20,7 @@ export async function GET(
   request: NextRequest,
   { params }: { params: Promise<{ caseId: string }> }
 ): Promise<Response> {
+  if (!bookingDeskAuthorized(request)) return unauthorized();
   try {
     const { caseId } = await params;
 
