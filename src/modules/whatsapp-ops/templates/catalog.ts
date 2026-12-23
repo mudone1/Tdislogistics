@@ -1559,6 +1559,15 @@ export const TEMPLATES: TemplateDef[] = [
     "defaultText": "Ticket rescheduled as requested"
   },
   {
+    "key": "desk.r_checked_in",
+    "group": "Booking desk (B, R, open tkt)",
+    "audience": "Customers & staff",
+    "label": "Reschedule: already checked in",
+    "description": "To the group: the ticket can't be rescheduled because the passenger has checked in (Air Peace, Arik, Aero, Ibom).",
+    "placeholders": [],
+    "defaultText": "Kindly offload ticket boss, as the pax has already checked in"
+  },
+  {
     "key": "desk.free_change",
     "group": "Booking desk (B, R, open tkt)",
     "audience": "Staff",

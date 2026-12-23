@@ -503,6 +503,11 @@ export function isResetCommand(text: string): boolean {
   return /^\s*(?:reset|retry|try again)\s*[.!]?\s*$/i.test(text);
 }
 
+/** The Crane sites' refusal for a checked-in passenger: "PNR has coupon A or C status, offload or board it first" (Aero 1986CG). */
+export function isCheckedIn(error: string): boolean {
+  return /coupon\s+A\s+or\s+C\s+status|offload\s+or\s+board/i.test(error);
+}
+
 export function isRescheduleTrigger(text: string): boolean {
   return /^\s*R\s+\S/i.test(text);
 }
@@ -1946,6 +1951,12 @@ export class BookingDesk {
       if (done.screenshot) await this.io.sendImage(req.chatId, done.screenshot, caption);
       else await this.io.sendText(req.chatId, caption);
     } catch (err) {
+      if (isCheckedIn(errorText(err))) {
+        // The passenger has checked in: the group has the ticket offloaded, then sends R again (TDIS, 2026-12-23).
+        this.io.record?.({ kind: "reschedule", airline: req.details!.airline ?? "", result: "checkedin" });
+        await this.io.sendText(req.chatId, say("desk.r_checked_in"));
+        return;
+      }
       this.io.record?.({ kind: "reschedule", airline: req.details!.airline ?? "", result: "failed" });
       await this.toControlRoom(say("desk.reschedule_failed", { pnr: req.pnr ?? "", group: req.group, login: login.name, error: errorText(err) }));
     }

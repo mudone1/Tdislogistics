@@ -428,6 +428,23 @@ describe("R: reschedule (United, Enugu Air, XeJet, Rano)", () => {
     expect(sent.find((s) => s.image)).toEqual({ chatId: GROUP, text: "Amount payable: ₦50,000\nKindly advise issuance", image: true });
   });
 
+  it("already checked in: the group is asked to offload the ticket, nothing in the control room (Aero 1986CG)", async () => {
+    const { sent, say, roomSay, api } = setup([]);
+    const fail = (m: string) => { api.reschedule = vi.fn(async () => { throw new Error(m); }) as never; };
+    fail("Aero Contractors didn't open Change Flight for 1986CG: PNR has coupon A or C status, offload or board it first");
+    await say("R Enu Abv on Wednesday", { quoted: ticket });
+    await roomSay("1");
+    await vi.advanceTimersByTimeAsync(10);
+    expect(sent.filter((x) => x.chatId === GROUP).pop()!.text).toBe("Kindly offload ticket boss, as the pax has already checked in");
+    expect(sent.some((x) => x.text.includes("failed"))).toBe(false);
+    // Any other failure is still the control room's.
+    fail("Aero Contractors didn't open Change Flight for 1986CG.");
+    await say("R Enu Abv on Thursday", { quoted: ticket });
+    await roomSay("1");
+    await vi.advanceTimersByTimeAsync(10);
+    expect(sent.pop()).toMatchObject({ chatId: ROOM, text: expect.stringContaining("failed") });
+  });
+
   it("a split keeps each infant with an adult and never gives an infant a seat", () => {
     const p = [
       { name: "A1" }, { name: "A2" }, { name: "C1", type: "CHILD" as const }, { name: "I1", type: "INFANT" as const }, { name: "I2", type: "INFANT" as const },
