@@ -27,8 +27,15 @@ export interface TicketFlight {
   time: string | null; // HH:MM departure
 }
 
-export const TICKET_AIRLINES = ["VALUEJET", "UNITED", "ENUGU", "XEJET", "RANO"] as const;
+export const TICKET_AIRLINES = ["VALUEJET", "UNITED", "ENUGU", "XEJET", "RANO", "AIRPEACE", "AERO", "IBOM", "ARIK"] as const;
 export type TicketAirline = (typeof TICKET_AIRLINES)[number];
+
+/** The code printed on the ticket ("P4 7130", "LOS P4 ABV") says which airline it is. */
+const AIRLINE_BY_CODE: Record<string, TicketAirline> = { P4: "AIRPEACE", N2: "AERO", QI: "IBOM", W3: "ARIK", UN: "UNITED", VK: "VALUEJET" };
+export function airlineOfCode(raw: unknown): TicketAirline | undefined {
+  const m = /^\s*([A-Z0-9]{2})(?:[\s-]*\d{2,5})?\s*$/i.exec(String(raw ?? ""));
+  return m ? AIRLINE_BY_CODE[m[1]!.toUpperCase()] : undefined;
+}
 
 // What an issued ticket looks like, from the screenshots staff send:
 // - United, Enugu Air, XeJet, Rano Air (one portal, different colours):
@@ -46,10 +53,11 @@ Counts as ISSUED:
 - A "Manage My Booking" page (United Nigeria, Enugu Air, XeJet, Rano Air) that has a "Payment Summary" with an "Invoice" line ending in a price such as "231000 NGN".
 - A ValueJet "SUCCESSFUL TRANSACTION" page with "ISSUANCE STATUS Issued" and a "TRANSACTION TOTAL".
 - A ValueJet "E-ticket Receipt and Flight Itinerary" with a TICKET NUMBER, a BOOKING REF and a Total under FARE INFORMATION.
+(An Air Peace, Aero, Ibom Air or Arik Air page isn't one of these, but still read every detail on it.)
 NOT issued: a booking still on hold (for example a page with a "Pay Now" button and no invoice), a flight search, a quote, a bank receipt, anything else.
 
 Reply with JSON only:
-{"issued": true|false, "airline": "VALUEJET" | "UNITED" | "ENUGU" | "XEJET" | "RANO" | null (from the logo/name on the page), "pnr": "the 6-character booking reference / PNR (letters and digits), or null", "passengers": ["each passenger name as printed"], "amount": the final total price as a plain number with no commas (e.g. 231000 or 185000.01), or null, "currency": "NGN" or the currency shown, or null, "surnames": ["each passenger's SURNAME (family name) only, in capitals"], "flights": [{"from": "3-letter airport code", "to": "3-letter airport code", "date": "YYYY-MM-DD", "time": "HH:MM departure, 24-hour"}]}
+{"issued": true|false, "airline": "VALUEJET" | "UNITED" | "ENUGU" | "XEJET" | "RANO" | "AIRPEACE" | "AERO" | "IBOM" | "ARIK" | null (from the logo/name on the page), "airlineCode": "the 2-character airline code printed under AIRLINE CODE, before the flight number, or between the cities in Fare Construction (P4 in 'LOS P4 ABV'; P4, N2, QI, W3, UN, VK...), or null", "pnr": "the 6-character booking reference / PNR (letters and digits), or null", "passengers": ["each passenger name as printed"], "amount": the final total price as a plain number with no commas (e.g. 231000 or 185000.01), or null, "currency": "NGN" or the currency shown, or null, "surnames": ["each passenger's SURNAME (family name) only, in capitals"], "flights": [{"from": "3-letter airport code", "to": "3-letter airport code", "date": "YYYY-MM-DD", "time": "HH:MM departure, 24-hour"}]}
 
 The amount is the last/total price on the ticket: the Invoice line amount, the TRANSACTION TOTAL, or the FARE INFORMATION Total — never the fare or tax alone.`;
 
@@ -80,7 +88,7 @@ export function parseIssuedTicketJson(raw: string, opts: { anyStatus?: boolean }
   }
   if (amount != null && amount <= 0) amount = null;
   const currency = typeof data.currency === "string" && data.currency.trim() ? data.currency.trim().toUpperCase().slice(0, 3) : null;
-  const airline = TICKET_AIRLINES.find((a) => a === String(data.airline ?? "").toUpperCase().replace(/[^A-Z]/g, ""));
+  const airline = airlineOfCode(data.airlineCode) ?? TICKET_AIRLINES.find((a) => a === String(data.airline ?? "").toUpperCase().replace(/[^A-Z]/g, ""));
   const surnames = Array.isArray(data.surnames)
     ? data.surnames.map((s) => String(s ?? "").replace(/[^A-Za-z' -]/g, "").trim().toUpperCase()).filter(Boolean)
     : [];

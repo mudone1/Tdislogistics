@@ -1,5 +1,5 @@
 import { describe, it, expect, jest } from "@jest/globals";
-import { parseIssuedTicketJson } from "../issuedTicket";
+import { airlineOfCode, parseIssuedTicketJson } from "../issuedTicket";
 
 jest.mock("@/lib/prisma", () => ({ prisma: {} }));
 jest.mock("@/modules/travel-assistant/ai/llmClient", () => ({ visionJsonCompletion: jest.fn() }));
@@ -44,5 +44,18 @@ describe("reading a hold for R / open tkt", () => {
     const raw = '{"issued":false,"airline":"ENUGU","pnr":"ABC12D","passengers":[],"amount":null,"currency":null,"surnames":["MARSHALL"],"flights":[{"from":"ENU","to":"ABV","date":"2026-12-14","time":"9:05"}]}';
     expect(parseIssuedTicketJson(raw)).toBeNull();
     expect(parseIssuedTicketJson(raw, { anyStatus: true })).toMatchObject({ pnr: "ABC12D", airline: "ENUGU", surnames: ["MARSHALL"], flights: [{ from: "ENU", to: "ABV", time: "09:05" }] });
+  });
+});
+
+describe("Air Peace, Aero, Ibom and Arik tickets (TDIS, 2026-12-23)", () => {
+  const read = (over: object) => parseIssuedTicketJson(JSON.stringify({ issued: false, airline: null, pnr: "1L77AK", passengers: [], ...over }), { anyStatus: true })?.airline;
+  it("knows them by name or by the printed code", () => {
+    expect(read({ airlineCode: "P4" })).toBe("AIRPEACE");
+    expect(read({ airlineCode: "W3 725" })).toBe("ARIK");
+    expect(read({ airline: "AIR PEACE" })).toBe("AIRPEACE");
+    expect(read({ airline: "ENUGU", airlineCode: null })).toBe("ENUGU");
+    expect(read({ airline: "UNITED", airlineCode: "P4" })).toBe("AIRPEACE"); // printed code wins
+    expect(read({})).toBeUndefined();
+    expect([airlineOfCode("N2"), airlineOfCode("qi-556"), airlineOfCode("LOS")]).toEqual(["AERO", "IBOM", undefined]);
   });
 });

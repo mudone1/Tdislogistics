@@ -523,7 +523,10 @@ export async function connectWhatsApp(): Promise<void> {
       // two bots in one group don't both answer.
       {
         const content = normalizeMessageContent(m.message);
-        const deskText = content?.conversation || content?.extendedTextMessage?.text || "";
+        // "R ..." written as the ticket picture's own caption (TDIS, 2026-12-23): that picture.
+        const caption = content?.imageMessage?.caption || content?.documentMessage?.caption || "";
+        const captioned = isRescheduleTrigger(caption) ? content : null;
+        const deskText = content?.conversation || content?.extendedTextMessage?.text || (captioned ? caption : "");
         const contextInfo = content?.extendedTextMessage?.contextInfo;
         const quotedText =
           contextInfo?.quotedMessage?.conversation ||
@@ -533,8 +536,8 @@ export async function connectWhatsApp(): Promise<void> {
           "";
         // "R ..." sent on its own right after a ticket picture (not as a reply):
         // it means that picture (TDIS, 2026-12-13).
-        const lastTicket = isRescheduleTrigger(deskText) && !contextInfo?.quotedMessage ? getLastImage(chatId) : null;
-        if (deskOn() && !isGroup && isRescheduleTrigger(deskText) && !contextInfo?.quotedMessage && !lastTicket) {
+        const lastTicket = isRescheduleTrigger(deskText) && !contextInfo?.quotedMessage && !captioned ? getLastImage(chatId) : null;
+        if (deskOn() && !isGroup && isRescheduleTrigger(deskText) && !contextInfo?.quotedMessage && !lastTicket && !captioned) {
           workflow = "BOOKING";
           markInbound(inboundId, "ANSWERED", "reschedule_needs_ticket");
           await sender.sendText(chatId, replyText("desk.r_needs_ticket"));
@@ -551,7 +554,7 @@ export async function connectWhatsApp(): Promise<void> {
               senderIds: [m.key.remoteJid, m.key.participant, key.senderPn, key.participantPn],
               messageId: m.key.id ?? null,
               text: deskText,
-              quoted: contextInfo?.quotedMessage ? { messageId: contextInfo.stanzaId ?? null, text: quotedText, senderId: contextInfo.participant ?? null } : lastTicket ? { messageId: null, text: "" } : null,
+              quoted: contextInfo?.quotedMessage ? { messageId: contextInfo.stanzaId ?? null, text: quotedText, senderId: contextInfo.participant ?? null } : lastTicket || captioned ? { messageId: null, text: "" } : null,
               // The ticket picture/PDF an "open tkt" replies to.
               quotedMedia:
                 contextInfo?.quotedMessage?.imageMessage || contextInfo?.quotedMessage?.documentMessage
@@ -565,9 +568,15 @@ export async function connectWhatsApp(): Promise<void> {
                       const mimeType = q.imageMessage?.mimetype || q.documentMessage?.mimetype || "image/jpeg";
                       return buffer ? { buffer: buffer as Buffer, mimeType } : null;
                     }
-                  : lastTicket
-                    ? async () => lastTicket
-                    : null,
+                  : captioned
+                    ? async () => {
+                        const buffer = await downloadMediaMessage({ ...m, message: captioned } as never, "buffer", {}).catch(() => null);
+                        const mimeType = captioned.imageMessage?.mimetype || captioned.documentMessage?.mimetype || "image/jpeg";
+                        return buffer ? { buffer: buffer as Buffer, mimeType } : null;
+                      }
+                    : lastTicket
+                      ? async () => lastTicket
+                      : null,
             })
             .catch((err) => {
               console.error(`[booking-desk] failed for ${chatId}:`, err);
@@ -580,7 +589,7 @@ export async function connectWhatsApp(): Promise<void> {
           isMonitorTrigger(deskText) ||
           (isBareMonitorTrigger(deskText) && quotedText.trim()) ||
           isOpenTicketTrigger(deskText) ||
-          (isRescheduleTrigger(deskText) && contextInfo?.quotedMessage) ||
+          (isRescheduleTrigger(deskText) && (contextInfo?.quotedMessage || captioned)) ||
           (isBareTrigger(deskText) && quotedText.trim())
         ) {
           markInbound(inboundId, "IGNORED", "booking_desk_elsewhere");
