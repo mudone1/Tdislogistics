@@ -28,7 +28,9 @@ describe("Q crane replies", () => {
     expect(waiting).toEqual(["ARIK"]);
     expect(text).toContain("*AIR PEACE*");
     expect(text).toContain("122,200 | 4 seats left");
-    expect(text).toContain("No flight with seats that day: Ibom Air.");
+    expect(text).toContain("Ibom Air doesn't fly ABV to LOS.");
+    expect(text).not.toContain("No flight with seats");
+    expect(craneQuoteText(["AIRPEACE"], leg([]), leg([])).text).toBe("No flight with seats that day: Air Peace.");
     expect(text).toContain("Couldn't check Aero Contractors");
     expect(text).toContain("Still waiting for Arik Air");
     expect(text).not.toContain("http");

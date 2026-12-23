@@ -129,6 +129,12 @@ export async function searchAirPeace(page: Page, q: AirPeaceQuery, airline: Cran
     const text = await page.locator("body").innerText();
     throw new Error(`${name} didn't show results. ${noFlightsMessage(text) ?? "The search page stayed open."}`);
   }
+  if (flights.length === 0) {
+    // Whether the page really had none, or had some this couldn't read (TDIS, 2026-12-23: Air Peace ABV-GMO).
+    const text = await page.locator("body").innerText().catch(() => "");
+    const blocks = await page.locator(".flight").count().catch(() => -1);
+    console.log(`[crane-search] ${name} ${q.from}-${q.to} ${q.dateISO}: no flights read; ${blocks} on the page, ${parseAvailability(text).length} readable on any day; it says: ${(noFlightsMessage(text) ?? "nothing about it").slice(0, 200)}`);
+  }
   return flights;
 }
 

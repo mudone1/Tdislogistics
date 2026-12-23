@@ -45,10 +45,12 @@ export function craneQuoteText(
 ): { text: string; waiting: string[] } {
   const waiting = all.failedAirlines.filter((f) => STILL_BUSY.test(f.error)).map((f) => f.airline);
   const failed = all.failedAirlines.filter((f) => !STILL_BUSY.test(f.error) && !NOT_ON_ROUTE.test(f.error)).map((f) => f.airline);
+  const notSold = all.failedAirlines.filter((f) => NOT_ON_ROUTE.test(f.error)).map((f) => f.airline);
   const priced = new Set(all.options.map((o) => o.airline));
-  const none = airlines.filter((a) => !waiting.includes(a) && !failed.includes(a) && !priced.has(AIRLINE_KEY_TO_DISPLAY_NAME[a] ?? a));
+  const none = airlines.filter((a) => !waiting.includes(a) && !failed.includes(a) && !notSold.includes(a) && !priced.has(AIRLINE_KEY_TO_DISPLAY_NAME[a] ?? a));
   const status: string[] = [];
   if (none.length > 0) status.push(`No flight with seats that day: ${names(none)}.`);
+  if (notSold.length > 0) status.push(`${names(notSold)} ${notSold.length > 1 ? "don't" : "doesn't"} fly ${all.query.origin} to ${all.query.destination}.`);
   if (failed.length > 0) status.push(`Couldn't check ${names(failed)} just now. Please try again in a few minutes.`);
   if (waiting.length > 0) status.push(`Still waiting for ${names(waiting)} (site in use). I'll send the prices here once it's free.`);
   const parts: string[] = [];
