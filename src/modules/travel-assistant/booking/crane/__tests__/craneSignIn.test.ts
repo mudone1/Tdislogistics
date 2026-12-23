@@ -29,3 +29,20 @@ describe("the active-session pop-up (TDIS, 2026-12-22: always OK)", () => {
     expect(isActiveSessionQuestion("**Incorrect password, 2 attempts left")).toBe(false);
   });
 });
+
+describe("the windows watched after Login (Arik, slow site, 2026-12-23)", () => {
+  const win = (name: string, closed = false) => ({ name, isClosed: () => closed });
+  it("a window that opened late is watched, newest first, then the sign-in page", async () => {
+    const { windowsToWatch } = await import("../craneSignIn");
+    const signIn = win("sign-in");
+    const early = win("early");
+    const late = win("late");
+    expect(windowsToWatch([signIn, early, late], signIn).map((p) => p.name)).toEqual(["late", "early", "sign-in"]);
+  });
+  it("closed windows are skipped, the sign-in page too", async () => {
+    const { windowsToWatch } = await import("../craneSignIn");
+    const signIn = win("sign-in", true);
+    const portal = win("portal");
+    expect(windowsToWatch([signIn, portal], signIn).map((p) => p.name)).toEqual(["portal"]);
+  });
+});
