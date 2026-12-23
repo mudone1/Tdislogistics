@@ -11,6 +11,9 @@ const flight = (fareClasses: FareClassOption[]): FlightOption => ({
 });
 
 describe("booking desk fare in the asked cabin", () => {
+  it("a fare in another currency keeps its code (TDIS, 2026-12-23)", () => {
+    expect(fareForCabin({ ...flight([fare("Economy", 245)]), currency: "USD" }, "ECONOMY")).toEqual({ price: "USD 245", offer: null });
+  });
   it("economy with seats: its cheapest price, no offer", () => {
     expect(fareForCabin(flight([fare("Economy Saver", 95000), fare("Economy Flex", 110000)]), "ECONOMY")).toEqual({ price: "₦95,000", offer: null });
   });

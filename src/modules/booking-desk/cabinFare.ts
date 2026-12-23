@@ -22,6 +22,12 @@ export function naira(amount: number): string {
   return `₦${Math.round(amount).toLocaleString("en-US")}`;
 }
 
+/** ₦ for naira; any other currency by its code ("USD 450"), e.g. a fare from Accra (TDIS, 2026-12-23). */
+export function money(amount: number, currency?: string | null): string {
+  const code = (currency ?? "NGN").toUpperCase();
+  return code === "NGN" ? naira(amount) : `${code} ${Math.round(amount).toLocaleString("en-US")}`;
+}
+
 /** The cheapest bookable fare per cabin bucket on this flight. */
 function cheapestByBucket(option: FlightOption): Map<string, { fare: number; name: string; seatsLeft: number | null }> {
   const out = new Map<string, { fare: number; name: string; seatsLeft: number | null }>();
@@ -49,6 +55,7 @@ export function fareForCabin(
   airline?: string,
   onlyClass?: "Y" | "J" | null
 ): { price: string | null; offer: CabinOffer | null; soldOut?: boolean; seatsLeft?: number | null } {
+  const naira = (amount: number) => money(amount, option.currency);
   // Future Fare: only that class's own fare ("Economy Y" / "Business J" from the portal).
   if (onlyClass) {
     const own = option.fareClasses.find((c) => c.name.endsWith(" " + onlyClass));

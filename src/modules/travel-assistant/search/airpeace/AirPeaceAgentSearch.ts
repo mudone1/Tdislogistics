@@ -18,17 +18,20 @@ import { withBrowserSlot } from "../browserSlots";
  * for that airline and the control room is told once.
  */
 
-// Domestic airports the portal search is used for (both ends).
+// Nigerian airports. The portal search is used when at least one end is one
+// of them: domestic, and routes abroad like Accra-Lagos on Ibom (TDIS,
+// 2026-12-23). A place the portal doesn't sell finds nothing, and FlyBro is
+// asked as before.
 const DOMESTIC = new Set([
   "LOS", "ABV", "PHC", "ENU", "QOW", "CBQ", "BNI", "KAN", "ABB", "QUO", "QRW", "YOL", "MIU", "JOS",
-  "SKO", "ILR", "AKR", "GMO", "KAD", "BCU", "ANA", "IBA",
+  "SKO", "ILR", "AKR", "GMO", "KAD", "BCU", "ANA", "IBA", "MXJ", "MDI", "DKA", "BIA", "EKK", "QUS", "JAL", "GWI",
 ]);
 
 export type Cabin = "ECONOMY" | "BUSINESS";
 
 /** Which portal searches a quote needs; null = FlyBro only. */
 export function portalCabins(query: Pick<FlightSearchQuery, "origin" | "destination" | "cabins">): Cabin[] | null {
-  if (!DOMESTIC.has(query.origin.toUpperCase()) || !DOMESTIC.has(query.destination.toUpperCase())) return null;
+  if (!DOMESTIC.has(query.origin.toUpperCase()) && !DOMESTIC.has(query.destination.toUpperCase())) return null;
   const asked = query.cabins?.length ? query.cabins : ["Economy"];
   // The portal has no Premium cabin: Premium alone goes to FlyBro; asked with
   // others (the site and "Q" ask every cabin), the portal gives Economy and

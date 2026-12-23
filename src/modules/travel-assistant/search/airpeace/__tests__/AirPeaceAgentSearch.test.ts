@@ -28,8 +28,10 @@ describe("Air Peace quotes from the agent portal", () => {
     expect(portalCabins(q())).toEqual(["ECONOMY"]);
     expect(portalCabins(q({ cabins: ["Economy", "Business"] }))).toEqual(["ECONOMY", "BUSINESS"]);
     expect(portalCabins(q({ cabins: ["Business", "Economy", "Premium Eco"] }))).toEqual(["ECONOMY", "BUSINESS"]);
-    expect(portalCabins(q({ destination: "LON" }))).toBeNull();
-    expect(portalCabins(q({ destination: "ACC" }))).toBeNull();
+    // One end in Nigeria is enough (Ibom Accra-Lagos, TDIS 2026-12-23); neither end isn't.
+    expect(portalCabins(q({ origin: "ACC", destination: "LOS" }))).toEqual(["ECONOMY"]);
+    expect(portalCabins(q({ destination: "ACC" }))).toEqual(["ECONOMY"]);
+    expect(portalCabins(q({ origin: "ACC", destination: "LON" }))).toBeNull();
   });
 
   it("one line per flight, both cabins, the bot's Air Peace price", () => {
@@ -97,7 +99,7 @@ describe("Air Peace quotes from the agent portal", () => {
     const empty = jest.fn(async (query: FlightSearchQuery) => ({ query, options: [], searchedAt: "portal" }));
     expect((await airPeaceAgentFirst(fallback, (f) => f, empty as never)(q())).searchedAt).toBe("flybro");
     const unused = jest.fn();
-    await airPeaceAgentFirst(fallback, (f) => f, unused as never)(q({ destination: "LON" }));
+    await airPeaceAgentFirst(fallback, (f) => f, unused as never)(q({ origin: "ACC", destination: "LON" }));
     await airPeaceAgentFirst(fallback, (f) => f, unused as never)(q({ cabins: ["Premium Eco"] }));
     expect(unused).not.toHaveBeenCalled();
     expect(store.raised).toEqual([]);
