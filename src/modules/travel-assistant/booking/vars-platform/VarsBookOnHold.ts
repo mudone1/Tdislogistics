@@ -1588,17 +1588,24 @@ export async function holdPicture(page: import("playwright").Page, hidePrice?: b
 export async function holdPicture(page: import("playwright").Page, hidePrice: boolean, strict: true): Promise<Buffer | null>;
 export async function holdPicture(page: import("playwright").Page, hidePrice = false, strict = false): Promise<Buffer | null> {
   if (hidePrice) await hideAmounts(page);
-  const box = await page.evaluate(() => {
+  const box = await page.evaluate((fromPayNow) => {
     const leaves = Array.from(document.querySelectorAll<HTMLElement>("body *")).filter(
       (el) => el.offsetParent !== null && el.children.length === 0 && (el.textContent ?? "").trim()
     );
     const ttl = leaves.find((el) => /ttl payment instructions/i.test(el.textContent ?? ""));
     const mmb = leaves.find((el) => /^manage my booking$/i.test((el.textContent ?? "").trim()));
-    const startEl = mmb ?? ttl;
+    // Manage Booking picture (TDIS, 2026-12-23): from the Pay Now button down,
+    // the hold time, route and names; the "booking is confirmed" text above is left out.
+    const payNow = fromPayNow
+      ? Array.from(document.querySelectorAll<HTMLElement>("a, button, input, span")).find(
+          (el) => el.offsetParent !== null && /^pay now$/i.test(((el as HTMLInputElement).value || el.textContent || "").trim())
+        )
+      : undefined;
+    const startEl = payNow ?? mmb ?? ttl;
     if (!startEl) return null;
     // The start's own box: walk up while the parent adds nothing above it.
     let topEl: HTMLElement = startEl;
-    while (topEl.parentElement && topEl.parentElement !== document.body) {
+    while (!payNow && topEl.parentElement && topEl.parentElement !== document.body) {
       const p = topEl.parentElement;
       if (p.getBoundingClientRect().top < topEl.getBoundingClientRect().top - 24) break;
       topEl = p;
@@ -1618,8 +1625,10 @@ export async function holdPicture(page: import("playwright").Page, hidePrice = f
     const top = topEl.getBoundingClientRect().top;
     const bottom = Math.max(...bottoms);
     if (bottom - top < 120) return null;
-    return { y: Math.max(0, top + window.scrollY - 8), height: bottom - top + 24, width: document.documentElement.clientWidth };
-  });
+    // A little room under the last name.
+    const pad = payNow ? 2 : 8;
+    return { y: Math.max(0, top + window.scrollY - pad), height: bottom - top + pad + 20, width: document.documentElement.clientWidth };
+  }, strict);
   if (!box) return strict ? null : page.screenshot({ fullPage: true });
   return page.screenshot({ fullPage: true, clip: { x: 0, y: box.y, width: box.width, height: box.height } });
 }
