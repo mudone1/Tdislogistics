@@ -74,6 +74,20 @@ export function chooseCabin(
 }
 
 const LOGGED_IN_MARKER = "text=/Logged in as:/i";
+
+// Is this the text of a signed-in VARS agent page? Seen live (Enugu Air,
+// 2026-12-21 21:15 UTC): the "Logged in as:" marker wait gave up while the
+// page already read "Dashboard · Paystack · Booking · Find Booking ·
+// Account · Reports · About · Logged in as: ...", and the booking failed as
+// "still on the sign-in page"; the next one three minutes later went
+// through. Same on United, 2026-12-23 13:14. So the page text has the final
+// word before a sign-in is called
+// failed: "Logged in as", or at least three of the agent menu links.
+export function signedInFromPageText(text: string): boolean {
+  if (/logged\s+in\s+as\s*:/i.test(text)) return true;
+  const lines = text.split(/\n|·|\|/).map((l) => l.trim().toLowerCase());
+  return ["dashboard", "find booking", "reports", "account"].filter((link) => lines.includes(link)).length >= 3;
+}
 // "Booking error no itinerary!" (XeJet, AAQZGC, 22 Dec 2026): the PNR
 // exists but holds no flight, so it isn't a booking either.
 const BOOKING_NOT_FOUND_MARKER = /booking not found|no itinerary/i;
@@ -276,9 +290,14 @@ export async function establishSession(
     await page.goto(requirementsUrl, { waitUntil: "domcontentloaded" });
     const stillLoggedIn = await page
       .locator(LOGGED_IN_MARKER)
+      .first()
       .waitFor({ state: "visible", timeout: 4000 })
       .then(() => true)
-      .catch(() => false);
+      .catch(() =>
+        page
+          .evaluate(() => document.body?.innerText ?? "")
+          .then(signedInFromPageText, () => false)
+      );
 
     if (stillLoggedIn) {
       console.log(`[${logTag}] cached session still valid, skipped login`);
@@ -301,22 +320,33 @@ export async function establishSession(
   await page.locator("#txtSineCode").fill(credentials.username);
   await page.locator("#txtPassword").fill(credentials.password);
   await page.locator("#btnOk").click();
-  await page.locator(LOGGED_IN_MARKER).waitFor({ state: "visible", timeout: 20000 }).catch(async () => {
-    // Staff saw only "Timeout 20000ms exceeded" (TDIS, 2026-12-21): say what
-    // the sign-in page itself shows (wrong password, locked account...).
-    const said = await page
-      .evaluate(() =>
-        (document.body?.innerText ?? "")
-          .split("\n")
-          .map((l) => l.trim())
-          .filter((l) => l && !/^(forgotten password\??|sign in|login|log in|ok|username|password|agent login)$/i.test(l))
-          .join(" · ")
-      )
-      .catch(() => "");
-    throw new Error(
-      `The airline didn't sign in with this login (AgentLoginBS: still on the sign-in page). ${said ? `The page says: "${said.slice(0, 300)}". ` : ""}Please check the login's password, or whether the airline has locked it.`
-    );
-  });
+  const markerSeen = await page
+    .locator(LOGGED_IN_MARKER)
+    .first()
+    .waitFor({ state: "visible", timeout: 20000 })
+    .then(() => true)
+    .catch(() => false);
+  if (!markerSeen) {
+    // The redirect off AgentLoginBS.aspx can be slow: give it a few more
+    // seconds, then judge by what the page actually says.
+    await page.waitForURL((u) => !/AgentLoginBS/i.test(u.toString()), { timeout: 5000 }).catch(() => {});
+    await page.waitForLoadState("domcontentloaded", { timeout: 5000 }).catch(() => {});
+    const pageText = await page.evaluate(() => document.body?.innerText ?? "").catch(() => "");
+    if (signedInFromPageText(pageText)) {
+      console.log(`[${logTag}] "Logged in as" marker wait gave up, but the page shows the agent signed in: going on`);
+    } else {
+      // Staff saw only "Timeout 20000ms exceeded" (TDIS, 2026-12-21): say what
+      // the sign-in page itself shows (wrong password, locked account...).
+      const said = pageText
+        .split("\n")
+        .map((l) => l.trim())
+        .filter((l) => l && !/^(forgotten password\??|sign in|login|log in|ok|username|password|agent login)$/i.test(l))
+        .join(" · ");
+      throw new Error(
+        `The airline didn't sign in with this login (AgentLoginBS: still on the sign-in page). ${said ? `The page says: "${said.slice(0, 300)}". ` : ""}Please check the login's password, or whether the airline has locked it.`
+      );
+    }
+  }
   // Written regardless of forceFreshLogin — this fresh login is real and
   // correctly keyed per-account now, so it's still a valid, safe cache
   // entry for some OTHER (non-pooled) caller on this same account later.
