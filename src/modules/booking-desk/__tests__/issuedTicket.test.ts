@@ -75,9 +75,13 @@ describe("Air Peace, Aero, Ibom and Arik are issued once a ticket number shows (
   });
   it("several passengers: their totals together, or no price when one is missing", () => {
     const two = ["7102409259208", "7102409259209"];
-    expect(read({ ticketNumbers: two, totals: [122100, "122,100.00"] })?.amount).toBe(244200);
-    expect(read({ ticketNumbers: two, totals: [122100] })?.amount).toBeNull();
+    const passengers = ["OBI ADA", "OBI EMEKA"];
+    expect(read({ passengers, ticketNumbers: two, totals: [122100, "122,100.00"] })?.amount).toBe(244200);
+    expect(read({ passengers, ticketNumbers: two, totals: [122100] })?.amount).toBeNull();
     expect(ticketNumbersOf([...two, two[0]])).toEqual(two);
+  });
+  it("a rescheduled ticket: old and new number, one passenger, one price", () => {
+    expect(read({ ticketNumbers: ["7102409259498", "7102409260162"], totals: [122100] })?.amount).toBe(122100);
   });
   it("the other airlines are judged as before", () => {
     expect(read({ airlineCode: "UN", ticketNumbers: ["7102409259208"] })).toBeNull();

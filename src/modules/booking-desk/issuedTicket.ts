@@ -61,7 +61,7 @@ Counts as ISSUED:
 NOT issued: a booking still on hold (for example a page with a "Pay Now" button and no invoice), a flight search, a quote, a bank receipt, anything else.
 
 Reply with JSON only:
-{"issued": true|false, "airline": "VALUEJET" | "UNITED" | "ENUGU" | "XEJET" | "RANO" | "AIRPEACE" | "AERO" | "IBOM" | "ARIK" | null (from the logo/name on the page), "airlineCode": "the 2-character airline code printed under AIRLINE CODE, before the flight number, or between the cities in Fare Construction (P4 in 'LOS P4 ABV'; P4, N2, QI, W3, UN, VK...), or null", "pnr": "the 6-character booking reference / PNR (letters and digits), or null", "passengers": ["each passenger name as printed"], "amount": the final total price as a plain number with no commas (e.g. 231000 or 185000.01), or null, "currency": "NGN" or the currency shown, or null, "surnames": ["each passenger's SURNAME (family name) only, in capitals"], "ticketNumbers": ["each 13-digit ticket number exactly as printed; never a phone number, never a guess"], "totals": [on an Air Peace, Aero, Ibom Air or Arik Air page only, each passenger's own TOTAL as a plain number, one per ticket number], "flights": [{"from": "3-letter airport code", "to": "3-letter airport code", "date": "YYYY-MM-DD", "time": "HH:MM departure, 24-hour"}]}
+{"issued": true|false, "airline": "VALUEJET" | "UNITED" | "ENUGU" | "XEJET" | "RANO" | "AIRPEACE" | "AERO" | "IBOM" | "ARIK" | null (from the logo/name on the page), "airlineCode": "the 2-character airline code printed under AIRLINE CODE, before the flight number, or between the cities in Fare Construction (P4 in 'LOS P4 ABV'; P4, N2, QI, W3, UN, VK...), or null", "pnr": "the 6-character booking reference / PNR (letters and digits), or null", "passengers": ["each passenger name as printed"], "amount": the final total price as a plain number with no commas (e.g. 231000 or 185000.01), or null, "currency": "NGN" or the currency shown, or null, "surnames": ["each passenger's SURNAME (family name) only, in capitals"], "ticketNumbers": ["each 13-digit ticket number exactly as printed; never a phone number, never a guess"], "totals": [on an Air Peace, Aero, Ibom Air or Arik Air page only, each passenger's own TOTAL as a plain number, one per passenger], "flights": [{"from": "3-letter airport code", "to": "3-letter airport code", "date": "YYYY-MM-DD", "time": "HH:MM departure, 24-hour"}]}
 
 The amount is the last/total price on the ticket: the Invoice line amount, the TRANSACTION TOTAL, or the FARE INFORMATION Total — never the fare or tax alone.`;
 
@@ -110,9 +110,12 @@ export function parseIssuedTicketJson(raw: string, opts: { anyStatus?: boolean }
   }
   // One TOTAL per passenger: the ticket's price is all of them. When some
   // couldn't be read there is no price, rather than one passenger's.
-  if (byNumber && tickets.length > 1) {
+  // A rescheduled ticket shows two numbers for one passenger: the old one in
+  // the bar and the new one in the box (1M340A, 2026-12-23), so people are counted.
+  const people = passengers.length || tickets.length;
+  if (byNumber && people > 1) {
     const totals = (Array.isArray(data.totals) ? data.totals : []).map((t) => Number(String(t ?? "").replace(/[^0-9.]/g, ""))).filter((t) => Number.isFinite(t) && t > 0);
-    amount = totals.length === tickets.length ? Math.round(totals.reduce((sum, t) => sum + t, 0) * 100) / 100 : null;
+    amount = totals.length === people ? Math.round(totals.reduce((sum, t) => sum + t, 0) * 100) / 100 : null;
   }
   if (amount != null && amount <= 0) amount = null;
   const currency = typeof data.currency === "string" && data.currency.trim() ? data.currency.trim().toUpperCase().slice(0, 3) : null;

@@ -642,15 +642,76 @@ async function changePicture(page: Page): Promise<Buffer> {
   return page.screenshot({ fullPage: true, clip: { x: 0, y: 0, width, height: Math.ceil(bottom) + 16 } });
 }
 
-/** After the reissue: the page down to the flights, without the money parts. */
-async function reissuedPicture(page: Page): Promise<Buffer> {
+/**
+ * After the reissue, as TDIS cropped it (1M340A, 2026-12-23): the logo, each
+ * passenger's bar, flight and new ticket number, down to the buttons under
+ * them, cut on the right just before the fare column. A price anywhere else is
+ * cut off below, or blanked.
+ */
+export async function reissuedPicture(page: Page): Promise<Buffer> {
   await page.evaluate(() => window.scrollTo(0, 0));
-  const bottom = await page.evaluate(() => {
-    const el = Array.from(document.querySelectorAll<HTMLElement>("table, div")).find((e) => /Fare Construction|Ticket Time Limit|Price Breakdown/i.test(e.textContent ?? "") && e.children.length < 6);
-    return el ? el.getBoundingClientRect().top + window.scrollY : null;
+  const cut = await page.evaluate(() => {
+    const texts: { text: string; el: HTMLElement; left: number; right: number; top: number; bottom: number }[] = [];
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+      const text = (n.textContent ?? "").replace(/\s+/g, " ").trim();
+      if (!text || !n.parentElement || n.parentElement.offsetParent === null) continue;
+      const range = document.createRange();
+      range.selectNodeContents(n);
+      const r = range.getBoundingClientRect();
+      if (r.width && r.height) texts.push({ text, el: n.parentElement, left: r.left + window.scrollX, right: r.right + window.scrollX, top: r.top + window.scrollY, bottom: r.bottom + window.scrollY });
+    }
+    // The passenger's bar ("NAME | MR | Adult | 1M340A") and the ticket numbers say where the ticket is.
+    const bars = texts.filter((t) => /\|\s*(?:Adult|Child|Infant)\b/i.test(t.text));
+    const numbers = texts.filter((t) => /^\d{3}[ -]?\d{10}$/.test(t.text));
+    const marks = [...bars, ...numbers];
+    if (!marks.length) return null;
+    let ticketRight = 0;
+    for (const bar of bars) {
+      let block = bar.el;
+      while (getComputedStyle(block).display.startsWith("inline") && block.parentElement) block = block.parentElement;
+      ticketRight = Math.max(ticketRight, bar.right, Math.min(block.getBoundingClientRect().right + window.scrollX, bar.left + 1000));
+    }
+    const ticketTop = Math.min(...marks.map((t) => t.top));
+    const ticketBottom = Math.max(...marks.map((t) => t.bottom));
+
+    const money = texts.filter((t) => /(?:^|[^\d.])\d[\d,]*\.\d{2}(?![\d.])|\bNGN\b|^(?:TICKET BASE|BASE FARE|FARE$|EQUIV|SURCHARGES|TOTAL)/i.test(t.text) && !/^FARE BASIS/i.test(t.text));
+    // The whole fare column round each: its labels stand left of the amounts.
+    const columns = new Set<HTMLElement>();
+    for (const m of money) {
+      let part = m.el;
+      while (part.parentElement && part.parentElement !== document.body && !marks.some((k) => part.parentElement!.contains(k.el))) part = part.parentElement;
+      columns.add(marks.some((k) => part.contains(k.el)) ? m.el : part);
+    }
+    const width = document.documentElement.clientWidth;
+    let right = width;
+    let bottom = document.documentElement.scrollHeight;
+    let where = "none";
+    for (const column of Array.from(columns)) {
+      const inside = texts.filter((t) => column.contains(t.el));
+      if (!inside.length) continue;
+      const left = Math.min(...inside.map((t) => t.left));
+      const top = Math.min(...inside.map((t) => t.top));
+      if (left > Math.max(...marks.map((t) => t.right)) && left > width * 0.4 && Math.max(...inside.map((t) => t.bottom)) > ticketTop) {
+        right = Math.min(right, left - 10);
+        where = "beside";
+      } else if (top > ticketBottom) {
+        bottom = Math.min(bottom, top - 10);
+        if (where === "none") where = "under";
+      } else {
+        column.style.visibility = "hidden";
+        where = "blanked";
+      }
+    }
+    // Down to the buttons under the ticket; never into the parts about money.
+    const buttons = texts.filter((t) => t.top > ticketBottom && /^(?:Print All Documents|Manage Booking|New Reservation)$/i.test(t.text));
+    if (buttons.length) bottom = Math.min(bottom, Math.max(...buttons.map((t) => t.bottom)) + 30);
+    const stop = texts.find((t) => t.top > ticketTop && /Fare Construction|Ticket Time Limit|Price Breakdown|Payment (?:Method|Summary)/i.test(t.text));
+    if (stop) bottom = Math.min(bottom, stop.top - 10);
+    return { right: Math.round(right), bottom: Math.round(bottom), ticketRight: Math.round(ticketRight), where, tickets: numbers.length };
   });
-  const width = page.viewportSize()?.width ?? 1400;
-  if (!bottom) return page.screenshot({ fullPage: true });
-  return page.screenshot({ fullPage: true, clip: { x: 0, y: 0, width, height: Math.ceil(bottom) } });
+  console.log(`[crane-reschedule] reissued picture: ${cut ? JSON.stringify(cut) : "no ticket seen on the page"}`);
+  if (!cut || cut.bottom < 120 || cut.right < 200) return page.screenshot({ fullPage: true });
+  return page.screenshot({ fullPage: true, clip: { x: 0, y: 0, width: cut.right, height: cut.bottom } });
 }
 
