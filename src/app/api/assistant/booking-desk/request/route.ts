@@ -32,7 +32,15 @@ const PORTAL_BOOKING = new Set(["AIRPEACE", "AERO", "IBOM", "ARIK"]);
 async function flightsOn(airline: string, from: string, to: string, date: string, cabin: DeskCabin, onlyClass?: "Y" | "J" | null, watch = false): Promise<{ flights: Flight[]; error?: string }> {
   const portal = PORTAL_BOOKING.has(airline);
   // MB (watch): the portal only, never FlyBro's guess at seats (TDIS, 2026-12-22).
-  const result = await callSearch(airline as never, from, to, date, portal ? 150_000 : (AIRLINE_TIMEOUT_MS[airline] ?? 45000), portal ? ["Economy", "Business"] : undefined, undefined, watch ? "watch" : "booking");
+  // A booking isn't a quick quote: the other airlines get 90s and, when the
+  // airline's site was slow or failed, one more try (TDIS, 2026-12-23: United
+  // timed out twice at 45s while its site was slow; minutes later it was fine).
+  const search = (ms: number) => callSearch(airline as never, from, to, date, ms, portal ? ["Economy", "Business"] : undefined, undefined, watch ? "watch" : "booking");
+  let result = await search(portal ? 150_000 : Math.max(90_000, AIRLINE_TIMEOUT_MS[airline] ?? 45000));
+  if (!portal && result.error && !(result.options ?? []).length && /time ?out|timed out|HTTP 5|gateway|ECONN|net::|navigat/i.test(result.error)) {
+    console.warn(`[booking-desk] ${airline} search failed (${result.error}), trying once more`);
+    result = await search(75_000);
+  }
   // A failed search comes back with its reason and no options at all.
   const options = result.options ?? [];
   if (result.error && options.length === 0) return { flights: [], error: result.error };

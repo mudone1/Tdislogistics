@@ -235,7 +235,9 @@ async function runVarsSearch(
       page.waitForURL(/FlightCal\.aspx/i, { timeout: 30000, waitUntil: "commit" }),
       page.locator("#submitButton").evaluate((el) => (el as HTMLButtonElement).click()),
     ]);
-    await page.waitForLoadState("domcontentloaded", { timeout: 20000 });
+    // 40s (TDIS, 2026-12-23): United's results page once took over 20s
+    // while the site was slow, and the booking failed.
+    await page.waitForLoadState("domcontentloaded", { timeout: 40000 });
     console.log(`[${logTag}] landed on ${page.url()}`);
     mark("submitAndLoadResults");
 

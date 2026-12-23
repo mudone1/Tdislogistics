@@ -1048,12 +1048,17 @@ export async function bookVarsPlatformOnHold(
     await page.waitForTimeout(300); // let the responsive layout settle before capturing
 
     console.log(`[${logTag}] verifying PNR "${pnr}" via public Manage My Booking lookup (in parallel with screenshot capture)`);
-    const [screenshot, verified] = await Promise.all([
+    const [agentPicture, lookup] = await Promise.all([
       // Best-effort — a screenshot failure must never turn a real
       // successful hold into a failed job, so swallow and fall back to null.
       holdPicture(page, config.hidePrice === true).catch(() => page.screenshot({ fullPage: true }).catch(() => null)),
-      pnr ? verifyBookingReference(context, mmbUrl, pnr, request.passenger.lastName, logTag) : Promise.resolve(false),
+      pnr ? verifyBookingReference(context, mmbUrl, pnr, request.passenger.lastName, logTag, config.hidePrice === true) : Promise.resolve({ found: false, picture: null }),
     ]);
+    const verified = lookup.found;
+    // The picture comes from the public Manage Booking page (TDIS, 2026-12-23):
+    // PNR, route and every passenger name at a glance, on Enugu, United,
+    // XeJet and Rano alike. The agent page's own picture only if that failed.
+    const screenshot = lookup.picture ?? agentPicture;
     const result = parseConfirmation(raw, screenshot, fareAmountFallback);
     if (preSubmitTotal != null) {
       result.totalPayable = preSubmitTotal;
@@ -1077,13 +1082,14 @@ export async function bookVarsPlatformOnHold(
 // Booking Reference, no agent login needed) rather than trusting whatever
 // page the in-flow agent session happened to land on. Runs in a fresh page
 // in the same browser context so it's closed along with everything else.
-async function verifyBookingReference(
+export async function verifyBookingReference(
   context: import("playwright").BrowserContext,
   mmbUrl: string,
   pnr: string,
   surname: string,
-  logTag: string
-): Promise<boolean> {
+  logTag: string,
+  hidePrice = false
+): Promise<{ found: boolean; picture: Buffer | null }> {
   const page = await context.newPage();
   try {
     await page.goto(mmbUrl, { waitUntil: "domcontentloaded" });
@@ -1096,13 +1102,22 @@ async function verifyBookingReference(
     // postback's network activity to settle rather than a fixed sleep.
     await page.waitForLoadState("networkidle", { timeout: 10000 }).catch(() => {});
     const bodyText = await page.locator("body").innerText().catch(() => "");
-    return !BOOKING_NOT_FOUND_MARKER.test(bodyText);
+    const found = !BOOKING_NOT_FOUND_MARKER.test(bodyText);
+    if (!found) return { found, picture: null };
+    // The hold picture, in the phone layout.
+    await page.setViewportSize({ width: 390, height: 844 }).catch(() => {});
+    await page.waitForTimeout(400);
+    const picture = await holdPicture(page, hidePrice, true).catch((e) => {
+      console.warn(`[${logTag}] Manage Booking picture failed: ${e}`);
+      return null;
+    });
+    return { found, picture };
   } catch (err) {
     // A verification-mechanism failure (network hiccup, page structure
     // change) must never silently report a fabricated success — only an
     // actual pass through the "not found" check counts as verified.
     console.error(`[${logTag}] PNR verification threw, treating as unverified: ${err}`);
-    return false;
+    return { found: false, picture: null };
   } finally {
     await page.close().catch(() => {});
   }
@@ -1564,7 +1579,14 @@ export async function hideAmounts(page: import("playwright").Page): Promise<void
   }).catch(() => {});
 }
 
-export async function holdPicture(page: import("playwright").Page, hidePrice = false): Promise<Buffer> {
+/**
+ * strict: only the cropped part (route and passengers) or null, never the
+ * whole page. The crop starts at "Manage My Booking" (with the PNR) when the
+ * page has it, so route and names show at a glance (TDIS, 2026-12-23).
+ */
+export async function holdPicture(page: import("playwright").Page, hidePrice?: boolean): Promise<Buffer>;
+export async function holdPicture(page: import("playwright").Page, hidePrice: boolean, strict: true): Promise<Buffer | null>;
+export async function holdPicture(page: import("playwright").Page, hidePrice = false, strict = false): Promise<Buffer | null> {
   if (hidePrice) await hideAmounts(page);
   const box = await page.evaluate(() => {
     const leaves = Array.from(document.querySelectorAll<HTMLElement>("body *")).filter(
@@ -1572,7 +1594,7 @@ export async function holdPicture(page: import("playwright").Page, hidePrice = f
     );
     const ttl = leaves.find((el) => /ttl payment instructions/i.test(el.textContent ?? ""));
     const mmb = leaves.find((el) => /^manage my booking$/i.test((el.textContent ?? "").trim()));
-    const startEl = ttl ?? mmb;
+    const startEl = mmb ?? ttl;
     if (!startEl) return null;
     // The start's own box: walk up while the parent adds nothing above it.
     let topEl: HTMLElement = startEl;
@@ -1598,6 +1620,6 @@ export async function holdPicture(page: import("playwright").Page, hidePrice = f
     if (bottom - top < 120) return null;
     return { y: Math.max(0, top + window.scrollY - 8), height: bottom - top + 24, width: document.documentElement.clientWidth };
   });
-  if (!box) return page.screenshot({ fullPage: true });
+  if (!box) return strict ? null : page.screenshot({ fullPage: true });
   return page.screenshot({ fullPage: true, clip: { x: 0, y: box.y, width: box.width, height: box.height } });
 }
