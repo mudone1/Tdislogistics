@@ -30,7 +30,7 @@ For exactly these two designs set "onHold": true. For EVERYTHING else set "onHol
 A single booking/PNR very often covers MULTIPLE passengers travelling together — list every one shown, not just the first.
 
 CAREFULLY DISTINGUISH these two DIFFERENT identifiers — do not confuse one for the other:
-- PNR / Booking Reference / Record Locator: SHORT — normally 5 or 6 characters, letters and/or digits (e.g. "AB12CD", "LQ8R2P", "F3J6LK"). Overland Airways prints a longer one under "Pnr Ref.": digits ending in a letter (e.g. "1234567A") — that IS its PNR.
+- PNR / Booking Reference / Record Locator: SHORT — normally 5 or 6 characters, letters and/or digits (e.g. "AB12CD", "LQ8R2P", "F3J6LK"). Overland Airways prints a longer one under "Pnr Ref." or "Booking ref:": 7 or 8 characters, starting with a digit and ending in a letter (e.g. "1234567A", "2994F75A") — that IS its PNR.
 - Ticket Number / E-Ticket Number: LONG — usually 13 digits, all-numeric (e.g. "7252108185858"). Overland Airways' starts with letters under "Ticket #" (e.g. "OLA0012345678"). If the only reference-looking value on the page is a long digit string like this, it is the TICKET NUMBER, not the PNR — a 13-digit number must never be returned as "pnr".
 - IGNORE and do not return as either: invoice number, receipt number, transaction ID, barcode number, QR code data, payment reference, tax number — none of these are a PNR or a ticket number.
 
@@ -93,7 +93,9 @@ function strArray(v: unknown): string[] {
 // every other extraction rule in this codebase: the model can still return
 // a value in the wrong shape, so the format itself is the real check.
 // Overland Airways (TDIS, 2026-12-19): PNR "1234567A", ticket "OLA0012345678".
-const PNR_PATTERN = /^(?:[A-Z0-9]{5,6}|\d{6,8}[A-Z])$/;
+// Its booking page can also show a letter inside the ref: "2994F75A" (a
+// pending hold, 2026-12-21).
+const PNR_PATTERN = /^(?:[A-Z0-9]{5,6}|\d{6,8}[A-Z]|\d[A-Z0-9]{5,6}[A-Z])$/;
 const TICKET_NUMBER_PATTERN = /^(?:[A-Z]{2,3})?\d{10,14}$/;
 
 function validatePnr(raw: string | null): string | null {
@@ -166,6 +168,14 @@ export async function parseTicketImage(buffer: Buffer, mimeType: string, opts: {
   const enough = hasIdentifier || opts.namesEnough === true;
   const readable = parsed.readable === true && passengerNames.length > 0 && enough;
 
+  // A booking page with names but a reference in a format not known here is
+  // still a ticket, just not one to read without X. Calling it "not a
+  // ticket" sent it on to the name-list check, and the bot posted the
+  // passenger names of an Overland hold (ref "2994F75A") nobody asked for
+  // (TDIS, 2026-12-21).
+  if (passengerNames.length > 0 && !enough) {
+    return { isTicket: true, readable: false, passengerNames, pnr: null, ticketNumber: null };
+  }
   if (passengerNames.length === 0 || !enough) return NOT_A_TICKET;
 
   return {

@@ -21,9 +21,17 @@ describe("names from an Overland ticket", () => {
     answer({ pnr: "7252108185858", ticketNumber: null });
     expect(await parseTicketImage(img, "image/jpeg")).toMatchObject({ pnr: null, ticketNumber: "7252108185858" });
   });
-  it("no known identifier: names only on X", async () => {
+  it("no known identifier: still a ticket, but names only on X", async () => {
     answer({ pnr: null, ticketNumber: null });
-    expect((await parseTicketImage(img, "image/jpeg")).isTicket).toBe(false);
+    expect(await parseTicketImage(img, "image/jpeg")).toMatchObject({ isTicket: true, readable: false });
     expect(await parseTicketImage(img, "image/jpeg", { namesEnough: true })).toMatchObject({ isTicket: true, readable: true, passengerNames: ["MISS. ADA OBI"] });
+  });
+  it("Overland booking ref with a letter inside (2994F75A, pending hold, 2026-12-21)", async () => {
+    answer({ pnr: "2994F75A", ticketNumber: null });
+    expect(await parseTicketImage(img, "image/jpeg")).toMatchObject({ isTicket: true, readable: true, pnr: "2994F75A" });
+  });
+  it("a reference that fits no format is still not a PNR", async () => {
+    answer({ pnr: "29-94F", ticketNumber: null });
+    expect(await parseTicketImage(img, "image/jpeg")).toMatchObject({ isTicket: true, readable: false, pnr: null });
   });
 });
