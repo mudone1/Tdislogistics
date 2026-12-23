@@ -1,14 +1,18 @@
 import { beforeEach, describe, expect, it, jest } from "@jest/globals";
 
-const store = { alert: null as null | { since: string; reason: string; announced: boolean }, raised: [] as string[] };
+const store = { alert: null as null | { since: string; reason: string; announced: boolean }, raised: [] as string[], cleared: 0 };
 jest.mock("../../../booking/airpeace/sessionStore", () => ({
   signInAlert: async () => store.alert,
   raiseSignInAlert: async (reason: string) => void store.raised.push(reason),
+  clearSignInAlert: async () => {
+    store.cleared += 1;
+    store.alert = null;
+  },
   refreshSignIn: async () => {},
   storedSignIn: async () => ({ savedAt: "", state: { cookies: [], origins: [] } }),
 }));
 
-import { airPeaceAgentFirst, portalCabins, toFlightOptions } from "../AirPeaceAgentSearch";
+import { airPeaceAgentFirst, alertStillBlocks, ALERT_RETRY_MS, portalCabins, toFlightOptions } from "../AirPeaceAgentSearch";
 import { StaffSignInNeeded } from "../../../booking/airpeace/savedSession";
 import type { FlightSearchQuery, FlightSearchResult } from "../../../core/types";
 
@@ -22,6 +26,7 @@ describe("Air Peace quotes from the agent portal", () => {
   beforeEach(() => {
     store.alert = null;
     store.raised = [];
+    store.cleared = 0;
   });
 
   it("which cabins are searched on the portal", () => {
@@ -156,5 +161,31 @@ describe("portal searches take turns", () => {
     await expect(late).rejects.toBeInstanceOf(PortalBusyError);
     expect(await slow).toBe("slow");
     expect(await inTurn(async () => "next", 200)).toBe("next");
+  });
+});
+
+describe("a sign-in alert with no refusal is tried again after 15 minutes (Arik, TDIS, 2026-12-23)", () => {
+  const raised = "2026-12-23T12:05:21.571Z";
+  const at = (min: number) => Date.parse(raised) + min * 60_000;
+  const alert = (reason = "Arik Air didn't accept the saved login.") => ({ since: raised, reason, announced: true });
+
+  it("blocks for 15 minutes, then not; a retry blocks it 15 minutes more", () => {
+    expect(ALERT_RETRY_MS).toBe(15 * 60_000);
+    expect(alertStillBlocks(alert(), at(14))).toBe(true);
+    expect(alertStillBlocks(alert(), at(16))).toBe(false);
+    expect(alertStillBlocks(alert(), at(40), at(30))).toBe(true);
+    expect(alertStillBlocks(alert(), at(46), at(30))).toBe(false);
+  });
+  it("a security check, or an alert with no readable time, keeps blocking", () => {
+    expect(alertStillBlocks(alert("Arik Air showed a security check after the sign-in, so I stopped."), at(600))).toBe(true);
+    expect(alertStillBlocks({ since: "x", reason: "y", announced: false }, at(600))).toBe(true);
+  });
+  it("an old alert: the portal is tried, and when it answers the alert is cleared", async () => {
+    store.alert = { since: new Date(Date.now() - 20 * 60_000).toISOString(), reason: "Air Peace didn't accept the saved login.", announced: true };
+    const fallback = jest.fn(async (query: FlightSearchQuery) => fallbackResult(query));
+    const portal = jest.fn(async (query: FlightSearchQuery) => ({ query, options: [{ flightNumber: "P4-7120" }], searchedAt: "portal" }) as unknown as FlightSearchResult);
+    expect((await airPeaceAgentFirst(fallback, (f) => f, portal as never)(q())).searchedAt).toBe("portal");
+    expect(store.cleared).toBe(1);
+    expect(fallback).not.toHaveBeenCalled();
   });
 });

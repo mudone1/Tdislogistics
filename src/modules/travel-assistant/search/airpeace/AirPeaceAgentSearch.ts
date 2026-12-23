@@ -2,7 +2,7 @@ import { chromium, type Browser, type BrowserContext, type Page } from "playwrig
 import type { FareClassOption, FlightOption, FlightSearchQuery, FlightSearchResult } from "../../core/types";
 import { searchAirPeace, type AirPeaceFlight } from "../../booking/airpeace/AirPeaceSearch";
 import { StaffSignInNeeded } from "../../booking/airpeace/savedSession";
-import { raiseSignInAlert, refreshSignIn, signInAlert, storeSignIn, storedSignIn } from "../../booking/airpeace/sessionStore";
+import { clearSignInAlert, raiseSignInAlert, refreshSignIn, signInAlert, storeSignIn, storedSignIn, type SignInAlert } from "../../booking/airpeace/sessionStore";
 import { CRANE_PORTALS, craneBrowserChannel, type CraneAirline } from "../../booking/crane/cranePortals";
 import { firstOpenFare, type ClassRow } from "../../booking/crane/craneFares";
 import { craneSignIn, type CraneLogin } from "../../booking/crane/craneSignIn";
@@ -212,6 +212,24 @@ const BOOKING_SEARCH_WAIT_MS = 100_000;
 
 type Portal = (airline: CraneAirline, query: FlightSearchQuery, cabins: Cabin[], finalFare: (fare: number) => number, loginFor: LoginSource) => Promise<FlightSearchResult>;
 
+export const ALERT_RETRY_MS = 15 * 60_000;
+const lastAlertTry = new Map<CraneAirline, number>();
+
+/**
+ * Whether a sign-in alert still keeps the portal shut. A security check
+ * does, and so does any alert under 15 minutes old (counted from when it was
+ * raised, or from the last retry). An older one is tried again: on Arik
+ * (TDIS, 2026-12-23) a slow site raised "didn't accept the saved login" at
+ * 13:05, and with the portal shut nothing could clear it, so every booking
+ * went to FlyBro, which couldn't read Arik's prices, all afternoon.
+ */
+export function alertStillBlocks(alert: SignInAlert, now: number, lastTry?: number): boolean {
+  if (/security check/i.test(alert.reason)) return true;
+  const since = Date.parse(alert.since);
+  if (Number.isNaN(since)) return true;
+  return now - Math.max(since, lastTry ?? 0) < ALERT_RETRY_MS;
+}
+
 /** The airline's agent portal first; FlyBro when the portal can't be used or finds nothing. */
 export function craneAgentFirst(
   airline: CraneAirline,
@@ -234,16 +252,27 @@ export function craneAgentFirst(
       if (watch) throw new Error(`${CRANE_PORTALS[airline].name}'s portal can't search this cabin`);
       return fallback(query);
     }
-    // Stopped until someone signs in or saves a new login (a refused login is never retried on its own).
+    // Stopped until someone signs in or saves a new login, or, for an alert
+    // with no refusal or security check, until it is 15 minutes old (see
+    // alertStillBlocks). A refused login is never retried on its own.
     const alert = await signInAlert(airline).catch(() => null);
-    if (alert) {
+    if (alert && alertStillBlocks(alert, Date.now(), lastAlertTry.get(airline))) {
       if (watch) throw new Error(`${CRANE_PORTALS[airline].name} needs a sign-in: ${alert.reason}`);
       return fallback(query);
+    }
+    if (alert) {
+      lastAlertTry.set(airline, Date.now());
+      console.log(`[${tag}] trying the portal again despite the sign-in alert from ${alert.since} (${alert.reason})`);
     }
     const started = Date.now();
     let portalProblem: string | null = null; // why the portal couldn't be searched
     try {
       const result = await portal(airline, query, cabins, (fare) => finalFare(fare, query), loginFor);
+      if (alert) {
+        // The portal answered: the alert was wrong (or is out of date).
+        await clearSignInAlert(airline).catch((e) => console.warn(`[${tag}] couldn't clear the alert: ${e}`));
+        lastAlertTry.delete(airline);
+      }
       if (result.options.length > 0) {
         console.log(`[${tag}] ${query.origin}-${query.destination} ${query.date} ${cabins.join("+")}: ${result.options.length} flight(s) in ${Date.now() - started}ms`);
         return result;
