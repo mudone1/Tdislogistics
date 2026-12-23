@@ -972,11 +972,20 @@ app.post("/internal/crane/balance-update", async (_req, res) => {
   res.json({ text: await balanceUpdateText() });
 });
 
-/** Every night at 00:05 Lagos (TDIS, 2026-12-22): the balance update to the deposit group. */
+/**
+ * Every night (TDIS, 2026-12-23): the balances are read from 23:57 Lagos and
+ * the update goes to the deposit group at 00:00, or as soon after as the
+ * reading finishes, never before midnight.
+ */
 async function postBalanceUpdate(): Promise<void> {
   try {
+    // The coming midnight in Lagos (UTC+1, no summer time).
+    const lagosNow = new Date(Date.now() + 60 * 60_000);
+    const midnight = Date.UTC(lagosNow.getUTCFullYear(), lagosNow.getUTCMonth(), lagosNow.getUTCDate() + 1) - 60 * 60_000;
     const text = await balanceUpdateText();
-    const day = new Date(Date.now() + 60 * 60_000).toISOString().slice(0, 10);
+    const wait = midnight - Date.now();
+    if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+    const day = new Date(midnight + 60 * 60_000).toISOString().slice(0, 10);
     await reportsDb.waOutbox.create({
       data: { channelId: "second", chatJid: DEPOSIT_GROUP, workflow: "BALANCE", payload: { kind: "text", text }, dedupeKey: `balance-${day}`, priority: 5 },
     });
@@ -1297,9 +1306,9 @@ app.listen(PORT, () => {
   console.log(`[connector-service] listening on :${PORT}${SEARCH_ONLY ? " (SEARCH_ONLY — scheduler disabled)" : ""}`);
   if (!SEARCH_ONLY) startScheduler();
   if (NIGHTLY_POSTS) {
-    cron.schedule("5 0 * * *", () => void postBalanceUpdate(), { timezone: "Africa/Lagos" });
+    cron.schedule("57 23 * * *", () => void postBalanceUpdate(), { timezone: "Africa/Lagos" });
     cron.schedule("10 0 * * *", () => void postSalesReports(), { timezone: "Africa/Lagos" });
     cron.schedule("16 0 * * *", () => void postDamilolaAeroSales(), { timezone: "Africa/Lagos" });
-    console.log("[nightly-posts] on: balance update 00:05, sales reports 00:10, Damilola's Aero sales 00:16 (Lagos)");
+    console.log("[nightly-posts] on: balance update read 23:57, sent 00:00, sales reports 00:10, Damilola's Aero sales 00:16 (Lagos)");
   }
 });
