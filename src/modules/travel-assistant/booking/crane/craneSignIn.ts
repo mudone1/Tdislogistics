@@ -81,23 +81,32 @@ export function isPasswordRefusal(words: string): boolean {
 const refusedText = (name: string) =>
   `${name} refused this login's password, so I've stopped using it. The staff member needs to reset their ${name} password on the Airline Connector page.`;
 
+const SIGN_IN_WAIT_MS = 60_000;
+
+/** The windows to check for the signed-in pages: any the sign-in opened (newest first), then the sign-in page. */
+export function windowsToWatch<P extends { isClosed(): boolean }>(all: P[], signInPage: P): P[] {
+  return [...all.filter((p) => p !== signInPage).reverse(), signInPage].filter((p) => !p.isClosed());
+}
+
 async function submitSignIn(context: BrowserContext, airline: CraneAirline, page: Page, name: string, login: CraneLogin, said: string[]): Promise<Page> {
   await page.locator("#USERNAME").fill(login.username);
   await page.locator("#PASSWORD").fill(login.password);
-  const popup = context.waitForEvent("page", { timeout: 15_000 }).catch(() => null);
   await page.locator(".login_button, button:has-text('Login'), input[type=submit][value='Login']").first().click();
 
-  const deadline = Date.now() + 30_000;
-  const opened = await popup;
-  for (const p of [opened, page]) p?.waitForLoadState("domcontentloaded").catch(() => {});
+  // Arik, 2026-12-23 13:40: the site was slow, and the job failed as "didn't
+  // accept the saved login" with no refusal on the page. Only a window that
+  // opened within 15s was watched, for 30s. Now every window of the sign-in
+  // is checked on each pass, a late one included, for up to 60s; a password
+  // refusal in a pop-up ends the wait at once.
+  const deadline = Date.now() + SIGN_IN_WAIT_MS;
   while (Date.now() < deadline) {
-    for (const p of [opened, page]) {
-      if (!p || p.isClosed()) continue;
+    if (said.some((m) => isPasswordRefusal(m))) break;
+    for (const p of windowsToWatch(context.pages(), page)) {
       const kind = await readPortalPage(p);
       if (kind === "signed-in") return p;
       if (kind === "security-check") throw new StaffSignInNeeded("security-check", `${name} showed a security check after the sign-in, so I stopped.`);
     }
-    await page.waitForTimeout(1_000);
+    await new Promise((r) => setTimeout(r, 1_000)); // the sign-in page may have closed
   }
   const text = page.isClosed() ? "" : await page.locator("body").innerText().catch(() => "");
   const words = said.filter((m) => m.trim()).slice(-1)[0]?.replace(/^\*+/, "").trim() ?? signInMessage(text);
