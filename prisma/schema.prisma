@@ -1435,3 +1435,19 @@ model StaffAccount {
   @@index([status])
   @@map("staff_accounts")
 }
+
+// Phones and computers that allowed back office notifications (TDIS,
+// 2026-12-23): a push alert reaches them even with the app closed.
+model PushSubscription {
+  id        String   @id @default(cuid())
+  endpoint  String   @unique
+  p256dh    String
+  auth      String
+  staffId   String?
+  staffName String?
+  userAgent String?
+  createdAt DateTime @default(now())
+  lastUsed  DateTime @default(now())
+
+  @@map("push_subscriptions")
+}

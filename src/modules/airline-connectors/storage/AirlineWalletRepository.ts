@@ -1,3 +1,5 @@
+import { sendPushAlert, balanceAlertText } from "../../push/pushAlerts";
+import { airlineKeyToDisplayName } from "../core/airlineNameMap";
 import { prisma } from "./prismaClient";
 import type { AirlineKey, SyncResult, SyncTrigger } from "../core/types";
 import type { SyncLogLine } from "../logs/SyncRunLogger";
@@ -131,6 +133,12 @@ export const AirlineWalletRepository = {
           consecutiveFailures: 1,
         },
       });
+    }
+
+    // A push alert to the back office phones/computers (TDIS, 2026-12-23).
+    if (status === "SUCCESS" && balance) {
+      const text = balanceAlertText(airlineKeyToDisplayName(airline), balance.totalBalance, previousBalance != null ? Number(previousBalance) : null);
+      void sendPushAlert({ title: "TDIS balance", body: text, tag: `balance-${airline}` }).catch((e) => console.warn("[push] balance alert failed:", e));
     }
 
     // After the wallet: a history row needs the airline's wallet row to exist

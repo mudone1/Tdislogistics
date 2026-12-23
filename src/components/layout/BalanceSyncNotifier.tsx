@@ -2,7 +2,7 @@
 
 import { useEffect, useRef } from "react";
 import { useApp } from "@/lib/store";
-import { requestNotificationPermission } from "@/lib/notifications";
+import { staffFetch } from "@/modules/staff/ui/staffClient";
 
 // A pop-up after every airline balance sync (TDIS, 2026-12-23): the back
 // office checks the balances every minute, and each airline whose balance was
@@ -28,8 +28,38 @@ export function syncMessage(row: Row): string {
   return `${name} balance synced: ${amount}${change}`;
 }
 
+/** Push alerts (TDIS, 2026-12-23): this phone/computer gets them even with the app closed. */
+let pushOn = false;
+function keyBytes(base64url: string): Uint8Array {
+  const b64 = (base64url + "=".repeat((4 - (base64url.length % 4)) % 4)).replace(/-/g, "+").replace(/_/g, "/");
+  return Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+}
+async function subscribeToPush(): Promise<void> {
+  if (typeof Notification === "undefined" || !("serviceWorker" in navigator) || !("PushManager" in window)) return;
+  if (Notification.permission === "default") await Notification.requestPermission().catch(() => "denied");
+  if (Notification.permission !== "granted") return;
+  try {
+    const { key } = await fetch("/api/push/subscribe", { cache: "no-store" }).then((r) => r.json());
+    if (!key) return;
+    const reg = (await navigator.serviceWorker.getRegistration()) ?? (await navigator.serviceWorker.register("/sw.js"));
+    await navigator.serviceWorker.ready;
+    const sub =
+      (await reg.pushManager.getSubscription()) ??
+      (await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(key) as BufferSource }));
+    const res = await staffFetch("/api/push/subscribe", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(sub.toJSON()),
+    });
+    pushOn = res.ok;
+  } catch (err) {
+    console.warn("[push] subscribe failed:", err);
+  }
+}
+
 async function notifyDevice(title: string, body: string): Promise<void> {
-  if (typeof Notification === "undefined" || Notification.permission !== "granted") return;
+  // With push on, the phone already got it from the server.
+  if (pushOn || typeof Notification === "undefined" || Notification.permission !== "granted") return;
   try {
     const reg = await navigator.serviceWorker?.getRegistration();
     if (reg) await reg.showNotification(title, { body, icon: "/icons/icon-192.png", tag: body });
@@ -43,9 +73,14 @@ export default function BalanceSyncNotifier() {
   const { showToast } = useApp();
   const seen = useRef<Map<string, string | null> | null>(null);
 
-  // Notifications need a tap or click first, never asked on page load.
+  // Notifications need a tap or click first, never asked on page load; once
+  // allowed, the subscription is renewed on every visit.
   useEffect(() => {
-    const ask = () => requestNotificationPermission();
+    if (typeof Notification !== "undefined" && Notification.permission === "granted") {
+      void subscribeToPush();
+      return;
+    }
+    const ask = () => void subscribeToPush();
     document.addEventListener("click", ask, { once: true });
     return () => document.removeEventListener("click", ask);
   }, []);
