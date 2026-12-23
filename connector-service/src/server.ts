@@ -24,6 +24,7 @@ import { rescheduleCraneTicket } from "../../src/modules/travel-assistant/bookin
 import { fetchCraneBalance, fetchCraneMcoFile } from "../../src/modules/sales-reporting/fetch/craneMcoFile";
 import { refusedLogin, takeRefusedLogins } from "../../src/modules/travel-assistant/booking/airpeace/sessionStore";
 import { generateReport } from "../../src/modules/sales-reporting/reporting/ReportGenerator";
+import { staffSection } from "../../src/modules/sales-reporting/reporting/staffSection";
 import { checkExactFileDuplicate } from "../../src/modules/sales-reporting/services/DuplicateCheckService";
 import { prisma as reportsDb } from "../../src/modules/airline-connectors/storage/prismaClient";
 import { bookEnuguAirOnHold } from "../../src/modules/travel-assistant/booking/enugu/EnuguBookOnHold";
@@ -781,11 +782,16 @@ async function dailyReport(day: string, airlines: CraneAirline[]): Promise<{ day
 // ones by hand, 22 Dec 2026).
 const DEPOSIT_GROUP = "120363199297503558@g.us";
 
+/** Tonight's sales run, for the posts made from it. */
+let nightlySales: { day: string; run: ReturnType<typeof dailyReport> } | null = null;
+
 /** Every night at 00:10 Lagos (TDIS, 2026-12-23): yesterday's sales records for the four Crane airlines to the deposit group. */
 async function postSalesReports(): Promise<void> {
   const day = yesterdayInLagos();
   try {
-    const { reports } = await dailyReport(day, CRANE_AIRLINES.filter(isCraneAirline));
+    const run = dailyReport(day, CRANE_AIRLINES.filter(isCraneAirline));
+    nightlySales = { day, run };
+    const { reports } = await run;
     for (const [i, r] of reports.entries()) {
       const text =
         typeof r.reportText === "string" && r.reportText.trim()
@@ -798,6 +804,49 @@ async function postSalesReports(): Promise<void> {
     console.log(`[daily-report] ${day}: ${reports.length} sales reports queued for the deposit group`);
   } catch (err) {
     console.error(`[daily-report] ${day} nightly run failed:`, err);
+  }
+}
+
+// "Mr Shittu & TDIS": Damilola's part of the Aero sales record.
+const SHITTU_GROUP = "120363416259910625@g.us";
+
+/**
+ * Every night at 00:16 Lagos (TDIS, 2026-12-23): Damilola's part of
+ * yesterday's Aero sales record to Mr Shittu's group. Nothing recorded for
+ * Damilola, or no Aero report: no message. Waits for the 00:10 run when it
+ * is still going; after a restart it reads the saved report instead.
+ */
+async function postDamilolaAeroSales(): Promise<void> {
+  const day = yesterdayInLagos();
+  try {
+    let reportText: unknown;
+    if (nightlySales?.day === day) {
+      const { reports } = await nightlySales.run;
+      reportText = reports.find((r) => r.airline === "AERO")?.reportText;
+    }
+    if (typeof reportText !== "string" || !reportText.trim()) {
+      const saved = await reportsDb.salesReport.findFirst({
+        where: { airline: "AERO", reportDate: day.split("-").reverse().join("/"), supersededById: null },
+        orderBy: { createdAt: "desc" },
+        select: { reportText: true },
+      });
+      reportText = saved?.reportText;
+    }
+    if (typeof reportText !== "string" || !reportText.trim()) {
+      console.warn(`[damilola-aero] ${day}: no Aero report to read, nothing posted`);
+      return;
+    }
+    const text = staffSection(reportText, "DAMILOLA");
+    if (!text) {
+      console.log(`[damilola-aero] ${day}: nothing recorded for Damilola, nothing posted`);
+      return;
+    }
+    await reportsDb.waOutbox.create({
+      data: { channelId: "second", chatJid: SHITTU_GROUP, workflow: "REPORTS", payload: { kind: "text", text }, dedupeKey: `damilola-aero-${day}`, priority: 5 },
+    });
+    console.log(`[damilola-aero] ${day}: queued for Mr Shittu's group`);
+  } catch (err) {
+    console.error(`[damilola-aero] ${day} nightly run failed:`, err);
   }
 }
 
@@ -1190,6 +1239,7 @@ app.listen(PORT, () => {
   if (NIGHTLY_POSTS) {
     cron.schedule("5 0 * * *", () => void postBalanceUpdate(), { timezone: "Africa/Lagos" });
     cron.schedule("10 0 * * *", () => void postSalesReports(), { timezone: "Africa/Lagos" });
-    console.log("[nightly-posts] on: balance update 00:05, sales reports 00:10 (Lagos)");
+    cron.schedule("16 0 * * *", () => void postDamilolaAeroSales(), { timezone: "Africa/Lagos" });
+    console.log("[nightly-posts] on: balance update 00:05, sales reports 00:10, Damilola's Aero sales 00:16 (Lagos)");
   }
 });
