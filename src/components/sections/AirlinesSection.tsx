@@ -8,6 +8,7 @@ import { formatNaira } from "@/lib/utils";
 import AirlineSyncPanel from "./AirlineSyncPanel";
 import { useAirlineSessions } from "./useAirlineSessions";
 import Modal from "../ui/Modal";
+import { staffFetch } from "@/modules/staff/ui/staffClient";
 
 // Bridges each airline's short code (constants.ts -> AIRLINES) to the
 // connector framework's AirlineKey (src/modules/airline-connectors/core/
@@ -39,7 +40,7 @@ interface ConnectorBalance {
 }
 
 export default function AirlinesSection() {
-  const { settings } = useApp();
+  const { settings, showToast } = useApp();
   const [connectors, setConnectors] = useState<ConnectorBalance[]>([]);
   const [lastSyncTime, setLastSyncTime] = useState<Date | null>(null);
   const { sessions, activeCode, openOrFocus, closeSession, minimizeAll } = useAirlineSessions();
@@ -101,9 +102,26 @@ export default function AirlinesSection() {
       .catch(() => {});
   };
 
+  // A push to this staff member's own phones/computers (TDIS, 2026-12-23).
+  const sendTestNotification = async () => {
+    try {
+      const res = await staffFetch("/api/push/test", { method: "POST" });
+      const data = await res.json().catch(() => ({}));
+      if (data.sent > 0) showToast(`Test notification sent to ${data.sent} device${data.sent > 1 ? "s" : ""}`, "success");
+      else showToast(data.error ?? "No notification sent: allow notifications on this phone first", "warn");
+    } catch {
+      showToast("Couldn't send the test notification", "warn");
+    }
+  };
+
   return (
     <motion.div initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.4 }}>
-      <div className="section-title">Airlines</div>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
+        <div className="section-title">Airlines</div>
+        <button type="button" className="btn btn-sm" onClick={sendTestNotification} style={{ fontSize: 12 }}>
+          🔔 Send test notification
+        </button>
+      </div>
       <p style={{ fontSize: 12.5, color: "var(--gray-400)", marginBottom: 18 }}>
         Balances shown here come from each airline&apos;s automated connector sync — Airline Deposits is a separate,
         fully manual record and never affects what&apos;s shown on these tiles.

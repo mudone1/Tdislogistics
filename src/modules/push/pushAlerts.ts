@@ -29,9 +29,9 @@ export interface PushAlert {
 }
 
 /** Sends to every saved phone/computer; ones the browser has dropped are removed. */
-export async function sendPushAlert(alert: PushAlert): Promise<number> {
+export async function sendPushAlert(alert: PushAlert, only?: { staffId: string }): Promise<number> {
   if (!configured()) return 0;
-  const subs = await prisma.pushSubscription.findMany();
+  const subs = await prisma.pushSubscription.findMany(only ? { where: { staffId: only.staffId } } : undefined);
   const payload = JSON.stringify({ url: "/back-office", ...alert });
   let sent = 0;
   await Promise.all(
