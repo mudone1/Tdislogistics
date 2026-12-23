@@ -28,6 +28,7 @@ import AirlineConnectorSection from "@/components/sections/AirlineConnectorSecti
 import StaffAccountsSection from "@/components/sections/StaffAccountsSection";
 import BotBookingsSection from "@/components/sections/BotBookingsSection";
 import BotPerformanceSection from "@/components/sections/BotPerformanceSection";
+import BalanceSyncNotifier from "@/components/layout/BalanceSyncNotifier";
 
 export default function Home() {
   const { currentUser, authReady, hasPermission } = useApp();
@@ -102,6 +103,7 @@ export default function Home() {
         </div>
       </div>
       <ToastArea />
+      <BalanceSyncNotifier />
       <ChatBubble />
     </>
   );

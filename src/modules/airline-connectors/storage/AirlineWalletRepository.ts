@@ -85,24 +85,6 @@ export const AirlineWalletRepository = {
     const newBalance = balance?.totalBalance ?? 0;
     const balanceChange = previousBalance ? newBalance - Number(previousBalance) : null;
 
-    await prisma.airlineBalanceHistory.create({
-      data: {
-        airline,
-        balance: newBalance,
-        previousBalance,
-        balanceChange,
-        currency: balance?.currency ?? "NGN",
-        syncStatus: status,
-        connector: connectorClassName,
-        trigger,
-        errorMessage: result.error,
-        errorCategory: result.errorCategory as any,
-        runId: result.runId,
-        initiatedBy: result.initiatedBy,
-        durationMs: result.durationMs,
-      },
-    });
-
     if (status === "SUCCESS" && balance) {
       await prisma.airlineWallet.upsert({
         where: { airline },
@@ -150,6 +132,26 @@ export const AirlineWalletRepository = {
         },
       });
     }
+
+    // After the wallet: a history row needs the airline's wallet row to exist
+    // (its first save, e.g. Air Peace from the bot, 2026-12-23).
+    await prisma.airlineBalanceHistory.create({
+      data: {
+        airline,
+        balance: newBalance,
+        previousBalance,
+        balanceChange,
+        currency: balance?.currency ?? "NGN",
+        syncStatus: status,
+        connector: connectorClassName,
+        trigger,
+        errorMessage: result.error,
+        errorCategory: result.errorCategory as any,
+        runId: result.runId,
+        initiatedBy: result.initiatedBy,
+        durationMs: result.durationMs,
+      },
+    });
   },
 
   async getHistory(airline: AirlineKey, limit = 50) {
