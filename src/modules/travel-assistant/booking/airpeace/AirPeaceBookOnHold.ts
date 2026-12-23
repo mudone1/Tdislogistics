@@ -1,3 +1,4 @@
+import { whileBusy } from "./busyLogins";
 import { chromium, type Browser, type Locator, type Page } from "playwright";
 import { BookingCancelledError } from "../BookingCancelledError";
 import type {
@@ -176,7 +177,7 @@ async function bookOnHold(
   // Quotes use the same portal session; the portal keeps one search per
   // session, so a booking and a quote never run at once. A quote that would
   // wait gets FlyBro's fares; a booking waits up to 3 minutes.
-  return inTurn(() => bookInTurn(airline, credentials, request, plan, stage), BOOKING_TURN_WAIT_MS, airline);
+  return inTurn(() => whileBusy(airline, credentials?.username, () => bookInTurn(airline, credentials, request, plan, stage)), BOOKING_TURN_WAIT_MS, airline);
 }
 
 const BOOKING_TURN_WAIT_MS = 3 * 60_000;

@@ -1,3 +1,4 @@
+import { whileBusy, isLoginBusy } from "../../src/modules/travel-assistant/booking/airpeace/busyLogins";
 import "dotenv/config";
 import express from "express";
 import { requireInternalApiKey } from "./auth";
@@ -22,7 +23,7 @@ import { inTurn } from "../../src/modules/travel-assistant/search/airpeace/AirPe
 import { createHash } from "crypto";
 import { rescheduleCraneTicket } from "../../src/modules/travel-assistant/booking/crane/CraneReschedule";
 import { fetchCraneBalance, fetchCraneMcoFile } from "../../src/modules/sales-reporting/fetch/craneMcoFile";
-import { refusedLogin, takeRefusedLogins } from "../../src/modules/travel-assistant/booking/airpeace/sessionStore";
+import { refusedLogin, storedSignIn, takeRefusedLogins } from "../../src/modules/travel-assistant/booking/airpeace/sessionStore";
 import { generateReport } from "../../src/modules/sales-reporting/reporting/ReportGenerator";
 import { staffSection } from "../../src/modules/sales-reporting/reporting/staffSection";
 import { checkExactFileDuplicate } from "../../src/modules/sales-reporting/services/DuplicateCheckService";
@@ -886,21 +887,32 @@ async function readAndSaveBalance(airline: string): Promise<number> {
   let amount: number | null = null;
   let error: string | undefined;
   try {
-    if (isCraneAirline(airline)) {
-      const login = await craneLogin(airline);
-      if (!login) throw new Error("no usable login saved");
-      amount = await withinLimit(inTurn(() => fetchCraneBalance(airline, login), 2 * 60_000, airline), airline);
-    } else {
-      const v = VARS_BALANCE_AIRLINES.find((a) => a.login === airline);
-      if (!v) throw new Error(`no balance reader for ${airline}`);
-      const cred = (await UserCredentialRepository.listByAirline(airline as never)).find((c) => c.encryptedUsername && c.encryptedPassword);
-      if (!cred) throw new Error("no login saved");
-      const login = { username: decryptSecret(cred.encryptedUsername!), password: decryptSecret(cred.encryptedPassword!) };
-      const result = await withinLimit(inTurn(() => ConnectorRegistry.create(v.reader).runFullSync(login, runId), 3 * 60_000, v.reader), airline);
-      if (result.status !== "SUCCESS" || !result.balance) throw new Error(result.error ?? "no balance");
-      amount = result.balance.totalBalance;
+    // Any free saved login (TDIS, 2026-12-23): every login shows the same
+    // agency balance. A login busy with a booking, or holding the bot's
+    // search session, goes last, so the read doesn't wait for it or throw
+    // anyone off the portal; a login that fails is followed by the next.
+    const logins = await balanceLogins(airline);
+    if (!logins.length) throw new Error("no usable login saved");
+    let lastErr: unknown;
+    for (const { login, free } of logins) {
+      try {
+        if (isCraneAirline(airline)) {
+          // A free login runs beside bookings; a busy one waits its turn.
+          const lane = free ? `${airline}:balance:${login.username.toUpperCase()}` : airline;
+          amount = await withinLimit(inTurn(() => fetchCraneBalance(airline, login), 2 * 60_000, lane), airline);
+        } else {
+          const v = VARS_BALANCE_AIRLINES.find((a) => a.login === airline)!;
+          const result = await withinLimit(inTurn(() => ConnectorRegistry.create(v.reader).runFullSync(login, runId), 3 * 60_000, `${v.reader}:balance`), airline);
+          if (result.status !== "SUCCESS" || !result.balance) throw new Error(result.error ?? "no balance");
+          amount = result.balance.totalBalance;
+        }
+        return amount;
+      } catch (err) {
+        lastErr = err;
+        console.warn(`[balance] ${airline} with a ${free ? "free" : "busy"} login failed: ${err instanceof Error ? err.message : err}`);
+      }
     }
-    return amount;
+    throw lastErr;
   } catch (err) {
     error = err instanceof Error ? err.message : String(err);
     throw err;
@@ -913,6 +925,23 @@ async function readAndSaveBalance(airline: string): Promise<number> {
       ).catch((e) => console.warn(`[balance] couldn't save ${airline}'s balance: ${e}`));
     }
   }
+}
+
+/** An airline's saved logins for a balance read: free ones first, newest first; refused ones left out. */
+async function balanceLogins(airline: string): Promise<{ login: { username: string; password: string }; free: boolean }[]> {
+  if (!isCraneAirline(airline) && !VARS_BALANCE_AIRLINES.some((a) => a.login === airline)) throw new Error(`no balance reader for ${airline}`);
+  const creds = (await UserCredentialRepository.listByAirline(airline as never))
+    .filter((c) => c.encryptedUsername && c.encryptedPassword)
+    .sort((a, b) => +b.updatedAt - +a.updatedAt);
+  const sessionUser = isCraneAirline(airline) ? (await storedSignIn(airline).catch(() => null))?.username ?? null : null;
+  const out: { login: { username: string; password: string }; free: boolean }[] = [];
+  for (const c of creds) {
+    const login = { username: decryptSecret(c.encryptedUsername!), password: decryptSecret(c.encryptedPassword!) };
+    if (isCraneAirline(airline) && (await refusedLogin(airline, login.username).catch(() => null))) continue;
+    const free = !isCraneAirline(airline) || (!isLoginBusy(airline, login.username) && login.username.trim().toUpperCase() !== sessionUser);
+    out.push({ login, free });
+  }
+  return [...out.filter((l) => l.free), ...out.filter((l) => !l.free)];
 }
 
 function balanceUpdateText(): Promise<string> {
@@ -1214,7 +1243,7 @@ app.post("/internal/vars/reschedule", async (req, res) => {
       outcome = {
         ok: true,
         result: crane
-          ? await inTurn(() => rescheduleCraneTicket(crane, credentials, pnr, change, confirmFree === true), 3 * 60_000, crane)
+          ? await inTurn(() => whileBusy(crane, credentials?.username, () => rescheduleCraneTicket(crane, credentials, pnr, change, confirmFree === true)), 3 * 60_000, crane)
           : await rescheduleVarsTicket(portal as (typeof VARS_PORTALS)[keyof typeof VARS_PORTALS], credentials, pnr, change, confirmFree === true),
       };
     } catch (err) {
