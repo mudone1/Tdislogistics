@@ -1,4 +1,5 @@
 import { whileBusy } from "./busyLogins";
+import { loginKey, releaseLogin } from "../heldChange";
 import { chromium, type Browser, type Locator, type Page } from "playwright";
 import { BookingCancelledError } from "../BookingCancelledError";
 import type {
@@ -199,6 +200,7 @@ export async function botSessionFor(browser: Browser, airline: CraneAirline, use
   if (!saved) return null;
   const want = username.trim().toUpperCase();
   if (saved.username && saved.username !== want) return null;
+  await releaseLogin(loginKey(airline, username)); // a free change waiting on this session
   const context = await browser.newContext({ storageState: saved.state, viewport: { width: 1400, height: 1000 } });
   const page = await context.newPage();
   try {

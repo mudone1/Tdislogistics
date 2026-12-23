@@ -1,3 +1,4 @@
+import { loginKey, releaseLogin } from "../heldChange";
 import { chromium } from "playwright";
 import { combinePlans, seatPlan, SeatsShortError, type CabinName } from "../SeatsShortError";
 import { BookingCancelledError } from "../BookingCancelledError";
@@ -262,6 +263,7 @@ export async function establishSession(
   // gets a brand-new login, never a reused session, full stop.
   forceFreshLogin = false
 ): Promise<{ context: import("playwright").BrowserContext; page: import("playwright").Page }> {
+  await releaseLogin(loginKey(loginUrl, credentials.username)); // a later sign-in ends the earlier one
   const cacheKey = `${logTag}:${credentials.username}`;
   const cached = forceFreshLogin ? undefined : sessionCache.get(cacheKey);
   const cacheUsable = !!cached && Date.now() - cached.savedAt < SESSION_MAX_AGE_MS;

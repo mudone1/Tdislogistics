@@ -21,7 +21,7 @@ import { takeSignInAlert } from "../../src/modules/travel-assistant/booking/airp
 import { CRANE_AIRLINES, CRANE_PORTALS, isCraneAirline, type CraneAirline } from "../../src/modules/travel-assistant/booking/crane/cranePortals";
 import { inTurn } from "../../src/modules/travel-assistant/search/airpeace/AirPeaceAgentSearch";
 import { createHash } from "crypto";
-import { rescheduleCraneTicket } from "../../src/modules/travel-assistant/booking/crane/CraneReschedule";
+import { finishCraneChange, rescheduleCraneTicket } from "../../src/modules/travel-assistant/booking/crane/CraneReschedule";
 import { fetchCraneBalance, fetchCraneMcoFile } from "../../src/modules/sales-reporting/fetch/craneMcoFile";
 import { refusedLogin, storedSignIn, takeRefusedLogins } from "../../src/modules/travel-assistant/booking/airpeace/sessionStore";
 import { generateReport } from "../../src/modules/sales-reporting/reporting/ReportGenerator";
@@ -32,7 +32,7 @@ import { bookEnuguAirOnHold } from "../../src/modules/travel-assistant/booking/e
 import { bookUnitedNigeriaOnHold, bookUnitedUsfOnHold } from "../../src/modules/travel-assistant/booking/united/UnitedBookOnHold";
 import { bookRanoAirOnHold } from "../../src/modules/travel-assistant/booking/rano/RanoBookOnHold";
 import { bookXeJetOnHold } from "../../src/modules/travel-assistant/booking/xejet/XeJetBookOnHold";
-import { rescheduleVarsTicket, VARS_PORTALS } from "../../src/modules/travel-assistant/booking/vars-platform/VarsReschedule";
+import { finishVarsChange, rescheduleVarsTicket, VARS_PORTALS } from "../../src/modules/travel-assistant/booking/vars-platform/VarsReschedule";
 import { parseRescheduleText } from "../../src/modules/booking-desk/rescheduleRequest";
 import { parseFlightQuery } from "../../src/modules/travel-assistant/parser/parseFlightQuery";
 import { quoteVarsWithLogin, quoteLines, noPromo } from "../../src/modules/travel-assistant/booking/vars-platform/VarsQuote";
@@ -1237,20 +1237,43 @@ app.post("/internal/vars/reschedule", async (req, res) => {
   const before = personalLoginQueues.get(loginKey) ?? Promise.resolve();
   type Outcome = { ok: true; result: Awaited<ReturnType<typeof rescheduleVarsTicket>> } | { ok: false; error: string };
   let outcome = { ok: false, error: "not run" } as Outcome;
-  const run = before.then(async () => {
+  // The Y to a free change: finished on the page left open for it, without
+  // queueing behind other logins' jobs (heldChange.ts). Else the whole change.
+  let mayBeDone = false;
+  let finished = false;
+  if (confirmFree === true) {
+    const started = Date.now();
+    try {
+      const last = crane
+        ? await finishCraneChange(crane, pnr, change)
+        : await finishVarsChange(portal as (typeof VARS_PORTALS)[keyof typeof VARS_PORTALS], pnr, change);
+      if (last?.kind === "done") {
+        outcome = { ok: true, result: last.result };
+        finished = true;
+        console.log(`[reschedule] ${airline} ${pnr}: finished on the waiting page in ${Date.now() - started} ms`);
+      } else {
+        mayBeDone = last?.pressed ?? false;
+        console.log(`[reschedule] ${airline} ${pnr}: ${last ? last.why : "no page waiting"}, running the whole change`);
+      }
+    } catch (err) {
+      outcome = { ok: false, error: err instanceof Error ? err.message : String(err) };
+      finished = true;
+    }
+  }
+  const run = finished ? Promise.resolve() : before.then(async () => {
     try {
       // Crane (Air Peace, Aero, Ibom, Arik): one search per portal session, so in turn with the bookings and quotes.
       outcome = {
         ok: true,
         result: crane
-          ? await inTurn(() => whileBusy(crane, credentials?.username, () => rescheduleCraneTicket(crane, credentials, pnr, change, confirmFree === true)), 3 * 60_000, crane)
+          ? await inTurn(() => whileBusy(crane, credentials?.username, () => rescheduleCraneTicket(crane, credentials, pnr, change, confirmFree === true, mayBeDone)), 3 * 60_000, crane)
           : await rescheduleVarsTicket(portal as (typeof VARS_PORTALS)[keyof typeof VARS_PORTALS], credentials, pnr, change, confirmFree === true),
       };
     } catch (err) {
       outcome = { ok: false, error: err instanceof Error ? err.message : String(err) };
     }
   });
-  personalLoginQueues.set(loginKey, run);
+  if (!finished) personalLoginQueues.set(loginKey, run);
   await run;
   if (personalLoginQueues.get(loginKey) === run) personalLoginQueues.delete(loginKey);
   let done = outcome as Outcome;

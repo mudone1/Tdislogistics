@@ -1,4 +1,5 @@
-import { chromium, type Page } from "playwright";
+import { changeId, finishHeldChange, holdChange, loginKey, type Finish } from "../heldChange";
+import { chromium, type BrowserContext, type Page } from "playwright";
 import type { CabinName } from "../SeatsShortError";
 import { SeatsShortError } from "../SeatsShortError";
 import { pickLegToChange, type RescheduleRequest } from "../../../booking-desk/rescheduleRequest";
@@ -129,7 +130,9 @@ export async function rescheduleVarsTicket(
 ): Promise<RescheduleResult> {
   const { logTag } = portal;
   const pnr = pnrRaw.trim().toUpperCase();
+  const id = changeId(portal.loginUrl, pnr, request);
   const browser = await chromium.launch({ headless: true, args: ["--no-sandbox", "--disable-setuid-sandbox"] });
+  let kept = false; // left open for the control room's Y
   try {
     const { context, page } = await establishSession(browser, portal.loginUrl, portal.requirementsUrl, credentials, logTag, true);
     await page.setViewportSize({ width: 1400, height: 950 });
@@ -240,32 +243,63 @@ export async function rescheduleVarsTicket(
     }
 
     const newFlight = `${request.origin && request.destination ? `${request.origin} - ${request.destination}` : leg.route} ${flightLine}`;
+    const press = { context, page, pnr, logTag, secret: credentials.password, flightLine };
     if (!confirmFree) {
       console.log(`[${logTag}] ${pnr}: nothing to pay — asking the control room before changing`);
+      await holdChange<RescheduleResult>(
+        id,
+        loginKey(portal.loginUrl, credentials.username),
+        async () => {
+          const box = page.isClosed() ? 0 : await page.locator('#txtAgentPassword, input[type="password"]').filter({ visible: true }).count().catch(() => 0);
+          if (!box || (readTotalPayable(await bodyText(page)) ?? 0) > 0) return { kind: "gone", why: "the payment page was no longer there", pressed: false };
+          return confirmChange(press, true);
+        },
+        () => browser.close()
+      );
+      kept = true;
       return { status: "free", oldFlight: describe(leg), newFlight };
     }
-    // Nothing to pay and the control room said Y: confirm with the password.
-    const password = page.locator('#txtAgentPassword, input[type="password"]').filter({ visible: true }).first();
-    if (!(await password.count())) throw new Error(`${pnr}: no amount and no password box on the payment page. Page: ${tidy(await bodyText(page))}`);
-    await password.fill(credentials.password);
-    // Accept a "are you sure" box here rather than dismissing it.
-    context.removeAllListeners("dialog");
-    context.on("dialog", (d) => {
-      console.log(`[${logTag}] dialog: "${d.message()}" — accepted`);
-      d.accept().catch(() => {});
-    });
-    await clickNext(page, "change-confirm", logTag);
-    await page.waitForLoadState("networkidle", { timeout: 30000 }).catch(() => {});
-    const after = await bodyText(page);
-    if (/invalid password|error|failed/i.test(after) && !/confirmation reference|manage my booking/i.test(after)) {
-      throw new Error(`${pnr}: the change didn't go through: ${tidy(after)}`);
-    }
-    await page.getByText(/confirmation reference|manage my booking/i).first().waitFor({ state: "visible", timeout: 30000 });
-    const screenshot = await bookingPicture(page, logTag);
-    return { status: "done", screenshot, flight: flightLine };
+    const done = await confirmChange(press, false);
+    if (done.kind === "gone") throw new Error(`${pnr}: ${done.why}, so I stopped.`);
+    return done.result;
   } finally {
-    await browser.close().catch(() => {});
+    if (!kept) await browser.close().catch(() => {});
   }
+}
+
+/** The control room said Y to a free change whose page is still open: only the last step is left. Null when it isn't. */
+export const finishVarsChange = (portal: VarsPortal, pnr: string, request: RescheduleRequest) =>
+  finishHeldChange<RescheduleResult>(changeId(portal.loginUrl, pnr, request));
+
+/** Nothing to pay and the control room said Y: confirm with the password. `waited`: the page stood open for the Y. */
+export async function confirmChange(
+  { context, page, pnr, logTag, secret, flightLine }: { context: BrowserContext; page: Page; pnr: string; logTag: string; secret: string; flightLine: string },
+  waited: boolean
+): Promise<Finish<RescheduleResult>> {
+  const password = page.locator('#txtAgentPassword, input[type="password"]').filter({ visible: true }).first();
+  if (!(await password.count())) throw new Error(`${pnr}: no amount and no password box on the payment page. Page: ${tidy(await bodyText(page))}`);
+  await password.fill(secret);
+  // Accept a "are you sure" box here rather than dismissing it.
+  context.removeAllListeners("dialog");
+  context.on("dialog", (d) => {
+    console.log(`[${logTag}] dialog: "${d.message()}" — accepted`);
+    d.accept().catch(() => {});
+  });
+  await clickNext(page, "change-confirm", logTag);
+  // The portal's answer, not the payment page still showing while it works.
+  await page
+    .waitForFunction(() => /confirmation reference|manage my booking|invalid password|error|failed/i.test(document.body?.innerText ?? "") || !!document.querySelector("#txtSineCode"), undefined, { timeout: 30000, polling: 250 })
+    .catch(() => {});
+  await page.waitForLoadState("networkidle", { timeout: 30000 }).catch(() => {});
+  const after = await bodyText(page);
+  // Signed out while it waited: the password is refused, so nothing was changed.
+  if (waited && !/confirmation reference/i.test(after) && (/invalid password/i.test(after) || /AgentLogin/i.test(page.url()))) return { kind: "gone", why: "the portal had signed out", pressed: true };
+  if (/invalid password|error|failed/i.test(after) && !/confirmation reference|manage my booking/i.test(after)) {
+    throw new Error(`${pnr}: the change didn't go through: ${tidy(after)}`);
+  }
+  await page.getByText(/confirmation reference|manage my booking/i).first().waitFor({ state: "visible", timeout: 30000 });
+  const screenshot = await bookingPicture(page, logTag);
+  return { kind: "done", result: { status: "done", screenshot, flight: flightLine } };
 }
 
 async function openBooking(page: Page, pnr: string, logTag: string): Promise<void> {

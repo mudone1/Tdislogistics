@@ -7,6 +7,7 @@ import { CRANE_PORTALS, craneBrowserChannel, type CraneAirline } from "../../boo
 import { firstOpenFare, type ClassRow } from "../../booking/crane/craneFares";
 import { craneSignIn, type CraneLogin } from "../../booking/crane/craneSignIn";
 import { withBrowserSlot } from "../browserSlots";
+import { loginKey, releaseLogin } from "../../booking/heldChange";
 
 /**
  * Air Peace, Aero, Ibom and Arik quotes from TDIS's own agent portals (all on
@@ -176,6 +177,8 @@ async function searchPortal(
   return inTurn(
     () =>
       withBrowserSlot(`${tag} ${query.origin}-${query.destination} ${query.date}`, async () => {
+        // This search shares the saved session: a free change waiting on it is let go.
+        if (saved) await releaseLogin(loginKey(airline, saved.username ?? ""));
         const context: BrowserContext = await (await browser()).newContext({ ...(saved ? { storageState: saved.state } : {}), viewport: { width: 1400, height: 1000 } });
         try {
           let byCabin: { cabin: Cabin; flights: AirPeaceFlight[] }[];

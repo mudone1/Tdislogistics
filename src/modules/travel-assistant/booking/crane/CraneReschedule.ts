@@ -1,11 +1,13 @@
-import { chromium, type Page } from "playwright";
+import { chromium, type Browser, type BrowserContext, type Page } from "playwright";
 import { pickLegToChange, type RescheduleRequest } from "../../../booking-desk/rescheduleRequest";
 import { parseFlightQuery } from "../../parser/parseFlightQuery";
 import { botSessionFor, settled } from "../airpeace/AirPeaceBookOnHold";
 import { readAvailability } from "../airpeace/AirPeaceSearch";
-import { requireSignedIn, readPortalPage, StaffSignInNeeded } from "../airpeace/savedSession";
+import { requireSignedIn, readPortalPage, StaffSignInNeeded, waitForSearchForm } from "../airpeace/savedSession";
 import type { RescheduleResult } from "../vars-platform/VarsReschedule";
-import { CRANE_PORTALS, craneBrowserChannel, type CraneAirline } from "./cranePortals";
+import { whileBusy } from "../airpeace/busyLogins";
+import { changeId, finishHeldChange, holdChange, loginKey, releaseLogin, type Finish } from "../heldChange";
+import { CRANE_PORTALS, craneBrowserChannel, portalUrl, type CraneAirline } from "./cranePortals";
 import { businessLetters, isBusinessRow, parseClassRow, type ClassRow } from "./craneFares";
 import { craneSignIn, type CraneLogin } from "./craneSignIn";
 
@@ -23,8 +25,8 @@ import { craneSignIn, type CraneLogin } from "./craneSignIn";
 // No seat left in the ticket's cabin: the group is told so.
 // With an amount to pay the bot stops at that table: the picture goes to the
 // group for advice with the amount. With nothing to pay it stops too and the
-// control room is asked Y/N; only after a Y is the whole thing run again with
-// confirmFree, ticking "I accepted" and pressing "Buy and Complete Reissue"
+// control room is asked Y/N, with the page kept open (heldChange.ts). Only after
+// a Y is it finished there, or the whole thing run again with confirmFree: ticking "I accepted" and pressing "Buy and Complete Reissue"
 // (TDIS video 3), and only when the TOTAL still reads 0.00.
 //
 // Arik (TDIS recording, 2026-12-23) goes the same way; its last page says "read
@@ -157,14 +159,21 @@ export async function rescheduleCraneTicket(
   credentials: CraneLogin,
   pnrRaw: string,
   request: RescheduleRequest,
-  confirmFree = false
+  confirmFree = false,
+  // The last button was pressed on a page that had signed out: stop if the ticket already shows the new flight.
+  mayBeDone = false
 ): Promise<RescheduleResult> {
   const NAME = CRANE_PORTALS[airline].name;
   const LOG = log(airline);
   const pnr = pnrRaw.trim().toUpperCase();
+  const id = changeId(airline, pnr, request);
+  const login = loginKey(airline, credentials.username);
+  await releaseLogin(login);
   const browser = await chromium.launch({ channel: craneBrowserChannel(), headless: true });
+  let kept = false; // left open for the control room's Y
+  let confirmed = confirmFree;
   try {
-    let page = await botSessionFor(browser, airline, credentials.username);
+    let page = (await recentSession(browser, airline, login)) ?? (await botSessionFor(browser, airline, credentials.username));
     if (!page) {
       const context = await browser.newContext({ viewport: { width: 1400, height: 1000 } });
       page = await craneSignIn(context, airline, credentials).catch((err) => {
@@ -177,12 +186,13 @@ export async function rescheduleCraneTicket(
       // "Are you sure?" on the reissue, once the control room said Y; anything else is closed.
       // "Are you sure You want to change selected flight ?": only opens the Change Flight search (nothing is changed yet).
       if (/want to change selected flight/i.test(d.message())) d.accept().catch(() => {});
-      else if (confirmFree && /sure|confirm|continue|proceed/i.test(d.message())) d.accept().catch(() => {});
+      else if (confirmed && /sure|confirm|continue|proceed/i.test(d.message())) d.accept().catch(() => {});
       else d.dismiss().catch(() => {});
     });
 
     // --- The booking ---
     await openPnr(page, pnr, NAME, LOG);
+    recent.set(login, { state: await page.context().storageState(), at: Date.now() });
     const bookingText = await page.locator("body").innerText();
     if (/Status\s*:?\s*Option PNR/i.test(bookingText)) throw new Error(`${pnr} is on hold, not ticketed: nothing to reschedule.`);
     const rawRows = await flightRows(page);
@@ -199,6 +209,9 @@ export async function rescheduleCraneTicket(
     const from = request.origin ?? oldFrom!;
     const to = request.destination ?? oldTo!;
     if (!/^[A-Z]{3}$/.test(from) || !/^[A-Z]{3}$/.test(to)) throw new Error(`${pnr}: couldn't read the route of ${describe(leg)}. Add it, e.g. "R ABV-LOS 25 Dec".`);
+    if (mayBeDone && legs.some((l) => l.route === `${from}-${to}` && l.date === isoToDmy(request.date) && (!request.time || l.time === request.time))) {
+      throw new Error(`${pnr} already shows ${from}-${to} on ${request.date}: the change looks done. Please check it on ${NAME}.`);
+    }
     const seats = bookingSeats(bookingText);
     console.log(`[${LOG}] ${pnr}: changing ${describe(leg)} to ${from}-${to} ${request.date} ${request.time ?? ""} (${seats} seat(s))`);
 
@@ -288,38 +301,101 @@ export async function rescheduleCraneTicket(
     if (total > 0) return { status: "quote", amount: total, screenshot: await changePicture(page), flight: flightLine };
 
     const newFlight = `${from} - ${to} ${flightLine}`;
+    const press = { page, pnr, LOG, NAME, said, flightNo: flight.flightNo, flightLine };
     if (!confirmFree) {
       console.log(`[${LOG}] ${pnr}: nothing to pay — asking the control room before reissuing`);
+      let closed = () => {};
+      const open = new Promise<void>((r) => (closed = r));
+      await holdChange<RescheduleResult>(
+        id,
+        login,
+        async () => {
+          if (page.isClosed()) return { kind: "gone", why: "the page had closed", pressed: false };
+          const text = await page.locator("body").innerText({ timeout: 5_000 }).catch(() => "");
+          if (readExchangeTotal(text) !== 0 || (readPaymentAmount(text) ?? 0) !== 0) return { kind: "gone", why: "the page no longer showed 0.00", pressed: false };
+          confirmed = true;
+          return reissue(press, true);
+        },
+        async () => {
+          closed();
+          await browser.close().catch(() => {});
+        }
+      );
+      kept = true;
+      void whileBusy(airline, credentials.username, () => open); // the balance read takes another login meanwhile
       return { status: "free", oldFlight: describe(leg), newFlight };
     }
-
-    // --- Nothing to pay and the control room said Y: reissue ---
-    if (!(await acceptTerms(page))) {
-      console.log(`[${LOG}] ${pnr}: accept box not ticked. ${await describeTerms(page).catch(() => "unreadable")}`);
-      throw new Error(`${pnr}: couldn't tick "I accepted" / "read and accept" on the change page, so I stopped. Nothing was changed.`);
-    }
-    await settled(page); // the page can answer the tick
-    // The portal's own buttons can be <div onclick>, and a hidden copy can come first.
-    const buttons = page
-      .locator("a, button, input[type=submit], input[type=button], div[onclick]", { hasText: REISSUE })
-      .or(page.locator("input[value*='Complete Reissue' i], input[value*='Buy and Reissue' i]"));
-    const seen = buttons.filter({ visible: true });
-    const button = (await seen.count()) ? seen.last() : buttons.first();
-    if (!(await button.count())) throw new Error(`${pnr}: no "Buy and Reissue" button, so I stopped.`);
-    const lastLook = await page.locator("body").innerText();
-    if (readExchangeTotal(lastLook) !== 0 || (readPaymentAmount(lastLook) ?? 0) !== 0) throw new Error(`${pnr}: the change no longer shows 0.00, so I stopped.`);
-    await button.click();
-    await page.waitForLoadState("networkidle", { timeout: 45_000 }).catch(() => {});
-    await settled(page);
-    const after = await page.locator("body").innerText();
-    if (REISSUE.test(after) && /Exchanged/i.test(after)) {
-      throw new Error(`${pnr}: ${NAME} didn't complete the reissue. ${said.join(" ")}`.trim());
-    }
-    console.log(`[${LOG}] ${pnr}: reissued on ${flight.flightNo} ${flightLine}`);
-    return { status: "done", screenshot: await reissuedPicture(page), flight: flightLine };
+    const done = await reissue(press, false);
+    if (done.kind === "gone") throw new Error(`${pnr}: ${done.why}, so I stopped.`);
+    return done.result;
   } finally {
-    await browser.close().catch(() => {});
+    if (!kept) await browser.close().catch(() => {});
   }
+}
+
+/** The control room said Y to a free change whose page is still open: only the last step is left. Null when it isn't. */
+export const finishCraneChange = (airline: CraneAirline, pnr: string, request: RescheduleRequest) =>
+  finishHeldChange<RescheduleResult>(changeId(airline, pnr, request));
+
+/** Nothing to pay and the control room said Y: tick the terms and reissue. `waited`: the page stood open for the Y. */
+async function reissue(
+  { page, pnr, LOG, NAME, said, flightNo, flightLine }: { page: Page; pnr: string; LOG: string; NAME: string; said: string[]; flightNo: string; flightLine: string },
+  waited: boolean
+): Promise<Finish<RescheduleResult>> {
+  if (!(await acceptTerms(page))) {
+    console.log(`[${LOG}] ${pnr}: accept box not ticked. ${await describeTerms(page).catch(() => "unreadable")}`);
+    throw new Error(`${pnr}: couldn't tick "I accepted" / "read and accept" on the change page, so I stopped. Nothing was changed.`);
+  }
+  await settled(page); // the page can answer the tick
+  // The portal's own buttons can be <div onclick>, and a hidden copy can come first.
+  const buttons = page
+    .locator("a, button, input[type=submit], input[type=button], div[onclick]", { hasText: REISSUE })
+    .or(page.locator("input[value*='Complete Reissue' i], input[value*='Buy and Reissue' i]"));
+  const seen = buttons.filter({ visible: true });
+  const button = (await seen.count()) ? seen.last() : buttons.first();
+  if (!(await button.count())) throw new Error(`${pnr}: no "Buy and Reissue" button, so I stopped.`);
+  const lastLook = await page.locator("body").innerText();
+  if (readExchangeTotal(lastLook) !== 0 || (readPaymentAmount(lastLook) ?? 0) !== 0) throw new Error(`${pnr}: the change no longer shows 0.00, so I stopped.`);
+  const before = Date.now();
+  await button.click();
+  // The portal's answer, not the change page still showing while it works.
+  await page
+    .waitForFunction((src) => !!document.body && !new RegExp(src, "i").test(document.body.innerText + Array.from(document.querySelectorAll<HTMLInputElement>("input[type=submit], input[type=button]"), (b) => b.value).join(" ")), REISSUE.source, { timeout: 45_000, polling: 250 })
+    .catch(() => {});
+  await page.waitForLoadState("networkidle", { timeout: 45_000 }).catch(() => {});
+  await settled(page);
+  if (waited && (await readPortalPage(page)) !== "signed-in") return { kind: "gone", why: "the portal had signed out", pressed: true };
+  const after = await page.locator("body").innerText();
+  if (REISSUE.test(after) && /Exchanged/i.test(after)) {
+    throw new Error(`${pnr}: ${NAME} didn't complete the reissue. ${said.join(" ")}`.trim());
+  }
+  console.log(`[${LOG}] ${pnr}: reissued on ${flightNo} ${flightLine} (${Date.now() - before} ms after the button)`);
+  return { kind: "done", result: { status: "done", screenshot: await reissuedPicture(page), flight: flightLine } };
+}
+
+// The sign-in of a login's last reschedule, kept in memory a few minutes: the
+// group's pick of a time, or a Y after the page was let go, needn't sign in again.
+const RECENT_MS = 10 * 60_000;
+const recent = new Map<string, { state: Awaited<ReturnType<BrowserContext["storageState"]>>; at: number }>();
+
+async function recentSession(browser: Browser, airline: CraneAirline, login: string): Promise<Page | null> {
+  const last = recent.get(login);
+  recent.delete(login);
+  if (!last || Date.now() - last.at > RECENT_MS) return null;
+  const context = await browser.newContext({ storageState: last.state, viewport: { width: 1400, height: 1000 } });
+  try {
+    const page = await context.newPage();
+    await page.goto(portalUrl(airline, "JSF/RezvEntry.xhtml"), { waitUntil: "domcontentloaded", timeout: 15_000 });
+    await waitForSearchForm(page, 8_000);
+    if ((await readPortalPage(page)) === "signed-in" && (await page.locator("input[placeholder*='PNR' i]").count())) {
+      console.log(`[${log(airline)}] still signed in from the last reschedule`);
+      return page;
+    }
+  } catch {
+    /* signed out or slow: a normal sign-in */
+  }
+  await context.close().catch(() => {});
+  return null;
 }
 
 async function openPnr(page: Page, pnr: string, NAME: string, LOG: string): Promise<void> {

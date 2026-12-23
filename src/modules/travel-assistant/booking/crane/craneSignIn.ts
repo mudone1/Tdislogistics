@@ -1,4 +1,5 @@
 import type { BrowserContext, Dialog, Page } from "playwright";
+import { loginKey, releaseLogin } from "../heldChange";
 import { PasswordRefused, StaffSignInNeeded, readPortalPage } from "../airpeace/savedSession";
 import { markRefusedLogin, refusedLogin } from "../airpeace/sessionStore";
 import { CRANE_PORTALS, portalUrl, type CraneAirline } from "./cranePortals";
@@ -36,6 +37,7 @@ export async function craneSignIn(context: BrowserContext, airline: CraneAirline
   // A password the portal refused before is not tried again (TDIS, 2026-12-22).
   const refused = await refusedLogin(airline, login.username).catch(() => null);
   if (refused) throw new PasswordRefused(refusedText(name));
+  await releaseLogin(loginKey(airline, login.username)); // signing in ends its other session
   const page = await context.newPage();
   await page.goto(portalUrl(airline), { waitUntil: "domcontentloaded", timeout: 30_000 });
   await page.waitForSelector("#USERNAME", { timeout: 20_000 }).catch(() => {});
