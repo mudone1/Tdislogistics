@@ -190,7 +190,7 @@ describe("a sign-in alert with no refusal is tried again after 15 minutes (Arik,
   });
 });
 
-describe("Q crane: the portal only (TDIS, 2026-12-23)", () => {
+describe("purpose portal: the portal only (TDIS, 2026-12-23)", () => {
   beforeEach(() => {
     store.alert = null;
     store.raised = [];
@@ -222,7 +222,7 @@ describe("Q crane: the portal only (TDIS, 2026-12-23)", () => {
   });
 });
 
-describe("Q crane on a login nobody is using (TDIS, 2026-12-23)", () => {
+describe("a quote on a login nobody is using (TDIS, 2026-12-23)", () => {
   const login = (username: string, off = false) => ({ username, password: "x", off });
   it("in the order given; in use, refused or busy ones are passed over", async () => {
     const { onFreeLogin } = await import("../AirPeaceAgentSearch");

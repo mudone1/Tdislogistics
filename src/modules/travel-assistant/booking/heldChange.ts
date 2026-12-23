@@ -48,7 +48,7 @@ export async function holdChange<T>(id: string, login: string, finish: () => Pro
   held.set(id, { login, finish, close, timer });
 }
 
-// A quote ("Q crane") borrows a login nobody is using. A booking or reschedule
+// A signed-in quote borrows a login nobody is using. A booking or reschedule
 // that needs that login takes it at once: the quote's page is closed, and the
 // quote moves to another login.
 export interface Borrower {

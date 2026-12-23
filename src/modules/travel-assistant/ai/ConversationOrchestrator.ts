@@ -27,9 +27,8 @@ import { parseFlightQuery } from "../parser/parseFlightQuery";
 import { correctAirportsFromText } from "../parser/airportCheck";
 import { cityOf } from "@/flights/lib/airports";
 import { directBookingLinksBlock, airlinesServingRoute, DIRECT_LINK_AIRLINES, FLYBRO_AIRLINES, LINK_CHECK_AIRLINES } from "../search/directBookingLinks";
-import { airlinesForChosen, airlinesToQuery, chosenWithoutFares, looksInternational, keepChosenAirlines, searchAllAirlines, callSearchWithRetry, type FailedAirline } from "../search/quoteSearch";
+import { saysNoFlight, airlinesForChosen, airlinesToQuery, chosenWithoutFares, looksInternational, keepChosenAirlines, searchAllAirlines, callSearchWithRetry, type FailedAirline } from "../search/quoteSearch";
 import { airlineChoice, airlinesNamedIn } from "@/flights/lib/airlines";
-import { craneCabins, craneQuoteAirlines, craneQuoteText } from "./craneQuote";
 import {
   AIRLINE_NAME_MATCHERS,
   BOOKABLE_AIRLINE_KEYS,
@@ -73,8 +72,6 @@ export interface OrchestratorInput {
   // Epoch ms by which the airline searches must be done (the caller's own
   // time limit, less room for the reply); see searchAllAirlines.
   deadlineAt?: number;
-  // "Q crane": the Crane agent portals only (craneQuote.ts).
-  crane?: boolean;
 }
 
 // What the return-leg call needs (see splitRoundTrip).
@@ -86,18 +83,11 @@ export interface ReturnLegFollowUp {
   airline: string | null;
   // The customer's words: cabin ("biz") and airline names are read from it.
   message: string;
-  // "Q crane". waitingFor: this call is for that one airline, whose portal was
-  // in use; label: the header's prefix ("Outbound — ") it was asked under.
-  crane?: boolean;
-  waitingFor?: string;
-  label?: string;
 }
 
 export interface OrchestratorOutput {
   reply: string;
   followUp?: ReturnLegFollowUp;
-  // "Q crane": airlines whose portal was in use, each to be asked again with handleReturnLeg.
-  craneWaiting?: ReturnLegFollowUp[];
   outbound?: FlightSearchResult;
   return?: FlightSearchResult;
   result?: FlightSearchResult;
@@ -465,13 +455,12 @@ export async function handleAssistantMessage(input: OrchestratorInput): Promise<
       timeOfDay: tod.return,
       airline: slots.airline,
       message: input.message,
-      ...(input.crane ? { crane: true } : {}),
     };
     const outboundSlots: ConversationSlots = { ...slots, isRoundTrip: false, returnDate: null, timeOfDay: { outbound: tod.outbound, return: null } };
-    const out = await (input.crane ? runCraneQuote : runFlightQuote)(session.id, outboundSlots, input.message, { legLabel: "Outbound — ", deadlineAt: input.deadlineAt });
+    const out = await runFlightQuote(session.id, outboundSlots, input.message, { legLabel: "Outbound — ", deadlineAt: input.deadlineAt });
     return { ...out, followUp };
   }
-  return (input.crane && !slots.isRoundTrip ? runCraneQuote : runFlightQuote)(session.id, slots, input.message, { deadlineAt: input.deadlineAt });
+  return runFlightQuote(session.id, slots, input.message, { deadlineAt: input.deadlineAt });
 }
 
 // The return half of a split round trip: a one-way search of the return
@@ -493,45 +482,7 @@ export async function handleReturnLeg(
     airline: followUp.airline,
     timeOfDay: { outbound: followUp.timeOfDay, return: null },
   };
-  if (followUp.crane) {
-    return runCraneQuote(session.id, slots, followUp.message, { legLabel: followUp.waitingFor ? followUp.label : "Return — ", deadlineAt: input.deadlineAt, waitingFor: followUp.waitingFor });
-  }
   return runFlightQuote(session.id, slots, followUp.message, { legLabel: "Return — ", deadlineAt: input.deadlineAt });
-}
-
-// A waiting airline's call waits this long for its portal, leaving about a minute to search it.
-const CRANE_WAIT_MS = 90_000;
-
-// "Q crane": one direction, from the Crane agent portals only.
-async function runCraneQuote(
-  sessionId: string,
-  slots: ConversationSlots,
-  message: string,
-  opts: { legLabel?: string; deadlineAt?: number; waitingFor?: string } = {}
-): Promise<OrchestratorOutput> {
-  const [from, to, date] = [slots.origin!, slots.destination!, slots.date!];
-  const inMessage = airlinesNamedIn(message);
-  const airlines = craneQuoteAirlines(opts.waitingFor ? [opts.waitingFor] : inMessage.length > 0 ? inMessage : airlinesNamedIn(slots.airline));
-  const pref = (slots.timeOfDay ?? timePreferences(message)).outbound;
-  const startedAt = Date.now();
-  const all = await searchAllAirlines(airlines, from, to, date, false, craneCabins(message), {
-    deadlineAt: opts.deadlineAt,
-    portal: opts.waitingFor ? { waitMs: CRANE_WAIT_MS } : {},
-  });
-  logSearchTiming("crane", airlines, startedAt, [all]);
-  if (all.failedAirlines.length > 0) console.warn(`[travel-assistant] crane: ${all.failedAirlines.map((f) => `${f.airline}: ${f.error}`).join("; ")}`);
-  const { result: leg, hidden } = applyTimePreference(all, pref);
-  const { text, waiting } = craneQuoteText(airlines, leg, all);
-  const window = pref ? `${timeWindowLabel(pref)}\n${leg.options.length === 0 && hidden > 0 ? "No flights depart in this window. Ask without the time to see the others that day.\n" : ""}` : "";
-  const reply = `${opts.legLabel ?? ""}${formatRouteHeader(from, to, date)}\nCrane sites only\n${window}\n${text}`.trim();
-  if (leg.options.length > 0) await FlightSearchHistoryRepository.saveSearch(sessionId, leg, airlines);
-  resetRouteSlots(slots);
-  await ChatMemoryRepository.updateSlots(sessionId, slots);
-  await ChatMemoryRepository.appendMessage(sessionId, "ASSISTANT", reply);
-  const craneWaiting = waiting.map((airline): ReturnLegFollowUp => ({
-    origin: from, destination: to, date, timeOfDay: pref, airline: null, message, crane: true, waitingFor: airline, label: opts.legLabel,
-  }));
-  return { reply, result: leg, ...(craneWaiting.length > 0 ? { craneWaiting } : {}) };
 }
 
 // Searches the route in `slots` (one-way, or both legs of a round trip in
@@ -584,6 +535,13 @@ async function runFlightQuote(
   const wording = await editedWording();
   // Quote extras (WhatsApp bot and website): bold airline names, a line
   // naming any airline that couldn't be reached, and direct booking links.
+  // The WhatsApp quote never sends a link for Air Peace, Aero, Arik or Ibom on
+  // a domestic route: without a FlyBro price the bot signs in to the airline's
+  // own site (quoteSearch signIn). One it couldn't read is named as such.
+  const signIn = opts.deadlineAt !== undefined;
+  const signedInFor = (from: string, to: string): readonly string[] => (signIn && !looksInternational(from, to) ? FLYBRO_AIRLINES : []);
+  const unread = (leg: { query: { origin: string; destination: string }; failedAirlines: FailedAirline[] }) =>
+    leg.failedAirlines.filter((f) => signedInFor(leg.query.origin, leg.query.destination).includes(f.airline) && !saysNoFlight(f.error)).map((f) => f.airline);
   const legText = (leg: FlightSearchResult & { failedAirlines: FailedAirline[] }, from: string, to: string, date: string, all: FlightSearchResult = leg) => {
     // `all`: the same leg before the time-of-day filter — an airline with fares
     // only outside the window still counts as having fares (no "no flights"
@@ -598,6 +556,7 @@ async function runFlightQuote(
     // A chosen airline with no fare is named (Arik / Overland never have live
     // fares: their booking link below says it).
     for (const id of chosenWithoutFares({ ...leg, options: all.options }, chosen)) {
+      if (unread(leg).includes(id)) continue; // not "no flights": its site couldn't be read (said below)
       if (!(LINK_CHECK_AIRLINES as readonly string[]).includes(id)) status.push(`No ${airlineChoice(id)?.name ?? id} flights available for this date.`);
     }
     // Air Peace / Aero / Arik / Ibom: a booking link only when no live fares
@@ -611,12 +570,12 @@ async function runFlightQuote(
     const doesntFly = leg.failedAirlines.filter((f) => /doesn'?t fly|no flight scheduled/i.test(f.error)).map((f) => f.airline);
     // With airlines chosen, booking links only for those.
     const notChosen = chosen.length > 0 ? Object.keys(DIRECT_LINK_AIRLINES).filter((a) => !chosen.includes(a)) : [];
-    const skipLinks = new Set<string>([...pricedAirlines, ...doesntFly, ...notChosen]);
+    const skipLinks = new Set<string>([...pricedAirlines, ...doesntFly, ...notChosen, ...signedInFor(from, to)]);
     const failed = new Set(leg.failedAirlines.map((f) => f.airline));
     const flyRoute = new Set<string>(
       (LINK_CHECK_AIRLINES as readonly string[]).filter((a) => airlines.includes(a) && !failed.has(a))
     );
-    const linkAirlines = new Set<string>([...FLYBRO_AIRLINES, ...LINK_CHECK_AIRLINES]);
+    const linkAirlines = new Set<string>([...FLYBRO_AIRLINES, ...LINK_CHECK_AIRLINES].filter((a) => !signedInFor(from, to).includes(a)));
     const unreachable = leg.failedAirlines.filter(
       (f) => !/doesn'?t fly|no flight scheduled/i.test(f.error) && !linkAirlines.has(f.airline) && f.airline !== "GOOGLEFLIGHTS" // never name the search service
     );
@@ -633,7 +592,7 @@ async function runFlightQuote(
   };
   // With links, a quote is still worth sending when no live fares came back.
   const hasDirectLinks = (from: string, to: string, date: string) =>
-    directBookingLinksBlock(from, to, date, new Set(chosen.length > 0 ? Object.keys(DIRECT_LINK_AIRLINES).filter((a) => !chosen.includes(a)) : [])) !== "";
+    directBookingLinksBlock(from, to, date, new Set([...signedInFor(from, to), ...(chosen.length > 0 ? Object.keys(DIRECT_LINK_AIRLINES).filter((a) => !chosen.includes(a)) : [])])) !== "";
 
   try {
     if (slots.isRoundTrip) {
@@ -646,8 +605,8 @@ async function runFlightQuote(
       // handle concurrent Chromium" assumption was tested and found false
       // with current resources.
       const [outboundAll, backAll] = (await Promise.all([
-        searchAllAirlines(airlines, slots.origin!, slots.destination!, slots.date!, true, cabins, { airlineHint: input.message, deadlineAt: opts.deadlineAt }),
-        searchAllAirlines(airlines, slots.destination!, slots.origin!, slots.returnDate!, true, cabins, { airlineHint: input.message, deadlineAt: opts.deadlineAt }),
+        searchAllAirlines(airlines, slots.origin!, slots.destination!, slots.date!, true, cabins, { airlineHint: input.message, deadlineAt: opts.deadlineAt, signIn }),
+        searchAllAirlines(airlines, slots.destination!, slots.origin!, slots.returnDate!, true, cabins, { airlineHint: input.message, deadlineAt: opts.deadlineAt, signIn }),
       ])).map((r) => keepChosenAirlines(r, chosen));
       logSearchTiming("round-trip", airlines, searchStartedAt, [outboundAll, backAll]);
       // Each direction filtered on its own (same time unless the customer gave two).
@@ -667,6 +626,7 @@ async function runFlightQuote(
         chosen.length === 0 &&
         outboundAll.options.length === 0 &&
         backAll.options.length === 0 &&
+        unread(outboundAll).length + unread(backAll).length === 0 &&
         !hasDirectLinks(slots.origin!, slots.destination!, slots.date!) &&
         !hasDirectLinks(slots.destination!, slots.origin!, slots.returnDate!)
       ) {
@@ -700,7 +660,7 @@ async function runFlightQuote(
       return { reply, outbound, return: back };
     }
 
-    const dataAll = keepChosenAirlines(await searchAllAirlines(airlines, slots.origin!, slots.destination!, slots.date!, true, cabins, { airlineHint: input.message, deadlineAt: opts.deadlineAt }), chosen);
+    const dataAll = keepChosenAirlines(await searchAllAirlines(airlines, slots.origin!, slots.destination!, slots.date!, true, cabins, { airlineHint: input.message, deadlineAt: opts.deadlineAt, signIn }), chosen);
     logSearchTiming("one-way", airlines, searchStartedAt, [dataAll]);
     const one = withinTime(dataAll, timePref.outbound);
     const data = one.leg;
@@ -709,7 +669,7 @@ async function runFlightQuote(
       console.warn(`[travel-assistant] partial airline failures: [${data.failedAirlines.map((f) => f.airline).join(", ")}]`);
     }
 
-    if (chosen.length === 0 && dataAll.options.length === 0 && !hasDirectLinks(slots.origin!, slots.destination!, slots.date!)) {
+    if (chosen.length === 0 && dataAll.options.length === 0 && unread(dataAll).length === 0 && !hasDirectLinks(slots.origin!, slots.destination!, slots.date!)) {
       const failed = describeAllFailed(data.failedAirlines, airlines, await editedWording());
       const reply = `${opts.legLabel ?? ""}${formatRouteHeader(slots.origin!, slots.destination!, slots.date!)}\n${failed}`;
       await ChatMemoryRepository.appendMessage(session.id, "ASSISTANT", reply);

@@ -2,7 +2,7 @@ import { prisma } from "../../airline-connectors/storage/prismaClient";
 
 // Staff who signed out in the login group (TDIS, 2026-12-23): until the shift
 // ends, or they sign in again, their airline logins are the first ones the bot
-// uses for "Q crane" and the balance update, so nobody at work is thrown off a
+// uses for signed-in quotes and the balance update, so nobody at work is thrown off a
 // portal. Only the staff account ids are kept, never a login.
 const WHERE = { module: "booking-desk", key: "off-shift" };
 

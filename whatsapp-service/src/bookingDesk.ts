@@ -173,7 +173,7 @@ export interface DeskApi {
   /** Reschedules a United/Enugu/XeJet/Rano ticket: "quote" stops at the amount to pay; "done" went through (nothing to pay). */
   /** "reset": the login's saved airline sessions are dropped (a fresh login next time). */
   forgetSessions?(input: { userId: string; airline: string }): Promise<void>;
-  /** A staff member signed out (until: the end of the shift) or in again (null): their logins go first for "Q crane" and balances. */
+  /** A staff member signed out (until: the end of the shift) or in again (null): their logins go first for signed-in quotes and balances. */
   offShift?(input: { userId: string; until: number | null }): Promise<void>;
   /** "Air Peace (Aero, Ibom, Arik) didn't accept the bot's sign-in", once each, for the control room. */
   craneSignInAlerts?(): Promise<{ name: string; since: string; reason: string; message?: string }[]>;

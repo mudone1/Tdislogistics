@@ -66,7 +66,7 @@ async function craneLogin(airline: CraneAirline): Promise<{ username: string; pa
   return null;
 }
 
-/** "Q crane": the logins nobody is using, those of staff who signed out first. */
+/** Quotes FlyBro has no price for: the logins nobody is using, those of staff who signed out first. */
 const freeCraneLogins = async (airline: CraneAirline) =>
   (await loginsInOrder(airline)).filter((l) => l.free).map((l) => ({ ...l.login, off: l.off }));
 
@@ -214,8 +214,6 @@ app.get("/internal/connectors/:airline/history", async (req, res) => {
 app.post("/internal/travel-assistant/search", async (req, res) => {
   const { origin, destination, date, airline } = req.body || {};
   const purpose: FlightSearchQuery["purpose"] = ["booking", "watch", "portal"].includes(req.body?.purpose) ? req.body.purpose : undefined;
-  // "Q crane": how long to wait for a booking on that airline.
-  const waitMs = purpose === "portal" && Number(req.body?.waitMs) > 0 ? Math.min(Number(req.body.waitMs), 120_000) : undefined;
   const cabins: string[] | undefined = Array.isArray(req.body?.cabins)
     ? req.body.cabins.filter((c: unknown): c is string => typeof c === "string")
     : undefined;
@@ -252,21 +250,20 @@ app.post("/internal/travel-assistant/search", async (req, res) => {
   const startedAt = Date.now();
   // The same search already running (another group, the same moment): wait
   // for it instead of opening a second browser tab.
-  const runKey = waitMs ? `${key}:wait` : key; // a patient search isn't joined by one that wants a quick answer
-  let running = inFlightSearches.get(runKey) ?? (waitMs ? inFlightSearches.get(key) : undefined);
+  let running = inFlightSearches.get(key);
   if (running) {
     console.log(`[travel-assistant] search JOIN ${key}`);
   } else {
     console.log(`[travel-assistant] search START ${key}`);
-    running = search({ origin, destination, date, cabins, airlineHint, ...(purpose ? { purpose } : {}), ...(waitMs ? { waitMs } : {}) }).then((result) => {
+    running = search({ origin, destination, date, cabins, airlineHint, ...(purpose ? { purpose } : {}) }).then((result) => {
       searchCache.set(key, { result, expiresAt: Date.now() + SEARCH_CACHE_TTL_MS });
       return result;
     });
     const mine = running;
-    inFlightSearches.set(runKey, mine);
+    inFlightSearches.set(key, mine);
     mine.then(
-      () => inFlightSearches.delete(runKey),
-      () => inFlightSearches.delete(runKey)
+      () => inFlightSearches.delete(key),
+      () => inFlightSearches.delete(key)
     );
   }
 
@@ -938,7 +935,7 @@ async function readAndSaveBalance(airline: string): Promise<number> {
 }
 
 /**
- * An airline's saved logins for a balance read or a "Q crane": free ones first,
+ * An airline's saved logins for a balance read or a signed-in quote: free ones first,
  * and of those the staff who signed out (TDIS, 2026-12-23), then newest first;
  * refused ones left out.
  */

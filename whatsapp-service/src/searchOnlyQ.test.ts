@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
-import { CRANE_MARK, groupQuoteRequest, isBareQuoteTrigger, handleSearchOnlyMessage, isQuoteTrigger, noteBotQuestion, perDay, quoteRequestFor } from "./searchOnly";
+import { groupQuoteRequest, isBareQuoteTrigger, handleSearchOnlyMessage, isQuoteTrigger, noteBotQuestion, perDay, quoteRequestFor } from "./searchOnly";
 
 describe("group quotes need Q", () => {
   it("Q at the start asks for a quote", () => {
@@ -270,61 +270,5 @@ describe("what is sent to the group", () => {
     expect(second.searched).toHaveLength(2);
     expect(second.searched[0]).toContain("Lagos");
     expect(second.searched[0]).toContain("Abuja");
-  });
-});
-
-describe("Q crane: the Crane airlines' own sites (TDIS, 2026-12-23)", () => {
-  const from = (text: string, quotedText = "", senderId = "c@s.whatsapp.net") => ({ chatId: "999@g.us", isGroup: true, senderName: null, text, quotedText, senderId });
-  const ask = (text: string, quotedText = "") => quoteRequestFor(from(text, quotedText), false);
-  it("the word anywhere in the Q, with or without an airline", () => {
-    expect(ask("Q crane ABV-LOS 24 Dec")).toBe(CRANE_MARK + "\nABV-LOS 24 Dec");
-    expect(ask("q Crane Air Peace ABV-LOS 24 Dec")).toBe(CRANE_MARK + "\nAir Peace ABV-LOS 24 Dec");
-    expect(ask("Q Air Peace crane ABV-LOS 24 Dec")).toBe(CRANE_MARK + "\nAir Peace ABV-LOS 24 Dec");
-    expect(ask("Q ABV-LOS 24 Dec on crane sites")).toBe(CRANE_MARK + "\nABV-LOS 24 Dec");
-    expect(ask("Q all crane ABV-LOS 24 Dec")).toBe(CRANE_MARK + "\nall ABV-LOS 24 Dec");
-  });
-  it("replying to a customer's request", () => {
-    const req = "Iwadola Samson\nAbuja Lagos\n8am - 9am tomorrow\n08058787878";
-    const q = ask("Q crane", req)!;
-    expect(q).toContain(CRANE_MARK);
-    expect(q).toMatch(/abuja lagos/i);
-    expect(q).not.toContain("08058787878");
-    expect(ask("Q crane Arik", req)).toContain("on Arik Air");
-    expect(ask("Q all crane", req)).toContain("Show all cabins.");
-    expect(ask("Q crane", "Abuja to Lagos 24 Dec")).toBe(CRANE_MARK + "\nAbuja to Lagos 24 Dec");
-  });
-  it("a new date replying to a Q crane stays on crane; a plain Q and chat don't", () => {
-    expect(ask("Q 25 Dec", "Q crane ABV-LOS 24 Dec")).toContain(CRANE_MARK);
-    expect(ask("Q ABV-LOS 24 Dec")).not.toContain(CRANE_MARK);
-    expect(ask("the crane site is down, ABV-LOS 24 Dec")).toBeNull();
-  });
-  it("the answer to the bot's question stays on crane", () => {
-    noteBotQuestion(from("Q crane"), CRANE_MARK + "\nAbuja to Lagos", "Which date?", false, 0);
-    expect(quoteRequestFor(from("tomorrow"), false, 1000)).toContain(CRANE_MARK);
-  });
-
-  it("one airline in use: the others now, its prices when it is free, to the same chat", async () => {
-    vi.useFakeTimers();
-    try {
-      const leg = { origin: "ABV", destination: "LOS", date: "2026-12-24", timeOfDay: null, airline: null, message: "x", crane: true, waitingFor: "ARIK" };
-      const bodies: { crane?: boolean; message?: string; returnLeg?: { waitingFor?: string } }[] = [];
-      const replies = [{ reply: "AIR PEACE PRICES", result: {}, craneWaiting: [leg] }, { reply: "still", craneWaiting: [leg] }, { reply: "ARIK PRICES", result: {} }];
-      vi.stubGlobal("fetch", vi.fn(async (_u: string, init: { body: string }) => {
-        bodies.push(JSON.parse(init.body));
-        return new Response(JSON.stringify(replies.shift()), { status: 200 });
-      }));
-      const sent: [string, string][] = [];
-      const sender = { sendText: async (c: string, t: string) => void sent.push([c, t]), setTyping: async () => {} };
-      await handleSearchOnlyMessage(from("Q crane ABV-LOS 24 Dec"), sender as never);
-      expect(sent.at(-1)).toEqual(["999@g.us", "AIR PEACE PRICES"]);
-      await vi.advanceTimersByTimeAsync(10_000);
-      expect(sent.at(-1)).toEqual(["999@g.us", "ARIK PRICES"]);
-      expect(sent.some(([, t]) => t === "still")).toBe(false);
-      expect(bodies[0]).toMatchObject({ crane: true, message: "ABV-LOS 24 Dec" });
-      expect(bodies[1].returnLeg?.waitingFor).toBe("ARIK");
-    } finally {
-      vi.useRealTimers();
-      vi.unstubAllGlobals();
-    }
   });
 });

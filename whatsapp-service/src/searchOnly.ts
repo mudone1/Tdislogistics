@@ -1,6 +1,6 @@
 import { SEARCH_ONLY_MODE } from "./config";
 import { AIRLINE_NAMES, airlinesNamedIn, findAirlineNames } from "../../src/flights/lib/airlines";
-import { askAssistant, askReturnLeg, type ReturnLegFollowUp } from "./assistantClient";
+import { askAssistant, askReturnLeg } from "./assistantClient";
 import { mentionsBot, stripTrigger } from "./messageHandler";
 import type { IncomingMessage, MessageSender } from "./messageHandler";
 import { replyText } from "./monitoring";
@@ -282,17 +282,6 @@ export function stripQuoteTrigger(text: string): string {
   return text.replace(/^\s*q(?:\s*[:,.\-]\s*|\s+)/i, "").trim();
 }
 
-// "Q crane ..." / "Q Air Peace crane ..." (TDIS, 2026-12-23): a normal Q, but
-// from the Crane airlines' own sites only (Air Peace, Arik, Aero, Ibom), signed
-// in, so it never comes back as a link. The word is taken out and the rest is
-// read as any Q; the mark travels with the request, through a question too.
-const CRANE_WORD = /(?:\b(?:on|from)\s+)?\bcranes?\b(?:\s+(?:web)?(?:sites?|airlines?|portals?)\b)?(?:\s*[:,.\-](?=\s|$))?/i;
-export const CRANE_MARK = "[crane sites]";
-export function takeCraneWord(text: string): { text: string; crane: boolean } {
-  if (!CRANE_WORD.test(text)) return { text, crane: false };
-  return { text: text.replace(CRANE_WORD, " ").replace(/[ \t]+/g, " ").trim(), crane: true };
-}
-
 function isBookingRequest(text: string): boolean {
   return /^\s*m?b(?:\s*[:,.\-]\s*|\s+)\S/i.test(text);
 }
@@ -419,13 +408,10 @@ export function noteBotQuestion(msg: IncomingMessage, request: string, reply: st
 export function quoteRequestFor(msg: IncomingMessage, tagged: boolean, now = Date.now()): string | null {
   // "Q USF ..." goes to the control room only (booking desk), never answered here.
   if (/^\s*(?:q|quote)\s*[:,.\-]?\s*usf\b/i.test(msg.text)) return null;
-  // "crane" counts in the Q itself, or in the Q it replies to.
-  const own = isQuoteTrigger(msg.text) || tagged ? takeCraneWord(msg.text) : { text: msg.text, crane: false };
-  const quoted = isQuoteTrigger(msg.quotedText ?? "") ? takeCraneWord(msg.quotedText!) : { text: msg.quotedText, crane: false };
-  const asked = groupQuoteRequest(own.text, quoted.text, tagged);
+  const asked = groupQuoteRequest(msg.text, msg.quotedText, tagged);
   if (asked !== null) {
     awaitingAnswer.delete(followUpKey(msg));
-    return own.crane || quoted.crane ? `${CRANE_MARK}\n${asked}` : asked;
+    return asked;
   }
   return takeFollowUp(msg, now);
 }
@@ -439,15 +425,14 @@ export async function handleSearchOnlyMessage(msg: IncomingMessage, sender: Mess
     sender.markInbound?.("IGNORED", msg.isGroup ? "group_no_q" : "private_no_q");
     return;
   }
-  const crane = asked.includes(CRANE_MARK);
-  const message = splitJoinedCodes(asked.replace(CRANE_MARK, "")).trim();
+  const message = splitJoinedCodes(asked);
   if (!message) {
     sender.markInbound?.("IGNORED", "empty_after_mention");
     return;
   }
 
   const isSearch = looksLikeFlightSearch(message);
-  console.log(`[search-only] tagged=${tagged} crane=${crane} routeAndDate=${isSearch} places=${[...placesIn(message)].join("/") || "-"} date=${hasDate(message)}`);
+  console.log(`[search-only] tagged=${tagged} routeAndDate=${isSearch} places=${[...placesIn(message)].join("/") || "-"} date=${hasDate(message)}`);
 
   const reply = (text: string) =>
     sender.sendText(msg.chatId, text).catch((err) => console.error(`[whatsapp] reply failed for chat ${msg.chatId}:`, err));
@@ -459,7 +444,7 @@ export async function handleSearchOnlyMessage(msg: IncomingMessage, sender: Mess
   // sender is asked to resend in a minute.
   const queue = chatQueues.get(msg.chatId) ?? { tail: Promise.resolve(), size: 0, texts: new Set<string>() };
   chatQueues.set(msg.chatId, queue);
-  const textKey = `${crane ? CRANE_MARK : ""}${message}`.toLowerCase().replace(/\s+/g, " ").trim();
+  const textKey = message.toLowerCase().replace(/\s+/g, " ").trim();
   if (queue.texts.has(textKey)) {
     console.log(`[search-only] duplicate of a search already in progress in ${msg.chatId}, ignored`);
     return;
@@ -477,7 +462,7 @@ export async function handleSearchOnlyMessage(msg: IncomingMessage, sender: Mess
     for (const { day, message: search, more } of perDay(message)) {
       const dayReply = day ? (text: string) => reply(`*${day[0].toUpperCase()}${day.slice(1)}*\n${text}`) : reply;
       // A question is about the whole request, so it is asked once, not per day.
-      if (await runSearchOnly(msg, message, search, dayReply, sender, crane)) break;
+      if (await runSearchOnly(msg, message, search, dayReply, sender)) break;
       if (more) await reply(`I checked the first ${MAX_DAYS} days. For another day, reply *Q* with the date.`);
     }
   });
@@ -500,8 +485,7 @@ async function runSearchOnly(
   request: string,
   message: string,
   reply: (text: string) => Promise<void>,
-  sender: MessageSender,
-  crane = false
+  sender: MessageSender
 ): Promise<boolean> {
   const sessionKey = `whatsapp:${msg.chatId}`;
   let stopTyping = keepTyping(() => sender.setTyping(msg.chatId));
@@ -509,13 +493,12 @@ async function runSearchOnly(
   try {
     // Round trips come back as two messages: the outbound quote now, then
     // the return quote from a second request (see askReturnLeg).
-    const result = await askAssistant(sessionKey, msg.senderName, message, { searchOnly: true, splitRoundTrip: true, crane });
+    const result = await askAssistant(sessionKey, msg.senderName, message, { searchOnly: true, splitRoundTrip: true });
     stopTyping();
-    const asked = noteBotQuestion(msg, crane ? `${CRANE_MARK}\n${request}` : request, result.reply, !!result.isFlightSearch);
+    const asked = noteBotQuestion(msg, request, result.reply, !!result.isFlightSearch);
     await reply(result.reply);
     if (asked) return true;
     followUp = result.followUp;
-    sendWhenFree(sessionKey, msg, result.craneWaiting, reply);
   } catch (err) {
     stopTyping();
     console.error(`[whatsapp] search-only assistant call failed for chat ${msg.chatId}:`, err);
@@ -532,50 +515,11 @@ async function runSearchOnly(
   try {
     const returnReply = await askReturnLeg(sessionKey, msg.senderName, followUp, { searchOnly: true });
     stopTyping();
-    await reply(returnReply.reply);
-    sendWhenFree(sessionKey, msg, returnReply.craneWaiting, reply);
+    await reply(returnReply);
   } catch (err) {
     stopTyping();
     console.error(`[whatsapp] return-leg call failed for chat ${msg.chatId}:`, err);
     await reply(replyText("search.return_leg_failed", { origin: followUp.origin, destination: followUp.destination, date: followUp.date }));
   }
   return false;
-}
-
-// "Q crane" for an airline whose site was in use (a booking running on it): asked
-// again until it is free, then its prices are sent to the chat that asked. In
-// the background, so the chat's other quotes don't wait for it. Each ask waits
-// up to 90 seconds at the site's end.
-export const CRANE_GIVE_UP_MS = 10 * 60_000;
-const CRANE_ASK_GAP_MS = 3_000;
-const craneWaits = new Set<string>();
-
-function sendWhenFree(sessionKey: string, msg: IncomingMessage, waiting: ReturnLegFollowUp[] | undefined, reply: (text: string) => Promise<void>): void {
-  for (const leg of waiting ?? []) void waitForAirline(sessionKey, msg, leg, reply);
-}
-
-async function waitForAirline(sessionKey: string, msg: IncomingMessage, leg: ReturnLegFollowUp, reply: (text: string) => Promise<void>): Promise<void> {
-  const airline = AIRLINE_NAMES[leg.waitingFor ?? ""] ?? leg.waitingFor ?? "that airline";
-  const key = [msg.chatId, leg.waitingFor, leg.origin, leg.destination, leg.date, leg.message].join("|");
-  if (craneWaits.has(key)) return; // already coming to this chat
-  craneWaits.add(key);
-  const startedAt = Date.now();
-  console.log(`[search-only] crane: waiting for ${airline} ${leg.origin}-${leg.destination} ${leg.date}`);
-  try {
-    while (Date.now() - startedAt < CRANE_GIVE_UP_MS) {
-      const answer = await askReturnLeg(sessionKey, msg.senderName, leg, { searchOnly: true }).catch((err) => {
-        console.error(`[search-only] crane: ${airline} failed, trying again:`, err);
-        return null;
-      });
-      if (answer && !answer.craneWaiting?.length) {
-        console.log(`[search-only] crane: ${airline} answered after ${Math.round((Date.now() - startedAt) / 1000)}s`);
-        await reply(answer.reply);
-        return;
-      }
-      await new Promise((r) => setTimeout(r, answer ? CRANE_ASK_GAP_MS : 5 * CRANE_ASK_GAP_MS));
-    }
-    await reply(`${airline} ${leg.origin} → ${leg.destination} on ${leg.date}: the site is still in use, so I couldn't get the prices. Please send *Q crane ${airline}* again in a few minutes.`);
-  } finally {
-    craneWaits.delete(key);
-  }
 }

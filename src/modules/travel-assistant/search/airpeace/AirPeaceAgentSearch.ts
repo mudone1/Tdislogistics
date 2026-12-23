@@ -168,7 +168,7 @@ export async function laneFree(lane: string, maxWaitMs: number): Promise<void> {
   }
 }
 
-// "Q crane" searches up to four portals. Two at a time, so the other browser
+// A quote can need up to four portals. Two at a time, so the other browser
 // slots stay free for ordinary quotes (browserSlots.ts).
 const MAX_PORTAL_QUOTES = 2;
 let portalQuotes = 0;
@@ -247,13 +247,13 @@ async function searchPortal(
     airline
   );
   if (query.purpose !== "portal") return search();
-  await laneFree(airline, query.waitMs ?? PORTAL_QUOTE_WAIT_MS);
+  await laneFree(airline, PORTAL_QUOTE_WAIT_MS);
   return withPortalQuote(search);
 }
 
 const PORTAL_QUOTE_WAIT_MS = 10_000;
 
-// ---- "Q crane" on a login nobody is using (TDIS, 2026-12-23) ----
+// ---- A quote on a login nobody is using (TDIS, 2026-12-23) ----
 
 /** A saved login for a quote. off: its owner signed out, so any session left open on it may be ended. */
 export type FreeLogin = CraneLogin & { off: boolean };
@@ -372,17 +372,18 @@ export function craneAgentFirst(
   finalFare: (portalFare: number, query: FlightSearchQuery) => number,
   loginFor: LoginSource = async () => null,
   portal: Portal = searchPortal,
-  freeLogins?: FreeLoginSource // "Q crane" only
+  freeLogins?: FreeLoginSource // purpose "portal" only
 ): (query: FlightSearchQuery) => Promise<FlightSearchResult> {
   const tag = `${CRANE_PORTALS[airline].configModule}-agent`;
   return async (query) => {
     // Quotes (Q) come from FlyBro: the portals are signed in to only for a
-    // booking in progress (TDIS, 2026-12-22), or when staff ask for them ("Q crane").
+    // booking in progress (TDIS, 2026-12-22), or when FlyBro has no price
+    // for that airline ("portal", 2026-12-23).
     if (!query.purpose) return fallback(query);
     // MB (watch): only the portal's own seats count. FlyBro can't see seats,
     // so when the portal can't be read the check fails and is tried again
     // later, rather than "a seat opened" from a guess (TDIS, 2026-12-22).
-    // "Q crane" (portal) is the same: the portal's fares or a plain failure, never FlyBro's.
+    // "portal" is the same: the portal's fares or a plain failure, never FlyBro's.
     const watch = query.purpose === "watch" || query.purpose === "portal";
     const cabins = portalCabins(query);
     if (!cabins) {

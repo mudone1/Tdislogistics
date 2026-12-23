@@ -13,10 +13,9 @@ export interface FlightSearchQuery {
   airlineHint?: string;
   // "booking": a B request being booked (Air Peace, Aero, Ibom and Arik then
   // search their agent portals); anything else is a quote, from FlyBro (TDIS, 2026-12-22).
-  // watch: MB's seat check, the airline's own seats only. portal: "Q crane",
-  // a quote from the agent portals and nothing else (TDIS, 2026-12-23).
+  // watch: MB's seat check, the airline's own seats only. portal: a quote
+  // FlyBro has no price for, from the agent portal and nothing else (TDIS, 2026-12-23).
   purpose?: SearchPurpose;
-  waitMs?: number; // portal: how long to wait for a booking on that airline before answering "busy"
 }
 
 export interface FareClassOption {

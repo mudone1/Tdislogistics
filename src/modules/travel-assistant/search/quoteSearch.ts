@@ -115,14 +115,16 @@ export async function searchAllAirlines(
     // its own AIRLINE_TIMEOUT_MS, capped by the time left; without it, the
     // fixed waits below apply as before.
     deadlineAt?: number;
-    // "Q crane": the agent portals only, each with all the time there is.
-    portal?: { waitMs?: number };
+    // The WhatsApp quote: Air Peace, Aero, Arik or Ibom without a FlyBro price is
+    // read on its own site, signed in, instead of being sent as a link
+    // (needs deadlineAt; domestic routes).
+    signIn?: boolean;
   } = {}
 ): Promise<FlightSearchResult & { failedAirlines: FailedAirline[] }> {
   const startedAt = Date.now();
   const { deadlineAt } = extra;
   const waitFor = (airline: string, fallbackMs: number) =>
-    deadlineAt ? Math.max(5000, Math.min(extra.portal ? Infinity : AIRLINE_TIMEOUT_MS[airline] ?? fallbackMs, deadlineAt - Date.now())) : fallbackMs;
+    deadlineAt ? Math.max(5000, Math.min(AIRLINE_TIMEOUT_MS[airline] ?? fallbackMs, deadlineAt - Date.now())) : fallbackMs;
   const { onAirline } = extra;
   const reported = new Set<number>();
   const report = (i: number, outcome: PromiseSettledResult<AirlineSearchResult | null>) => {
@@ -145,10 +147,18 @@ export async function searchAllAirlines(
   // cold search, so they run on their own alongside the rest: no retry, and
   // they don't hold up the retry check below.
   const isFlyBro = (a: string) => ([...FLYBRO_AIRLINES, ...LINK_CHECK_AIRLINES] as readonly string[]).includes(a);
+  const signInFor = (a: string) => !!extra.signIn && !!deadlineAt && !looksInternational(origin, destination) && (FLYBRO_AIRLINES as readonly string[]).includes(a);
+  const flyBroSearch = (airline: string) => {
+    const flyBro = callSearch(airline, origin, destination, date, waitFor(airline, FLYBRO_TIMEOUT_MS), cabins, extra.airlineHint);
+    if (!signInFor(airline)) return flyBro;
+    return fareOrSignIn(airline, flyBro, () =>
+      callSearch(airline, origin, destination, date, Math.max(5000, deadlineAt! - Date.now()), portalSiteCabins(cabins), undefined, "portal")
+    );
+  };
   const flyBroSettled = Promise.allSettled(
     airlines.map((airline, i) =>
       isFlyBro(airline)
-        ? callSearch(airline, origin, destination, date, waitFor(airline, FLYBRO_TIMEOUT_MS), cabins, extra.airlineHint, extra.portal && "portal", extra.portal?.waitMs).then((r) => {
+        ? flyBroSearch(airline).then((r) => {
             report(i, { status: "fulfilled", value: r });
             return r;
           })
@@ -276,7 +286,8 @@ export const SEARCH_ONLY_AIRLINE_TIMEOUT_MS = 38000;
 // airline that still hasn't answered is reported as failed; the others'
 // fares are quoted regardless.
 // Since 2026-12-15 the WhatsApp quote has 85s in all (TDIS: about a minute
-// and a half), so the FlyBro airlines get up to 80s.
+// and a half), so the FlyBro airlines get up to 80s. 140s since 2026-12-23:
+// the rest is for reading an airline on its own site (signIn).
 export const AIRLINE_TIMEOUT_MS: Record<string, number> = {
   AIRPEACE: 80000,
   AERO: 80000,
@@ -295,6 +306,46 @@ export const RETRY_MIN_LEFT_MS = 15000;
 // FlyBro airlines: the connector waits up to ~42s for FlyBro, then answers.
 export const FLYBRO_TIMEOUT_MS = 44000;
 
+// ---- A price from the airline's own site instead of a link (TDIS, 2026-12-23) ----
+
+// FlyBro usually answers within this; after it the sign-in starts too, and
+// whichever has the price first is used.
+export const SIGN_IN_AFTER_MS = 30_000;
+
+/** The airline said it has no flight (or doesn't sell the route): an answer, not a failure. */
+export const saysNoFlight = (error: string) => /doesn'?t fly|no flight scheduled/i.test(error);
+
+/** The agent portals have Economy and Business only: premium looks in business there. */
+const portalSiteCabins = (cabins: CabinBucket[]): CabinBucket[] =>
+  cabins.includes("Premium Eco") && !cabins.includes("Business") ? [...cabins, "Business"] : cabins;
+
+/** FlyBro's answer, or the airline's own site when FlyBro has no price or is slow. */
+export async function fareOrSignIn(
+  airline: string,
+  flyBro: Promise<AirlineSearchResult>,
+  signIn: () => Promise<AirlineSearchResult>,
+  afterMs = SIGN_IN_AFTER_MS
+): Promise<AirlineSearchResult> {
+  const answers = (r: AirlineSearchResult) => (r.error ? saysNoFlight(r.error) : r.options.length > 0);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const first = await Promise.race([flyBro, new Promise<null>((r) => (timer = setTimeout(() => r(null), afterMs)))]);
+  clearTimeout(timer);
+  if (first && answers(first)) return first;
+  console.log(`[travel-assistant] ${airline}: ${first ? `no FlyBro price (${first.error ?? "no flights"})` : "FlyBro is slow"}, signing in to its own site`);
+  const own = signIn().then((r): AirlineSearchResult => {
+    const { origin, destination, date } = r.query;
+    // Read, and there is nothing: said the way FlyBro's "no flight" is.
+    if (!r.error && r.options.length === 0) return { ...r, error: `${airline} doesn't fly ${origin} to ${destination} on ${date} (no flight scheduled on its own site)` };
+    if (r.error && /doesn'?t offer/i.test(r.error)) return { ...r, error: `${airline} doesn't fly ${origin} to ${destination} (not sold on its own site)` };
+    return r;
+  });
+  if (first) return own;
+  const sooner = await Promise.race([flyBro, own]);
+  if (answers(sooner)) return sooner;
+  const [f, o] = await Promise.all([flyBro, own]);
+  return answers(f) ? f : o;
+}
+
 export async function callSearch(
   airline: string,
   origin: string,
@@ -303,15 +354,14 @@ export async function callSearch(
   timeoutMs: number = PER_AIRLINE_SEARCH_TIMEOUT_MS,
   cabins?: CabinBucket[],
   airlineHint?: string,
-  purpose?: SearchPurpose,
-  waitMs?: number
+  purpose?: SearchPurpose
 ): Promise<FlightSearchResult & { error?: string }> {
   const startedAt = Date.now();
   try {
     const res = await fetch(`${BASE_URL}/internal/travel-assistant/search`, {
       method: "POST",
       headers: { "content-type": "application/json", "x-internal-api-key": API_KEY! },
-      body: JSON.stringify({ origin, destination, date, airline, cabins, airlineHint: airline === "GOOGLEFLIGHTS" ? airlineHint : undefined, ...(purpose ? { purpose } : {}), ...(waitMs ? { waitMs } : {}) }),
+      body: JSON.stringify({ origin, destination, date, airline, cabins, airlineHint: airline === "GOOGLEFLIGHTS" ? airlineHint : undefined, ...(purpose ? { purpose } : {}) }),
       cache: "no-store",
       signal: AbortSignal.timeout(timeoutMs),
     });
