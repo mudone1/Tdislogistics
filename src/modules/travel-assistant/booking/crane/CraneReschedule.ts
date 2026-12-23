@@ -198,7 +198,7 @@ export async function rescheduleCraneTicket(
 
     // CONTINUE: the change's price page. Nothing is changed yet there.
     await page.locator("#btnContinue").waitFor({ state: "visible", timeout: 15_000 });
-    await Promise.all([page.waitForURL(/TicketPreview|RezvPaxEntry/, { timeout: 45_000 }).catch(() => {}), page.locator("#btnContinue").click()]);
+    await Promise.all([page.waitForURL(/TicketPreview|RezvPaxEntry/, { timeout: 45_000 }).catch(() => {}), page.locator("#btnContinue").click({ noWaitAfter: true })]);
     if (/RezvPaxEntry/.test(page.url())) throw new Error(`${NAME} asked for the passengers again instead of the change's price, so I stopped.`);
     await page.getByText(/Exchanged/i).first().waitFor({ state: "visible", timeout: 30_000 });
     await settled(page);
