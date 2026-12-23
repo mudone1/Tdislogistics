@@ -196,3 +196,33 @@ describe("shared surname (TDIS, 2026-12-22)", () => {
     expect(sharedSurname([p("Ibrahim", "Keshinro"), p("Keshinro", "Gafar"), p("Musa", "Ali")])).toEqual([p("Ibrahim", "Keshinro"), p("Gafar", "Keshinro"), p("Musa", "Ali")]);
   });
 });
+
+describe("the airline read as a passenger (TDIS, 2026-12-23)", () => {
+  const text = "Arik\nMiss Bolanle OLUKANNI\nABV-LOS 25 Dec 2030 12:45pm\n08031234567\nbola@example.com";
+  const read = async (passengers: unknown[], message = text) => {
+    const { jsonCompletion } = jest.requireMock<{ jsonCompletion: jest.Mock }>("@/modules/travel-assistant/ai/llmClient");
+    jsonCompletion.mockResolvedValueOnce(JSON.stringify({ airline: "Arik", origin: "ABV", destination: "LOS", date: "2030-12-25", passengers }) as never);
+    const { readBookingRequest } = await import("../bookingRequest");
+    return readBookingRequest(message);
+  };
+  const her = { title: "Miss", firstName: "Bolanle", lastName: "OLUKANNI" };
+
+  it("beside the real passenger, or in place of them", async () => {
+    for (const people of [
+      [{ title: "Miss", fullName: "Arik" }, { title: "Miss", fullName: "Bolanle OLUKANNI" }],
+      [{ title: "Miss", fullName: "Arik" }],
+      [{ title: null, fullName: "Arik Air" }],
+    ]) {
+      const r = await read(people);
+      expect(r.airline).toBe("ARIK");
+      expect(r.passengers).toEqual([expect.objectContaining(her)]);
+      expect(missingDetails(r)).toEqual([]);
+    }
+  });
+
+  it("keeps people whose names only look like an airline's", async () => {
+    const people = [{ title: "Mr", fullName: "Peace United" }, { title: "Mr", fullName: "Arik" }];
+    const r = await read(people, "Arik ABV-LOS, Mr Peace United and Mr Arik");
+    expect(r.passengers).toHaveLength(2);
+  });
+});

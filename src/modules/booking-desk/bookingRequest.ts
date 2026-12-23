@@ -163,7 +163,7 @@ Rules:
   e.g. "Bni-Los 18th Dec to return Los-Bni 21st Dec"), the return flight's date and time asked for; null for one-way.
 - cabin: "first" when first class is asked, "business" when business class is asked, "premium" when premium (economy) is asked, "economy" when
   economy is asked; null when no cabin is mentioned.
-- passengers: every traveller. title is Mr, Mrs, Ms, Miss, Master or Dr ONLY if written; otherwise null. Never guess a title.
+- passengers: every traveller. The airline is never a passenger ("Arik" above "Miss Bolanle Ade" is the airline). title is Mr, Mrs, Ms, Miss, Master or Dr ONLY if written; otherwise null. Never guess a title.
   gender: from the given (first and middle) names only, not the surname. "male" when every given name is widely known as a
   male name (Nigerian — Yoruba, Igbo, Hausa — Muslim, Christian or English names, e.g. Muhammed, Chinedu, Tunde, John);
   "female" when a given name is widely known as a female name (e.g. Aisha, Ngozi, Funke, Mary); null when a name is
@@ -195,8 +195,8 @@ export async function readBookingRequest(text: string): Promise<BookingRequest> 
   const plain = parseFlightQuery(text);
   const airlineText = typeof ai.airline === "string" && ai.airline.trim() ? ai.airline.trim() : null;
   const airline = toDeskAirline(airlineText) ?? airlineFromText(airlineText ?? "") ?? airlineFromText(text);
-  const aiPassengers = Array.isArray(ai.passengers) && ai.passengers.length > 0 ? ai.passengers : titledLines(text);
-  if (aiPassengers !== ai.passengers && aiPassengers.length > 0) console.warn(`[booking-desk] AI gave no passengers; read ${aiPassengers.length} from titled lines`);
+  const aiPassengers = withoutAirlineNames(Array.isArray(ai.passengers) && ai.passengers.length > 0 ? ai.passengers : titledLines(text), text);
+  if (!(Array.isArray(ai.passengers) && ai.passengers.length > 0) && aiPassengers.length > 0) console.warn(`[booking-desk] AI gave no passengers; read ${aiPassengers.length} from titled lines`);
   const passengers = aiPassengers
     .map((p) => p as Record<string, unknown>)
     .map((p) => ({
@@ -250,6 +250,29 @@ function nameBoxes(p: Record<string, unknown>, airline: DeskAirline | null, text
   const full = cleanName(p.fullName) || [cleanName(p.firstName), cleanName(p.lastName)].filter(Boolean).join(" ");
   const femaleNames = Array.isArray(p.femaleNames) ? p.femaleNames.filter((w): w is string => typeof w === "string") : [];
   return splitPassengerName({ fullName: caseAsWritten(full, text), airline, title: typeof p.title === "string" ? p.title : null, gender: p.gender, femaleNames });
+}
+
+/** A name that is only an airline's ("Arik", "Air Peace", "United Nigeria"). */
+const AIRLINE_ONLY = /^(?:arik(?:\s*air)?|air\s*-?peace|aero(?:\s*contractors?)?|ibom(?:\s*-?air)?|united(?:\s*nigeria)?(?:\s*air(?:lines?)?)?|enugu\s*air|rano(?:\s*air)?|xe\s*-?jet|value\s*-?jet|usf)$/i;
+
+/**
+ * The AI once listed the airline as a passenger ("B Arik / Miss Bolanle
+ * OLUKANNI" asked for Arik's full name, TDIS 2026-12-23). Such a name is left
+ * out, unless a title is written right before it ("Mr Arik"), and any titled
+ * passenger line the AI missed because of it is put back.
+ */
+export function withoutAirlineNames(passengers: unknown[], text: string): Record<string, unknown>[] {
+  const nameOf = (p: Record<string, unknown>) => cleanName(p.fullName) || [cleanName(p.firstName), cleanName(p.lastName)].filter(Boolean).join(" ");
+  const all = passengers.filter((p): p is Record<string, unknown> => !!p && typeof p === "object");
+  const kept = all.filter((p) => {
+    const name = nameOf(p);
+    return !AIRLINE_ONLY.test(name) || new RegExp(`\\b(?:mr|mrs|ms|miss|master|mstr|dr|doctor)\\.?\\s+${name}\\b`, "i").test(text);
+  });
+  if (kept.length === all.length) return all;
+  console.warn("[booking-desk] the airline was read as a passenger; left out");
+  const wordsOf = (p: Record<string, unknown>) => nameOf(p).toLowerCase().split(/[^a-z'-]+/).filter(Boolean);
+  const missed = titledLines(text).filter((t) => !kept.some((k) => { const have = new Set(wordsOf(k)); return wordsOf(t).some((w) => have.has(w)); }));
+  return [...kept, ...missed];
 }
 
 /**
