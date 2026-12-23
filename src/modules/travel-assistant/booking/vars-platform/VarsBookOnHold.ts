@@ -1625,9 +1625,15 @@ export async function holdPicture(page: import("playwright").Page, hidePrice = f
     const top = topEl.getBoundingClientRect().top;
     const bottom = Math.max(...bottoms);
     if (bottom - top < 120) return null;
-    // A little room under the last name.
+    // Room under the last name: the Manage Booking picture a bit longer (TDIS, 2026-12-23).
+    // The space under the names stays blank: whatever is below (Payment Summary) is hidden.
+    if (payNow) {
+      for (const el of Array.from(document.querySelectorAll<HTMLElement>("body *"))) {
+        if (el.getBoundingClientRect().top > bottom + 4) el.style.visibility = "hidden";
+      }
+    }
     const pad = payNow ? 2 : 8;
-    return { y: Math.max(0, top + window.scrollY - pad), height: bottom - top + pad + 20, width: document.documentElement.clientWidth };
+    return { y: Math.max(0, top + window.scrollY - pad), height: bottom - top + pad + (payNow ? 90 : 20), width: document.documentElement.clientWidth };
   }, strict);
   if (!box) return strict ? null : page.screenshot({ fullPage: true });
   return page.screenshot({ fullPage: true, clip: { x: 0, y: box.y, width: box.width, height: box.height } });
