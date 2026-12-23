@@ -47,19 +47,37 @@ export function airlineOfCode(raw: unknown): TicketAirline | undefined {
 // - ValueJet, style 2: "Your E-ticket Receipt and Flight Itinerary" with
 //   PASSENGER NAME, TICKET NUMBER, BOOKING REF (the PNR) and "Total
 //   NGN542000.00" under FARE INFORMATION.
+// - Air Peace, Aero, Ibom, Arik (one portal, TDIS 2026-12-23): the same page
+//   as the hold, "NAME | MR | Adult | 1M33FF" over the flight, with a 13-digit
+//   ticket number in a box under it once it is paid. No number: still a hold.
+//   Each passenger has their own block, number and TOTAL.
 const PROMPT = `You are looking at a screenshot from a Nigerian airline agent portal. Decide whether it shows an ISSUED (paid) airline ticket, and read it.
 
 Counts as ISSUED:
 - A "Manage My Booking" page (United Nigeria, Enugu Air, XeJet, Rano Air) that has a "Payment Summary" with an "Invoice" line ending in a price such as "231000 NGN".
 - A ValueJet "SUCCESSFUL TRANSACTION" page with "ISSUANCE STATUS Issued" and a "TRANSACTION TOTAL".
 - A ValueJet "E-ticket Receipt and Flight Itinerary" with a TICKET NUMBER, a BOOKING REF and a Total under FARE INFORMATION.
-(An Air Peace, Aero, Ibom Air or Arik Air page isn't one of these, but still read every detail on it.)
+- An Air Peace, Aero, Ibom Air or Arik Air "Flight Detail" page with a 13-digit ticket number (such as "7102409259208") in a box under a passenger's flight. The PNR is the last part of the passenger's blue bar ("NAME | MR | Adult | 1M33FF"). Without a ticket number it is still on hold, but read every detail on it all the same.
 NOT issued: a booking still on hold (for example a page with a "Pay Now" button and no invoice), a flight search, a quote, a bank receipt, anything else.
 
 Reply with JSON only:
-{"issued": true|false, "airline": "VALUEJET" | "UNITED" | "ENUGU" | "XEJET" | "RANO" | "AIRPEACE" | "AERO" | "IBOM" | "ARIK" | null (from the logo/name on the page), "airlineCode": "the 2-character airline code printed under AIRLINE CODE, before the flight number, or between the cities in Fare Construction (P4 in 'LOS P4 ABV'; P4, N2, QI, W3, UN, VK...), or null", "pnr": "the 6-character booking reference / PNR (letters and digits), or null", "passengers": ["each passenger name as printed"], "amount": the final total price as a plain number with no commas (e.g. 231000 or 185000.01), or null, "currency": "NGN" or the currency shown, or null, "surnames": ["each passenger's SURNAME (family name) only, in capitals"], "flights": [{"from": "3-letter airport code", "to": "3-letter airport code", "date": "YYYY-MM-DD", "time": "HH:MM departure, 24-hour"}]}
+{"issued": true|false, "airline": "VALUEJET" | "UNITED" | "ENUGU" | "XEJET" | "RANO" | "AIRPEACE" | "AERO" | "IBOM" | "ARIK" | null (from the logo/name on the page), "airlineCode": "the 2-character airline code printed under AIRLINE CODE, before the flight number, or between the cities in Fare Construction (P4 in 'LOS P4 ABV'; P4, N2, QI, W3, UN, VK...), or null", "pnr": "the 6-character booking reference / PNR (letters and digits), or null", "passengers": ["each passenger name as printed"], "amount": the final total price as a plain number with no commas (e.g. 231000 or 185000.01), or null, "currency": "NGN" or the currency shown, or null, "surnames": ["each passenger's SURNAME (family name) only, in capitals"], "ticketNumbers": ["each 13-digit ticket number exactly as printed; never a phone number, never a guess"], "totals": [on an Air Peace, Aero, Ibom Air or Arik Air page only, each passenger's own TOTAL as a plain number, one per ticket number], "flights": [{"from": "3-letter airport code", "to": "3-letter airport code", "date": "YYYY-MM-DD", "time": "HH:MM departure, 24-hour"}]}
 
 The amount is the last/total price on the ticket: the Invoice line amount, the TRANSACTION TOTAL, or the FARE INFORMATION Total — never the fare or tax alone.`;
+
+/** Air Peace, Aero, Ibom and Arik: paid once the page shows a ticket number (TDIS, 2026-12-23). */
+const PAID_BY_TICKET_NUMBER = new Set<TicketAirline>(["AIRPEACE", "AERO", "IBOM", "ARIK"]);
+
+/** The 13-digit ticket numbers, each once. A phone number written 234... has 13 digits too, and isn't one. */
+export function ticketNumbersOf(raw: unknown): string[] {
+  const list = Array.isArray(raw) ? raw : raw == null ? [] : [raw];
+  const numbers = list
+    .map((v) => String(v ?? "").trim())
+    .filter((v) => /^\d{3}[\s-]?\d{10}$/.test(v))
+    .map((v) => v.replace(/\D/g, ""))
+    .filter((v) => !v.startsWith("234"));
+  return Array.from(new Set(numbers));
+}
 
 /** Normalises the model's JSON. Returns null when it isn't an issued ticket with a readable PNR. */
 /** anyStatus: read a booking still on hold too (for "R" / "open tkt", which only need the PNR and flights). */
@@ -72,7 +90,11 @@ export function parseIssuedTicketJson(raw: string, opts: { anyStatus?: boolean }
   } catch {
     return null;
   }
-  if (data.issued !== true && !opts.anyStatus) return null;
+  const airline = airlineOfCode(data.airlineCode) ?? TICKET_AIRLINES.find((a) => a === String(data.airline ?? "").toUpperCase().replace(/[^A-Z]/g, ""));
+  const byNumber = !!airline && PAID_BY_TICKET_NUMBER.has(airline);
+  const tickets = ticketNumbersOf(data.ticketNumbers);
+  const issued = byNumber ? tickets.length > 0 : data.issued === true;
+  if (!issued && !opts.anyStatus) return null;
   const pnr = String(data.pnr ?? "")
     .toUpperCase()
     .replace(/[^A-Z0-9]/g, "");
@@ -86,9 +108,14 @@ export function parseIssuedTicketJson(raw: string, opts: { anyStatus?: boolean }
     const n = Number(data.amount.replace(/[^0-9.]/g, ""));
     if (Number.isFinite(n) && n > 0) amount = n;
   }
+  // One TOTAL per passenger: the ticket's price is all of them. When some
+  // couldn't be read there is no price, rather than one passenger's.
+  if (byNumber && tickets.length > 1) {
+    const totals = (Array.isArray(data.totals) ? data.totals : []).map((t) => Number(String(t ?? "").replace(/[^0-9.]/g, ""))).filter((t) => Number.isFinite(t) && t > 0);
+    amount = totals.length === tickets.length ? Math.round(totals.reduce((sum, t) => sum + t, 0) * 100) / 100 : null;
+  }
   if (amount != null && amount <= 0) amount = null;
   const currency = typeof data.currency === "string" && data.currency.trim() ? data.currency.trim().toUpperCase().slice(0, 3) : null;
-  const airline = airlineOfCode(data.airlineCode) ?? TICKET_AIRLINES.find((a) => a === String(data.airline ?? "").toUpperCase().replace(/[^A-Z]/g, ""));
   const surnames = Array.isArray(data.surnames)
     ? data.surnames.map((s) => String(s ?? "").replace(/[^A-Za-z' -]/g, "").trim().toUpperCase()).filter(Boolean)
     : [];

@@ -1,5 +1,5 @@
 import { describe, it, expect, jest } from "@jest/globals";
-import { airlineOfCode, parseIssuedTicketJson } from "../issuedTicket";
+import { airlineOfCode, parseIssuedTicketJson, ticketNumbersOf } from "../issuedTicket";
 
 jest.mock("@/lib/prisma", () => ({ prisma: {} }));
 jest.mock("@/modules/travel-assistant/ai/llmClient", () => ({ visionJsonCompletion: jest.fn() }));
@@ -57,5 +57,30 @@ describe("Air Peace, Aero, Ibom and Arik tickets (TDIS, 2026-12-23)", () => {
     expect(read({ airline: "UNITED", airlineCode: "P4" })).toBe("AIRPEACE"); // printed code wins
     expect(read({})).toBeUndefined();
     expect([airlineOfCode("N2"), airlineOfCode("qi-556"), airlineOfCode("LOS")]).toEqual(["AERO", "IBOM", undefined]);
+  });
+});
+
+describe("Air Peace, Aero, Ibom and Arik are issued once a ticket number shows (TDIS, 2026-12-23)", () => {
+  const read = (over: object) =>
+    parseIssuedTicketJson(JSON.stringify({ issued: false, airlineCode: "P4", pnr: "1M33FF", passengers: ["GILBERT FREDRICK ONNYENNA"], amount: 122100, currency: "NGN", ...over }));
+
+  it("a ticket number: issued, whatever the model called it", () => {
+    expect(read({ ticketNumbers: ["7102409259208"], totals: [122100] })).toMatchObject({ pnr: "1M33FF", airline: "AIRPEACE", amount: 122100, passengers: ["GILBERT FREDRICK ONNYENNA"] });
+    for (const code of ["N2", "QI", "W3"]) expect(read({ airlineCode: code, ticketNumbers: ["710-2409259208"] })?.pnr).toBe("1M33FF");
+  });
+  it("no ticket number: still a hold, even if the model said issued", () => {
+    expect(read({ issued: true, ticketNumbers: [] })).toBeNull();
+    expect(read({ issued: true })).toBeNull();
+    expect(read({ issued: true, ticketNumbers: ["2348031234567", "08031234567", "71024092"] })).toBeNull();
+  });
+  it("several passengers: their totals together, or no price when one is missing", () => {
+    const two = ["7102409259208", "7102409259209"];
+    expect(read({ ticketNumbers: two, totals: [122100, "122,100.00"] })?.amount).toBe(244200);
+    expect(read({ ticketNumbers: two, totals: [122100] })?.amount).toBeNull();
+    expect(ticketNumbersOf([...two, two[0]])).toEqual(two);
+  });
+  it("the other airlines are judged as before", () => {
+    expect(read({ airlineCode: "UN", ticketNumbers: ["7102409259208"] })).toBeNull();
+    expect(read({ airlineCode: "UN", issued: true })?.amount).toBe(122100);
   });
 });
