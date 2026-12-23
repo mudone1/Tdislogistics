@@ -279,7 +279,7 @@ interface DeskRequest {
 }
 
 export const REMINDER_MS = Number(process.env.BOOKING_DESK_REMINDER_MS) || 2 * 60_000;
-const POLL_MS = 5000;
+const POLL_MS = 2000; // 5s until 2026-12-23: a finished booking sat up to 5s before it was sent
 const OFFER_TIMEOUT_MS = 5 * 60_000; // a class or leg offer nobody answers is dropped quietly
 const POLL_LIMIT_MS = 25 * 60_000; // a booking queued behind a busy login can wait a while
 

@@ -9,7 +9,7 @@ import type {
 } from "../vars-platform/VarsBookOnHold";
 import { craneSignIn } from "../crane/craneSignIn";
 import { CRANE_PORTALS, craneBrowserChannel, portalUrl, type CraneAirline } from "../crane/cranePortals";
-import { StaffSignInNeeded, readPortalPage } from "./savedSession";
+import { StaffSignInNeeded, readPortalPage, waitForSearchForm } from "./savedSession";
 import { storedSignIn } from "./sessionStore";
 import { inTurn } from "../../search/airpeace/AirPeaceAgentSearch";
 import { searchAirPeace, type AirPeaceFlight } from "./AirPeaceSearch";
@@ -202,7 +202,7 @@ export async function botSessionFor(browser: Browser, airline: CraneAirline, use
   const page = await context.newPage();
   try {
     await page.goto(portalUrl(airline, "JSF/RezvEntry.xhtml"), { waitUntil: "domcontentloaded", timeout: 30_000 });
-    await page.waitForSelector("#depPort", { state: "attached", timeout: 20_000 }).catch(() => {});
+    await waitForSearchForm(page);
     if ((await readPortalPage(page)) !== "signed-in") throw new Error("not signed in");
     const who = saved.username ?? agentUserName(await page.locator("body").innerText());
     if (who !== want) throw new Error("another agent login");

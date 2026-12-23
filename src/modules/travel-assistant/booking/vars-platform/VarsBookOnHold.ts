@@ -704,9 +704,10 @@ export async function bookVarsPlatformOnHold(
       const { cabin, band } = forLeg(leg);
       // Multi-city: each fare is added to the basket before the next is picked —
       // picked straight after, the portal kept only the first (TDIS, 2026-12-21).
-      const added = multiCity ? page.waitForResponse((r) => /AddFlightToBasket/i.test(r.url()), { timeout: 20000 }).catch(() => null) : null;
+      // One journey or a return: a short wait, since Next is now pressed sooner.
+      const added = page.waitForResponse((r) => /AddFlightToBasket/i.test(r.url()), { timeout: multiCity ? 20000 : 3000 }).catch(() => null);
       const selectedFare = await selectCheapestFare(page, leg, cabin, timeFor(leg), logTag, seatsNeeded, false, band);
-      if (added) await added;
+      await added;
       fareAmountFallback += selectedFare.amount;
     }
     if (multiCity) {
@@ -721,23 +722,25 @@ export async function bookVarsPlatformOnHold(
       }
     }
 
-    await clickNext(page, "fare-selection", logTag);
+    await clickNext(page, "fare-selection", logTag, { quick: true });
 
     // --- Products page: remove any auto-added add-ons (e.g. Travel Insurance) ---
     // Insurance must never be booked (TDIS team, 2026-12-13). If anything is
     // still there, stop BEFORE the passenger page — nothing is held — so the
     // control room can send the B request again.
-    const stillOn = await removeAddOns(page, logTag);
-    if (stillOn > 0) {
+    const stopIfAddOns = async () => {
+      const stillOn = await removeAddOns(page, logTag);
+      if (stillOn === 0) return;
       // Close the session entirely (the browser closes in `finally`) and
       // forget its cookies, so the B request sent again starts afresh.
       forgetSession(logTag, credentials.username);
       throw new Error(
         `Travel insurance (or another add-on) could not be removed — ${stillOn} still on the booking, so I stopped and nothing was booked. Please send the B request again.`
       );
-    }
+    };
+    await stopIfAddOns();
 
-    await clickNext(page, "products", logTag);
+    await clickNext(page, "products", logTag, { quick: true });
 
     // --- Passenger details ---
     await reportStage("FILLING_PASSENGER_DETAILS");
@@ -748,6 +751,8 @@ export async function bookVarsPlatformOnHold(
     if (!(await page.locator("#passenger1firstname").waitFor({ state: "visible", timeout: 15000 }).then(() => true).catch(() => false))) {
       console.log(`[${logTag}] passenger page not shown after 15s, clicking Next again (${page.url()})`);
       await page.locator("#spinnerModal.in").waitFor({ state: "hidden", timeout: 10000 }).catch(() => {});
+      // If an earlier Next was lost, this may be the products page seen for the first time.
+      await stopIfAddOns();
       await clickNext(page, "products-retry", logTag).catch(() => {});
       await page.locator("#passenger1firstname").waitFor({ state: "visible", timeout: 30000 }).catch(async (err) => {
         forgetSession(logTag, credentials.username);
@@ -974,7 +979,7 @@ export async function bookVarsPlatformOnHold(
       }
     };
     page.on("response", validationListener);
-    await clickNext(page, "payment-details", logTag);
+    await clickNext(page, "payment-details", logTag, { quick: true });
     // Short sanity buffer only — NOT the sole safety net for catching a
     // validation error. Previously this was a flat, unconditional 2000ms
     // wait on every single booking, after which the listener was detached;
@@ -1036,13 +1041,17 @@ export async function bookVarsPlatformOnHold(
     // not required: some flights land straight on Manage My Booking (PNR
     // already visible in the wait above) with no further step here.
     console.log(`[${logTag}] confirming booking submission`);
-    await clickNext(page, "confirmation-summary", logTag, { required: false });
+    const pressed = await clickNext(page, "confirmation-summary", logTag, { required: false, quick: true });
 
-    // Wait for the final success page
+    // Wait for the final success page. With no Next to press and the booking
+    // reference already on the page (a link of its own), there is none to come:
+    // Enugu Air sat here 30s on such bookings (TDIS, 2026-12-23). The reference
+    // is still checked on Manage My Booking below.
+    const alreadyBooked = !pressed && (await showsReference(page));
     await page
       .locator("text=/booking.*(?:confirmed|successful|completed)|thank you/i")
       .first()
-      .waitFor({ state: "visible", timeout: 30000 })
+      .waitFor({ state: "visible", timeout: alreadyBooked ? 1500 : 30000 })
       .catch(async () => {
         // If the final success page doesn't appear, still check if we have a PNR
         // Some deployments may not show a final success page, but the booking
@@ -1130,7 +1139,17 @@ export async function verifyBookingReference(
     // there's no confirmed "found" marker to wait on (only the negative
     // "Booking not found!" case is verified for Enugu Air), so wait for the
     // postback's network activity to settle rather than a fixed sleep.
-    await page.waitForLoadState("networkidle", { timeout: 10000 }).catch(() => {});
+    // The reference shown on the page (or "not found") ends the wait sooner.
+    await Promise.race([
+      page.waitForLoadState("networkidle", { timeout: 10000 }).catch(() => {}),
+      page
+        .waitForFunction((ref) => {
+          const text = document.body?.innerText ?? "";
+          return text.includes(ref) || /booking not found|no itinerary/i.test(text);
+        }, pnr, { timeout: 10000 })
+        .then(() => page.waitForLoadState("networkidle", { timeout: 2500 }).catch(() => {}))
+        .catch(() => page.waitForLoadState("networkidle", { timeout: 10000 }).catch(() => {})),
+    ]);
     const bodyText = await page.locator("body").innerText().catch(() => "");
     const found = !BOOKING_NOT_FOUND_MARKER.test(bodyText);
     if (!found) return { found, picture: null };
@@ -1465,12 +1484,27 @@ export async function removeAddOns(page: import("playwright").Page, logTag: stri
   return remaining;
 }
 
+/** The page the reference is read from shows it as a link or button of its own ("AB6RF8"). */
+export async function showsReference(page: import("playwright").Page): Promise<boolean> {
+  const pnr = parseConfirmation(await page.locator("body").innerText().catch(() => ""), null).pnr;
+  if (!pnr || !/^[A-Z0-9]{6}$/.test(pnr)) return false;
+  return page
+    .evaluate((ref) => Array.from(document.querySelectorAll<HTMLElement>("a, button")).some((el) => (el.textContent ?? "").trim() === ref), pnr)
+    .catch(() => false);
+}
+
+/**
+ * Presses Next. Returns whether there was one to press. quick: these pages'
+ * last Next can't be clicked, so every booking waited the full 5s three times
+ * before the direct click below did it (TDIS, 2026-12-23); now the page is let
+ * finish loading and its spinner clear, and the direct click comes after 1.5s.
+ */
 export async function clickNext(
   page: import("playwright").Page,
   stage: string,
   logTag: string,
-  opts?: { required?: boolean }
-): Promise<void> {
+  opts?: { required?: boolean; quick?: boolean }
+): Promise<boolean> {
   const required = opts?.required ?? true;
   const next = page
     .locator('button, a, input[type="submit"], input[type="button"]')
@@ -1487,7 +1521,12 @@ export async function clickNext(
     // wrong one — clicking it left the passenger form unopened, three
     // failed holds on 2026-12-13 — while the fallback below (the FIRST
     // Next, dispatched) is the one that works there.
-    await next.click({ timeout: required ? 5000 : 3000 });
+    if (opts?.quick) {
+      await page.waitForLoadState("load", { timeout: 3000 }).catch(() => {});
+      await page.waitForTimeout(300);
+      await page.locator("#spinnerModal.in").waitFor({ state: "hidden", timeout: 5000 }).catch(() => {});
+    }
+    await next.click({ timeout: opts?.quick ? 1500 : required ? 5000 : 3000 });
   } catch (err) {
     // Same custom-toggle-control pattern seen on the Return/OneWay,
     // payment-method, and fare-select controls in this flow — try a
@@ -1521,13 +1560,14 @@ export async function clickNext(
       // there as "already done," not a failure.
       if (!required) {
         console.log(`[${logTag}] no further Next at stage="${stage}" — booking already confirmed, continuing`);
-        return;
+        return false;
       }
       throw err;
     }
   }
 
   await page.waitForLoadState("domcontentloaded").catch(() => {});
+  return true;
 }
 
 /**

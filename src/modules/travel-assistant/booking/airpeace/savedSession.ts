@@ -84,6 +84,27 @@ export function classifyPortalPage(p: { title: string; text: string; hasPassword
   return "unknown";
 }
 
+/**
+ * Waits for the search form, or for the sign-in page shown in its place. Only
+ * the form was waited for, so a session that had run out cost 20 seconds
+ * before each new sign-in (TDIS, 2026-12-23).
+ */
+export async function waitForSearchForm(page: Page, timeout = 20_000): Promise<void> {
+  await page
+    .waitForFunction(
+      () => {
+        if (document.querySelector("#depPort")) return true;
+        if (document.readyState === "loading") return false;
+        const box = document.querySelector<HTMLElement>("input[type=password i]");
+        if (box && box.offsetParent !== null) return true;
+        return /session (?:has )?(?:expired|timed? ?out)|please log ?in/i.test(document.body?.innerText ?? "");
+      },
+      undefined,
+      { timeout, polling: 250 }
+    )
+    .catch(() => {});
+}
+
 /** The portal opens in frames and a pop-up, so every frame is read. */
 export async function readPortalPage(page: Page): Promise<PortalPage> {
   const title = await page.title().catch(() => "");

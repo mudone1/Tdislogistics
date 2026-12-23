@@ -1,5 +1,5 @@
 import type { Page } from "playwright";
-import { requireSignedIn, readPortalPage } from "./savedSession";
+import { requireSignedIn, readPortalPage, waitForSearchForm } from "./savedSession";
 import { CRANE_PORTALS, portalUrl, type CraneAirline } from "../crane/cranePortals";
 import { parseClassRow, type ClassRow } from "../crane/craneFares";
 
@@ -71,7 +71,7 @@ export function noFlightsMessage(text: string): string | null {
 export async function searchAirPeace(page: Page, q: AirPeaceQuery, airline: CraneAirline = "AIRPEACE"): Promise<AirPeaceFlight[]> {
   const { name } = CRANE_PORTALS[airline];
   await page.goto(portalUrl(airline, "JSF/RezvEntry.xhtml"), { waitUntil: "domcontentloaded", timeout: 30000 });
-  await page.waitForSelector("#depPort", { state: "attached", timeout: 20000 }).catch(() => {});
+  await waitForSearchForm(page);
   requireSignedIn(await readPortalPage(page), name);
 
   // The trip type is a styled circle (iCheck) that the portal remembers from
