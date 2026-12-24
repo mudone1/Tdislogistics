@@ -63,7 +63,7 @@ export async function parseUnknownDocumentImage(
             return null;
           })
         : null,
-      opts.checkNote ? parseNoteImage(buffer, mimeType) : null,
+      opts.checkNote ? parseNoteImage(buffer, mimeType, { bookingPages: opts.checkTicket }) : null,
     ]);
     if (payment?.isPaymentReceipt) return { kind: "PAYMENT", payment };
     if (note?.isNote) return { kind: "NOTE", note };

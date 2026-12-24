@@ -13,9 +13,11 @@ export interface NoteParseResult {
 const EXTRACTION_PROMPT = `You are looking at a photo. Determine whether it is a HANDWRITTEN or typed NOTE that lists one or more people's names for travel/booking — e.g. names written on paper, a notebook page, a sticky note, a whiteboard, or a typed list of names in a chat or document screenshot.
 
 It is NOT a note for this purpose if:
-- It is a government photo ID (passport, National ID, driver's license, voter's card) or an airline ticket / booking confirmation — those are handled elsewhere.
+- It is a government photo ID (passport, National ID, driver's license, voter's card) — handled elsewhere.
 - It is a payment receipt, bank transfer, invoice or price list.
 - No person's name can be read, or it is an unrelated photo.
+
+A SCREENSHOT OF AN AIRLINE OR TRAVEL WEBSITE, APP OR EMAIL that shows passengers is not a person's own list. Return its names like a note's, but set "bookingPage": true. This includes a cropped part of such a page with no PNR or flight in view, e.g. only its passenger section: names in a website heading style such as "Amina Bello (Mrs.)" with "Phone:" and "Email:" lines under each, a passenger table, fares, or flight times. Set "bookingPage": false for handwriting, and for names somebody typed themselves in a chat message or a document, even with titles, phone numbers or dates of birth beside them.
 
 If it is NOT such a note, return exactly: {"isNote": false}
 
@@ -26,20 +28,27 @@ If it IS, extract every person's name listed, in the order written:
 Rules:
 - Read handwriting carefully, letter by letter. Never invent or guess a name: if a word is illegible, leave that person out rather than guessing.
 - Ignore phone numbers, prices, routes, dates of travel and other notes — names (and their dates of birth) only.
-- Return ONLY a JSON object, e.g.: {"isNote": true, "readable": true, "passengers": [{"name": "Adebayo Tunde Okafor", "dateOfBirth": null}, {"name": "Grace Eze", "dateOfBirth": "1990-04-12"}]}`;
+- Return ONLY a JSON object, e.g.: {"isNote": true, "bookingPage": false, "readable": true, "passengers": [{"name": "Adebayo Tunde Okafor", "dateOfBirth": null}, {"name": "Grace Eze", "dateOfBirth": "1990-04-12"}]}`;
 
 const NOT_A_NOTE: NoteParseResult = { isNote: false, readable: false, passengers: [] };
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
-export async function parseNoteImage(buffer: Buffer, mimeType: string): Promise<NoteParseResult> {
+/**
+ * bookingPages: "X" was asked on this image, so the names on a booking page
+ * are given too. Without it a booking page is not a name list: the passenger
+ * part of one, with no PNR in view, passed the ticket check as "not a ticket"
+ * and the bot posted its names unasked (TDIS, 2026-12-24).
+ */
+export async function parseNoteImage(buffer: Buffer, mimeType: string, opts: { bookingPages?: boolean } = {}): Promise<NoteParseResult> {
   const raw = await visionJsonCompletion(EXTRACTION_PROMPT, [`data:${mimeType};base64,${buffer.toString("base64")}`]);
-  let parsed: { isNote?: unknown; readable?: unknown; passengers?: unknown };
+  let parsed: { isNote?: unknown; bookingPage?: unknown; readable?: unknown; passengers?: unknown };
   try {
     parsed = JSON.parse(raw);
   } catch {
     return NOT_A_NOTE;
   }
   if (parsed.isNote !== true) return NOT_A_NOTE;
+  if (parsed.bookingPage === true && !opts.bookingPages) return NOT_A_NOTE;
 
   const seen = new Set<string>();
   const passengers: NoteParseResult["passengers"] = [];
