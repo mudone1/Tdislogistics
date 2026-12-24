@@ -23,6 +23,7 @@ import { inTurn } from "../../src/modules/travel-assistant/search/airpeace/AirPe
 import { createHash } from "crypto";
 import { finishCraneChange, rescheduleCraneTicket } from "../../src/modules/travel-assistant/booking/crane/CraneReschedule";
 import { fetchCraneBalance, fetchCraneMcoFile } from "../../src/modules/sales-reporting/fetch/craneMcoFile";
+import { fetchOverlandBalance } from "../../src/modules/sales-reporting/fetch/overlandBalance";
 import { refusedLogin, storedSignIn, takeRefusedLogins } from "../../src/modules/travel-assistant/booking/airpeace/sessionStore";
 import { generateReport } from "../../src/modules/sales-reporting/reporting/ReportGenerator";
 import { staffSection } from "../../src/modules/sales-reporting/reporting/staffSection";
@@ -872,6 +873,10 @@ const VARS_BALANCE_AIRLINES = [
   { login: "ENUGU", reader: "ENUGU", name: "Enugu Air" },
   { login: "XEJET", reader: "XEJET", name: "XeJet" },
 ] as const;
+// Overland Airways (TDIS, 2026-12-24): its own agent site in Edge; in the
+// balance update only once someone has saved an Overland login.
+const OVERLAND = "OVERLAND";
+const hasBalanceReader = (airline: string) => isCraneAirline(airline) || airline === OVERLAND || VARS_BALANCE_AIRLINES.some((a) => a.login === airline);
 /**
  * One airline's balance, read from its agent site and saved to the back
  * office Airlines tab (TDIS, 2026-12-23). United (USF) is read but not saved:
@@ -906,6 +911,8 @@ async function readAndSaveBalance(airline: string): Promise<number> {
           // A free login runs beside bookings; a busy one waits its turn.
           const lane = free ? `${airline}:balance:${login.username.toUpperCase()}` : airline;
           amount = await withinLimit(inTurn(() => whileBusy(airline, login.username, () => fetchCraneBalance(airline, login)), 2 * 60_000, lane), airline);
+        } else if (airline === OVERLAND) {
+          amount = await withinLimit(inTurn(() => fetchOverlandBalance(login), 2 * 60_000, `${OVERLAND}:balance`), airline);
         } else {
           const v = VARS_BALANCE_AIRLINES.find((a) => a.login === airline)!;
           const result = await withinLimit(inTurn(() => ConnectorRegistry.create(v.reader).runFullSync(login, runId), 3 * 60_000, `${v.reader}:balance`), airline);
@@ -945,7 +952,7 @@ interface OrderedLogin {
   off: boolean; // its owner signed out
 }
 async function loginsInOrder(airline: string): Promise<OrderedLogin[]> {
-  if (!isCraneAirline(airline) && !VARS_BALANCE_AIRLINES.some((a) => a.login === airline)) throw new Error(`no balance reader for ${airline}`);
+  if (!hasBalanceReader(airline)) throw new Error(`no balance reader for ${airline}`);
   const creds = (await UserCredentialRepository.listByAirline(airline as never))
     .filter((c) => c.encryptedUsername && c.encryptedPassword)
     .sort((a, b) => +b.updatedAt - +a.updatedAt);
@@ -972,6 +979,7 @@ function balanceUpdateText(): Promise<string> {
     const all = [
       ...CRANE_AIRLINES.filter(isCraneAirline).map((a) => ({ airline: a as string, name: CRANE_PORTALS[a].name })),
       ...VARS_BALANCE_AIRLINES.map((v) => ({ airline: v.login as string, name: v.name })),
+      ...((await UserCredentialRepository.listByAirline(OVERLAND as never).catch(() => [])).length ? [{ airline: OVERLAND, name: "Overland" }] : []),
     ];
     for (const { airline, name } of all) {
       try {
@@ -997,7 +1005,7 @@ function balanceUpdateText(): Promise<string> {
 const balanceRefresh = new Map<string, { running: boolean; again: boolean }>();
 app.post("/internal/balance/refresh", (req, res) => {
   const airline = String((req.body ?? {}).airline ?? "").toUpperCase();
-  if (!isCraneAirline(airline) && !VARS_BALANCE_AIRLINES.some((v) => v.login === airline)) {
+  if (!hasBalanceReader(airline)) {
     res.status(400).json({ error: `no balance reader for "${airline}"` });
     return;
   }

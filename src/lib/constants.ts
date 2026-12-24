@@ -3,7 +3,8 @@ import type { Airline, AppUser, SystemSettings } from "./types";
 export const AIRLINES: Airline[] = [
   { name: "Air Peace", code: "P4", url: "https://book-airpeace.crane.aero/", color: "#003087", abbr: "AP" },
   { name: "Aero Contractors", code: "NG", url: "https://flyaero.crane.aero/", color: "#cc0000", abbr: "AE" },
-  { name: "NG Eagle", code: "NGE", url: "https://book-ngeagle.crane.aero/", color: "#006400", abbr: "NGE" },
+  // Overland in NG Eagle's place (TDIS, 2026-12-24).
+  { name: "Overland Airways", code: "OF", url: "https://www.overlandairways.com/", color: "#1d3f8f", abbr: "OF" },
   { name: "Ibom Air", code: "Z9", url: "https://book-ibomair.crane.aero/", color: "#0057a8", abbr: "IA" },
   { name: "Arik Air", code: "W3", url: "https://arikair.crane.aero/", color: "#cc0000", abbr: "WK" },
   { name: "XE Jet", code: "XE", url: "https://booking.xejet.com/vars/public/CustomerPanels/AgentLoginBS.aspx", color: "#1a1a2e", abbr: "XE" },
@@ -19,6 +20,7 @@ export const AIRLINES: Airline[] = [
 export const AIRLINE_LOGO_MAP: Record<string, string> = {
   P4: "/airline-logos/p4_logo.svg",
   NGE: "/airline-logos/nge_logo.svg",
+  OF: "/airline-logos/overland_logo.png",
   NG: "/airline-logos/aero.png",
   Z9: "/airline-logos/z9_logo.svg",
   W3: "/airline-logos/w3_logo.svg",

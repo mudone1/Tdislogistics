@@ -20,6 +20,7 @@ const CODE_TO_AIRLINE_KEY: Record<string, string> = {
   P4: "AIRPEACE",
   NG: "AERO",
   NGE: "NGEAGLE",
+  OF: "OVERLAND",
   Z9: "IBOM",
   W3: "ARIK",
   XE: "XEJET",
