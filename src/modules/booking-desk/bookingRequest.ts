@@ -140,6 +140,18 @@ export function titleFromGender(gender: unknown): string | null {
   return null;
 }
 
+/**
+ * The title written right before this passenger's name. The AI once left out
+ * "Miss Angel Osumade"'s, and the group was asked for it (TDIS, 2026-12-24).
+ */
+export function titleBeforeName(p: Record<string, unknown>, text: string): string | null {
+  const name = cleanName(p.fullName) || [cleanName(p.firstName), cleanName(p.lastName)].filter(Boolean).join(" ");
+  const words = name.split(" ").filter(Boolean).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  if (!words.length) return null;
+  const m = new RegExp(`(?:^|[^\\p{L}])(mr|mrs|ms|miss|master|mstr|dr|doctor)[.*_:]*\\s+[*_]*${words.join("\\s+")}(?![\\p{L}])`, "iu").exec(text);
+  return m ? normalizeTitle(m[1]) : null;
+}
+
 function cleanName(raw: unknown): string {
   return typeof raw === "string" ? raw.trim().replace(/\s+/g, " ") : "";
 }
@@ -200,7 +212,7 @@ export async function readBookingRequest(text: string): Promise<BookingRequest> 
   const passengers = aiPassengers
     .map((p) => p as Record<string, unknown>)
     .map((p) => ({
-      ...honorificIntoName({ title: normalizeTitle(p.title) ?? titleFromGender(p.gender), rawTitle: p.title, ...nameBoxes(p, airline, text) }),
+      ...honorificIntoName({ title: titleBeforeName(p, text) ?? normalizeTitle(p.title) ?? titleFromGender(p.gender), rawTitle: p.title, ...nameBoxes(p, airline, text) }),
       gender: p.gender,
       dob: typeof p.dateOfBirth === "string" && /^\d{4}-\d{2}-\d{2}$/.test(p.dateOfBirth) ? p.dateOfBirth : null,
     }))

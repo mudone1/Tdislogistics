@@ -1289,7 +1289,10 @@ describe("passengers in different cabins: a booking each (TDIS, 2026-12-20)", ()
     const { say, roomSay, sent, booked, api } = splitSetup(both);
     await say(text);
     expect((api.read as ReturnType<typeof vi.fn>).mock.calls[0][5]).toEqual({ text: text.slice(2) });
-    expect(sent.filter((s) => s.chatId === GROUP).map((s) => s.text)).toEqual(["Copy"]);
+    expect(sent.filter((s) => s.chatId === GROUP).map((s) => s.text)).toEqual([
+      "Copy",
+      "This is 2 bookings:\n\n1. Business class: Mr Elijah Friday\n\n2. Economy: Ms Oluwatosin AKINBO\n\nI will do them one after the other. No need to send them again.",
+    ]);
     await roomSay("1");
     await roomSay("1");
     expect(booked()).toEqual(["UNITED BUSINESS Friday 12:00 u-florence", "UNITED ECONOMY AKINBO 12:00 u-mohammed"]);

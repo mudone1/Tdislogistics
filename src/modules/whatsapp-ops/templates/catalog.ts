@@ -1401,6 +1401,18 @@ export const TEMPLATES: TemplateDef[] = [
     "defaultText": "*Kindly confirm availability and advise issuance. This ticket will time out in less than 5 minutes if not issued.*"
   },
   {
+    "key": "desk.several_bookings",
+    "group": "Booking desk (B, R, open tkt)",
+    "audience": "Customers & staff",
+    "label": "One message, several bookings",
+    "description": "The passengers are in different cabins, so each cabin is a booking of its own.",
+    "placeholders": [
+      { "name": "count", "required": false, "sample": "2", "description": "how many bookings" },
+      { "name": "bookings", "required": true, "sample": "1. Business class: Miss Dorcas Fapson\n\n2. Economy: Miss Olushola Ijanusi", "description": "each cabin with its passengers" }
+    ],
+    "defaultText": "This is {count} bookings:\n\n{bookings}\n\nI will do them one after the other. No need to send them again."
+  },
+  {
     "key": "desk.multi_city_stopped",
     "group": "Booking desk (B, R, open tkt)",
     "audience": "Customers & staff",

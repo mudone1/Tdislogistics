@@ -124,3 +124,9 @@ describe("one booking per cabin (TDIS, 2026-12-20)", () => {
     expect(await readCabinRequests({ text: MESSAGE, changes: ["United Mr Musa Bello"] }, read)).toBeNull();
   });
 });
+
+it("the cabin in brackets after each name: business one, economy two (TDIS, 2026-12-24)", () => {
+  const cut = splitCabins("Lagos to abuja today\nArik 4:40pm\nMiss Dorcas Fapson -(BUSINESS CLASS)\n\nMiss Olushola Ijanusi -(ECONOMY)\n\nMiss Angel Osumade -(ECONOMY)")!;
+  expect(cut.shared).toContain("Arik 4:40pm");
+  expect(cut.sections.map((s) => s.cabin)).toEqual(["BUSINESS", "ECONOMY", "ECONOMY"]);
+});

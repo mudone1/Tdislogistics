@@ -226,3 +226,24 @@ describe("the airline read as a passenger (TDIS, 2026-12-23)", () => {
     expect(r.passengers).toHaveLength(2);
   });
 });
+
+describe("a title written before the name (TDIS, 2026-12-24)", () => {
+  const text = "B\nLagos to abuja today\nArik 4:40pm\n\nMiss Olushola Ijanusi -(ECONOMY)\n\nMiss Angel Osumade -(ECONOMY)\n08052270000\nname@example.com";
+
+  it("is used even when the AI leaves it out", async () => {
+    const { jsonCompletion } = jest.requireMock<{ jsonCompletion: jest.Mock }>("@/modules/travel-assistant/ai/llmClient");
+    const passengers = [{ title: "Miss", fullName: "Olushola Ijanusi", gender: null }, { title: null, fullName: "Angel Osumade", gender: null }];
+    jsonCompletion.mockResolvedValueOnce(JSON.stringify({ airline: "Arik", origin: "LOS", destination: "ABV", date: "2099-12-24", time: "4:40pm", passengers, phone: "08052270000", email: "name@example.com" }) as never);
+    const { readBookingRequest } = await import("../bookingRequest");
+    const req = await readBookingRequest(text);
+    expect(req.passengers.map((p) => p.title)).toEqual(["Miss", "Miss"]);
+    expect(missingDetails(req)).toEqual([]);
+  });
+
+  it("belongs to that passenger only", async () => {
+    const { titleBeforeName } = await import("../bookingRequest");
+    expect(titleBeforeName({ fullName: "Angel Osumade" }, "Mr John Obi\nAngel Osumade")).toBeNull();
+    expect(titleBeforeName({ fullName: "Angel Osumade" }, "Mr John Obi, *Mrs. ANGEL  OSUMADE*")).toBe("Mrs");
+    expect(titleBeforeName({ fullName: "Angel" }, "Miss Angela Osumade")).toBeNull();
+  });
+});

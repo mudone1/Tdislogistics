@@ -952,6 +952,12 @@ export class BookingDesk {
       byLeg &&
       requests.length <= 4 &&
       requests.every((r) => r.airline && ONE_PNR_MULTI_CITY.has(r.airline) && r.airline === requests[0]!.airline && (r.cabin ?? "ECONOMY") === (requests[0]!.cabin ?? "ECONOMY") && samePeople(r, requests[0]!));
+    // Said at once: only one is asked about at a time, and the group took the
+    // other for forgotten and sent it again, which dropped the first (TDIS, 2026-12-24).
+    if (!byLeg) {
+      const bookings = requests.map((r, i) => `${i + 1}. ${cabinLabel(r.cabin)}: ${r.passengers.map((p) => passengerLine({ ...r, passengers: [p] })).join(", ")}`).join("\n\n");
+      await this.io.sendText(req.chatId, say("desk.several_bookings", { count: requests.length, bookings }));
+    }
     const joined: JoinedLegs | null = together ? { picks: [], total: requests.length, failed: false } : null;
     const started = requests.map((r, i) => {
       const part: DeskRequest = { ...req, id: this.nextId++, stage: "reading", part: r, details: r, byLeg, joined: joined ? { group: joined, index: i } : undefined, timer: null, followUp: undefined, usf: req.usf && r.airline === "UNITED" ? true : undefined };
