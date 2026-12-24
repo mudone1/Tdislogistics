@@ -292,6 +292,7 @@ interface DeskRequest {
   // On an airline that holds every journey on one PNR: the journeys' flights
   // are picked one by one, then booked together (TDIS, 2026-12-21).
   joined?: { group: JoinedLegs; index: number };
+  partly?: boolean; // some passengers are held already: details has only the others (TDIS, 2026-12-24)
   soldOutTimes?: string[]; // book: times found sold out while booking (ValueJet "CHECK ITIN/PAX")
   // Stage "cabin": what the group was offered: another class (one-way), or
   // only the leg that has seats (round trip). 1 books it, 2 disregards.
@@ -598,16 +599,31 @@ function formatDate(iso: string | null): string {
 
 /**
  * The first `seats` passengers who need a seat, plus the infants that can go
- * on their adults' laps (one per adult). Infants never take a seat.
+ * on their adults' laps (one per adult). Infants never take a seat. With two
+ * adults or more, an adult is kept for the ones left (a child can't be booked alone).
  */
 export function takeSeats<P extends { type?: "CHILD" | "INFANT" }>(passengers: P[], seats: number): { group: P[]; left: P[] } {
   const seated = passengers.filter((p) => p.type !== "INFANT");
   const infants = passengers.filter((p) => p.type === "INFANT");
-  const takenSeated = seated.slice(0, Math.max(0, seats));
+  const grown = seated.filter((p) => !p.type);
+  let takenSeated = seated.slice(0, Math.max(0, seats));
+  if (seats > 0 && seats < seated.length && grown.length > 1) {
+    const withThem = grown.slice(0, Math.min(seats, grown.length - 1));
+    takenSeated = [...withThem, ...seated.filter((p) => p.type).slice(0, seats - withThem.length)];
+  }
   const adults = takenSeated.filter((p) => !p.type).length;
   const takenInfants = infants.slice(0, adults);
   const taken = new Set<P>([...takenSeated, ...takenInfants]);
   return { group: passengers.filter((p) => taken.has(p)), left: passengers.filter((p) => !taken.has(p)) };
+}
+
+/**
+ * The most passengers on one booking: two on United's premium and business,
+ * whose cheap seats aren't given to a bigger party (TDIS, 2026-12-24).
+ */
+export function mostPerBooking(d: Pick<DeskRequestDetails, "airline" | "cabin" | "returnCabin" | "returnDate">): number {
+  const high = (c: string | null | undefined) => !!c && c !== "ECONOMY";
+  return d.airline === "UNITED" && (high(d.cabin) || (!!d.returnDate && high(d.returnCabin))) ? 2 : Infinity;
 }
 
 /** The same travellers, whatever the order of each one's names. */
@@ -879,6 +895,7 @@ export class BookingDesk {
       timer: null,
       reminders: 0,
       offer: undefined,
+      ...(req.partly ? { part: req.details! } : {}), // never the ones already held
       soldOutTimes: [...(req.soldOutTimes ?? []), req.flight!.departureTime],
     };
     const current = this.byChat.get(req.chatId);
@@ -1759,12 +1776,30 @@ export class BookingDesk {
    * readjust the request.
    */
   private async bookAll(req: DeskRequest, login: DeskLogin): Promise<void> {
+    const everyone = req.details!.passengers.length;
+    const most = mostPerBooking(req.details!);
     let rest = req.details!.passengers;
+    let seats = most; // how many the next booking takes
     let split = false; // once split, every screenshot says how many it holds (TDIS, 2026-12-22)
+    const names = () => rest.map((p) => `${p.firstName} ${p.lastName}`).join(", ");
     while (rest.length > 0) {
-      const outcome = await this.bookGroup(req, login, rest, split);
-      if (outcome === "done" || outcome === "failed") {
+      const { group, left } = takeSeats(rest, seats);
+      if (left.length > 0) split = true;
+      const outcome = await this.bookGroup(req, login, group, split);
+      if (outcome === "done") {
+        rest = left;
+        seats = most;
+        // From here on the request is only about the others, so "reset" or
+        // another time never books the ones already held again.
+        if (rest.length > 0) {
+          req.details = { ...req.details!, passengers: rest };
+          req.partly = true;
+        } else if (req.watch) this.watcher?.remove(req.watch.id);
+        continue;
+      }
+      if (outcome === "failed") {
         // Failed for another reason: the control room has it, nothing is tried again by itself.
+        if (rest.length < everyone) await this.toControlRoom(`${req.group}: the other passengers are held. Not booked yet: ${names()}.`);
         if (req.watch) this.watcher?.remove(req.watch.id);
         return;
       }
@@ -1779,26 +1814,21 @@ export class BookingDesk {
           outcome.count > 0
             ? `Only ${outcome.count} passenger${outcome.count === 1 ? "" : "s"} available on ${cabin} on this flight.`
             : `No ${cabin} seats left on this flight.`;
-        const notBooked = rest.length < req.details!.passengers.length ? `\nNot booked yet: ${rest.map((p) => `${p.firstName} ${p.lastName}`).join(", ")}.` : "";
+        const notBooked = rest.length < everyone ? `\nNot booked yet: ${names()}.` : "";
         await this.tell(req, say("desk.cabin_short", { head, not_booked: notBooked }));
         return;
       }
       // split: book the ones that fit on the cheapest fare, then go on with the rest.
       // No "booking the N first" message any more (TDIS, 2026-12-22): the bookings
       // go on until everyone is booked, each screenshot with its own count.
-      const { group, left } = takeSeats(rest, outcome.count);
-      split = true;
-      const first = await this.bookGroup(req, login, group, true);
-      if (first !== "done") {
-        if (req.watch) {
-          if (first === "failed") this.watcher?.remove(req.watch.id);
-          else await this.watchOn(req, rest, first);
-          return;
-        }
-        if (first !== "failed") await this.toControlRoom(say("desk.seats_changed", { group: req.group }));
+      // Always fewer than were just tried, so it can't go round and round.
+      const tried = group.filter((p) => p.type !== "INFANT").length;
+      seats = Math.min(outcome.count, tried - 1);
+      if (seats < 1) {
+        await this.toControlRoom(say("desk.seats_changed", { group: req.group }));
         return;
       }
-      rest = left;
+      split = true;
     }
   }
 

@@ -184,6 +184,8 @@ export interface BookOnHoldRequest {
   // array's type breakdown (lead passenger always counts as one ADULT)
   // before Search runs.
   additionalPassengers?: AdditionalBookOnHoldPassenger[];
+  // The booking desk only: it books the rest when SeatsShortError says how many go first (seatsAtSinglePrice).
+  splitForPrice?: boolean;
   // First name of the staff whose login is used (ValueJet terminal RF line).
   receivedFrom?: string;
 }
@@ -488,6 +490,176 @@ export function withCarriedSessionId(targetUrl: string, currentPageUrl: string):
   return url.toString();
 }
 
+type PassengerCounts = { adults: number; children: number; infants: number };
+type LegFare = { amount: number; seats: number | null; plan: ReturnType<typeof seatPlan> };
+
+const multiCityOf = (request: BookOnHoldRequest) => (request.legs && request.legs.length > 1 ? request.legs : null);
+const legCountOf = (request: BookOnHoldRequest) => multiCityOf(request)?.length ?? (request.returnDate ? 2 : 1);
+const flightTimeOf = (request: BookOnHoldRequest, leg: number) => {
+  const multiCity = multiCityOf(request);
+  return multiCity ? (multiCity[leg]?.time ?? undefined) : leg === 0 ? request.preferredDepartureTime : request.preferredReturnTime;
+};
+
+/**
+ * How many passengers to book first at the price one passenger gets, or null
+ * when everyone gets it (TDIS, 2026-12-24). These sites show a party the
+ * cheapest fare with room for all of it: with one ₦190,001 seat left, two
+ * passengers are shown ₦220,001 each and the cheap seat isn't mentioned.
+ * single / party: each way's fare for one passenger and for everyone.
+ */
+export function seatsAtSinglePrice(single: { amount: number; seats: number | null }[], party: { amount: number }[], needed: number): number | null {
+  const dearer = single.filter((s, i) => s.amount > 0 && s.amount < (party[i]?.amount ?? 0));
+  if (needed < 2 || single.length !== party.length || dearer.length === 0) return null;
+  return Math.max(1, Math.min(needed - 1, ...dearer.map((s) => s.seats ?? needed - 1)));
+}
+
+/** Fills in the search form (already open) and waits for the flights. */
+export async function searchTrip(page: import("playwright").Page, request: BookOnHoldRequest, counts: PassengerCounts, logTag: string): Promise<void> {
+  const multiCity = multiCityOf(request);
+  if (multiCity) {
+    await searchMultiCity(page, multiCity, counts, logTag);
+  } else {
+  console.log(`[${logTag}] searching ${request.origin}->${request.destination}`);
+  await page.locator("#Origin").selectOption((await airportInList(page, "#Origin", request.origin)) ?? request.origin);
+  await page.locator("#Destination").selectOption((await airportInList(page, "#Destination", request.destination)) ?? request.destination);
+  // The Return/One Way control is a Bootstrap .btn-check radio — its
+  // <label> sits visually on top and intercepts pointer events, so a
+  // plain click() fails Playwright's actionability check (confirmed via
+  // a real run against Enugu Air: "label ... intercepts pointer events").
+  // Same fix already proven for this exact control in
+  // VarsFlightSearch.ts's "One Way" button.
+  await page.locator(request.returnDate ? "#ReturnTrip1" : "#ReturnTrip2").evaluate((el) => {
+    const input = el as HTMLInputElement;
+    input.checked = true;
+    input.dispatchEvent(new Event("click", { bubbles: true }));
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+
+  await page.evaluate(
+    ({ dep, ret }) => {
+      const w = window as unknown as { $: (sel: string) => { datepicker: (op: string, d: Date) => void } };
+      w.$("#departuredate").datepicker("setDate", new Date(dep.y, dep.m, dep.d));
+      if (ret) w.$("#returndate").datepicker("setDate", new Date(ret.y, ret.m, ret.d));
+    },
+    {
+      dep: dateParts(request.departureDate),
+      ret: request.returnDate ? dateParts(request.returnDate) : null,
+    }
+  );
+
+  await setPassengerCounts(page, counts, logTag);
+
+  // Two different search-form URLs across VARS deployments use two
+  // different submit controls for the exact same #Origin/#Destination/
+  // #departuredate form fields: CustomerPanels/requirementsBS.aspx has a
+  // "Continue" button, while the real agent-portal entry point
+  // (Dashboard.aspx -> "Standard Booking" -> agentSearch.aspx — the one
+  // that actually surfaces the password-gated "Book Now, Pay Later"
+  // accordion below, confirmed live) has a "#refineSearchButton" instead.
+  const refineButton = page.locator("#refineSearchButton");
+  if (await refineButton.count().catch(() => 0)) {
+    await refineButton.first().click();
+  } else {
+    await page
+      .locator('button, a, input[type="submit"], input[type="button"]')
+      .filter({ hasText: /^continue$/i })
+      .first()
+      .click();
+  }
+  await page.waitForURL(/FlightCal\.aspx/i, { timeout: 20000 }).catch(() => {
+    /* some VARS deployments don't change the URL for this step — proceed and let the panel wait below fail loudly if it truly didn't navigate */
+  });
+  }
+
+  // Was a flat 15s with no diagnostic on failure — confirmed live (a real
+  // "Lagos to Abuja tomorrow" search) that this is genuinely too tight
+  // under real portal latency, and the failure carried zero page-state
+  // info to root-cause from (just Playwright's own generic timeout
+  // text). Raised to match the other multi-step-search waits in this
+  // file (20-30s), and now dumps page state into the thrown error same
+  // as every other failure point fixed this session.
+  await page
+    .locator(".tab-pane.active .flt-panel")
+    .first()
+    .waitFor({ state: "visible", timeout: 30000 })
+    .catch(async (err) => {
+      const diagnostic = await page.evaluate(() => ({
+        url: window.location.href,
+        tabPaneCount: document.querySelectorAll(".tab-pane").length,
+        activeTabPaneCount: document.querySelectorAll(".tab-pane.active").length,
+        bodyText: document.body.innerText.replace(/\s+/g, " ").trim().slice(0, 1200),
+      }));
+      console.error(`[${logTag}] flight results panel never appeared. DIAGNOSTIC: ${JSON.stringify(diagnostic)}`);
+      throw new Error(
+        `Flight results never appeared after searching ${request.origin}->${request.destination}. Page state: ${JSON.stringify(diagnostic).slice(0, 1200)}`
+      );
+    });
+}
+
+/** The cabin to book each way for this many seats, with its fares and seat plans; nothing is picked yet. */
+export async function tripFares(page: import("playwright").Page, request: BookOnHoldRequest, config: Pick<VarsAirlineBookingConfig, "logTag" | "premiumFirst" | "businessBeforeFirst">, seatsNeeded: number) {
+  const { logTag } = config;
+  const multiCity = multiCityOf(request);
+  const legCount = legCountOf(request);
+  const timeFor = (leg: number) => flightTimeOf(request, leg);
+  const total = (fares: LegFare[]) => fares.reduce((n, f) => n + f.amount, 0);
+  const resolveCabin = async (cabinClass: BookOnHoldRequest["cabinClass"], legs: number[]) => {
+    // First class is a business-cabin fare (fareCabin); only XeJet tells them apart.
+    const asked: CabinName =
+      cabinClass === "PREMIUM" || cabinClass === "BUSINESS" ? cabinClass : cabinClass === "FIRST" ? "BUSINESS" : "ECONOMY";
+    // XeJet: business asked takes business fares, first class only when the
+    // flight has no business; first asked takes first class, business when
+    // the flight has no first class.
+    const preferred: FareBand = cabinClass === "FIRST" ? "FIRST_ONLY" : "BUSINESS_ONLY";
+    const fallback: FareBand = preferred === "FIRST_ONLY" ? "BUSINESS_ONLY" : "FIRST_ONLY";
+    let band: FareBand | undefined = asked === "BUSINESS" && config.businessBeforeFirst ? preferred : undefined;
+    let found: LegFare[] = []; // of the plans last looked up
+    const plansFor = async (c: CabinName, b = band) => {
+      found = [];
+      for (const leg of legs) {
+        const { amount, seats, plan } = await selectCheapestFare(page, leg, c, timeFor(leg), logTag, seatsNeeded, true, b);
+        found.push({ amount, seats, plan });
+      }
+      return found.map((f) => f.plan);
+    };
+    let cabin = asked;
+    let plans;
+    if (band) {
+      plans = await plansFor("BUSINESS");
+      const own = found;
+      if (plans.some((p) => p.kind === "cabin")) {
+        const other = await plansFor("BUSINESS", fallback);
+        if (other.every((p) => p.kind !== "cabin")) {
+          band = fallback;
+          plans = other;
+        } else found = own;
+      }
+      console.log(`[${logTag}] ${cabinClass === "FIRST" ? "first class" : "business"} asked: booking ${band === "FIRST_ONLY" ? "first class" : "business"}`);
+    } else if (asked !== "ECONOMY" && config.premiumFirst) {
+      const premium = await plansFor("PREMIUM");
+      const premiumFares = found;
+      const business = await plansFor("BUSINESS");
+      cabin = chooseCabin(asked, true, premium, business, { premium: total(premiumFares), business: total(found) });
+      plans = cabin === "PREMIUM" ? premium : business;
+      if (cabin === "PREMIUM") found = premiumFares;
+      console.log(`[${logTag}] ${asked.toLowerCase()} asked: booking ${cabin.toLowerCase()}`);
+    } else {
+      plans = await plansFor(cabin);
+    }
+    return { cabin, band, plans, fares: found };
+  };
+  const allLegs = Array.from({ length: legCount }, (_, i) => i);
+  const ownReturnCabin = !multiCity && legCount === 2 && request.returnCabinClass && request.returnCabinClass !== request.cabinClass ? request.returnCabinClass : null;
+  // Premium or business, whichever each way has: one way may have only the other.
+  const eachWay = !multiCity && legCount === 2 && (!!ownReturnCabin || (!!config.premiumFirst && !!request.cabinClass && request.cabinClass !== "ECONOMY"));
+  const resolved = eachWay
+    ? [await resolveCabin(request.cabinClass, [0]), await resolveCabin(ownReturnCabin ?? request.cabinClass, [1])]
+    : [await resolveCabin(request.cabinClass, allLegs)];
+  if (eachWay) console.log(`[${logTag}] outbound ${resolved[0]!.cabin.toLowerCase()}, return ${resolved[1]!.cabin.toLowerCase()}`);
+  const forLeg = (leg: number) => (eachWay ? resolved[leg]! : resolved[0]!);
+  return { resolved, forLeg, fares: resolved.flatMap((r) => r.fares) };
+}
+
 export async function bookVarsPlatformOnHold(
   credentials: BookOnHoldCredentials,
   request: BookOnHoldRequest,
@@ -542,88 +714,27 @@ export async function bookVarsPlatformOnHold(
     const childrenCount = request.additionalPassengers?.filter((p) => p.type === "CHILD").length ?? 0;
     const infantsCount = request.additionalPassengers?.filter((p) => p.type === "INFANT").length ?? 0;
     const totalPassengers = 1 + extraAdults + childrenCount + infantsCount;
-    const multiCity = request.legs && request.legs.length > 1 ? request.legs : null;
-    if (multiCity) {
-      await searchMultiCity(page, multiCity, { adults: 1 + extraAdults, children: childrenCount, infants: infantsCount }, logTag);
-    } else {
-    console.log(`[${logTag}] searching ${request.origin}->${request.destination}`);
-    await page.locator("#Origin").selectOption((await airportInList(page, "#Origin", request.origin)) ?? request.origin);
-    await page.locator("#Destination").selectOption((await airportInList(page, "#Destination", request.destination)) ?? request.destination);
-    // The Return/One Way control is a Bootstrap .btn-check radio — its
-    // <label> sits visually on top and intercepts pointer events, so a
-    // plain click() fails Playwright's actionability check (confirmed via
-    // a real run against Enugu Air: "label ... intercepts pointer events").
-    // Same fix already proven for this exact control in
-    // VarsFlightSearch.ts's "One Way" button.
-    await page.locator(request.returnDate ? "#ReturnTrip1" : "#ReturnTrip2").evaluate((el) => {
-      const input = el as HTMLInputElement;
-      input.checked = true;
-      input.dispatchEvent(new Event("click", { bubbles: true }));
-      input.dispatchEvent(new Event("change", { bubbles: true }));
-    });
-
-    await page.evaluate(
-      ({ dep, ret }) => {
-        const w = window as unknown as { $: (sel: string) => { datepicker: (op: string, d: Date) => void } };
-        w.$("#departuredate").datepicker("setDate", new Date(dep.y, dep.m, dep.d));
-        if (ret) w.$("#returndate").datepicker("setDate", new Date(ret.y, ret.m, ret.d));
-      },
-      {
-        dep: dateParts(request.departureDate),
-        ret: request.returnDate ? dateParts(request.returnDate) : null,
+    const multiCity = multiCityOf(request);
+    const counts = { adults: 1 + extraAdults, children: childrenCount, infants: infantsCount };
+    // More than one adult: the price for one passenger first, with its seats
+    // (seatsAtSinglePrice). A look only: when it fails, the booking goes on.
+    // A lone adult's children can't be booked apart, so they aren't looked at.
+    let single: LegFare[] | null = null;
+    if (request.splitForPrice && extraAdults > 0) {
+      const form = page.url();
+      try {
+        await searchTrip(page, request, { adults: 1, children: 0, infants: 0 }, logTag);
+        single = (await tripFares(page, request, config, 1)).fares;
+      } catch (err) {
+        console.warn(`[${logTag}] couldn't look up the price for one passenger, going on:`, err instanceof Error ? err.message.slice(0, 300) : err);
       }
-    );
-
-    await setPassengerCounts(page, { adults: 1 + extraAdults, children: childrenCount, infants: infantsCount }, logTag);
-
-    // Two different search-form URLs across VARS deployments use two
-    // different submit controls for the exact same #Origin/#Destination/
-    // #departuredate form fields: CustomerPanels/requirementsBS.aspx has a
-    // "Continue" button, while the real agent-portal entry point
-    // (Dashboard.aspx -> "Standard Booking" -> agentSearch.aspx — the one
-    // that actually surfaces the password-gated "Book Now, Pay Later"
-    // accordion below, confirmed live) has a "#refineSearchButton" instead.
-    const refineButton = page.locator("#refineSearchButton");
-    if (await refineButton.count().catch(() => 0)) {
-      await refineButton.first().click();
-    } else {
-      await page
-        .locator('button, a, input[type="submit"], input[type="button"]')
-        .filter({ hasText: /^continue$/i })
-        .first()
-        .click();
+      await page.goto(form, { waitUntil: "domcontentloaded" });
     }
-    await page.waitForURL(/FlightCal\.aspx/i, { timeout: 20000 }).catch(() => {
-      /* some VARS deployments don't change the URL for this step — proceed and let the panel wait below fail loudly if it truly didn't navigate */
-    });
-    }
+    await searchTrip(page, request, counts, logTag);
 
     // --- Fare selection: cheapest of the two given classbands, per leg ---
     // Multi-city: one leg per journey, shown like a round trip's (confirmed on the public Enugu Air site, 2026-12-21).
-    const legCount = multiCity ? multiCity.length : request.returnDate ? 2 : 1;
-    // Was a flat 15s with no diagnostic on failure — confirmed live (a real
-    // "Lagos to Abuja tomorrow" search) that this is genuinely too tight
-    // under real portal latency, and the failure carried zero page-state
-    // info to root-cause from (just Playwright's own generic timeout
-    // text). Raised to match the other multi-step-search waits in this
-    // file (20-30s), and now dumps page state into the thrown error same
-    // as every other failure point fixed this session.
-    await page
-      .locator(".tab-pane.active .flt-panel")
-      .first()
-      .waitFor({ state: "visible", timeout: 30000 })
-      .catch(async (err) => {
-        const diagnostic = await page.evaluate(() => ({
-          url: window.location.href,
-          tabPaneCount: document.querySelectorAll(".tab-pane").length,
-          activeTabPaneCount: document.querySelectorAll(".tab-pane.active").length,
-          bodyText: document.body.innerText.replace(/\s+/g, " ").trim().slice(0, 1200),
-        }));
-        console.error(`[${logTag}] flight results panel never appeared. DIAGNOSTIC: ${JSON.stringify(diagnostic)}`);
-        throw new Error(
-          `Flight results never appeared after searching ${request.origin}->${request.destination}. Page state: ${JSON.stringify(diagnostic).slice(0, 1200)}`
-        );
-      });
+    const legCount = legCountOf(request);
     await reportStage("FLIGHT_FOUND");
     // Summed as a FALLBACK total — the hold's own confirmation page doesn't
     // always show a "Total Payable" line the same way the actual payment
@@ -636,66 +747,17 @@ export async function bookVarsPlatformOnHold(
     // SeatsShortError). Every leg is checked for seats before any fare is
     // picked, so a short return stops the booking before the outbound is held.
     const seatsNeeded = 1 + (request.additionalPassengers ?? []).filter((p) => p.type !== "INFANT").length;
-    const timeFor = (leg: number) =>
-      multiCity ? (multiCity[leg]?.time ?? undefined) : leg === 0 ? request.preferredDepartureTime : request.preferredReturnTime;
+    const timeFor = (leg: number) => flightTimeOf(request, leg);
     // The cabin to book for these legs, and its seat plans. Each way has its
     // own when the return's cabin differs (TDIS, 2026-12-17).
-    const resolveCabin = async (cabinClass: BookOnHoldRequest["cabinClass"], legs: number[]) => {
-      // First class is a business-cabin fare (fareCabin); only XeJet tells them apart.
-      const asked: CabinName =
-        cabinClass === "PREMIUM" || cabinClass === "BUSINESS" ? cabinClass : cabinClass === "FIRST" ? "BUSINESS" : "ECONOMY";
-      // XeJet: business asked takes business fares, first class only when the
-      // flight has no business; first asked takes first class, business when
-      // the flight has no first class.
-      const preferred: FareBand = cabinClass === "FIRST" ? "FIRST_ONLY" : "BUSINESS_ONLY";
-      const fallback: FareBand = preferred === "FIRST_ONLY" ? "BUSINESS_ONLY" : "FIRST_ONLY";
-      let band: FareBand | undefined = asked === "BUSINESS" && config.businessBeforeFirst ? preferred : undefined;
-      let fare = 0; // of the plans last looked up
-      const plansFor = async (c: CabinName, b = band) => {
-        const out = [];
-        fare = 0;
-        for (const leg of legs) {
-          const found = await selectCheapestFare(page, leg, c, timeFor(leg), logTag, seatsNeeded, true, b);
-          fare += found.amount;
-          out.push(found.plan);
-        }
-        return out;
-      };
-      let cabin = asked;
-      let plans;
-      if (band) {
-        plans = await plansFor("BUSINESS");
-        if (plans.some((p) => p.kind === "cabin")) {
-          const other = await plansFor("BUSINESS", fallback);
-          if (other.every((p) => p.kind !== "cabin")) {
-            band = fallback;
-            plans = other;
-          }
-        }
-        console.log(`[${logTag}] ${cabinClass === "FIRST" ? "first class" : "business"} asked: booking ${band === "FIRST_ONLY" ? "first class" : "business"}`);
-      } else if (asked !== "ECONOMY" && config.premiumFirst) {
-        const premium = await plansFor("PREMIUM");
-        const premiumFare = fare;
-        const business = await plansFor("BUSINESS");
-        cabin = chooseCabin(asked, true, premium, business, { premium: premiumFare, business: fare });
-        plans = cabin === "PREMIUM" ? premium : business;
-        console.log(`[${logTag}] ${asked.toLowerCase()} asked: booking ${cabin.toLowerCase()}`);
-      } else {
-        plans = await plansFor(cabin);
-      }
-      return { cabin, band, plans };
-    };
-    const allLegs = Array.from({ length: legCount }, (_, i) => i);
-    const ownReturnCabin = !multiCity && legCount === 2 && request.returnCabinClass && request.returnCabinClass !== request.cabinClass ? request.returnCabinClass : null;
-    // Premium or business, whichever each way has: one way may have only the other.
-    const eachWay = !multiCity && legCount === 2 && (!!ownReturnCabin || (!!config.premiumFirst && !!request.cabinClass && request.cabinClass !== "ECONOMY"));
-    const resolved = eachWay
-      ? [await resolveCabin(request.cabinClass, [0]), await resolveCabin(ownReturnCabin ?? request.cabinClass, [1])]
-      : [await resolveCabin(request.cabinClass, allLegs)];
-    if (eachWay) console.log(`[${logTag}] outbound ${resolved[0]!.cabin.toLowerCase()}, return ${resolved[1]!.cabin.toLowerCase()}`);
-    const forLeg = (leg: number) => (eachWay ? resolved[leg]! : resolved[0]!);
+    const { resolved, forLeg, fares } = await tripFares(page, request, config, seatsNeeded);
     // A cabin short on either way stops it; splits use the fewest seats of all.
     for (const r of resolved) if (r.plans.some((p) => p.kind === "cabin")) combinePlans(r.plans, r.cabin);
+    const first = single ? seatsAtSinglePrice(single, fares, seatsNeeded) : null;
+    if (first) {
+      console.log(`[${logTag}] ${first} of ${seatsNeeded} at the price for one (${single!.map((f) => f.amount).join(" + ")}, for all ${fares.map((f) => f.amount).join(" + ")}): booked apart`);
+      throw new SeatsShortError("split", first, resolved[0]!.cabin);
+    }
     combinePlans(resolved.flatMap((r) => r.plans), resolved[0]!.cabin);
     for (let leg = 0; leg < legCount; leg++) {
       // leg 0 is outbound, leg 1 (round trip only) is the return — each is
@@ -1301,7 +1363,7 @@ export async function selectCheapestFare(
   seatsNeeded: number,
   checkOnly = false,
   band?: FareBand
-): Promise<{ band: string; amount: number; plan: ReturnType<typeof seatPlan> }> {
+): Promise<{ band: string; amount: number; seats: number | null; plan: ReturnType<typeof seatPlan> }> {
   const panels = page.locator(".tab-pane.active .flt-panel");
   const panelCount = await panels.count();
 
@@ -1365,7 +1427,7 @@ export async function selectCheapestFare(
     console.log(`DIAGNOSTIC [${logTag}] leg ${legIndex} classbands: ${JSON.stringify(cards)}`);
     if (cabin === "ECONOMY") throw new Error(`No economy fares on leg ${legIndex}. On-page classbands: ${cards.map((c) => c.name).join(", ")}`);
     // The flight simply has no such cabin.
-    if (checkOnly) return { band: "", amount: 0, plan: { kind: "cabin", count: 0 } };
+    if (checkOnly) return { band: "", amount: 0, seats: 0, plan: { kind: "cabin", count: 0 } };
     throw new SeatsShortError("cabin", 0, cabin);
   }
   const available = matching.filter((c) => c.amount != null).sort((x, y) => (x.amount as number) - (y.amount as number));
@@ -1375,7 +1437,8 @@ export async function selectCheapestFare(
       .map((c) => `${c.name} ${c.amount ?? "sold out"} seats=${c.seats ?? "?"}`)
       .join(" | ")} -> ${plan.kind}${plan.kind === "ok" ? "" : ` ${plan.count}`} (need ${seatsNeeded})`
   );
-  if (checkOnly) return { band: "", amount: available[plan.kind === "ok" ? plan.index : 0]?.amount ?? 0, plan };
+  const cheapest = available[plan.kind === "ok" ? plan.index : 0];
+  if (checkOnly) return { band: "", amount: cheapest?.amount ?? 0, seats: cheapest?.seats ?? null, plan };
   if (plan.kind !== "ok") throw new SeatsShortError(plan.kind, plan.count, cabin);
   const winner = available[plan.index] as { index: number; name: string; amount: number };
 
@@ -1423,7 +1486,7 @@ export async function selectCheapestFare(
     /* best-effort confirmation — some deployments may not signal selection this way */
   });
 
-  return { band: winner.name, amount: winner.amount, plan };
+  return { band: winner.name, amount: winner.amount, seats: cheapest?.seats ?? null, plan };
 }
 
 /**

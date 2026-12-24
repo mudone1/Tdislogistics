@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { BookingDesk, takeSeats, airlineInText, isOpenTicketTrigger, isUsfQuote, isResetCommand, isChatter, pnrIn, isBareTrigger, isBookingTrigger, stripTrigger, REMINDER_MS, type DeskApi, type DeskMessage, type ReadResult } from "./bookingDesk";
+import { BookingDesk, takeSeats, mostPerBooking, airlineInText, isOpenTicketTrigger, isUsfQuote, isResetCommand, isChatter, pnrIn, isBareTrigger, isBookingTrigger, stripTrigger, REMINDER_MS, type DeskApi, type DeskMessage, type ReadResult } from "./bookingDesk";
 
 const GROUP = "dons@g.us";
 const ROOM = "room@g.us";
@@ -181,6 +181,51 @@ describe("booking desk", () => {
       "BBB222",
     ]);
     expect(sent.filter((s) => s.chatId === ROOM && s.text.includes("❌"))).toEqual([]);
+  });
+
+  const party = (names: string, over = {}) => ({ ...details, ...over, passengers: [...names].map((n) => ({ title: "Mr", firstName: n, lastName: "Okafor" })) });
+  const held = (pnr: string) => ({ status: "SUCCESS", result: { pnr, totalPayable: 100000, currency: "NGN", hasScreenshot: true, screenshotUrl: "/a" } });
+  const short = (n: number) => ({ status: "FAILED", error: { message: "x", detail: `SEATS_SHORT:split:${n}:ECONOMY` } });
+  async function bookParty(request: typeof details, jobs: unknown[]) {
+    const t = setup([{ status: "ready", request, flight: { departureTime: "07:10", label: "07:10 AM" } }]);
+    let n = 0;
+    t.api.book = vi.fn(async () => ({ jobId: String(n++), status: "PENDING" }));
+    t.api.job = vi.fn(async (id: string) => (jobs[Number(id)] ?? held(`PNR${id}`)) as never);
+    await t.say("B United ABV LOS 2 Jan 7am, Mr A Okafor, 0803, j@x.com");
+    await t.roomSay("1");
+    await vi.advanceTimersByTimeAsync(60000);
+    const booked = () => (t.api.book as ReturnType<typeof vi.fn>).mock.calls.map((c) => c[0].request.passengers.map((p: { firstName: string }) => p.firstName).join(""));
+    return { ...t, booked };
+  }
+
+  it("United premium and business: two passengers per booking (TDIS, 2026-12-24)", async () => {
+    expect((await bookParty(party("ABCD", { cabin: "BUSINESS" }), [])).booked()).toEqual(["AB", "CD"]);
+    expect((await bookParty(party("ABC", { cabin: "PREMIUM" }), [])).booked()).toEqual(["AB", "C"]);
+    expect((await bookParty(party("ABCD"), [])).booked()).toEqual(["ABCD"]);
+    expect(mostPerBooking({ airline: "ENUGU", cabin: "BUSINESS" })).toBe(Infinity);
+    expect(mostPerBooking({ airline: "UNITED", cabin: "ECONOMY", returnDate: "2099-01-05", returnCabin: "PREMIUM" })).toBe(2);
+  });
+
+  it("one seat at the lowest price each time: booked one by one, nobody twice", async () => {
+    expect((await bookParty(party("ABC"), [short(1), held("P1"), short(1)])).booked()).toEqual(["ABC", "A", "BC", "B", "C"]);
+    // A seat went between the two looks: fewer the second time.
+    expect((await bookParty(party("ABC"), [short(2), short(1)])).booked()).toEqual(["ABC", "AB", "A", "BC"]);
+  });
+
+  it("a failure after some are held: the control room hears who is left, and reset books only them", async () => {
+    const t = await bookParty(party("ABC"), [short(1), held("P1"), { status: "FAILED", error: { message: "The page did not load" } }]);
+    expect(t.booked()).toEqual(["ABC", "A", "BC"]);
+    expect(t.sent.filter((s) => s.chatId === ROOM).at(-1)!.text).toContain("Not booked yet: B Okafor, C Okafor.");
+    await t.roomSay("reset");
+    await vi.advanceTimersByTimeAsync(20000);
+    expect(t.booked()).toEqual(["ABC", "A", "BC", "BC"]);
+  });
+
+  it("a child is never left without an adult", () => {
+    const p = [{ name: "A1" }, { name: "A2" }, { name: "C1", type: "CHILD" as const }, { name: "C2", type: "CHILD" as const }];
+    const { group, left } = takeSeats(p, 2);
+    expect(group.map((x) => x.name)).toEqual(["A1", "C1"]);
+    expect(left.map((x) => x.name)).toEqual(["A2", "C2"]);
   });
 
   it("not enough seats in the cabin: books nothing and asks to readjust", async () => {

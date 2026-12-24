@@ -427,6 +427,7 @@ async function executeBookingAutomation(
         additionalPassengers: Array.isArray(job.additionalPassengers)
           ? (job.additionalPassengers as { type?: "ADULT" | "CHILD" | "INFANT"; title: string; firstName: string; lastName: string; dateOfBirth?: string }[])
           : undefined,
+        splitForPrice: job.createdBy?.startsWith("booking-desk:") ?? false,
         receivedFrom: job.createdBy?.startsWith("booking-desk:") ? job.createdBy.slice("booking-desk:".length) : undefined,
       },
       onStage,
