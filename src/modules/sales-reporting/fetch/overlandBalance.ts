@@ -15,14 +15,19 @@ const LOG = "overland-balance";
 
 export class OverlandSecurityCheckError extends Error {
   constructor() {
-    super("Overland's site asked for a security check (hCaptcha); the bot stops there");
+    super("Overland's site asked for a security check (captcha); the bot stops there");
     this.name = "OverlandSecurityCheckError";
   }
 }
 
+/** Google's picture challenge is open (its frame is on every page, hidden until then). */
+async function challengeShown(page: Page): Promise<boolean> {
+  return page.locator("iframe[src*='recaptcha'][src*='bframe']").first().isVisible({ timeout: 1_000 }).catch(() => false);
+}
+
 async function stopAtSecurityCheck(page: Page): Promise<void> {
   const text = await page.locator("body").innerText({ timeout: 5_000 }).catch(() => "");
-  if (/additional security check is required|I am human|powered by\s*imperva/i.test(text) || (await page.locator("iframe[src*='hcaptcha']").count()) > 0) {
+  if (/additional security check is required|I am human|powered by\s*imperva/i.test(text) || (await page.locator("iframe[src*='hcaptcha'], iframe[src*='_Incapsula_Resource']").count()) > 0 || (await challengeShown(page))) {
     throw new OverlandSecurityCheckError();
   }
 }
@@ -35,7 +40,7 @@ export function parseAvailableDeposit(text: string): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
-export async function fetchOverlandBalance(login: { username: string; password: string }): Promise<number> {
+export async function fetchOverlandBalance(login: { username: string; password: string }, onFail?: (page: Page) => Promise<void>): Promise<number> {
   const browser = await chromium.launch({ channel: craneBrowserChannel(), headless: true });
   try {
     const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
@@ -50,22 +55,25 @@ export async function fetchOverlandBalance(login: { username: string; password: 
     await page.locator("#agentLogin").click({ timeout: 15_000 });
     const user = page.locator("input[name=userPop02Email]");
     await user.waitFor({ state: "visible", timeout: 15_000 });
-    await user.fill(login.username);
-    await page.locator("input[name=userPop02Password]").fill(login.password);
+    // A space copied along with the login is not part of it.
+    await user.fill(login.username.trim());
+    await page.locator("input[name=userPop02Password]").fill(login.password.trim());
     await Promise.all([
       page.waitForLoadState("domcontentloaded", { timeout: 30_000 }).catch(() => {}),
-      page.locator("input[type=submit][name=agentLogin]").click(),
+      // The button is the box around the input, which takes the click.
+      page.locator(".userPop_submit").filter({ has: page.locator("input[name=agentLogin]") }).click({ timeout: 15_000 }),
     ]);
-    const signedIn = await page
-      .getByText(/Log off/i)
-      .first()
+    // The page holds a hidden phone-menu copy of the link too.
+    const logOff = page.getByText(/^\s*Log off\s*$/i).filter({ visible: true }).first();
+    const signedIn = await logOff
       .waitFor({ state: "visible", timeout: 30_000 })
       .then(() => true)
       .catch(() => false);
+    if (!signedIn) await onFail?.(page).catch(() => {});
     await stopAtSecurityCheck(page);
     if (!signedIn) {
       const shown = (await page.locator("body").innerText().catch(() => "")).replace(/\s+/g, " ");
-      const err = shown.match(/(invalid[^.]{0,80}|incorrect[^.]{0,80}|wrong[^.]{0,80})/i)?.[1];
+      const err = (await page.locator(".userPop_formError:visible").allInnerTexts().catch(() => [])).join(" ").trim() || shown.match(/(invalid[^.]{0,80}|incorrect[^.]{0,80}|wrong[^.]{0,80})/i)?.[1];
       throw new Error(err ? `Overland refused the login: ${err}` : "Overland's agent sign-in didn't finish");
     }
     console.log(`[${LOG}] signed in`);
@@ -86,7 +94,7 @@ export async function fetchOverlandBalance(login: { username: string; password: 
     console.log(`[${LOG}] ${amount}`);
 
     // Sign out, so the login isn't left open on the site.
-    await page.getByText(/^\s*Log off\s*$/i).first().click({ timeout: 5_000 }).catch(() => {});
+    await logOff.click({ timeout: 5_000 }).catch(() => {});
     return amount;
   } finally {
     await browser.close().catch(() => {});
