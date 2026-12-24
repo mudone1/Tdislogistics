@@ -1215,10 +1215,7 @@ export async function verifyBookingReference(
     const bodyText = await page.locator("body").innerText().catch(() => "");
     const found = !BOOKING_NOT_FOUND_MARKER.test(bodyText);
     if (!found) return { found, picture: null };
-    // The hold picture, in the phone layout.
-    await page.setViewportSize({ width: 390, height: 844 }).catch(() => {});
-    await page.waitForTimeout(400);
-    const picture = await holdPicture(page, hidePrice, true).catch((e) => {
+    const picture = await wholePagePicture(page, hidePrice).catch((e) => {
       console.warn(`[${logTag}] Manage Booking picture failed: ${e}`);
       return null;
     });
@@ -1713,32 +1710,36 @@ export async function hideAmounts(page: import("playwright").Page): Promise<void
 }
 
 /**
- * strict: only the cropped part (route and passengers) or null, never the
- * whole page. The crop starts at "Manage My Booking" (with the PNR) when the
- * page has it, so route and names show at a glance (TDIS, 2026-12-23).
+ * The hold picture: the whole Manage My Booking page in the phone layout, from
+ * the airline's logo to the end, nothing cropped (TDIS, 2026-12-24).
  */
-export async function holdPicture(page: import("playwright").Page, hidePrice?: boolean): Promise<Buffer>;
-export async function holdPicture(page: import("playwright").Page, hidePrice: boolean, strict: true): Promise<Buffer | null>;
-export async function holdPicture(page: import("playwright").Page, hidePrice = false, strict = false): Promise<Buffer | null> {
+export async function wholePagePicture(page: import("playwright").Page, hidePrice = false): Promise<Buffer> {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.waitForTimeout(400);
+  // The page is a little wider than the phone: widened to fit, so no edge is cut.
+  const width = await page.evaluate(() => document.documentElement.scrollWidth);
+  if (width > 390 && width <= 600) {
+    await page.setViewportSize({ width, height: 844 });
+    await page.waitForTimeout(200);
+  }
   if (hidePrice) await hideAmounts(page);
-  const box = await page.evaluate((fromPayNow) => {
+  return page.screenshot({ fullPage: true });
+}
+
+/** Only when Manage My Booking gave no picture: the hold details on the agent's own page. */
+export async function holdPicture(page: import("playwright").Page, hidePrice = false): Promise<Buffer> {
+  if (hidePrice) await hideAmounts(page);
+  const box = await page.evaluate(() => {
     const leaves = Array.from(document.querySelectorAll<HTMLElement>("body *")).filter(
       (el) => el.offsetParent !== null && el.children.length === 0 && (el.textContent ?? "").trim()
     );
     const ttl = leaves.find((el) => /ttl payment instructions/i.test(el.textContent ?? ""));
     const mmb = leaves.find((el) => /^manage my booking$/i.test((el.textContent ?? "").trim()));
-    // Manage Booking picture (TDIS, 2026-12-23): from the Pay Now button down,
-    // the hold time, route and names; the "booking is confirmed" text above is left out.
-    const payNow = fromPayNow
-      ? Array.from(document.querySelectorAll<HTMLElement>("a, button, input, span")).find(
-          (el) => el.offsetParent !== null && /^pay now$/i.test(((el as HTMLInputElement).value || el.textContent || "").trim())
-        )
-      : undefined;
-    const startEl = payNow ?? mmb ?? ttl;
+    const startEl = mmb ?? ttl;
     if (!startEl) return null;
     // The start's own box: walk up while the parent adds nothing above it.
     let topEl: HTMLElement = startEl;
-    while (!payNow && topEl.parentElement && topEl.parentElement !== document.body) {
+    while (topEl.parentElement && topEl.parentElement !== document.body) {
       const p = topEl.parentElement;
       if (p.getBoundingClientRect().top < topEl.getBoundingClientRect().top - 24) break;
       topEl = p;
@@ -1758,16 +1759,8 @@ export async function holdPicture(page: import("playwright").Page, hidePrice = f
     const top = topEl.getBoundingClientRect().top;
     const bottom = Math.max(...bottoms);
     if (bottom - top < 120) return null;
-    // Room under the last name: the Manage Booking picture a bit longer (TDIS, 2026-12-23).
-    // The space under the names stays blank: whatever is below (Payment Summary) is hidden.
-    if (payNow) {
-      for (const el of Array.from(document.querySelectorAll<HTMLElement>("body *"))) {
-        if (el.getBoundingClientRect().top > bottom + 4) el.style.visibility = "hidden";
-      }
-    }
-    const pad = payNow ? 2 : 8;
-    return { y: Math.max(0, top + window.scrollY - pad), height: bottom - top + pad + (payNow ? 90 : 20), width: document.documentElement.clientWidth };
-  }, strict);
-  if (!box) return strict ? null : page.screenshot({ fullPage: true });
+    return { y: Math.max(0, top + window.scrollY - 8), height: bottom - top + 28, width: document.documentElement.clientWidth };
+  });
+  if (!box) return page.screenshot({ fullPage: true });
   return page.screenshot({ fullPage: true, clip: { x: 0, y: box.y, width: box.width, height: box.height } });
 }
