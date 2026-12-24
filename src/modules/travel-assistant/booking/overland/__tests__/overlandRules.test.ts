@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@jest/globals";
-import { cheapestFare, holdUntil, isHoldOption, localPhone, pickFlight, readBookingPage, resultsUrl, type SeenFlight } from "../overlandRules";
+import { cheapestFare, holdUntil, localPhone, paysSomething, pickFlight, readBookingPage, resultsUrl, type SeenFlight } from "../overlandRules";
 import { bookingFromJob } from "../overlandJob";
 import { fillLoneBirthDate, missingDetails, withAge, type BookingRequest } from "../../../../booking-desk/bookingRequest";
 
@@ -9,8 +9,11 @@ const request: BookingRequest = { airline: "OVERLAND", airlineText: null, origin
 
 describe("Overland booking rules", () => {
   it("never takes a paying option for the hold", () => {
-    expect(isHoldOption("Booking will be held until 24/12/2026 9:06 (West Africa Time)")).toBe(true);
-    for (const pay of ["Pay from deposit", "Pay with Paystack (LIVE) Surcharge of 2000.0", "Pay with Interswitch Surcharge of 2000.0", "", "Booking will be held until 24/12/2026 9:06 Pay from deposit"]) expect(isHoldOption(pay)).toBe(false);
+    const url = "https://www.overlandairways.com/controllers/itinerary/itinerary.php?action=";
+    expect(paysSomething(`${url}process&terminal=-1&remarks=x`, null)).toBe(false);
+    expect(paysSomething(`${url}paymentOptions`, null)).toBe(false);
+    for (const pay of ["terminal=-3&dprtid=449", "terminal=355", "terminal=144", "terminal=0", "terminal=-4&hmbfee=2", "terminal=-1&hmbfee=2", "terminal=-1&dprtid=449", "terminal=-1&terminal=355", "x=1"]) expect(paysSomething(`${url}process&${pay}`, null)).toBe(true);
+    expect(paysSomething("https://x/controllers/itinerary/itinerary.php", "action=process&terminal=355")).toBe(true);
   });
   it("picks the asked flight, or the only one", () => {
     const two = [flight("07:00", []), flight("11:35", [])];

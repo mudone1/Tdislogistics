@@ -117,7 +117,7 @@ async function main() {
         reason = `The bot got stuck on Overland's website after "${s.confirmed ?? "starting"}"${s.holdPressed ? "" : ". Nothing was held; send it again or book by hand"}`;
       }
       // Whatever went wrong after the hold was sent, a second try could book twice.
-      if (s.holdPressed && s.log.some((l) => l.step === "hold sent") && !reason.startsWith(state.HOLD_UNCLEAR)) reason = `${state.HOLD_UNCLEAR}: ${reason}. The hold had been sent: check "Your bookings" on Overland before trying again`;
+      if (s.holdPressed && s.log.some((l) => l.step === "hold sent") && !/so it was blocked/.test(reason) && !reason.startsWith(state.HOLD_UNCLEAR)) reason = `${state.HOLD_UNCLEAR}: ${reason}. The hold had been sent: check "Your bookings" on Overland before trying again`;
       await log(`FAILED: ${reason.slice(0, 300)}`);
       await failed(reason);
     } finally {

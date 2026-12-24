@@ -78,9 +78,14 @@ export function holdUntil(text: string): string | null {
   return month ? `${m[1]!.padStart(2, "0")}${month}${m[3]!.slice(2)} ${m[4]!.padStart(2, "0")}:${m[5]}` : null;
 }
 
-/** The one payment line that may be ticked: the free hold, and nothing that pays. */
-export function isHoldOption(label: string): boolean {
-  return /booking will be held until/i.test(label) && !/deposit|paystack|interswitch|pay with|surcharge|card/i.test(label);
+/** The code Overland gives its free hold; -3 is the agent's deposit, others are card payments. */
+export const HOLD_CODE = "-1";
+
+/** Whether a request to Overland's booking step is anything but the one free hold. */
+export function paysSomething(url: string, body: string | null): boolean {
+  const all = new URLSearchParams(`${url.split("?").slice(1).join("&")}&${body ?? ""}`);
+  if (!all.getAll("action").includes("process")) return false;
+  return all.getAll("terminal").join() !== HOLD_CODE || ["secondTerminal", "dprtid", "hmbfee", "voucher", "dpPaymentAmount", "partialDp"].some((k) => all.has(k));
 }
 
 /** The booking page's own facts. */

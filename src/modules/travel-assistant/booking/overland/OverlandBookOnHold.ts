@@ -1,6 +1,6 @@
 import type { BrowserContext, Locator, Page } from "playwright";
 import type { BookingStage } from "@prisma/client";
-import { CHOOSE_TAG, NONE_TAG, cheapestFare, holdUntil, isHoldOption, localPhone, parsePrice, pickFlight, readBookingPage, resultsUrl, siteTitle, type FlightChoices, type OverlandBooking, type SeenFlight } from "./overlandRules";
+import { CHOOSE_TAG, NONE_TAG, cheapestFare, holdUntil, localPhone, parsePrice, pickFlight, readBookingPage, resultsUrl, siteTitle, type FlightChoices, type OverlandBooking, type SeenFlight, HOLD_CODE, paysSomething } from "./overlandRules";
 import { CHECK_LIMIT_MS, type CheckKind, type CheckOutcome } from "./overlandVerification";
 import { HOLD_UNCLEAR } from "./overlandHelperState";
 
@@ -116,30 +116,25 @@ async function noticeText(page: Page): Promise<string> {
 }
 
 /**
- * Ticks the box or radio that goes with these words, and only that one. The
- * site hides the real input behind a drawn square, and the words can be a link
- * that opens a pop-up, so the input is pressed, never the words.
+ * The two boxes above the payment options. The second opens Overland's "Ticket
+ * Terms and Conditions" pop-up; its OK is what ticks the box and closes it.
  */
-async function tick(page: Page, words: RegExp, type: "checkbox" | "radio"): Promise<boolean> {
-  const own = visibleText(page, words).locator(`xpath=ancestor-or-self::*[.//input[@type='${type}']][1]`).locator(`input[type=${type}]`);
-  if ((await own.count()) !== 1) return false;
-  if (!(await own.isChecked())) await own.evaluate((el) => (el as HTMLInputElement).click());
-  await page.waitForTimeout(400);
-  return own.isChecked();
-}
-
-/** A pop-up lies over the page: closed when it lets itself be closed, otherwise the booking stops. */
-async function closePopup(page: Page, hooks: OverlandHooks): Promise<void> {
-  const cover = page.locator("#overlay[aria-hidden=false]");
-  const open = () => cover.isVisible().catch(() => false);
-  if (!(await open())) return;
-  const said = await noticeText(page);
-  await hooks.log(`a pop-up is open on Overland's page${said ? `: ${said}` : ""}`);
-  await page.keyboard.press("Escape");
-  await page.waitForTimeout(700);
-  if (await open()) await cover.click({ position: { x: 5, y: 5 }, timeout: 3_000 }).catch(() => {});
-  await page.waitForTimeout(700);
-  if (await open()) await fail(page, "A pop-up on Overland's page couldn't be closed, so nothing was held");
+async function acceptTerms(page: Page): Promise<void> {
+  const rules = page.locator("#rules");
+  const terms = page.locator("#iti_cancellation");
+  // Pressed as the input itself: the words beside it are links.
+  if ((await rules.count()) && !(await rules.isChecked())) await rules.evaluate((el) => (el as HTMLInputElement).click());
+  if ((await terms.count()) && !(await terms.isChecked())) {
+    const popup = page.locator("#cancelation_pop");
+    const covered = page.locator("#overlay[aria-hidden=false]");
+    await terms.evaluate((el) => (el as HTMLInputElement).click());
+    await covered.waitFor({ state: "attached", timeout: 8_000 }).catch(() => {});
+    await page.waitForTimeout(600); // OK works only once the pop-up has finished opening
+    await popup.locator(".userPop_submit input").click({ timeout: 8_000 }).catch(() => {});
+    for (let i = 0; i < 20 && !((await terms.isChecked()) && !(await covered.count())); i++) await page.waitForTimeout(250);
+    if (await covered.count()) await fail(page, "Overland's terms pop-up didn't close, so nothing was held");
+  }
+  if (((await rules.count()) && !(await rules.isChecked())) || ((await terms.count()) && !(await terms.isChecked()))) throw new Error("Overland's terms boxes couldn't be ticked, so nothing was held");
 }
 
 async function fail(page: Page, what: string): Promise<never> {
@@ -276,17 +271,13 @@ export async function fillPassengers(page: Page, b: OverlandBooking): Promise<vo
 }
 
 /** The label of the ticked payment option, and how many are ticked. */
+/** The codes of every payment option ticked. Overland draws them round, but they are tick boxes. */
 async function tickedPayment(page: Page): Promise<string[]> {
-  return page.evaluate(() =>
-    Array.from(document.querySelectorAll<HTMLInputElement>("input[type=radio]"))
-      .filter((r) => r.checked)
-      .map((r) => {
-        // The smallest box around this one option that has words in it.
-        let box: Element | null = r.labels?.[0] ?? r.parentElement;
-        while (box && !(box.textContent ?? "").trim() && box.querySelectorAll("input[type=radio]").length <= 1) box = box.parentElement;
-        return box && box.querySelectorAll("input[type=radio]").length <= 1 ? (box.textContent ?? "").replace(/\s+/g, " ").trim() : "";
-      })
-  );
+  return page.evaluate(() => {
+    const ticked = Array.from(document.querySelectorAll<HTMLInputElement>("#psps input[data-terminalid]")).filter((i) => i.checked).map((i) => i.getAttribute("data-terminalid")!);
+    const hold = document.querySelector("#hmb");
+    return hold?.classList.contains("hmbFeeOption") || hold?.classList.contains("hmbNoPaymentNeedTitle") ? [...ticked, "paid hold"] : ticked;
+  });
 }
 
 async function pictureBetween(page: Page, from: RegExp, to: RegExp | null, fallback: number): Promise<Buffer> {
@@ -316,6 +307,18 @@ export async function bookOverlandOnHold(context: BrowserContext, login: { usern
   page.setDefaultTimeout(15_000);
   // A payment site must never open from here.
   await page.route(/paystack|interswitch|quickteller/i, (route) => (route.request().isNavigationRequest() && route.request().frame() === page.mainFrame() ? route.abort() : route.continue()));
+
+  // Nor may Overland's own site be told to pay: only the free hold gets out, and only once.
+  let sent = 0;
+  let blocked = false;
+  await page.route(/\/controllers\/itinerary\//i, (route) => {
+    const r = route.request();
+    const isProcess = /(?:[?&]|^)action=process(?:&|$)/.test(r.url()) || /(?:^|&)action=process(?:&|$)/.test(r.postData() ?? "");
+    if (!isProcess) return route.fallback();
+    if (paysSomething(r.url(), r.postData()) || sent > 0) { blocked = true; return route.abort(); }
+    sent++;
+    return route.fallback();
+  });
 
   await hooks.stage("SEARCHING");
   await signIn(page, login, hooks);
@@ -404,29 +407,33 @@ export async function bookOverlandOnHold(context: BrowserContext, login: { usern
   const body = (await page.locator("body").innerText()).replace(/\s+/g, " ").toLowerCase();
   for (const p of b.passengers) if (!body.includes(p.lastName.toLowerCase())) throw new Error(`Overland's itinerary doesn't show ${p.firstName} ${p.lastName}`);
   for (const { flight } of picked) if (flight.number && !body.replace(/\s/g, "").includes(flight.number.toLowerCase())) throw new Error(`Overland's itinerary doesn't show flight ${flight.number}`);
-  for (const words of [/I have read and understood all the conditions/i, /I have read the special requirements/i]) {
-    const line = visibleText(page, words);
-    if (!(await line.isVisible())) continue;
-    if (!(await tick(page, words, "checkbox"))) throw new Error("Overland's terms box couldn't be ticked, so nothing was held");
-  }
-  await closePopup(page, hooks);
-  await hooks.confirmed("terms ticked");
+  await acceptTerms(page);
+  await hooks.confirmed("terms accepted");
 
   // --- Hold: only the free one ---
-  const holdButton = visibleText(page, /^\s*Hold my booking\s*$/i);
+  // The options load after the page does.
+  await page.locator("#psps input[data-terminalid]").first().waitFor({ state: "attached", timeout: 25_000 }).catch(() => fail(page, "Overland's payment options didn't load, so nothing was held"));
+  await page.waitForTimeout(1_000);
+  const holdButton = page.locator(".hmbLink .hmbb").filter({ visible: true }).first();
   if (!(await holdButton.isVisible())) throw new Error("INSTANT_PAYMENT_ONLY: Overland offers no hold on this flight, only payment");
-  await holdButton.click();
-  const holdLine = visibleText(page, /Booking will be held until/i);
+  const holdLine = page.locator("#hmb .hmbfree");
+  if (!(await holdLine.isVisible())) await holdButton.click();
   await holdLine.waitFor({ state: "visible" }).catch(() => {});
-  if (!(await holdLine.isVisible())) throw new Error("INSTANT_PAYMENT_ONLY: Overland offers no hold on this flight, only payment");
-  const onlyHoldTicked = async () => { const t = await tickedPayment(page); const pay = t.filter((x) => /held until|deposit|paystack|interswitch|pay with/i.test(x)); return pay.length === 1 && isHoldOption(pay[0]!) && !t.includes(""); };
-  if (!(await onlyHoldTicked())) await tick(page, /Booking will be held until/i, "radio");
-  if (!(await onlyHoldTicked())) { await holdLine.click(); await page.waitForTimeout(700); }
-  await closePopup(page, hooks);
-  if (!(await onlyHoldTicked())) throw new Error(`The hold option couldn't be ticked, so nothing was sent (ticked: ${(await tickedPayment(page)).join(" | ") || "none"})`);
+  await page.waitForTimeout(700);
+  if (!(await holdLine.isVisible()) || !/Booking will be held until/i.test(await holdLine.innerText())) throw new Error("INSTANT_PAYMENT_ONLY: Overland offers no free hold on this flight, only payment");
+  const onlyHoldTicked = async () => (await tickedPayment(page)).join() === HOLD_CODE;
+  const holdBox = page.locator(`#hmb input[data-terminalid="${HOLD_CODE}"]`);
+  if ((await holdBox.count()) === 1 && !(await holdBox.isChecked())) await holdBox.evaluate((el) => (el as HTMLInputElement).click());
+  await page.waitForTimeout(500);
+  // A card option the site ticked by itself at the start is unticked.
+  await page.evaluate((hold) => document.querySelectorAll<HTMLInputElement>("#psps input[data-terminalid]").forEach((i) => { if (i.checked && i.getAttribute("data-terminalid") !== hold) i.click(); }), HOLD_CODE);
+  await page.waitForTimeout(300);
+  if (!(await onlyHoldTicked())) throw new Error(`The hold option couldn't be ticked alone, so nothing was sent (ticked: ${(await tickedPayment(page)).join(", ") || "none"})`);
+  await hooks.confirmed("free hold chosen");
   const holdExpiresAt = holdUntil(await holdLine.innerText());
-  const send = visibleText(page, /^\s*Click to payment\.?\s*$/i);
+  const send = page.locator(".paymentButtonText .btnPay").filter({ visible: true }).first();
   await send.waitFor({ state: "visible" });
+  if (/\bdisabled\b/.test((await send.getAttribute("class")) ?? "")) await fail(page, "Overland's last button stayed switched off, so nothing was held");
   await hooks.stage("CREATING_HOLD");
   await hooks.stillWanted();
   if (await securityCheckShown(page)) await arrive(page, "the itinerary", onItinerary, 20_000, hooks);
@@ -436,9 +443,13 @@ export async function bookOverlandOnHold(context: BrowserContext, login: { usern
   await hooks.log("hold sent");
   await send.click();
   const onBooking = async () => /\/booking\//i.test(page.url()) && readBookingPage(await page.locator("body").innerText()).ref !== null;
-  const held = await arrive(page, "the booking page", onBooking, 90_000, hooks).catch(async (err: unknown) => {
+  const refusal = page.locator("#processBookingErrorPop, #sessionExpiryErrorPop").filter({ visible: true }).first();
+  const answered = async () => blocked || (await onBooking()) || (await refusal.isVisible());
+  let held = await arrive(page, "the booking page", answered, 90_000, hooks).catch(async (err: unknown) => {
     throw new Error(`${HOLD_UNCLEAR}: ${err instanceof Error ? err.message : String(err)}. The hold had been sent: check "Your bookings" on Overland before trying again`);
   });
+  if (blocked && sent === 0) throw new Error("Overland's page tried to send something other than the free hold, so it was blocked. Nothing was held or paid");
+  if (held === "ready" && !(await onBooking())) held = "no";
   if (held !== "ready") {
     const said = await noticeText(page);
     throw new Error(`${HOLD_UNCLEAR}: the hold was sent but Overland's booking page didn't open${said ? ` (it says: ${said})` : ""}. Check "Your bookings" on Overland before trying again`);
