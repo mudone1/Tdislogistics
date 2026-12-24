@@ -1,4 +1,5 @@
 import { AIRPORT_ALIASES, AIRPORT_NAMES_BY_LENGTH } from "./aliases";
+import { spellOutAnambra } from "./anambra";
 
 export interface ParsedQuery {
   origin: string | null;
@@ -20,9 +21,8 @@ const WEEKDAYS = ["sunday", "monday", "tuesday", "wednesday", "thursday", "frida
 const ROUND_TRIP_PATTERN = /\breturn(?:ing)?\b|\bround[\s-]?trip\b|\bgoing\s+and\s+coming\b|\bback\s+on\b/;
 
 export function parseFlightQuery(rawText: string): ParsedQuery {
-  // ANA (Anambra) is also a word and a name, so it counts only in capitals,
-  // as staff write it: "ANA ABV 03 JAN" (TDIS, 2026-12-21).
-  const text = rawText.replace(/\bANA\b/g, "anambra").toLowerCase().replace(/\s+/g, " ").trim();
+  // ANA and CHE are Anambra: "ANA ABV 03 JAN" (TDIS, 2026-12-21 and 24).
+  const text = spellOutAnambra(rawText).toLowerCase().replace(/\s+/g, " ").trim();
 
   const { origin, destination, confidence } = extractRoute(text);
 

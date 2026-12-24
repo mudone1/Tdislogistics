@@ -167,7 +167,7 @@ Rules:
   "Enugu" on its own (not a city in the route) means Enugu Air. Read a misspelt name as the airline it is closest to
   ("valujet", "vaue jet" -> "ValueJet"; "unitd" -> "United"; "xjet" -> "XeJet"; "ranno" -> "Rano").
 - origin/destination: 3-letter IATA codes (Abuja=ABV, Lagos=LOS, Port Harcourt=PHC, Kano=KAN, Enugu=ENU, Owerri=QOW, Asaba=ABB, Benin=BNI, Calabar=CBQ, Uyo=QUO, Kaduna=KAD, Sokoto=SKO, Maiduguri=MIU, Yola=YOL, Jos=JOS, Ilorin=ILR, Akure=AKR, Gombe=GMO, Bauchi=BCU, Katsina=DKA, Gusau=QUS, Jalingo=JAL, Ogun/Gateway/Iperu=GWI, Minna=MXJ, Makurdi=MDI, Warri=QRW, Ibadan=IBA,
-  Anambra=ANA, Ekiti=EKK, Yenagoa=BIA). Codes may be written on their own, origin first: "ANA ABV 03 JAN" is Anambra to Abuja.
+  Anambra=ANA, Ekiti=EKK, Yenagoa=BIA). CHE and ANA both mean Anambra: always answer ANA. Codes may be written on their own, origin first: "ANA ABV 03 JAN" is Anambra to Abuja.
 - date: resolve words like "tomorrow" or "Friday" against today's date, given below.
 - time: the departure time asked for, exactly as written ("7am", "13:00", "1 pm", "7.30", "730", "0730hrs", "7 30", "7"), or null.
   "7.30", "730", "7 30" after the date is a time, not a date, a price or a flight number.

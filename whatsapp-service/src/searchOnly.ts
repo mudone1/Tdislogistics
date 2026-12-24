@@ -1,5 +1,6 @@
 import { SEARCH_ONLY_MODE } from "./config";
 import { AIRLINE_NAMES, airlinesNamedIn, findAirlineNames } from "../../src/flights/lib/airlines";
+import { spellOutAnambra } from "../../src/modules/travel-assistant/parser/anambra";
 import { askAssistant, askReturnLeg } from "./assistantClient";
 import { mentionsBot, stripTrigger } from "./messageHandler";
 import type { IncomingMessage, MessageSender } from "./messageHandler";
@@ -76,7 +77,7 @@ function splitJoinedCodes(text: string): string {
 }
 
 function placesIn(raw: string): Set<string> {
-  const text = splitJoinedCodes(raw);
+  const text = spellOutAnambra(splitJoinedCodes(raw));
   const found = new Set<string>();
   for (const m of text.matchAll(NAME_PATTERN)) found.add(cityOf(PLACE_NAMES[m[1].toLowerCase()]));
   for (const m of text.matchAll(/\b([A-Za-z]{3})\b/g)) {

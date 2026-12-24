@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
-import { groupQuoteRequest, isBareQuoteTrigger, handleSearchOnlyMessage, isQuoteTrigger, noteBotQuestion, perDay, quoteRequestFor } from "./searchOnly";
+import { groupQuoteRequest, isBareQuoteTrigger, handleSearchOnlyMessage, isQuoteTrigger, looksLikeFlightSearch, noteBotQuestion, perDay, quoteRequestFor } from "./searchOnly";
 
 describe("group quotes need Q", () => {
   it("Q at the start asks for a quote", () => {
@@ -271,4 +271,9 @@ describe("what is sent to the group", () => {
     expect(second.searched[0]).toContain("Lagos");
     expect(second.searched[0]).toContain("Abuja");
   });
+});
+
+it("CHE and ANA are Anambra, in capitals or not (TDIS, 2026-12-24)", () => {
+  for (const t of ["che abv 3 jan", "CHE-LOS tomorrow", "lagos to ana 3 jan", "ANA ABV 3 Jan"]) expect(looksLikeFlightSearch(t), t).toBe(true);
+  expect(looksLikeFlightSearch("Che Ngwa will pay tomorrow")).toBe(false);
 });

@@ -1,4 +1,5 @@
 import { AIRPORT_ALIASES } from "@/modules/travel-assistant/parser/aliases";
+import { spellOutAnambra } from "@/modules/travel-assistant/parser/anambra";
 import { AIRPORTS, isKnownAirport } from "@/flights/lib/airports";
 import { findAirlineNames } from "@/flights/lib/airlines";
 import { addDays, fromISODate, startOfToday, toISODate } from "@/flights/lib/dates";
@@ -60,7 +61,7 @@ function plain(s: string): string {
 }
 
 export function parseNaturalLanguage(raw: string, today: Date = startOfToday()): ParsedTrip {
-  let t = " " + plain(raw).replace(/[–—→>]+/g, " - ").replace(/[,.!?;]/g, " ").replace(/\s+/g, " ").trim() + " ";
+  let t = " " + plain(spellOutAnambra(raw)).replace(/[–—→>]+/g, " - ").replace(/[,.!?;]/g, " ").replace(/\s+/g, " ").trim() + " ";
   const out: ParsedTrip = {};
 
   // Airline names first, then blanked out so "Ibom Air" isn't read as Uyo.

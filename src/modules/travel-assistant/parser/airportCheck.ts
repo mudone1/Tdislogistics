@@ -1,9 +1,10 @@
 import { AIRPORT_ALIASES } from "./aliases";
+import { spellOutAnambra } from "./anambra";
 import { parseFlightQuery } from "./parseFlightQuery";
 
 /** Is this airport named in the text (its code or a city/airport name for it)? */
 export function airportNamedIn(code: string, text: string): boolean {
-  const t = ` ${text.toLowerCase().replace(/[^a-z0-9]+/g, " ")} `;
+  const t = ` ${spellOutAnambra(text).toLowerCase().replace(/[^a-z0-9]+/g, " ")} `;
   return Object.entries(AIRPORT_ALIASES).some(([name, c]) => c === code && t.includes(` ${name.toLowerCase()} `)) || t.includes(` ${code.toLowerCase()} `);
 }
 
@@ -14,6 +15,8 @@ export function airportNamedIn(code: string, text: string): boolean {
  */
 export function correctAirportsFromText(e: { origin?: string | null; destination?: string | null }, rawMessage: string): void {
   const plain = parseFlightQuery(rawMessage);
+  // CHE is how staff write Anambra, not an airport code the airlines know.
+  for (const key of ["origin", "destination"] as const) if (e[key]?.toUpperCase() === "CHE") e[key] = "ANA";
   for (const key of ["origin", "destination"] as const) {
     const ai = e[key]?.toUpperCase();
     const read = plain[key];
