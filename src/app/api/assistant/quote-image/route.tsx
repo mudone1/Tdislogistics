@@ -2,7 +2,7 @@ import { guarded } from "@/modules/staff/apiGuard";
 import { ImageResponse } from "next/og";
 import type { NextRequest } from "next/server";
 
-export const runtime = "edge";
+export const runtime = "nodejs"; // the staff sign-in check (guarded) needs Node
 
 const NAVY = "#184F73";
 const GRAY = "#8A98A6";

@@ -92,6 +92,8 @@ describe("every API address checks who is calling", () => {
     const text = readFileSync(file, "utf8");
     const checks = /\bguarded\("|\brequireStaff\(|\brequireSignedIn\(|\bbookingDeskAuthorized\(|\brequireOps\w*\(|\bopsRoute\(|\bwithOps\w*\(/.test(text);
     expect(checks || PUBLIC.has(name as string)).toBe(true);
+    // guarded() needs Node: in an edge route it breaks the whole website build (2026-12-24).
+    if (/\bguarded\("/.test(text)) expect(text).not.toMatch(/runtime = "edge"/);
     // Wrapped files leave no method outside the wrapper.
     if (/\bguarded\("/.test(text)) expect(text).not.toMatch(/export (async )?function (GET|POST|PUT|PATCH|DELETE)\b/);
   });
