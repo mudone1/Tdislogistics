@@ -11,7 +11,8 @@ describe("airline mail drafts", () => {
   });
   it("writes the saved format, with the To address first and contactus last", () => {
     const d = draftFor(parseMailRequest(ticket, "draft reschedule 25 dec 3pm"));
-    expect(d.mail).toBe("URGENT REQUEST TO RESCHEDULE A TICKET\n\nDear Trade Partner,\n\nKindly reschedule ticket:\nAB12CD\nADA OBI\nLOS-ABV\n25/12/2026\n15:00");
+    expect(d.subject).toBe("URGENT REQUEST TO RESCHEDULE A TICKET");
+    expect(d.mail).toBe("Dear Valued Partner,\n\nKindly reschedule ticket:\nAB12CD\nADA OBI\nLOS-ABV\n25/12/2026\n15:00");
     expect(d.emails).toHaveLength(6);
     expect(d.emails[0]).toBe("tmcaccounts@ibomair.com");
     expect(d.emails.at(-1)).toBe("contactus@tdislogistics.com");
@@ -20,7 +21,8 @@ describe("airline mail drafts", () => {
   it("the first real request: a United ticket, disrupted, Lagos to Sokoto tomorrow", () => {
     const read = '{"airline":"UNITED","pnr":"AGZ75G","passengers":["HADIZA USMANDANGA"],"route":"LOS-SKO","date":"2026-12-24","time":null}';
     const d = draftFor(parseMailRequest(read, "Draft disrupted reschedule Lagos to sokoto\nTomorrow"));
-    expect(d.mail).toBe("URGENT REQUEST TO RESCHEDULE A TICKET DUE TO DISRUPTION\n\nDear Trade Partner,\n\nKindly reschedule ticket due to disruption:\nAGZ75G\nHADIZA USMANDANGA\nLOS-SKO\n24/12/2026");
+    expect(d.subject).toBe("URGENT REQUEST TO RESCHEDULE A TICKET DUE TO DISRUPTION");
+    expect(d.mail).toBe("Dear Valued Partner,\n\nKindly reschedule ticket due to disruption:\nAGZ75G\nHADIZA USMANDANGA\nLOS-SKO\n24/12/2026");
     expect(d.emails).toEqual(["travelagencydesk@flyunitednigeria.com", "Nnonyelum.ibemere@flyunitednigeria.com", "contactus@tdislogistics.com"]);
   });
   it("no airline's draft reaches the 12-in-a-row alert", () => {

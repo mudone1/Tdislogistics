@@ -65,8 +65,8 @@ export function missingParts(r: MailRequest): string[] {
   ].filter((m): m is string => !!m);
 }
 
-/** The mail to copy, and the addresses: To first, then the copies. */
-export function draftFor(r: MailRequest): { mail: string; emails: string[] } {
+/** The subject and the mail, apart so each is copied on its own (TDIS, 2026-12-24), and the addresses: To first, then the copies. */
+export function draftFor(r: MailRequest): { subject: string; mail: string; emails: string[] } {
   const list = formatPassengerList(r.passengers);
   const mail = renderTemplate(r.type!, {
     PNR: r.pnr!,
@@ -76,5 +76,5 @@ export function draftFor(r: MailRequest): { mail: string; emails: string[] } {
     ...(r.date ? { TRAVEL_DATE: r.date.split("-").reverse().join("/") } : {}),
     ...(r.time ? { DEPARTURE_TIME: r.time } : {}),
   })!;
-  return { mail: `${mail.subject}\n\n${mail.body}`, emails: [...AIRLINE_EMAIL_CONFIG[r.airline!].recipients.map((x) => x.email), ALWAYS_COPY] };
+  return { subject: mail.subject, mail: mail.body, emails: [...AIRLINE_EMAIL_CONFIG[r.airline!].recipients.map((x) => x.email), ALWAYS_COPY] };
 }

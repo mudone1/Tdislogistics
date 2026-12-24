@@ -21,9 +21,9 @@ describe("airline mail drafts", () => {
     expect(["Draft United suspend", "draft reschedule 25 dec"].every(isDraftRequest)).toBe(true);
     expect(["open tkt", "the draft is ready", "drafted it"].some(isDraftRequest)).toBe(false);
   });
-  it("the mail first, then every address alone, in order", async () => {
-    const r = await ask({ mail: "MAIL", emails: ["to@a.b", "c1@a.b", "c2@a.b"] });
-    expect(r.sent).toEqual(["MAIL", "to@a.b", "c1@a.b", "c2@a.b"]);
+  it("the subject, the mail, then every address alone, in order", async () => {
+    const r = await ask({ subject: "SUBJECT", mail: "MAIL", emails: ["to@a.b", "c1@a.b", "c2@a.b"] });
+    expect(r.sent).toEqual(["SUBJECT", "MAIL", "to@a.b", "c1@a.b", "c2@a.b"]);
     expect(r.api).toHaveBeenCalledWith({ text: "draft refund", quoted: "", image: "data:image/png;base64,AA" });
   });
   it("says what is missing", async () => {

@@ -36,8 +36,8 @@ export const EMAIL_TEMPLATES: Record<string, EmailTemplateConfig> = {
     name: "Open Ticket",
     requestType: "OPEN",
     subject: "URGENT REQUEST TO OPEN A TICKET",
-    greeting: "Dear Trade Partners",
-    bodyTemplate: `Dear Trade Partners,
+    greeting: "Dear Valued Partner",
+    bodyTemplate: `Dear Valued Partner,
 
 Kindly open ticket:
 {PNR}
@@ -52,8 +52,8 @@ Kindly open ticket:
     name: "Suspend Ticket",
     requestType: "SUSPEND",
     subject: "URGENT REQUEST TO SUSPEND A TICKET",
-    greeting: "Dear Trade Partners",
-    bodyTemplate: `Dear Trade Partners,
+    greeting: "Dear Valued Partner",
+    bodyTemplate: `Dear Valued Partner,
 
 Kindly suspend ticket:
 {PNR}
@@ -67,8 +67,8 @@ Kindly suspend ticket:
     name: "Voluntary Refund",
     requestType: "REFUND",
     subject: "URGENT REQUEST TO REFUND A TICKET",
-    greeting: "Dear Trade Partners",
-    bodyTemplate: `Dear Trade Partners,
+    greeting: "Dear Valued Partner",
+    bodyTemplate: `Dear Valued Partner,
 
 Kindly refund ticket voluntarily.
 {PNR}
@@ -82,8 +82,8 @@ Kindly refund ticket voluntarily.
     name: "Refund Due to Disruption",
     requestType: "REFUND_DISRUPTION",
     subject: "URGENT REQUEST TO REFUND A TICKET DUE TO DISRUPTION",
-    greeting: "Dear Trade Partners",
-    bodyTemplate: `Dear Trade Partners,
+    greeting: "Dear Valued Partner",
+    bodyTemplate: `Dear Valued Partner,
 
 Kindly refund ticket due to disruption:
 {PNR}
@@ -112,8 +112,8 @@ Kindly void ticket:
     name: "Reschedule Ticket",
     requestType: "RESCHEDULE",
     subject: "URGENT REQUEST TO RESCHEDULE A TICKET",
-    greeting: "Dear Trade Partner",
-    bodyTemplate: `Dear Trade Partner,
+    greeting: "Dear Valued Partner",
+    bodyTemplate: `Dear Valued Partner,
 
 Kindly reschedule ticket:
 {PNR}
@@ -130,8 +130,8 @@ Kindly reschedule ticket:
     name: "Reschedule Due to Disruption",
     requestType: "RESCHEDULE_DISRUPTION",
     subject: "URGENT REQUEST TO RESCHEDULE A TICKET DUE TO DISRUPTION",
-    greeting: "Dear Trade Partner",
-    bodyTemplate: `Dear Trade Partner,
+    greeting: "Dear Valued Partner",
+    bodyTemplate: `Dear Valued Partner,
 
 Kindly reschedule ticket due to disruption:
 {PNR}

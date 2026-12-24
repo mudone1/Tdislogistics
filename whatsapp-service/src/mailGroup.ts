@@ -3,12 +3,13 @@ import { dirname, join } from "node:path";
 
 // Airline mails (TDIS, 2026-12-23): "draft reschedule 25 Dec 3pm", "draft
 // United suspend", "draft Air Peace disrupted refund" on a ticket (caption or
-// reply). The bot posts the mail, then each address as its own message, so
+// reply). The bot posts the subject, the mail, then each address as its own message, so
 // staff copy them one by one and send the mail themselves. Only in the mail
 // group and the control room: the addresses aren't for customers.
 
 export interface MailDraft {
   missing?: string[];
+  subject?: string;
   mail?: string;
   emails?: string[];
 }
@@ -43,7 +44,7 @@ export async function answerDraft(
       return;
     }
     // One after the other, so they arrive in order.
-    const parts = [d.mail, ...(d.emails ?? [])];
+    const parts = [...(d.subject ? [d.subject] : []), d.mail, ...(d.emails ?? [])];
     const turn = posting.then(async () => {
       for (const text of parts) await io.sendText(msg.chatId, text);
     });
