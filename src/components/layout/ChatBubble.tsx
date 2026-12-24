@@ -14,6 +14,7 @@ import {
 } from "@/modules/travel-assistant/formatting/formatFlightResults";
 import FlightCards, { type FlightLeg } from "./FlightCards";
 import { useRealtimeVoice } from "./chat/useRealtimeVoice";
+import { staffFetch } from "@/modules/staff/ui/staffClient";
 
 interface BookingResult {
   pnr: string | null;
@@ -377,7 +378,7 @@ export default function ChatBubble() {
   // image. Pre-generating removes that fetch from the click path entirely.
   const prefetchQuoteImage = useCallback(async (id: number, legs: FlightLeg[]): Promise<void> => {
     try {
-      const res = await fetch("/api/assistant/quote-image", {
+      const res = await staffFetch("/api/assistant/quote-image", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(buildQuoteImagePayload(legs)),
@@ -421,7 +422,7 @@ export default function ChatBubble() {
       if (!mounted.current) return;
       attempts++;
       try {
-        const res = await fetch(`/api/assistant/book-hold/${jobId}`, { cache: "no-store" });
+        const res = await staffFetch(`/api/assistant/book-hold/${jobId}`, { cache: "no-store" });
         if (res.ok) {
           const data = await res.json();
           if (data.status === "SUCCESS") {
@@ -505,7 +506,7 @@ export default function ChatBubble() {
       if (!mounted.current) return;
       attempts++;
       try {
-        const res = await fetch(`/api/assistant/balance-update/status?since=${encodeURIComponent(triggeredAt)}`, { cache: "no-store" });
+        const res = await staffFetch(`/api/assistant/balance-update/status?since=${encodeURIComponent(triggeredAt)}`, { cache: "no-store" });
         if (res.ok) {
           const data = await res.json();
           if (data.ready || attempts >= MAX_ATTEMPTS) {
@@ -540,7 +541,7 @@ export default function ChatBubble() {
       setSending(true);
 
       try {
-        const res = await fetch("/api/assistant/quote", {
+        const res = await staffFetch("/api/assistant/quote", {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ message: text, pending, ...identity }),
@@ -707,7 +708,7 @@ export default function ChatBubble() {
       form.set("airline", airlineKey);
       form.append("files", file);
       form.set("createdBy", identity?.displayName || identity?.sessionKey || "chat");
-      const res = await fetch("/api/sales-reports/generate", { method: "POST", body: form });
+      const res = await staffFetch("/api/sales-reports/generate", { method: "POST", body: form });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
       if (data.isMonthly) renderMonthlyUploadSummary(data);
@@ -740,7 +741,7 @@ export default function ChatBubble() {
       const form = new FormData();
       form.append("files", file);
       form.set("createdBy", identity?.displayName || identity?.sessionKey || "chat");
-      const res = await fetch("/api/sales-reports/generate", { method: "POST", body: form });
+      const res = await staffFetch("/api/sales-reports/generate", { method: "POST", body: form });
 
       if (res.status === 422) {
         const data = await res.json().catch(() => null);
@@ -804,7 +805,7 @@ export default function ChatBubble() {
       form.set("sessionKey", identity?.sessionKey ?? "");
       if (identity?.displayName) form.set("displayName", identity.displayName);
       form.set("isAuthenticated", String(identity?.isAuthenticated ?? false));
-      const res = await fetch("/api/assistant/passport", { method: "POST", body: form });
+      const res = await staffFetch("/api/assistant/passport", { method: "POST", body: form });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
 
@@ -863,7 +864,7 @@ export default function ChatBubble() {
       // The server auto-supersedes any existing SAVED report for the same
       // airline/date on its own (see ReportGenerator.confirmReport) — no
       // overwrite choice to pass here.
-      const res = await fetch(`/api/sales-reports/${m.salesReport.reportId}/confirm`, {
+      const res = await staffFetch(`/api/sales-reports/${m.salesReport.reportId}/confirm`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ verifiedBy: identity?.displayName || identity?.sessionKey || "chat" }),
@@ -887,7 +888,7 @@ export default function ChatBubble() {
     if (!m.salesReport) return;
     setReportBusy((b) => ({ ...b, [m.id]: "discarding" }));
     try {
-      await fetch(`/api/sales-reports/${m.salesReport.reportId}/discard`, { method: "POST" });
+      await staffFetch(`/api/sales-reports/${m.salesReport.reportId}/discard`, { method: "POST" });
     } catch (err) {
       console.error("[assistant] sales report discard failed:", err);
     } finally {
@@ -984,7 +985,7 @@ export default function ChatBubble() {
   useEffect(() => {
     if (!identity || greeted.current) return;
     greeted.current = true;
-    fetch("/api/assistant/greet", {
+    staffFetch("/api/assistant/greet", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(identity),
@@ -1035,7 +1036,7 @@ export default function ChatBubble() {
     }
 
     try {
-      const res = await fetch("/api/assistant/quote-image", {
+      const res = await staffFetch("/api/assistant/quote-image", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(buildQuoteImagePayload(m.legs)),
@@ -1059,7 +1060,7 @@ export default function ChatBubble() {
     setHistoryOpen(true);
     setHistoryLoading(true);
     try {
-      const res = await fetch("/api/assistant/history", {
+      const res = await staffFetch("/api/assistant/history", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ sessionKey: identity?.sessionKey }),

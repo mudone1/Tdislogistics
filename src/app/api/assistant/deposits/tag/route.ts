@@ -1,3 +1,4 @@
+import { guarded } from "@/modules/staff/apiGuard";
 import { NextResponse } from "next/server";
 import type { AirlineKey } from "@prisma/client";
 import { AirlineDepositRepository } from "@/modules/travel-assistant/storage/AirlineDepositRepository";
@@ -25,7 +26,7 @@ interface TagRequestBody {
 // reports why it can't yet. whatsapp-service reads isPaystack off the
 // response to pick the right wording/silence for each case — see the
 // "SILENT PAYMENT PROCESSING RULE" spec this was built from.
-export async function POST(req: Request) {
+async function handlePOST(req: Request) {
   const body = (await req.json().catch(() => null)) as TagRequestBody | null;
   if (!body || !body.chatId || !body.decision || !body.extraction) {
     return NextResponse.json({ error: "chatId, decision, and extraction are required" }, { status: 400 });
@@ -82,3 +83,5 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: err instanceof Error ? err.message : String(err) }, { status: 500 });
   }
 }
+
+export const POST = guarded("staffOrBot", handlePOST);

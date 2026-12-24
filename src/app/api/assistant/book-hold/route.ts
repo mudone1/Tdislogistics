@@ -1,3 +1,4 @@
+import { guarded } from "@/modules/staff/apiGuard";
 import { NextResponse } from "next/server";
 import { startBookOnHold, BOOKABLE_AIRLINES } from "@/modules/travel-assistant/booking/startBookOnHold";
 import type { AirlineKey } from "@prisma/client";
@@ -24,7 +25,7 @@ const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 // Creates a PENDING BookingJob row, then asks connector-service to run it.
 // Returns the job id the chat polls. The run itself takes minutes and lives
 // entirely on connector-service; this route never waits for it.
-export async function POST(req: Request) {
+async function handlePOST(req: Request) {
   const body = (await req.json().catch(() => ({}))) as BookHoldBody;
 
   const airline = (body.airline || "ENUGU").toUpperCase() as AirlineKey;
@@ -75,3 +76,5 @@ export async function POST(req: Request) {
   // when the run is under way and the caller should start polling.
   return NextResponse.json(result, { status: result.status === "FAILED" ? 502 : 202 });
 }
+
+export const POST = guarded("staff", handlePOST);

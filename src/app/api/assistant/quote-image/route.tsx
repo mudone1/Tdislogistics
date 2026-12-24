@@ -1,3 +1,4 @@
+import { guarded } from "@/modules/staff/apiGuard";
 import { ImageResponse } from "next/og";
 import type { NextRequest } from "next/server";
 
@@ -58,7 +59,7 @@ function stripExcess(baggage: string | null): string | null {
   return kept.length > 0 ? kept.join(" | ") : null;
 }
 
-export async function POST(req: NextRequest): Promise<Response> {
+async function handlePOST(req: NextRequest): Promise<Response> {
   try {
     return await renderQuoteImage(req);
   } catch (err) {
@@ -184,3 +185,5 @@ async function renderQuoteImage(req: NextRequest): Promise<Response> {
     { width: 1080, height }
   );
 }
+
+export const POST = guarded("staff", handlePOST);

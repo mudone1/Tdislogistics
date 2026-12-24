@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { motion } from "framer-motion";
 import { formatNaira } from "@/lib/utils";
 import { salesReportAirlineLabel } from "@/lib/salesReportAirlines";
+import { staffFetch } from "@/modules/staff/ui/staffClient";
 
 type Preset = "today" | "week" | "month" | "lastMonth";
 
@@ -104,7 +105,7 @@ interface GrowthResponse {
 }
 
 async function fetchJson<T>(url: string): Promise<T> {
-  const res = await fetch(url);
+  const res = await staffFetch(url);
   const data = await res.json();
   if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
   return data as T;

@@ -1,4 +1,5 @@
 import { MAIN_APP_URL } from "./config";
+import { internalKey } from "./internalKey";
 import { replyText } from "./monitoring";
 import type { SlipRef } from "./slipRef";
 
@@ -58,7 +59,7 @@ export async function askAssistant(
 ): Promise<QuoteResponse> {
   const res = await fetch(`${MAIN_APP_URL}/api/assistant/quote`, {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", ...internalKey() },
     body: JSON.stringify({
       message,
       sessionKey,
@@ -93,7 +94,7 @@ export async function askReturnLeg(
 ): Promise<string> {
   const res = await fetch(`${MAIN_APP_URL}/api/assistant/quote`, {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", ...internalKey() },
     body: JSON.stringify({ sessionKey, displayName, isAuthenticated: false, searchOnly: options.searchOnly === true, returnLeg }),
   });
   if (!res.ok) throw new Error(`Assistant API returned HTTP ${res.status} for the return leg`);
@@ -127,7 +128,7 @@ export async function sendPassportImage(
   // type name under this tsconfig's ES2022-only lib; `any` avoids depending on a DOM type existing.
   form.append("file", new Blob([buffer as any], { type: mimeType }), "id-document.jpg");
 
-  const res = await fetch(`${MAIN_APP_URL}/api/assistant/passport`, { method: "POST", body: form });
+  const res = await fetch(`${MAIN_APP_URL}/api/assistant/passport`, { method: "POST", headers: internalKey(), body: form });
   if (!res.ok) {
     throw new Error(`Passport API returned HTTP ${res.status}${await describeErrorBody(res)}`);
   }
@@ -181,7 +182,7 @@ export async function sendDocumentImage(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- see sendPassportImage above
   form.append("file", new Blob([buffer as any], { type: mimeType }), "document.jpg");
 
-  const res = await fetch(`${MAIN_APP_URL}/api/assistant/document`, { method: "POST", body: form });
+  const res = await fetch(`${MAIN_APP_URL}/api/assistant/document`, { method: "POST", headers: internalKey(), body: form });
   if (!res.ok) {
     throw new Error(`Document API returned HTTP ${res.status}${await describeErrorBody(res)}`);
   }
@@ -246,7 +247,7 @@ export async function getBookingJobStatus(jobId: string): Promise<BookingJobStat
   // component — {cache: "no-store"} is a Next.js fetch extension with no
   // effect (and, depending on the Node/undici version's RequestInit
   // types, not even a valid property) here.
-  const res = await fetch(`${MAIN_APP_URL}/api/assistant/book-hold/${jobId}`);
+  const res = await fetch(`${MAIN_APP_URL}/api/assistant/book-hold/${jobId}`, { headers: internalKey() });
   if (!res.ok) {
     throw new Error(`Booking status API returned HTTP ${res.status}`);
   }
@@ -271,7 +272,7 @@ export interface BalanceUpdateStatus {
 }
 
 export async function getBalanceUpdateStatus(triggeredAt: string): Promise<BalanceUpdateStatus> {
-  const res = await fetch(`${MAIN_APP_URL}/api/assistant/balance-update/status?since=${encodeURIComponent(triggeredAt)}`);
+  const res = await fetch(`${MAIN_APP_URL}/api/assistant/balance-update/status?since=${encodeURIComponent(triggeredAt)}`, { headers: internalKey() });
   if (!res.ok) {
     throw new Error(`Balance update status API returned HTTP ${res.status}`);
   }
@@ -299,7 +300,7 @@ export async function checkPaymentScreenshot(buffer: Buffer, mimeType: string): 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- see sendPassportImage above
   form.append("file", new Blob([buffer as any], { type: mimeType }), "receipt.jpg");
 
-  const res = await fetch(`${MAIN_APP_URL}/api/assistant/deposits/screenshot`, { method: "POST", body: form });
+  const res = await fetch(`${MAIN_APP_URL}/api/assistant/deposits/screenshot`, { method: "POST", headers: internalKey(), body: form });
   if (!res.ok) {
     throw new Error(`Deposit screenshot API returned HTTP ${res.status}`);
   }
@@ -332,7 +333,7 @@ export async function tagDeposit(
 ): Promise<TagDepositResponse> {
   const res = await fetch(`${MAIN_APP_URL}/api/assistant/deposits/tag`, {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", ...internalKey() },
     body: JSON.stringify({ chatId, screenshotMessageId, decision, extraction, airlineOverride }),
   });
   if (!res.ok) {
@@ -350,7 +351,7 @@ export interface DepositReportResponse {
 export async function getDepositReport(chatId: string, date?: string): Promise<DepositReportResponse> {
   const params = new URLSearchParams({ chatId });
   if (date) params.set("date", date);
-  const res = await fetch(`${MAIN_APP_URL}/api/assistant/deposits/report?${params.toString()}`);
+  const res = await fetch(`${MAIN_APP_URL}/api/assistant/deposits/report?${params.toString()}`, { headers: internalKey() });
   if (!res.ok) {
     throw new Error(`Deposit report API returned HTTP ${res.status}`);
   }
@@ -369,7 +370,7 @@ export interface OpeningBalanceResponse {
 export async function reportBalanceUpdateMessage(chatId: string, text: string): Promise<OpeningBalanceResponse> {
   const res = await fetch(`${MAIN_APP_URL}/api/assistant/deposits/opening-balance`, {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", ...internalKey() },
     body: JSON.stringify({ chatId, text }),
   });
   if (!res.ok) {
@@ -388,7 +389,7 @@ export interface SimpleBalance {
 // trigger context needed (unlike getBalanceUpdateStatus above), so this is
 // safe to call directly on a schedule (see depositScheduler.ts).
 export async function getAllBalances(): Promise<SimpleBalance[]> {
-  const res = await fetch(`${MAIN_APP_URL}/api/balances`);
+  const res = await fetch(`${MAIN_APP_URL}/api/balances`, { headers: internalKey() });
   if (!res.ok) {
     throw new Error(`Balances API returned HTTP ${res.status}`);
   }
@@ -412,6 +413,7 @@ export interface BalanceUpdateTriggerResult {
 export async function triggerBalanceUpdate(): Promise<BalanceUpdateTriggerResult> {
   const res = await fetch(`${MAIN_APP_URL}/api/assistant/balance-update/trigger`, {
     method: "POST",
+    headers: internalKey(),
   });
   if (!res.ok) {
     throw new Error(`Balance update trigger API returned HTTP ${res.status}`);

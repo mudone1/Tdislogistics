@@ -1,3 +1,4 @@
+import { guarded } from "@/modules/staff/apiGuard";
 import { NextResponse } from "next/server";
 import { parseUnknownDocumentImage } from "@/modules/travel-assistant/passport/DocumentParser";
 import { ChatMemoryRepository } from "@/modules/travel-assistant/storage/ChatMemoryRepository";
@@ -14,7 +15,7 @@ export const maxDuration = 60;
 // DocumentParser.ts). The web ChatBubble keeps using /api/assistant/passport
 // unchanged (ID-only, untouched by this feature per explicit product
 // direction), so this route's contract is free to differ.
-export async function POST(req: Request) {
+async function handlePOST(req: Request) {
   const form = await req.formData().catch(() => null);
   if (!form) {
     return NextResponse.json({ error: "Expected multipart/form-data" }, { status: 400 });
@@ -138,3 +139,5 @@ export async function POST(req: Request) {
 function mimeTypeOf(file: File): string {
   return file.type || "image/jpeg";
 }
+
+export const POST = guarded("staffOrBot", handlePOST);

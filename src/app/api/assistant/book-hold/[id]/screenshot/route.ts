@@ -1,3 +1,4 @@
+import { pictureLinkValid } from "@/modules/staff/apiGuard";
 import { secondPicture } from "@/modules/travel-assistant/booking/overland/overlandHelperState";
 import { BookingJobRepository } from "@/modules/travel-assistant/storage/BookingJobRepository";
 
@@ -5,6 +6,7 @@ import { BookingJobRepository } from "@/modules/travel-assistant/storage/Booking
 // poll response so that stays small; the chat renders this via an <img src>.
 export async function GET(req: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
+  if (!pictureLinkValid(id, req.url)) return new Response("This picture link has expired", { status: 403 });
   const job = await BookingJobRepository.findById(id);
   if (!job || !job.screenshot) {
     return new Response("Not found", { status: 404 });

@@ -4,6 +4,7 @@ import QRCode from "qrcode";
 import { PORT } from "./config";
 import { connectWhatsApp, getQRState } from "./whatsapp";
 import { hideKeysFromLogs } from "./hideKeys";
+import { checkInternalKey } from "./internalKey";
 
 hideKeysFromLogs();
 
@@ -55,6 +56,8 @@ app.get("/qr", async (_req, res) => {
 app.listen(PORT, () => {
   console.log(`[whatsapp-service] health check listening on :${PORT}`);
 });
+
+void checkInternalKey().then((answer) => console.log(`[internal-key] ${answer}`));
 
 connectWhatsApp().catch((err) => {
   console.error("[whatsapp-service] failed to start WhatsApp connection:", err);

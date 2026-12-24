@@ -3,6 +3,7 @@
 import { useEffect, useState, useCallback } from "react";
 import { useApp } from "@/lib/store";
 import { formatNaira } from "@/lib/utils";
+import { staffFetch } from "@/modules/staff/ui/staffClient";
 
 interface ConnectorRow {
   airline: string;
@@ -33,7 +34,7 @@ export default function AirlineConnectorsTab() {
 
   const load = useCallback(async () => {
     try {
-      const res = await fetch("/api/connectors", { cache: "no-store" });
+      const res = await staffFetch("/api/connectors", { cache: "no-store" });
       const data = await res.json();
       setConnectors(data.connectors ?? []);
     } catch {
@@ -49,7 +50,7 @@ export default function AirlineConnectorsTab() {
   async function saveSettings(airline: string, patch: Record<string, unknown>) {
     setBusy((b) => ({ ...b, [airline]: "saving" }));
     try {
-      const res = await fetch(`/api/connectors/${airline}/settings`, {
+      const res = await staffFetch(`/api/connectors/${airline}/settings`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(patch),
@@ -67,7 +68,7 @@ export default function AirlineConnectorsTab() {
   async function testConnection(airline: string) {
     setBusy((b) => ({ ...b, [airline]: "testing" }));
     try {
-      const res = await fetch(`/api/connectors/${airline}/test`, { method: "POST" });
+      const res = await staffFetch(`/api/connectors/${airline}/test`, { method: "POST" });
       const data = await res.json();
       if (res.ok && data.success) showToast("✓ Connection test succeeded", "success");
       else showToast(`Connection test failed: ${data.error || "unknown error"}`, "warn");
@@ -82,7 +83,7 @@ export default function AirlineConnectorsTab() {
   async function manualSync(airline: string) {
     setBusy((b) => ({ ...b, [airline]: "syncing" }));
     try {
-      const res = await fetch(`/api/connectors/${airline}/sync`, { method: "POST" });
+      const res = await staffFetch(`/api/connectors/${airline}/sync`, { method: "POST" });
       const data = await res.json();
       if (res.ok && data.accepted) {
         // The connector-service runs the actual sync in the background

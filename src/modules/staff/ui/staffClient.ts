@@ -29,7 +29,8 @@ export async function staffFetch(path: string, init: RequestInit = {}): Promise<
   const t = await token();
   const headers = new Headers(init.headers);
   if (t) headers.set("Authorization", `Bearer ${t}`);
-  if (init.body && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
+  // A form sets its own type, with the boundary.
+  if (init.body && !(init.body instanceof FormData) && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
   return fetch(path, { ...init, headers });
 }
 

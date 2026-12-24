@@ -1,3 +1,4 @@
+import { guarded } from "@/modules/staff/apiGuard";
 import { NextResponse } from "next/server";
 import { confirmReport } from "@/modules/sales-reporting/reporting/ReportGenerator";
 
@@ -13,7 +14,7 @@ interface ConfirmPayload {
 // Per product decision, a same-airline/date SAVED report is always
 // superseded automatically here (see confirmReport) — no client-driven
 // overwrite choice needed.
-export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
+async function handlePOST(req: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const payload = (await req.json().catch(() => ({}))) as ConfirmPayload;
 
@@ -25,3 +26,5 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     return NextResponse.json({ error: err instanceof Error ? err.message : String(err) }, { status: 500 });
   }
 }
+
+export const POST = guarded("staff", handlePOST);

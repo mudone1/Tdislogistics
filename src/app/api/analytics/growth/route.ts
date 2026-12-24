@@ -1,3 +1,4 @@
+import { guarded } from "@/modules/staff/apiGuard";
 import { NextResponse } from "next/server";
 import { compareWithPreviousPeriod } from "@/modules/sales-reporting/services/AnalyticsService";
 
@@ -8,7 +9,7 @@ export const runtime = "nodejs";
 // reshaped to lead with growth% and absolute deltas per metric rather than
 // two full KPI blocks — a lighter response for a "how much did we grow"
 // widget that doesn't need the full current/previous breakdown.
-export async function GET(req: Request) {
+async function handleGET(req: Request) {
   const url = new URL(req.url);
   const dateFrom = url.searchParams.get("dateFrom");
   const dateTo = url.searchParams.get("dateTo");
@@ -31,3 +32,5 @@ export async function GET(req: Request) {
     return NextResponse.json({ error: err instanceof Error ? err.message : String(err) }, { status: 500 });
   }
 }
+
+export const GET = guarded("admin", handleGET);

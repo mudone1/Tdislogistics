@@ -3,6 +3,7 @@
 import { useState, useEffect } from "react";
 import { motion } from "framer-motion";
 import type { AirlineKey } from "@/modules/airline-connectors/core/types";
+import { staffFetch } from "@/modules/staff/ui/staffClient";
 
 interface SyncProgress {
   runId: string;
@@ -53,7 +54,7 @@ export default function AirlineSyncPanel({
 
     const interval = setInterval(async () => {
       try {
-        const res = await fetch(`/api/sync/progress/${currentRunId}`);
+        const res = await staffFetch(`/api/sync/progress/${currentRunId}`);
         const data = await res.json();
         setProgress(data);
 
@@ -73,7 +74,7 @@ export default function AirlineSyncPanel({
   async function handleSyncAll() {
     setSyncing(true);
     try {
-      const res = await fetch("/api/sync/trigger", {
+      const res = await staffFetch("/api/sync/trigger", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ initiatedBy: "user" }),

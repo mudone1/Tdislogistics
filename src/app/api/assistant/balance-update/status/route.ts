@@ -1,10 +1,11 @@
+import { guarded } from "@/modules/staff/apiGuard";
 import { NextResponse } from "next/server";
 import { getBalanceUpdateStatus } from "@/lib/balanceUpdateService";
 
 // GET ?since=<ISO timestamp from /trigger> — polled until "ready" is true
 // (every airline's balance synced more recently than "since") or the
 // caller's own poll budget runs out, whichever comes first.
-export async function GET(req: Request) {
+async function handleGET(req: Request) {
   const since = new URL(req.url).searchParams.get("since");
   if (!since) {
     return NextResponse.json({ error: '"since" query param is required' }, { status: 400 });
@@ -18,3 +19,5 @@ export async function GET(req: Request) {
     return NextResponse.json({ error: err instanceof Error ? err.message : String(err) }, { status: 500 });
   }
 }
+
+export const GET = guarded("staffOrBot", handleGET);

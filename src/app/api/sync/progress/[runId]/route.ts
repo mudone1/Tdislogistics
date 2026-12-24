@@ -1,3 +1,4 @@
+import { guarded } from "@/modules/staff/apiGuard";
 import { NextResponse } from "next/server";
 import { SyncHistoryService } from "@/modules/airline-connectors/services/SyncHistoryService";
 import type { NextRequest } from "next/server";
@@ -5,7 +6,7 @@ import type { NextRequest } from "next/server";
 // GET /api/sync/progress/[runId]
 // Get live progress of a sync run.
 // Used by: Frontend for polling during sync, progress bar updates
-export async function GET(
+async function handleGET(
   req: NextRequest,
   { params }: { params: Promise<{ runId: string }> }
 ) {
@@ -74,3 +75,5 @@ export async function GET(
     );
   }
 }
+
+export const GET = guarded("staff", handleGET);

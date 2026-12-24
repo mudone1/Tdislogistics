@@ -1,3 +1,4 @@
+import { guarded } from "@/modules/staff/apiGuard";
 import { NextResponse } from "next/server";
 import { prisma } from "@/modules/airline-connectors/storage/prismaClient";
 import { AIRLINE_RULE_KEYS, type AirlineRuleKey } from "@/modules/sales-reporting/core/types";
@@ -16,7 +17,7 @@ function parseDDMMYYYY(s: string): number {
 // since reportDate is stored as "DD/MM/YYYY" text (see AnalyticsService's
 // TO_DATE note) and report volume at this business's scale (dozens/month)
 // makes an in-memory filter simpler than raw SQL for a list endpoint.
-export async function GET(req: Request) {
+async function handleGET(req: Request) {
   const url = new URL(req.url);
   const limit = Math.min(Number(url.searchParams.get("limit") ?? 50) || 50, 200);
   const offset = Math.max(Number(url.searchParams.get("offset") ?? 0) || 0, 0);
@@ -75,3 +76,5 @@ export async function GET(req: Request) {
     return NextResponse.json({ error: err instanceof Error ? err.message : String(err) }, { status: 500 });
   }
 }
+
+export const GET = guarded("admin", handleGET);

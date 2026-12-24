@@ -1,3 +1,4 @@
+import { guarded } from "@/modules/staff/apiGuard";
 import { NextResponse } from "next/server";
 import { isBalanceUpdateMessage, parseBalanceUpdateMessage } from "@/modules/travel-assistant/deposits/balanceUpdateParser";
 import { AirlineOpeningBalanceRepository } from "@/modules/travel-assistant/storage/AirlineOpeningBalanceRepository";
@@ -17,7 +18,7 @@ interface RequestBody {
 // and reacts to a status code, it never itself decides what counts).
 // Re-validates isBalanceUpdateMessage independently rather than trusting
 // the caller's own gating.
-export async function POST(req: Request) {
+async function handlePOST(req: Request) {
   const body = (await req.json().catch(() => null)) as RequestBody | null;
   if (!body || !body.chatId || !body.text) {
     return NextResponse.json({ error: "chatId and text are required" }, { status: 400 });
@@ -38,3 +39,5 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: err instanceof Error ? err.message : String(err) }, { status: 500 });
   }
 }
+
+export const POST = guarded("staffOrBot", handlePOST);

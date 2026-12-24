@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useApp } from "@/lib/store";
+import { staffFetch } from "@/modules/staff/ui/staffClient";
 
 const AIRLINE_OPTIONS = [
   { value: "AERO", label: "Aero" },
@@ -72,7 +73,7 @@ export default function SalesReportsTab() {
       form.set("airline", airline);
       Array.from(files).forEach((f) => form.append("files", f));
 
-      const res = await fetch("/api/sales-reports/generate", { method: "POST", body: form });
+      const res = await staffFetch("/api/sales-reports/generate", { method: "POST", body: form });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Generation failed");
       // A multi-date upload (historical import) comes back as a
@@ -100,7 +101,7 @@ export default function SalesReportsTab() {
     if (!report) return;
     setSaving(true);
     try {
-      const res = await fetch(`/api/sales-reports/${report.reportId}/confirm`, {
+      const res = await staffFetch(`/api/sales-reports/${report.reportId}/confirm`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ verifiedBy: "admin", staffCorrections: corrections }),
@@ -121,7 +122,7 @@ export default function SalesReportsTab() {
   async function discard() {
     if (!report) return;
     try {
-      await fetch(`/api/sales-reports/${report.reportId}/discard`, { method: "POST" });
+      await staffFetch(`/api/sales-reports/${report.reportId}/discard`, { method: "POST" });
     } catch {
       /* best-effort — the report just stays PENDING_VERIFICATION, harmless */
     }

@@ -6,6 +6,7 @@ import { useApp } from "@/lib/store";
 import { formatNaira } from "@/lib/utils";
 import { SALES_REPORT_AIRLINES, salesReportAirlineLabel } from "@/lib/salesReportAirlines";
 import Modal from "@/components/ui/Modal";
+import { staffFetch } from "@/modules/staff/ui/staffClient";
 
 interface ReportListItem {
   id: string;
@@ -66,7 +67,7 @@ export default function SalesReportsSection() {
       const params = new URLSearchParams({ limit: String(LIMIT), offset: String(offset) });
       if (airlineFilter) params.set("airline", airlineFilter);
       if (statusFilter) params.set("status", statusFilter);
-      const res = await fetch(`/api/sales-reports/history?${params}`);
+      const res = await staffFetch(`/api/sales-reports/history?${params}`);
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
       setReports(data.reports);
@@ -86,7 +87,7 @@ export default function SalesReportsSection() {
     setDetailLoading(true);
     setDetail(null);
     try {
-      const res = await fetch(`/api/sales-reports/${id}`);
+      const res = await staffFetch(`/api/sales-reports/${id}`);
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
       setDetail(data);
@@ -101,7 +102,7 @@ export default function SalesReportsSection() {
     if (!detail) return;
     setActionBusy("saving");
     try {
-      const res = await fetch(`/api/sales-reports/${detail.id}/confirm`, {
+      const res = await staffFetch(`/api/sales-reports/${detail.id}/confirm`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ verifiedBy: currentUser?.name || "Admin Dashboard" }),
@@ -121,7 +122,7 @@ export default function SalesReportsSection() {
     if (!detail) return;
     setActionBusy("discarding");
     try {
-      const res = await fetch(`/api/sales-reports/${detail.id}/discard`, { method: "POST" });
+      const res = await staffFetch(`/api/sales-reports/${detail.id}/discard`, { method: "POST" });
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
         throw new Error(data.error || `HTTP ${res.status}`);

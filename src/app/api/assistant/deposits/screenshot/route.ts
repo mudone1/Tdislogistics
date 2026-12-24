@@ -1,3 +1,4 @@
+import { guarded } from "@/modules/staff/apiGuard";
 import { NextResponse } from "next/server";
 import { parsePaymentReceiptImage } from "@/modules/travel-assistant/deposits/PaymentReceiptParser";
 
@@ -11,7 +12,7 @@ export const maxDuration = 60;
 // credited" reply arrives (see the /tag route, which is where every
 // downstream decision — airline matching, Paystack detection, what if
 // anything gets said in the group — actually happens).
-export async function POST(req: Request) {
+async function handlePOST(req: Request) {
   const form = await req.formData().catch(() => null);
   if (!form) {
     return NextResponse.json({ error: "Expected multipart/form-data" }, { status: 400 });
@@ -32,3 +33,5 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: err instanceof Error ? err.message : String(err) }, { status: 500 });
   }
 }
+
+export const POST = guarded("staffOrBot", handlePOST);

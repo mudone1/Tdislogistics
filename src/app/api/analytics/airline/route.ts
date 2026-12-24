@@ -1,3 +1,4 @@
+import { guarded } from "@/modules/staff/apiGuard";
 import { NextResponse } from "next/server";
 import { getAirlineMetrics } from "@/modules/sales-reporting/services/AnalyticsService";
 
@@ -6,7 +7,7 @@ export const runtime = "nodejs";
 const VALID_SORT = new Set(["sales", "tickets", "netSales"]);
 
 // GET ?dateFrom=DD/MM/YYYY&dateTo=DD/MM/YYYY&sortBy=sales|tickets|netSales
-export async function GET(req: Request) {
+async function handleGET(req: Request) {
   const url = new URL(req.url);
   const dateFrom = url.searchParams.get("dateFrom");
   const dateTo = url.searchParams.get("dateTo");
@@ -27,3 +28,5 @@ export async function GET(req: Request) {
     return NextResponse.json({ error: err instanceof Error ? err.message : String(err) }, { status: 500 });
   }
 }
+
+export const GET = guarded("admin", handleGET);

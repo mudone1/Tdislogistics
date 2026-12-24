@@ -1,8 +1,9 @@
+import { guarded } from "@/modules/staff/apiGuard";
 import { NextResponse } from "next/server";
 import { ChatMemoryRepository } from "@/modules/travel-assistant/storage/ChatMemoryRepository";
 import { FlightSearchHistoryRepository } from "@/modules/travel-assistant/storage/FlightSearchHistoryRepository";
 
-export async function POST(req: Request) {
+async function handlePOST(req: Request) {
   const body = (await req.json().catch(() => ({}))) as { sessionKey?: string };
   if (!body.sessionKey) return NextResponse.json({ searches: [] });
 
@@ -25,3 +26,5 @@ export async function POST(req: Request) {
     return NextResponse.json({ searches: [] });
   }
 }
+
+export const POST = guarded("staff", handlePOST);

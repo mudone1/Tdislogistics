@@ -1,3 +1,4 @@
+import { guarded } from "@/modules/staff/apiGuard";
 import { NextResponse } from "next/server";
 import { getExecutiveSummary } from "@/modules/sales-reporting/services/AnalyticsService";
 import { AIRLINE_RULE_KEYS, type AirlineRuleKey } from "@/modules/sales-reporting/core/types";
@@ -5,7 +6,7 @@ import { AIRLINE_RULE_KEYS, type AirlineRuleKey } from "@/modules/sales-reportin
 export const runtime = "nodejs";
 
 // GET ?dateFrom=DD/MM/YYYY&dateTo=DD/MM/YYYY&airlines=AERO,ARIK
-export async function GET(req: Request) {
+async function handleGET(req: Request) {
   const url = new URL(req.url);
   const dateFrom = url.searchParams.get("dateFrom");
   const dateTo = url.searchParams.get("dateTo");
@@ -32,3 +33,5 @@ export async function GET(req: Request) {
     return NextResponse.json({ error: err instanceof Error ? err.message : String(err) }, { status: 500 });
   }
 }
+
+export const GET = guarded("admin", handleGET);

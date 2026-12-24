@@ -1,3 +1,4 @@
+import { guarded } from "@/modules/staff/apiGuard";
 import { NextResponse } from "next/server";
 import { SyncHistoryService } from "@/modules/airline-connectors/services/SyncHistoryService";
 import type { SyncTrigger } from "@/modules/airline-connectors/core/types";
@@ -11,7 +12,7 @@ import type { NextRequest } from "next/server";
 //   ?trigger=MANUAL|SCHEDULED
 //   ?since=2026-07-24T00:00:00Z (ISO date)
 //   ?until=2026-07-25T00:00:00Z (ISO date)
-export async function GET(req: NextRequest) {
+async function handleGET(req: NextRequest) {
   try {
     const url = new URL(req.url);
     const limit = Math.min(parseInt(url.searchParams.get("limit") || "50"), 200);
@@ -52,3 +53,5 @@ export async function GET(req: NextRequest) {
     );
   }
 }
+
+export const GET = guarded("staff", handleGET);

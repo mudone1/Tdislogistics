@@ -1,6 +1,7 @@
 "use client";
 
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
+import { staffFetch } from "@/modules/staff/ui/staffClient";
 
 export interface AppNotification {
   id: string;
@@ -48,7 +49,7 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
     const sessionKey = sessionKeyRef.current;
     if (!sessionKey) return;
     try {
-      const res = await fetch("/api/assistant/notifications", {
+      const res = await staffFetch("/api/assistant/notifications", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ sessionKey }),
@@ -104,7 +105,7 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
     const sessionKey = sessionKeyRef.current;
     setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
     if (!sessionKey) return;
-    fetch("/api/assistant/notifications/read", {
+    staffFetch("/api/assistant/notifications/read", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ sessionKey, all: true }),
@@ -115,7 +116,7 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
     const sessionKey = sessionKeyRef.current;
     setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, read: true } : n)));
     if (!sessionKey) return;
-    fetch("/api/assistant/notifications/read", {
+    staffFetch("/api/assistant/notifications/read", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ sessionKey, id }),

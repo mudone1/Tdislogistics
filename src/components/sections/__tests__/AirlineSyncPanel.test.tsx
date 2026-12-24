@@ -59,7 +59,7 @@ describe("AirlineSyncPanel", () => {
       await waitFor(() => {
         expect(mockFetch).toHaveBeenCalledWith("/api/sync/trigger", {
           method: "POST",
-          headers: { "content-type": "application/json" },
+          headers: expect.anything(), // the staff sign-in is added here (staffFetch)
           body: JSON.stringify({ initiatedBy: "user" }),
         });
       });

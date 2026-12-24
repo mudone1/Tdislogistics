@@ -1,3 +1,4 @@
+import { guarded } from "@/modules/staff/apiGuard";
 import { NextResponse } from "next/server";
 import { parseIdDocumentImage } from "@/modules/travel-assistant/passport/PassportParser";
 import { ChatMemoryRepository } from "@/modules/travel-assistant/storage/ChatMemoryRepository";
@@ -13,7 +14,7 @@ export const maxDuration = 60;
 // by both the web chat and the WhatsApp proxy. Accepts any official photo
 // ID (passport, National ID, driver's license, voter's card, ...), not
 // just passports — see PassportParser.ts.
-export async function POST(req: Request) {
+async function handlePOST(req: Request) {
   const form = await req.formData().catch(() => null);
   if (!form) {
     return NextResponse.json({ error: "Expected multipart/form-data" }, { status: 400 });
@@ -77,3 +78,5 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: err instanceof Error ? err.message : String(err) }, { status: 500 });
   }
 }
+
+export const POST = guarded("staffOrBot", handlePOST);

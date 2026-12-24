@@ -1,3 +1,4 @@
+import { guarded } from "@/modules/staff/apiGuard";
 import { NextResponse } from "next/server";
 import { triggerBalanceUpdate } from "@/lib/balanceUpdateService";
 
@@ -9,7 +10,7 @@ export const maxDuration = 30; // just fires the sync requests, doesn't wait for
 // ConversationOrchestrator's "balance update" handling) polls
 // /api/assistant/balance-update/status?since=<triggeredAt> to know when
 // fresh balances are ready, the same job+poll shape as Book-on-Hold.
-export async function POST() {
+async function handlePOST() {
   try {
     const result = await triggerBalanceUpdate();
     return NextResponse.json(result);
@@ -18,3 +19,5 @@ export async function POST() {
     return NextResponse.json({ error: err instanceof Error ? err.message : String(err) }, { status: 500 });
   }
 }
+
+export const POST = guarded("staffOrBot", handlePOST);

@@ -1,3 +1,4 @@
+import { guarded } from "@/modules/staff/apiGuard";
 import { NextResponse } from "next/server";
 import { connectorServiceClient } from "@/lib/connectorServiceClient";
 import { ConnectorRegistry } from "@/modules/airline-connectors/services/ConnectorRegistry";
@@ -16,7 +17,7 @@ export const maxDuration = 60;
 // these routes as protected only by not linking to them from non-admin UI,
 // and prioritize adding proper server-side auth before this goes to
 // production with real credentials behind it.
-export async function POST(_req: Request, { params }: { params: Promise<{ airline: string }> }) {
+async function handlePOST(_req: Request, { params }: { params: Promise<{ airline: string }> }) {
   const airline = (await params).airline.toUpperCase();
   if (!ConnectorRegistry.isImplemented(airline)) {
     return NextResponse.json(
@@ -32,3 +33,5 @@ export async function POST(_req: Request, { params }: { params: Promise<{ airlin
     return NextResponse.json({ error: err instanceof Error ? err.message : String(err) }, { status: 503 });
   }
 }
+
+export const POST = guarded("staff", handlePOST);

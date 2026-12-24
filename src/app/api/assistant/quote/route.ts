@@ -1,3 +1,4 @@
+import { guarded } from "@/modules/staff/apiGuard";
 import { NextResponse } from "next/server";
 import { parseFlightQuery } from "@/modules/travel-assistant/parser/parseFlightQuery";
 import { handleAssistantMessage, handleReturnLeg, type ReturnLegFollowUp } from "@/modules/travel-assistant/ai/ConversationOrchestrator";
@@ -30,7 +31,7 @@ interface PendingRoundTrip {
 // quote FlyBro answers takes no longer than before.
 const SEARCH_ONLY_DEADLINE_MS = 140_000;
 
-export async function POST(req: Request) {
+async function handlePOST(req: Request) {
   const receivedAt = Date.now();
   const body = (await req.json().catch(() => ({}))) as {
     message?: string;
@@ -234,3 +235,5 @@ async function callSearch(origin: string, destination: string, date: string): Pr
   }
   return data;
 }
+
+export const POST = guarded("staffOrBot", handlePOST);

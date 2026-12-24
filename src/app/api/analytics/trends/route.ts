@@ -1,3 +1,4 @@
+import { guarded } from "@/modules/staff/apiGuard";
 import { NextResponse } from "next/server";
 import { getTrendData } from "@/modules/sales-reporting/services/AnalyticsService";
 
@@ -6,7 +7,7 @@ export const runtime = "nodejs";
 const VALID_GRANULARITY = new Set(["daily", "weekly", "monthly"]);
 
 // GET ?dateFrom=DD/MM/YYYY&dateTo=DD/MM/YYYY&granularity=daily|weekly|monthly
-export async function GET(req: Request) {
+async function handleGET(req: Request) {
   const url = new URL(req.url);
   const dateFrom = url.searchParams.get("dateFrom");
   const dateTo = url.searchParams.get("dateTo");
@@ -27,3 +28,5 @@ export async function GET(req: Request) {
     return NextResponse.json({ error: err instanceof Error ? err.message : String(err) }, { status: 500 });
   }
 }
+
+export const GET = guarded("admin", handleGET);

@@ -1,3 +1,4 @@
+import { guarded } from "@/modules/staff/apiGuard";
 import { NextResponse } from "next/server";
 import { AirlineBalanceService } from "@/modules/airline-connectors/services/AirlineBalanceService";
 import { ConnectorRegistry } from "@/modules/airline-connectors/services/ConnectorRegistry";
@@ -7,7 +8,7 @@ import type { NextRequest } from "next/server";
 // GET /api/balances/[airline]
 // Get balance for one airline with history.
 // Query params: ?limit=30 (default 30)
-export async function GET(
+async function handleGET(
   req: NextRequest,
   { params }: { params: Promise<{ airline: string }> }
 ) {
@@ -58,3 +59,5 @@ export async function GET(
     );
   }
 }
+
+export const GET = guarded("staff", handleGET);

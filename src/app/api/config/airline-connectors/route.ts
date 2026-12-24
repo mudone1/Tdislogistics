@@ -1,3 +1,4 @@
+import { guarded } from "@/modules/staff/apiGuard";
 import { NextResponse } from "next/server";
 import { ConfigService } from "@/modules/airline-connectors/services/ConfigService";
 import type { NextRequest } from "next/server";
@@ -7,7 +8,7 @@ import type { NextRequest } from "next/server";
 
 // GET /api/config/airline-connectors
 // Get current configuration for airline-connectors module.
-export async function GET() {
+async function handleGET() {
   try {
     const config = await ConfigService.getAirlineConnectorConfig();
 
@@ -35,7 +36,7 @@ export async function GET() {
 //   maxRetryAttempts?: number,
 //   maxConcurrentSyncs?: number
 // }
-export async function POST(req: NextRequest) {
+async function handlePOST(req: NextRequest) {
   try {
     // TODO: Add auth check (admin only)
     const body = await req.json();
@@ -124,3 +125,6 @@ export async function POST(req: NextRequest) {
     );
   }
 }
+
+export const GET = guarded("admin", handleGET);
+export const POST = guarded("admin", handlePOST);

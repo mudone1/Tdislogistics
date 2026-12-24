@@ -1,3 +1,4 @@
+import { guarded } from "@/modules/staff/apiGuard";
 import { NextResponse } from "next/server";
 import { checkDuplicate } from "@/modules/sales-reporting/services/DuplicateCheckService";
 import { AIRLINE_RULE_KEYS, type AirlineRuleKey } from "@/modules/sales-reporting/core/types";
@@ -17,7 +18,7 @@ interface CheckDuplicatePayload {
 // detection/confirmation and before /generate so the UI can show a
 // duplicate dialog ("View" / "Overwrite" / "Cancel") without creating a
 // report first.
-export async function POST(req: Request) {
+async function handlePOST(req: Request) {
   const body = (await req.json().catch(() => null)) as CheckDuplicatePayload | null;
   if (!body) {
     return NextResponse.json({ error: "Expected a JSON body" }, { status: 400 });
@@ -42,3 +43,5 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: err instanceof Error ? err.message : String(err) }, { status: 500 });
   }
 }
+
+export const POST = guarded("staff", handlePOST);

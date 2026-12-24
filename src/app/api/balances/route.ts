@@ -1,3 +1,4 @@
+import { guarded } from "@/modules/staff/apiGuard";
 import { NextResponse } from "next/server";
 import { AirlineBalanceService } from "@/modules/airline-connectors/services/AirlineBalanceService";
 import type { NextRequest } from "next/server";
@@ -5,7 +6,7 @@ import type { NextRequest } from "next/server";
 // GET /api/balances
 // List all airlines' current balances.
 // Used by: Dashboard, Reports, Mobile API
-export async function GET(req: NextRequest) {
+async function handleGET(req: NextRequest) {
   try {
     const balances = await AirlineBalanceService.getAllBalances();
     const stats = await AirlineBalanceService.getBalanceStatistics();
@@ -42,3 +43,5 @@ export async function GET(req: NextRequest) {
     );
   }
 }
+
+export const GET = guarded("staffOrBot", handleGET);

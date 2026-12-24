@@ -1,3 +1,4 @@
+import { guarded } from "@/modules/staff/apiGuard";
 import { NextResponse } from "next/server";
 import { connectorServiceClient } from "@/lib/connectorServiceClient";
 import { ConnectorRegistry } from "@/modules/airline-connectors/services/ConnectorRegistry";
@@ -9,7 +10,7 @@ import { ConnectorRegistry } from "@/modules/airline-connectors/services/Connect
 // client-side as a vague "unknown error" instead of the actual cause.
 export const maxDuration = 60;
 
-export async function POST(_req: Request, { params }: { params: Promise<{ airline: string }> }) {
+async function handlePOST(_req: Request, { params }: { params: Promise<{ airline: string }> }) {
   const airline = (await params).airline.toUpperCase();
   if (!ConnectorRegistry.isImplemented(airline)) {
     return NextResponse.json(
@@ -25,3 +26,5 @@ export async function POST(_req: Request, { params }: { params: Promise<{ airlin
     return NextResponse.json({ error: err instanceof Error ? err.message : String(err) }, { status: 503 });
   }
 }
+
+export const POST = guarded("admin", handlePOST);

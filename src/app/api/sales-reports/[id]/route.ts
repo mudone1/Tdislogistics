@@ -1,3 +1,4 @@
+import { guarded } from "@/modules/staff/apiGuard";
 import { NextResponse } from "next/server";
 import { prisma } from "@/modules/airline-connectors/storage/prismaClient";
 
@@ -6,7 +7,7 @@ export const runtime = "nodejs";
 // Full detail view for one report — report text, staff totals, analytics,
 // and supersession history in both directions (what this report replaced,
 // and what replaced this report, if anything).
-export async function GET(_req: Request, { params }: { params: Promise<{ id: string }> }) {
+async function handleGET(_req: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
 
   try {
@@ -68,3 +69,5 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
     return NextResponse.json({ error: err instanceof Error ? err.message : String(err) }, { status: 500 });
   }
 }
+
+export const GET = guarded("staff", handleGET);

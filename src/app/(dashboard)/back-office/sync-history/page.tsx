@@ -3,6 +3,7 @@
 import { useState, useEffect } from "react";
 import { motion } from "framer-motion";
 import type { SyncTrigger } from "@/modules/airline-connectors/core/types";
+import { staffFetch } from "@/modules/staff/ui/staffClient";
 
 interface SyncRun {
   runId: string;
@@ -57,7 +58,7 @@ export default function SyncHistoryPage() {
       url.searchParams.set("since", since);
       if (trigger) url.searchParams.set("trigger", trigger);
 
-      const res = await fetch(url);
+      const res = await staffFetch(url.toString());
       const data = await res.json();
       setSyncs(data.runs || []);
     } catch (err) {
@@ -69,7 +70,7 @@ export default function SyncHistoryPage() {
 
   async function loadSyncDetail(runId: string) {
     try {
-      const res = await fetch(`/api/sync-history/${runId}`);
+      const res = await staffFetch(`/api/sync-history/${runId}`);
       const data = await res.json();
       setSelectedSync(data);
     } catch (err) {

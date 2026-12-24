@@ -1,3 +1,4 @@
+import { guarded, pictureLink } from "@/modules/staff/apiGuard";
 import { NextResponse } from "next/server";
 import { BookingJobRepository } from "@/modules/travel-assistant/storage/BookingJobRepository";
 import { bookingErrorMessage } from "@/modules/travel-assistant/booking/bookingErrorMessages";
@@ -17,7 +18,7 @@ const AVERAGE_BOOKING_DURATION_SECONDS = 90;
 // result metadata only — the screenshot bytes are served separately from
 // /[id]/screenshot so a poll response stays small. The chat polls this
 // until status is terminal (SUCCESS | FAILED).
-export async function GET(_req: Request, { params }: { params: Promise<{ id: string }> }) {
+async function handleGET(_req: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   let job = await BookingJobRepository.findById(id);
   if (!job) {
@@ -80,9 +81,9 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
         totalPayable: job.totalPayable != null ? Number(job.totalPayable) : null,
         currency: job.currency,
         hasScreenshot: job.screenshot != null,
-        screenshotUrl: job.screenshot != null ? `/api/assistant/book-hold/${job.id}/screenshot` : null,
+        screenshotUrl: job.screenshot != null ? pictureLink(job.id) : null,
         // Overland: the passengers, on a picture of their own.
-        ...(job.airline === "OVERLAND" ? { screenshot2Url: `/api/assistant/book-hold/${job.id}/screenshot?part=2` } : {}),
+        ...(job.airline === "OVERLAND" ? { screenshot2Url: pictureLink(job.id, { part: 2 }) } : {}),
       },
     }),
     ...(job.status === "FAILED" && {
@@ -111,3 +112,5 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
     durationMs: job.durationMs,
   });
 }
+
+export const GET = guarded("staffOrBot", handleGET);

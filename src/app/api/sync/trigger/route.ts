@@ -1,3 +1,4 @@
+import { guarded } from "@/modules/staff/apiGuard";
 import { NextResponse } from "next/server";
 import { SyncHistoryService } from "@/modules/airline-connectors/services/SyncHistoryService";
 import { ConnectorRegistry } from "@/modules/airline-connectors/services/ConnectorRegistry";
@@ -12,7 +13,7 @@ export const maxDuration = 60;
 // POST /api/sync/trigger
 // Start manual sync for airlines.
 // Body: { airlines?: AirlineKey[], maxConcurrency?: number, initiatedBy?: string }
-export async function POST(req: NextRequest) {
+async function handlePOST(req: NextRequest) {
   try {
     const body = await req.json();
     const { airlines, maxConcurrency, initiatedBy } = body;
@@ -73,3 +74,5 @@ function queueSyncTask(airlines: AirlineKey[], runId: string, concurrency: numbe
   // TODO: Integrate with job processor
   console.log(`[SYNC QUEUED] runId=${runId}, airlines=${airlines.length}, concurrency=${concurrency}`);
 }
+
+export const POST = guarded("staff", handlePOST);

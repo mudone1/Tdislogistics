@@ -1,3 +1,4 @@
+import { guarded } from "@/modules/staff/apiGuard";
 import { NextResponse } from "next/server";
 import { AirlineDepositRepository } from "@/modules/travel-assistant/storage/AirlineDepositRepository";
 import { AirlineOpeningBalanceRepository } from "@/modules/travel-assistant/storage/AirlineOpeningBalanceRepository";
@@ -12,7 +13,7 @@ export const runtime = "nodejs";
 // "@TDISbot credit update" command), but accepts an explicit
 // ?date=YYYY-MM-DD so the eventual Phase 2 scheduler can request
 // yesterday's day the same way without any change here.
-export async function GET(req: Request) {
+async function handleGET(req: Request) {
   const url = new URL(req.url);
   const chatId = url.searchParams.get("chatId");
   if (!chatId) {
@@ -36,3 +37,5 @@ export async function GET(req: Request) {
     return NextResponse.json({ error: err instanceof Error ? err.message : String(err) }, { status: 500 });
   }
 }
+
+export const GET = guarded("staffOrBot", handleGET);

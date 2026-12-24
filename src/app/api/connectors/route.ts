@@ -1,3 +1,4 @@
+import { guarded } from "@/modules/staff/apiGuard";
 import { NextResponse } from "next/server";
 import { AirlineWalletRepository } from "@/modules/airline-connectors/storage/AirlineWalletRepository";
 import { ConnectorRegistry } from "@/modules/airline-connectors/services/ConnectorRegistry";
@@ -6,7 +7,7 @@ import { ConnectorRegistry } from "@/modules/airline-connectors/services/Connect
 // the connector-service for data that's already sitting in the shared
 // database. Only the actual sync/test ACTIONS get proxied (see
 // [airline]/sync/route.ts) since only connector-service can run Playwright.
-export async function GET() {
+async function handleGET() {
   const [wallets, settings] = await Promise.all([
     AirlineWalletRepository.listWallets(),
     AirlineWalletRepository.listSettings(),
@@ -33,3 +34,5 @@ export async function GET() {
 
   return NextResponse.json({ connectors });
 }
+
+export const GET = guarded("staff", handleGET);

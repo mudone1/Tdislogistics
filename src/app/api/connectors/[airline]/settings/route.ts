@@ -1,3 +1,4 @@
+import { guarded } from "@/modules/staff/apiGuard";
 import { NextResponse } from "next/server";
 import { AirlineWalletRepository } from "@/modules/airline-connectors/storage/AirlineWalletRepository";
 import { ConnectorRegistry } from "@/modules/airline-connectors/services/ConnectorRegistry";
@@ -16,7 +17,7 @@ interface SettingsPayload {
 // form) but are AES-256-GCM encrypted immediately, before the Prisma write
 // — see CredentialService.ts. Nothing plaintext ever reaches Postgres, and
 // this route never echoes a password back in its response.
-export async function POST(req: Request, { params }: { params: Promise<{ airline: string }> }) {
+async function handlePOST(req: Request, { params }: { params: Promise<{ airline: string }> }) {
   const airline = (await params).airline.toUpperCase();
   if (!ConnectorRegistry.isImplemented(airline)) {
     return NextResponse.json(
@@ -46,3 +47,5 @@ export async function POST(req: Request, { params }: { params: Promise<{ airline
     return NextResponse.json({ error: err instanceof Error ? err.message : String(err) }, { status: 500 });
   }
 }
+
+export const POST = guarded("admin", handlePOST);

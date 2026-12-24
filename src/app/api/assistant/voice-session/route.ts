@@ -1,3 +1,4 @@
+import { guarded } from "@/modules/staff/apiGuard";
 import { NextResponse } from "next/server";
 import crypto from "crypto";
 import { VOICE_SYSTEM_PROMPT } from "@/modules/travel-assistant/ai/voiceSystemPrompt";
@@ -49,7 +50,7 @@ function hashSessionKey(sessionKey: string): string {
   return crypto.createHash("sha256").update(sessionKey).digest("hex").slice(0, 32);
 }
 
-export async function POST(req: Request) {
+async function handlePOST(req: Request) {
   const body = (await req.json().catch(() => ({}))) as { sessionKey?: string };
   const sessionKey = body.sessionKey;
   if (!sessionKey || typeof sessionKey !== "string") {
@@ -125,3 +126,5 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Couldn't reach the voice service — try again in a moment." }, { status: 502 });
   }
 }
+
+export const POST = guarded("staff", handlePOST);

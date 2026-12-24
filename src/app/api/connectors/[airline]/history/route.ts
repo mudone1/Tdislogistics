@@ -1,9 +1,10 @@
+import { guarded } from "@/modules/staff/apiGuard";
 import { NextResponse } from "next/server";
 import { AirlineWalletRepository } from "@/modules/airline-connectors/storage/AirlineWalletRepository";
 import { ConnectorRegistry } from "@/modules/airline-connectors/services/ConnectorRegistry";
 import type { AirlineKey } from "@/modules/airline-connectors/core/types";
 
-export async function GET(req: Request, { params }: { params: Promise<{ airline: string }> }) {
+async function handleGET(req: Request, { params }: { params: Promise<{ airline: string }> }) {
   const airline = (await params).airline.toUpperCase();
   if (!ConnectorRegistry.isImplemented(airline)) {
     return NextResponse.json(
@@ -18,3 +19,5 @@ export async function GET(req: Request, { params }: { params: Promise<{ airline:
 
   return NextResponse.json({ history });
 }
+
+export const GET = guarded("staff", handleGET);

@@ -1,3 +1,4 @@
+import { guarded } from "@/modules/staff/apiGuard";
 import { NextResponse } from "next/server";
 import { generateReport, processMonthlyUpload, isMonthlyUpload, parseFiles } from "@/modules/sales-reporting/reporting/ReportGenerator";
 import { detectAirline, type DetectionMethod } from "@/modules/sales-reporting/services/AirlineDetectionService";
@@ -19,7 +20,7 @@ export const maxDuration = 120;
 // automatically; anything less returns 422 with the detection result
 // instead of guessing — the caller should show a confirm/select prompt and
 // retry with an explicit "airline".
-export async function POST(req: Request) {
+async function handlePOST(req: Request) {
   const form = await req.formData().catch(() => null);
   if (!form) {
     return NextResponse.json({ error: "Expected multipart/form-data" }, { status: 400 });
@@ -86,3 +87,5 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: err instanceof Error ? err.message : String(err) }, { status: 500 });
   }
 }
+
+export const POST = guarded("staff", handlePOST);

@@ -89,7 +89,7 @@ export default function BalanceSyncNotifier() {
     let stopped = false;
     const check = async () => {
       try {
-        const res = await fetch("/api/balances", { cache: "no-store" });
+        const res = await staffFetch("/api/balances", { cache: "no-store" });
         const data = await res.json();
         const rows: Row[] = Array.isArray(data.balances) ? data.balances : [];
         const before = seen.current;

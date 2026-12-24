@@ -51,7 +51,7 @@ export default function AirlinesSection() {
     let cancelled = false;
     // Every minute too: the bot reads an airline's balance again after each
     // issuance, and the tile shows it without a reload (TDIS, 2026-12-23).
-    const load = () => fetch("/api/balances", { cache: "no-store" })
+    const load = () => staffFetch("/api/balances", { cache: "no-store" })
       .then((res) => res.json())
       .then((data) => {
         if (!cancelled && Array.isArray(data.balances)) {
@@ -83,7 +83,7 @@ export default function AirlinesSection() {
   const handleSyncComplete = () => {
     setLastSyncTime(new Date());
     // Refresh balances after sync completes
-    fetch("/api/balances", { cache: "no-store" })
+    staffFetch("/api/balances", { cache: "no-store" })
       .then((res) => res.json())
       .then((data) => {
         if (!Array.isArray(data.balances)) return;

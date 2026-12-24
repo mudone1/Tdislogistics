@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ROUTE_TO_TRAVEL_ASSISTANT_TOOL_NAME } from "@/modules/travel-assistant/ai/voiceTool";
+import { staffFetch } from "@/modules/staff/ui/staffClient";
 
 // Genuinely new infrastructure for this codebase — every other async
 // pattern here (pollBookingJob, the notification poll) is periodic
@@ -190,7 +191,7 @@ export function useRealtimeVoice({
     setState("connecting");
 
     try {
-      const mintRes = await fetch("/api/assistant/voice-session", {
+      const mintRes = await staffFetch("/api/assistant/voice-session", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ sessionKey }),
