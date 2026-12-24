@@ -24,6 +24,9 @@ async function main() {
   const { bookingFromJob } = await import("../src/modules/travel-assistant/booking/overland/overlandJob");
   const state = await import("../src/modules/travel-assistant/booking/overland/overlandHelperState");
 
+  const verify = await import("../src/modules/travel-assistant/booking/overland/overlandVerification");
+  type JobState = import("../src/modules/travel-assistant/booking/overland/overlandHelperState").OverlandJobState;
+
   const say = (text: string) => console.log(`${new Date().toISOString()} ${text}`);
   const TOO_OLD_MS = 30 * 60_000; // the bot has stopped waiting by then
 
@@ -47,7 +50,9 @@ async function main() {
 
   async function run(job: Job): Promise<void> {
     const started = Date.now();
-    const s = { check: null as { since: string; where: string } | null, holdPressed: false, log: [] as { at: string; step: string }[] };
+    // A booking cut off before anything was held keeps its log and starts again.
+    const s: JobState = { ...(await state.readJobState(job.id)), status: "processing", confirmed: null };
+    s.log = [...s.log];
     const save = () => state.writeJobState(job.id, s);
     const log = async (step: string) => { s.log.push({ at: new Date().toISOString(), step }); say(`job=${job.id} ${step}`); await save().catch((e) => say(`log not saved: ${e}`)); };
     const failed = (reason: string) =>
@@ -65,7 +70,10 @@ async function main() {
       const hooks = {
         log,
         stage: async (stage: Parameters<typeof BookingJobRepository.updateStage>[1]) => { await BookingJobRepository.updateStage(job.id, stage); },
-        check: async (where: string | null) => { s.check = where ? { since: new Date().toISOString(), where } : null; await save(); },
+        checkOpened: async (kind: Parameters<typeof verify.openVerification>[1], where: string) => { await verify.openVerification(job.id, kind, where, os.hostname()); },
+        checkClosed: async (outcome: Parameters<typeof verify.closeVerification>[1]) => { if (outcome === "completed") { s.status = "verification_completed"; await save(); } await verify.closeVerification(job.id, outcome); },
+        resumed: async (where: string) => { s.status = "resuming"; await log(`booking resumed at ${where}`); },
+        confirmed: async (step: string) => { s.confirmed = step; s.status = "processing"; await save(); },
         stillWanted: async () => { const live = await BookingJobRepository.findById(job.id); if (live?.status !== "RUNNING") throw new BookingCancelledError(`job is ${live?.status ?? "gone"}`); },
         holdPressed: async () => { s.holdPressed = true; await save(); },
       };
@@ -91,11 +99,12 @@ async function main() {
         }
       }
     } catch (err) {
+      // A check still open belongs to no booking any more.
+      await verify.closeVerification(job.id, err instanceof BookingCancelledError ? "cancelled" : "failed").catch((e) => say(`verification not closed: ${e}`));
       if (err instanceof BookingCancelledError) { await log(`stopped: ${err.message}`); return; }
       let reason = err instanceof Error ? err.message : String(err);
       // Whatever went wrong after the hold was sent, a second try could book twice.
       if (s.holdPressed && s.log.some((l) => l.step === "hold sent") && !reason.startsWith(state.HOLD_UNCLEAR)) reason = `${state.HOLD_UNCLEAR}: ${reason}. The hold had been sent: check "Your bookings" on Overland before trying again`;
-      s.check = null;
       await log(`FAILED: ${reason.slice(0, 300)}`);
       await failed(reason);
     } finally {
@@ -104,17 +113,29 @@ async function main() {
   }
 
   // --- One helper at a time ---
-  if ((await state.helperSilentFor()) < 45_000 && !process.argv.includes("--take-over")) {
+  // The last sign of life may be this computer's own helper that just crashed.
+  const last = await state.lastHelper();
+  const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+  const gone = last.computer === os.hostname() && !!last.pid && !alive(last.pid);
+  if ((await state.helperSilentFor()) < 45_000 && !gone && !process.argv.includes("--take-over")) {
     say("another Overland helper is already running; this one stops");
     process.exit(0);
   }
-  const beat = () => state.helperBeat(os.hostname()).catch((e) => say(`heartbeat failed: ${e instanceof Error ? e.message.slice(0, 120) : e}`));
+  const beat = () => state.helperBeat(os.hostname(), process.pid).catch((e) => say(`heartbeat failed: ${e instanceof Error ? e.message.slice(0, 120) : e}`));
   await beat();
   setInterval(beat, 20_000);
 
   // Bookings cut off when the computer last stopped.
-  for (const job of await prisma.bookingJob.findMany({ where: { airline: "OVERLAND", status: "RUNNING" }, select: { id: true } })) {
-    const reason = state.lostHelperReason(await state.readJobState(job.id));
+  for (const job of await prisma.bookingJob.findMany({ where: { airline: "OVERLAND", status: "RUNNING" }, select: { id: true, createdAt: true } })) {
+    const before = await state.readJobState(job.id);
+    await verify.closeVerification(job.id, "failed").catch(() => {});
+    // Nothing was sent to Overland as a hold, and the bot still waits: it starts again from its saved details.
+    if (!before.holdPressed && Date.now() - job.createdAt.getTime() < TOO_OLD_MS) {
+      await prisma.bookingJob.updateMany({ where: { id: job.id, status: "RUNNING" }, data: { status: "PENDING", startedAt: null, stage: null } });
+      say(`job=${job.id} was cut off before anything was held: back in the queue`);
+      continue;
+    }
+    const reason = state.lostHelperReason(before);
     await prisma.bookingJob.updateMany({ where: { id: job.id, status: "RUNNING" }, data: { status: "FAILED", errorCategory: "UNKNOWN", errorMessage: reason, finishedAt: new Date() } });
     say(`job=${job.id} was cut off earlier: ${reason}`);
   }

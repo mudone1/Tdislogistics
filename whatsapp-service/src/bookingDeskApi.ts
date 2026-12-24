@@ -55,6 +55,10 @@ export const bookingDeskApi: DeskApi = {
     });
     return json<ReadResult>(res, "Seat check");
   },
+  async verification(input) {
+    const res = await fetch(`${MAIN_APP_URL}/api/assistant/booking-desk/verification`, { method: "POST", headers: headers(), body: JSON.stringify(input), signal: AbortSignal.timeout(30_000) });
+    return json(res, "Overland verification");
+  },
   async logins(airline) {
     const res = await fetch(`${MAIN_APP_URL}/api/assistant/booking-desk/logins?airline=${encodeURIComponent(airline)}`, { headers: headers() });
     return (await json<{ logins: DeskLogin[] }>(res, "Staff logins")).logins;

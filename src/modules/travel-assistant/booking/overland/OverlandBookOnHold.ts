@@ -1,6 +1,7 @@
 import type { BrowserContext, Locator, Page } from "playwright";
 import type { BookingStage } from "@prisma/client";
 import { CHOOSE_TAG, NONE_TAG, cheapestFare, holdUntil, isHoldOption, localPhone, parsePrice, pickFlight, readBookingPage, resultsUrl, siteTitle, type FlightChoices, type OverlandBooking, type SeenFlight } from "./overlandRules";
+import { CHECK_LIMIT_MS, type CheckKind, type CheckOutcome } from "./overlandVerification";
 import { HOLD_UNCLEAR } from "./overlandHelperState";
 
 // Overland Airways, booking on hold (TDIS, 2026-12-24, from the user's
@@ -18,13 +19,17 @@ import { HOLD_UNCLEAR } from "./overlandHelperState";
 // hold is the ticked option.
 
 const HOME = "https://www.overlandairways.com/";
-const CHECK_LIMIT_MS = 20 * 60_000;
 
 export interface OverlandHooks {
   log(step: string): Promise<void>;
   stage(stage: BookingStage): Promise<void>;
-  /** The security check opened (where) or is over (null). */
-  check(where: string | null): Promise<void>;
+  /** The security check opened: the booking waits, its window stays open. */
+  checkOpened(kind: CheckKind, where: string): Promise<void>;
+  checkClosed(outcome: CheckOutcome): Promise<void>;
+  /** After a check: the page expected is there, the booking goes on. */
+  resumed(where: string): Promise<void>;
+  /** A step Overland's site has confirmed. */
+  confirmed(step: string): Promise<void>;
   /** Throws when the booking was cancelled; called between steps. */
   stillWanted(): Promise<void>;
   /** Written down before the hold is sent. */
@@ -42,11 +47,21 @@ export interface OverlandHold {
 /** Overland signed the bot out before anything was held: safe to start again. */
 export class OverlandSignedOutError extends Error {}
 
-export async function securityCheckShown(page: Page): Promise<boolean> {
-  if (await page.locator("iframe[src*='_Incapsula_Resource'], iframe[src*='hcaptcha']").count().catch(() => 0)) return true;
-  if (await page.locator("iframe[src*='recaptcha'][src*='bframe']").first().isVisible().catch(() => false)) return true;
-  return page.getByText(/Additional security check is required/i).first().isVisible().catch(() => false);
+/**
+ * What stands in the way, if anything: a check a person can complete (by its
+ * kind), or "blocked", when the site refuses the connection and offers no check.
+ */
+export async function classifyCheck(page: Page): Promise<CheckKind | "blocked" | null> {
+  const imperva = (await page.locator("iframe[src*='_Incapsula_Resource']").count().catch(() => 0)) > 0;
+  const words = (await Promise.all(page.frames().map((f) => f.evaluate(() => (document.body?.innerText ?? "").slice(0, 3000)).catch(() => "")))).join("\n");
+  if ((await page.locator("iframe[src*='hcaptcha']").count().catch(() => 0)) > 0 || page.frames().some((f) => /hcaptcha\.com/i.test(f.url()))) return "hcaptcha";
+  if (await page.locator("iframe[src*='recaptcha'][src*='bframe']").first().isVisible().catch(() => false)) return "recaptcha";
+  if (/Additional security check is required/i.test(words)) return "imperva";
+  if (/Request unsuccessful\. Incapsula incident|Access denied[\s\S]{0,200}(?:Error 1\d|Imperva|Incapsula)/i.test(words)) return "blocked";
+  return imperva ? "imperva" : null;
 }
+
+export const securityCheckShown = async (page: Page): Promise<boolean> => (await classifyCheck(page)) !== null;
 
 const visibleText = (page: Page, re: RegExp): Locator => page.getByText(re).filter({ visible: true }).first();
 const signedInLink = (page: Page) => visibleText(page, /^\s*Log off\s*$/i);
@@ -56,16 +71,23 @@ async function arrive(page: Page, where: string, ready: () => Promise<boolean>, 
   let deadline = Date.now() + ms;
   let checked = false;
   while (Date.now() < deadline) {
-    if (await securityCheckShown(page)) {
+    let kind = await classifyCheck(page);
+    if (kind === "blocked") {
+      // Often only for a moment while the page loads: looked at twice.
+      await page.waitForTimeout(3_000);
+      kind = await classifyCheck(page);
+      if (kind === "blocked") throw new Error("Overland's website refused the connection and offered no check to complete. This is not about the flight or the passenger; try again later or book by hand");
+    }
+    if (kind) {
       checked = true;
       const since = Date.now();
-      await hooks.log(`security check at ${where}: waiting for a person`);
-      await hooks.check(where);
+      await hooks.log(`${kind} check at ${where}: waiting for a person`);
+      await hooks.checkOpened(kind, where);
       await page.bringToFront().catch(() => {});
       let clear = 0;
       while (clear < 2) {
         if (Date.now() - since > CHECK_LIMIT_MS) {
-          await hooks.check(null);
+          await hooks.checkClosed("expired");
           await hooks.log("security check not completed in 20 minutes");
           throw new Error("Overland's security check wasn't completed in 20 minutes, so the booking was closed. Send \"reset\" to start it again with the same details");
         }
@@ -73,11 +95,15 @@ async function arrive(page: Page, where: string, ready: () => Promise<boolean>, 
         await hooks.stillWanted();
         clear = (await securityCheckShown(page)) ? 0 : clear + 1; // gone twice in a row: really over
       }
-      await hooks.check(null);
+      await hooks.checkClosed("completed");
       await hooks.log(`security check completed at ${where} after ${Math.round((Date.now() - since) / 1000)}s`);
-      deadline = Date.now() + ms;
+      // The page either comes back soon or was swallowed by the check; after a hold it gets the full time.
+      deadline = Date.now() + (ms > 60_000 ? ms : Math.min(ms, 15_000));
     }
-    if (await ready().catch(() => false)) return "ready";
+    if (await ready().catch(() => false)) {
+      if (checked) await hooks.resumed(where);
+      return "ready";
+    }
     await page.waitForTimeout(500);
   }
   return checked ? "after-check" : "no";
@@ -94,7 +120,7 @@ async function fail(page: Page, what: string): Promise<never> {
   throw new Error(said ? `${what} (Overland says: ${said})` : what);
 }
 
-async function signIn(page: Page, login: { username: string; password: string }, hooks: OverlandHooks): Promise<void> {
+async function signIn(page: Page, login: { username: string; password: string }, hooks: OverlandHooks, again = false): Promise<void> {
   await page.goto(HOME, { waitUntil: "domcontentloaded", timeout: 45_000 });
   const button = page.locator("#agentLogin");
   if ((await arrive(page, "the home page", () => button.isVisible(), 20_000, hooks)) !== "ready") await fail(page, "Overland's site didn't open");
@@ -104,8 +130,12 @@ async function signIn(page: Page, login: { username: string; password: string },
   await page.locator("input[name=userPop02Email]").fill(login.username.trim(), { timeout: 15_000 });
   await page.locator("input[name=userPop02Password]").fill(login.password.trim());
   await page.locator(".userPop_submit").filter({ has: page.locator("input[name=agentLogin]") }).click({ timeout: 15_000 });
-  if ((await arrive(page, "the sign-in", () => signedInLink(page).isVisible(), 30_000, hooks)) !== "ready") await fail(page, "Overland's agent sign-in didn't finish");
+  const got = await arrive(page, "the sign-in", () => signedInLink(page).isVisible(), 30_000, hooks);
+  // The check swallowed the sign-in: once more, in the same window.
+  if (got === "after-check" && !again) return signIn(page, login, hooks, true);
+  if (got !== "ready") await fail(page, "Overland's agent sign-in didn't finish");
   await hooks.log("signed in");
+  await hooks.confirmed("signed in");
 }
 
 const listOf = (page: Page, leg: "outbound" | "return") => page.locator(leg === "outbound" ? "#outboundFlightListContainer" : "#inboundFlightListContainer");
@@ -311,10 +341,15 @@ export async function bookOverlandOnHold(context: BrowserContext, login: { usern
       full.add(picked[0]!.fareId);
       continue;
     }
+    if (step === "after-check" && round < 3) {
+      await hooks.log("the check swallowed the flight pick: picking it again");
+      continue;
+    }
     if (step !== "ready") {
       if (!(await signedInLink(page).isVisible())) throw new OverlandSignedOutError("Overland signed the bot out");
       await fail(page, "Overland's passenger form didn't open");
     }
+    await hooks.confirmed(picked.map((p) => `${p.flight.number} ${p.flight.departureTime}`).join(" + "));
     break;
   }
 
@@ -326,7 +361,16 @@ export async function bookOverlandOnHold(context: BrowserContext, login: { usern
   await hooks.stillWanted();
   await page.locator("#btn_continue").click();
   const onItinerary = async () => /\/itinerary/i.test(page.url()) && (await visibleText(page, /Hold my booking|Pay online/i).isVisible());
-  if ((await arrive(page, "the itinerary", onItinerary, 40_000, hooks)) !== "ready") await fail(page, "Overland didn't accept the passenger details");
+  let accepted = await arrive(page, "the itinerary", onItinerary, 40_000, hooks);
+  if (accepted === "after-check" && (await form.isVisible().catch(() => false))) {
+    // The check swallowed the form being sent. Nothing is held at this point, so it is sent once more.
+    await hooks.log("the check swallowed the passenger details: sending them again");
+    await fillPassengers(page, b);
+    await page.locator("#btn_continue").click();
+    accepted = await arrive(page, "the itinerary", onItinerary, 40_000, hooks);
+  }
+  if (accepted !== "ready") await fail(page, "Overland didn't accept the passenger details");
+  await hooks.confirmed("passenger details accepted");
 
   // --- Itinerary: the right people, on the right flights, at the right price ---
   await hooks.stage("REVIEWING_ITINERARY");

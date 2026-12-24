@@ -139,7 +139,7 @@ export interface DeskLogin {
 export interface DeskJob {
   status: string;
   /** Overland: its security check is open on the TDIS computer, waiting for a person. */
-  securityCheck?: { since: string } | null;
+  securityCheck?: { since: string; code?: string; worker?: string; handler?: string | null } | null;
   result?: {
     pnr: string | null;
     totalPayable: number | null;
@@ -154,6 +154,13 @@ export interface DeskJob {
   error?: { message?: string; detail?: string | null };
 }
 
+export interface OverlandDesk {
+  result?: "yours" | "taken" | "closed" | "not-yours" | "released";
+  handler?: string | null;
+  worker?: string | null;
+  bookings?: { code: string; status: string; handler: string | null; name: string; route: string; date: string; pnr: string | null }[];
+}
+
 export interface DeskApi {
   /** departureTime: the outbound flight already picked (round trips: only the return is left). */
   /** contactDefaults: the group's description (default phone/email for what the request leaves out). */
@@ -162,6 +169,8 @@ export interface DeskApi {
   check?(request: DeskRequestDetails, picked?: { departureTime?: string; soldOutTimes?: string[]; watch?: boolean }): Promise<ReadResult>;
   /** The passengers on a ticket / itinerary / ID card picture, one line each ("Mr John OKAFOR"). */
   readNames?(media: { buffer: Buffer; mimeType: string }): Promise<string[]>;
+  /** Overland: who handles its security check, and the day's bookings (TDIS, 2026-12-24). */
+  verification?(input: { action: "claim" | "release" | "status"; code?: string; staff?: { id: string; name: string } }): Promise<OverlandDesk>;
   logins(airline: string): Promise<DeskLogin[]>;
   book(input: { request: DeskRequestDetails; departureTime: string; returnTime?: string; userId: string; sessionKey: string; createdBy: string; groupName?: string }): Promise<{ jobId: string; status: string; error?: string }>;
   job(jobId: string): Promise<DeskJob>;
@@ -216,6 +225,8 @@ export interface DeskMessage {
   messageId: string | null;
   text: string;
   quoted: { messageId: string | null; text: string; senderId?: string | null } | null; // the message this one replies to (and who sent it)
+  /** The name the sender shows on WhatsApp. */
+  senderName?: string | null;
   /** Downloads the picture/PDF this message replies to, when it replies to one. */
   quotedMedia?: (() => Promise<{ buffer: Buffer; mimeType: string } | null>) | null;
 }
@@ -509,6 +520,15 @@ export const RESET_WINDOW_MS = 6 * 60 * 60 * 1000;
 /** "reset" / "retry" in the control room. */
 export function isResetCommand(text: string): boolean {
   return /^\s*(?:reset|retry|try again)\s*[.!]?\s*$/i.test(text);
+}
+
+/** "take OF-7F3K", "release OF-7F3K" (or just the word, replying to the notice), "overland status". */
+export function overlandCommand(text: string, quoted?: string | null): { action: "claim" | "release" | "status"; code?: string } | null {
+  if (/^\s*overland\s+status\s*[.!?]?\s*$/i.test(text)) return { action: "status" };
+  const m = /^\s*(take|release)(?:\s+(of-[a-z0-9]{4}))?\s*[.!]?\s*$/i.exec(text);
+  if (!m) return null;
+  const code = m[2] ?? /\btake (OF-[A-Z0-9]{4})\b/.exec(quoted ?? "")?.[1];
+  return code ? { action: m[1]!.toLowerCase() === "take" ? "claim" : "release", code: code.toUpperCase() } : null;
 }
 
 /** The Crane sites' refusal for a checked-in passenger: "PNR has coupon A or C status, offload or board it first" (Aero 1986CG). */
@@ -870,6 +890,32 @@ export class BookingDesk {
     await this.nextPart(req.chatId);
   }
 
+  /** The control room's Overland commands: one person has a security check at a time. */
+  private async overlandDesk(msg: DeskMessage, cmd: NonNullable<ReturnType<typeof overlandCommand>>): Promise<void> {
+    // The phone number is the reliable part of who it is; the name is what they show.
+    const id = msg.senderIds.find((x) => x?.endsWith("@s.whatsapp.net")) ?? msg.senderId;
+    const name = msg.senderName?.trim() || id.split("@")[0]!;
+    try {
+      const done = await this.api.verification!({ ...cmd, ...(cmd.action === "status" ? {} : { staff: { id, name } }) });
+      if (cmd.action === "status") {
+        const list = (done.bookings ?? []).map((b) => `*${b.status}*${b.pnr ? ` ${b.pnr}` : ""}${b.handler ? ` (${b.handler})` : ""}\n${b.name}, ${b.route}, ${formatDate(b.date)}`);
+        await this.toControlRoom(list.length ? `Overland bookings, last 24 hours\n\n${list.join("\n\n")}` : "No Overland bookings in the last 24 hours.");
+        return;
+      }
+      const who = done.handler ?? "Someone else";
+      const text = {
+        yours: `✋ ${who} has check ${cmd.code}. Please complete it in the Edge window on ${done.worker ?? "the Overland booking computer"}. The booking continues by itself after that.\n\nCan't do it? Send "release ${cmd.code}".`,
+        taken: `${who} already has check ${cmd.code}. Please leave it to them.`,
+        released: `Check ${cmd.code} is free again. To handle it, send "take ${cmd.code}".`,
+        "not-yours": done.handler ? `Check ${cmd.code} is with ${who}, so only they can release it.` : `Nobody has check ${cmd.code}. To handle it, send "take ${cmd.code}".`,
+        closed: `Check ${cmd.code} is no longer waiting.`,
+      }[done.result ?? "closed"];
+      await this.toControlRoom(text);
+    } catch (err) {
+      await this.toControlRoom(`Overland: that didn't go through (${errorText(err)}). Please try again.`);
+    }
+  }
+
   /** Overland's flights are seen only while booking: the group picks from them, or hears there are none. */
   private async overlandAnswer(req: DeskRequest, reason: string): Promise<boolean> {
     const m = /^OVERLAND_(CHOOSE|NONE) (\{.*\})$/s.exec(reason.trim());
@@ -974,6 +1020,11 @@ export class BookingDesk {
     }
     if (room && msg.chatId === room && isResetCommand(msg.text)) {
       await this.reset(msg);
+      return true;
+    }
+    const overland = room && msg.chatId === room && this.api.verification ? overlandCommand(msg.text, msg.quoted?.text) : null;
+    if (overland) {
+      await this.overlandDesk(msg, overland);
       return true;
     }
     // "daily report" / "daily report 21 Dec" in the control room.
@@ -2044,6 +2095,7 @@ export class BookingDesk {
     const overland = req.details!.airline === "OVERLAND";
     let checkTold = 0; // when the control room last heard of Overland's security check
     let checkSince = "";
+    let check: NonNullable<DeskJob["securityCheck"]> | null = null; // the one open now
     while (Date.now() - startedAt < (overland ? OVERLAND_POLL_LIMIT_MS : POLL_LIMIT_MS)) {
       await new Promise((r) => setTimeout(r, POLL_MS));
       let job: DeskJob;
@@ -2052,13 +2104,22 @@ export class BookingDesk {
       } catch {
         continue;
       }
+      if (check && !job.securityCheck && job.status !== "FAILED" && job.status !== "CANCELLED") {
+        const by = check.handler ? ` (${check.handler})` : "";
+        await this.toControlRoom(`✅ Human check completed${by}. The Overland booking for ${req.group} is continuing.`).catch(() => {});
+      }
+      check = job.securityCheck ?? null;
       if (job.securityCheck) {
         const again = checkSince === job.securityCheck.since;
         if (!again || (checkTold && Date.now() - checkTold > CHECK_REMINDER_MS)) {
           checkSince = job.securityCheck.since;
           checkTold = again ? 0 : Date.now(); // one reminder, then the helper closes it at 20 minutes
           await this.toControlRoom(
-            `${again ? "⏰ Still waiting" : "🧑‍💻 Waiting"} for human check: Overland booking for ${req.group}\n\n${this.requestSummary(req)}\n\nPlease complete the security check in the Edge window on the Overland booking computer. The booking continues by itself after that.`
+            `${again ? "⏰ Still waiting" : "🧑‍💻 Waiting"} for human check: Overland booking for ${req.group}\n\n${this.requestSummary(req)}\n\n${
+              job.securityCheck.handler
+                ? `${job.securityCheck.handler} has it. Please complete the security check in the Edge window on ${job.securityCheck.worker ?? "the Overland booking computer"}.`
+                : `It is in the Edge window on ${job.securityCheck.worker ?? "the Overland booking computer"}. One person only: send "take ${job.securityCheck.code}" before starting.`
+            } The booking continues by itself after that.`
           ).catch((err) => console.error("[booking-desk] security check notice failed:", err));
         }
         continue;

@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { BookingJobRepository } from "@/modules/travel-assistant/storage/BookingJobRepository";
 import { bookingErrorMessage } from "@/modules/travel-assistant/booking/bookingErrorMessages";
 import { HELPER_LOST_MS, helperSilentFor, lostHelperReason, readJobState } from "@/modules/travel-assistant/booking/overland/overlandHelperState";
+import { OVERLAND_STATUS, overlandStatus } from "@/modules/travel-assistant/booking/overland/overlandStatus";
+import { openOf, readVerifications, type VerificationRequest } from "@/modules/travel-assistant/booking/overland/overlandVerification";
 import { prisma } from "@/lib/prisma";
 import { timeLimitIsClose } from "@/modules/booking-desk/holdTimeLimit";
 
@@ -24,23 +26,29 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
 
   // Overland: is its security check waiting for a person, and is the booking
   // computer still there?
-  let securityCheck: { since: string } | null = null;
+  let check: VerificationRequest | null = null;
+  let worker: Parameters<typeof overlandStatus>[1];
   if (job.airline === "OVERLAND" && (job.status === "PENDING" || job.status === "RUNNING")) {
     const state = await readJobState(job.id);
-    if (job.status === "RUNNING" && state.check) securityCheck = { since: state.check.since };
+    worker = state.status;
+    if (job.status === "RUNNING") check = openOf(await readVerifications(job.id));
     if ((await helperSilentFor()) > HELPER_LOST_MS) {
       const lost = await prisma.bookingJob.updateMany({
         where: { id: job.id, status: job.status },
         data: { status: "FAILED", errorCategory: "UNKNOWN", errorMessage: lostHelperReason(state), finishedAt: new Date() },
       });
-      if (lost.count) job = (await BookingJobRepository.findById(id)) ?? job;
+      if (lost.count) {
+        job = (await BookingJobRepository.findById(id)) ?? job;
+        check = null;
+      }
     }
   }
 
   return NextResponse.json({
     jobId: job.id,
     status: job.status,
-    ...(securityCheck ? { securityCheck } : {}),
+    ...(job.airline === "OVERLAND" ? { bookingStatus: OVERLAND_STATUS[overlandStatus(job.status, worker, check)] } : {}),
+    ...(check ? { securityCheck: { since: check.openedAt, code: check.code, worker: check.worker, handler: check.assigned?.name ?? null } } : {}),
     airline: job.airline,
     route: {
       origin: job.origin,

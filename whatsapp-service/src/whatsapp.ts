@@ -593,13 +593,14 @@ export async function connectWhatsApp(): Promise<void> {
         }
         if (deskOn() && deskText.trim()) {
           workflow = "BOOKING";
-          const key = m.key as typeof m.key & { senderPn?: string; participantPn?: string };
+          const key = m.key as typeof m.key & { senderPn?: string; participantPn?: string; participantAlt?: string };
           const handled = await bookingDesk
             .handle({
               chatId,
               isGroup,
               senderId: (isGroup ? m.key.participant : chatId) ?? chatId,
-              senderIds: [m.key.remoteJid, m.key.participant, key.senderPn, key.participantPn],
+              senderIds: [m.key.remoteJid, m.key.participant, key.senderPn, key.participantPn, key.participantAlt],
+              senderName: m.pushName ?? null,
               messageId: m.key.id ?? null,
               text: deskText,
               quoted: contextInfo?.quotedMessage ? { messageId: contextInfo.stanzaId ?? null, text: quotedText, senderId: contextInfo.participant ?? null } : lastTicket || captioned ? { messageId: null, text: "" } : null,

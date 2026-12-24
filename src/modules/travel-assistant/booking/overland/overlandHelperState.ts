@@ -1,3 +1,4 @@
+import type { WorkerStatus } from "./overlandStatus";
 import { prisma } from "../../../airline-connectors/storage/prismaClient";
 
 // What the website, the bot and the Overland helper share (TDIS, 2026-12-24).
@@ -14,14 +15,15 @@ export const HELPER_STALE_MS = 90_000; // no sign of life for this long: the com
 export const HELPER_LOST_MS = 180_000; // ... during a booking
 
 export interface OverlandJobState {
-  /** Set while Overland's security check waits for a person. */
-  check: { since: string; where: string } | null;
+  status: WorkerStatus;
+  /** The last step confirmed on Overland's site. */
+  confirmed: string | null;
   /** The hold was sent to Overland: from here a second try could book twice. */
   holdPressed: boolean;
   log: { at: string; step: string }[];
 }
 
-const EMPTY: OverlandJobState = { check: null, holdPressed: false, log: [] };
+const EMPTY: OverlandJobState = { status: "processing", confirmed: null, holdPressed: false, log: [] };
 
 async function read(key: string): Promise<string | null> {
   const row = await prisma.appConfig.findUnique({ where: { module_key: { module: MODULE, key } } });
@@ -32,8 +34,17 @@ async function write(key: string, value: string): Promise<void> {
   await prisma.appConfig.upsert({ where: { module_key: { module: MODULE, key } }, update: { value }, create: { module: MODULE, key, value } });
 }
 
-export async function helperBeat(computer: string): Promise<void> {
-  await write(HELPER_KEY, JSON.stringify({ at: new Date().toISOString(), computer }));
+export async function helperBeat(computer: string, pid: number): Promise<void> {
+  await write(HELPER_KEY, JSON.stringify({ at: new Date().toISOString(), computer, pid }));
+}
+
+/** The helper that last showed it was running. */
+export async function lastHelper(): Promise<{ computer?: string; pid?: number }> {
+  try {
+    return JSON.parse((await read(HELPER_KEY)) ?? "{}") as { computer?: string; pid?: number };
+  } catch {
+    return {};
+  }
 }
 
 /** Milliseconds since the helper last showed it is running (Infinity: never). */
