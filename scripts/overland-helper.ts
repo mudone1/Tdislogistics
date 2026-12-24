@@ -92,6 +92,14 @@ async function main() {
           say(`job=${job.id} SUCCESS pnr=${held.pnr}`);
           return;
         } catch (err) {
+          // Only when asked for (OVERLAND_DEBUG_DIR): the page it stopped at, on this computer.
+          const dir = process.env.OVERLAND_DEBUG_DIR;
+          const page = context.pages().at(-1);
+          if (dir && page) {
+            const { writeFile } = await import("node:fs/promises");
+            await page.screenshot({ path: `${dir}/${job.id}.png`, fullPage: true, timeout: 10_000 }).catch(() => {});
+            await page.content().then((html) => writeFile(`${dir}/${job.id}.html`, html)).catch(() => {});
+          }
           if (!(err instanceof OverlandSignedOutError) || s.holdPressed || attempt >= 2) throw err;
           await log("signed out by Overland before anything was held: signing in again");
         } finally {
@@ -103,6 +111,11 @@ async function main() {
       await verify.closeVerification(job.id, err instanceof BookingCancelledError ? "cancelled" : "failed").catch((e) => say(`verification not closed: ${e}`));
       if (err instanceof BookingCancelledError) { await log(`stopped: ${err.message}`); return; }
       let reason = err instanceof Error ? err.message : String(err);
+      // The browser's own error text means nothing to staff; the log keeps it.
+      if (/Call log:|Timeout \d+ms exceeded/.test(reason)) {
+        await log(`technical: ${reason.slice(0, 600)}`);
+        reason = `The bot got stuck on Overland's website after "${s.confirmed ?? "starting"}"${s.holdPressed ? "" : ". Nothing was held; send it again or book by hand"}`;
+      }
       // Whatever went wrong after the hold was sent, a second try could book twice.
       if (s.holdPressed && s.log.some((l) => l.step === "hold sent") && !reason.startsWith(state.HOLD_UNCLEAR)) reason = `${state.HOLD_UNCLEAR}: ${reason}. The hold had been sent: check "Your bookings" on Overland before trying again`;
       await log(`FAILED: ${reason.slice(0, 300)}`);
