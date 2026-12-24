@@ -3,6 +3,7 @@ import type { BookingStage } from "@prisma/client";
 import { CHOOSE_TAG, NONE_TAG, cheapestFare, holdUntil, localPhone, parsePrice, pickFlight, readBookingPage, resultsUrl, siteTitle, type FlightChoices, type OverlandBooking, type SeenFlight, HOLD_CODE, paysSomething } from "./overlandRules";
 import { CHECK_LIMIT_MS, type CheckKind, type CheckOutcome } from "./overlandVerification";
 import { HOLD_UNCLEAR } from "./overlandHelperState";
+import { QuoteStopped } from "./overlandQuote";
 
 // Overland Airways, booking on hold (TDIS, 2026-12-24, from the user's
 // recording): Agent Login → flight results → cheapest open fare → CONTINUE →
@@ -295,6 +296,31 @@ async function pictureBetween(page: Page, from: RegExp, to: RegExp | null, fallb
   const start = Math.max(0, (y.from ?? 0) - 30);
   const end = y.to && y.to > start ? y.to - 10 : Math.min(y.end, start + fallback);
   return page.screenshot({ fullPage: true, clip: { x: 0, y: start, width: page.viewportSize()!.width, height: Math.max(120, end - start) } });
+}
+/** The day's flights for a quote: signs in and reads the list; nothing is pressed after that. */
+export async function readOverlandFlights(context: BrowserContext, login: { username: string; password: string }, q: { origin: string; destination: string; date: string }, log: (step: string) => Promise<void>): Promise<SeenFlight[]> {
+  const page = await context.newPage();
+  page.setDefaultTimeout(15_000);
+  const nothing = async () => {};
+  const hooks: OverlandHooks = {
+    log, stage: nothing, checkClosed: nothing, resumed: nothing, confirmed: nothing, stillWanted: nothing, holdPressed: nothing,
+    // A quote never waits at the check, and never touches it.
+    checkOpened: async (kind) => { throw new QuoteStopped(`Overland showed its security check (${kind})`); },
+  };
+  try {
+    await signIn(page, login, hooks);
+    await page.goto(resultsUrl({ ...q, returnDate: null, passengers: [{ type: "ADULT" }] as OverlandBooking["passengers"] }), { waitUntil: "domcontentloaded", timeout: 45_000 });
+    const noFlights = () => visibleText(page, /can not find any seats|there are no flights|no seats available/i).isVisible();
+    const shown = async () => (await listOf(page, "outbound").locator(".flightHolder").first().isVisible()) || (await noFlights());
+    if ((await arrive(page, "the flight list", shown, 25_000, hooks)) !== "ready") throw new Error("Overland's flight list didn't open");
+    await page.waitForTimeout(1_500);
+    const flights = await seenFlights(page, "outbound");
+    if (flights.length === 0 && !(await noFlights())) throw new Error("Overland's flight list couldn't be read");
+    return flights;
+  } catch (err) {
+    if (err instanceof Error && /refused the connection/.test(err.message)) throw new QuoteStopped(err.message);
+    throw err;
+  }
 }
 
 export interface OverlandOptions {

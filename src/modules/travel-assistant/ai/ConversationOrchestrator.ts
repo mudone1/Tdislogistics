@@ -26,7 +26,7 @@ import { EMAIL_RE, EMAIL_SEARCH_RE, findPhoneInText, normalizePhone } from "../c
 import { parseFlightQuery } from "../parser/parseFlightQuery";
 import { correctAirportsFromText } from "../parser/airportCheck";
 import { cityOf } from "@/flights/lib/airports";
-import { directBookingLinksBlock, airlinesServingRoute, DIRECT_LINK_AIRLINES, FLYBRO_AIRLINES, LINK_CHECK_AIRLINES } from "../search/directBookingLinks";
+import { directBookingLinksBlock, airlinesServingRoute, DIRECT_LINK_AIRLINES, FLYBRO_AIRLINES, LINK_CHECK_AIRLINES, SIGN_IN_AIRLINES } from "../search/directBookingLinks";
 import { saysNoFlight, airlinesForChosen, airlinesToQuery, chosenWithoutFares, looksInternational, keepChosenAirlines, searchAllAirlines, callSearchWithRetry, type FailedAirline } from "../search/quoteSearch";
 import { airlineChoice, airlinesNamedIn } from "@/flights/lib/airlines";
 import {
@@ -535,11 +535,11 @@ async function runFlightQuote(
   const wording = await editedWording();
   // Quote extras (WhatsApp bot and website): bold airline names, a line
   // naming any airline that couldn't be reached, and direct booking links.
-  // The WhatsApp quote never sends a link for Air Peace, Aero, Arik or Ibom on
+  // The WhatsApp quote never sends a link for Air Peace, Aero, Arik, Ibom or Overland on
   // a domestic route: without a FlyBro price the bot signs in to the airline's
   // own site (quoteSearch signIn). One it couldn't read is named as such.
   const signIn = opts.deadlineAt !== undefined;
-  const signedInFor = (from: string, to: string): readonly string[] => (signIn && !looksInternational(from, to) ? FLYBRO_AIRLINES : []);
+  const signedInFor = (from: string, to: string): readonly string[] => (signIn && !looksInternational(from, to) ? SIGN_IN_AIRLINES : []);
   const unread = (leg: { query: { origin: string; destination: string }; failedAirlines: FailedAirline[] }) =>
     leg.failedAirlines.filter((f) => signedInFor(leg.query.origin, leg.query.destination).includes(f.airline) && !saysNoFlight(f.error)).map((f) => f.airline);
   const legText = (leg: FlightSearchResult & { failedAirlines: FailedAirline[] }, from: string, to: string, date: string, all: FlightSearchResult = leg) => {
@@ -557,7 +557,7 @@ async function runFlightQuote(
     // fares: their booking link below says it).
     for (const id of chosenWithoutFares({ ...leg, options: all.options }, chosen)) {
       if (unread(leg).includes(id)) continue; // not "no flights": its site couldn't be read (said below)
-      if (!(LINK_CHECK_AIRLINES as readonly string[]).includes(id)) status.push(`No ${airlineChoice(id)?.name ?? id} flights available for this date.`);
+      if (!(LINK_CHECK_AIRLINES as readonly string[]).includes(id) || signedInFor(from, to).includes(id)) status.push(`No ${airlineChoice(id)?.name ?? id} flights available for this date.`);
     }
     // Air Peace / Aero / Arik / Ibom: a booking link only when no live fares
     // came back for them; with a link, they aren't listed as unreachable.

@@ -4,7 +4,7 @@ import { fareOrSignIn, searchAllAirlines, type AirlineSearchResult } from "../qu
 // TDIS, 2026-12-23: an airline FlyBro has no price for is read on its own site,
 // signed in, instead of being sent as a link.
 const query = { origin: "ABV", destination: "LOS", date: "2026-12-28" };
-const fares = (from: string): AirlineSearchResult => ({ query, options: [{ airline: from }], searchedAt: "" }) as unknown as AirlineSearchResult;
+const fares = (from: string): AirlineSearchResult => ({ query, options: [{ airline: from, fareClasses: [] }], searchedAt: "" }) as unknown as AirlineSearchResult;
 const fails = (error: string): AirlineSearchResult => ({ query, options: [], searchedAt: "", error });
 const later = <T>(value: T, ms: number) => new Promise<T>((r) => setTimeout(() => r(value), ms));
 
@@ -47,9 +47,25 @@ describe("which searches sign in", () => {
     return asked.filter((a) => a.purpose === "portal");
   };
   const deadlineAt = Date.now() + 60_000;
-  it("only the WhatsApp quote, on a domestic route, and never Overland", async () => {
-    expect(await run({ deadlineAt, signIn: true })).toEqual([expect.objectContaining({ airline: "AIRPEACE", cabins: ["Premium Eco", "Business"] })]);
+  it("only the WhatsApp quote, on a domestic route, Overland included", async () => {
+    expect(await run({ deadlineAt, signIn: true })).toEqual([
+      expect.objectContaining({ airline: "AIRPEACE", cabins: ["Premium Eco", "Business"] }),
+      expect.objectContaining({ airline: "OVERLAND" }),
+    ]);
     expect(await run({ deadlineAt })).toEqual([]);
     expect(await run({ deadlineAt, signIn: true }, "LGW")).toEqual([]);
+  });
+});
+
+describe("a slow first search", () => {
+  afterEach(() => { jest.restoreAllMocks(); });
+  it("the second try waits the airline's full time, not 25s (Enugu, 2026-12-24)", async () => {
+    ["error", "warn"].forEach((m) => jest.spyOn(console, m as "error").mockImplementation(() => {}));
+    const waits: number[] = [];
+    jest.spyOn(AbortSignal, "timeout").mockImplementation((ms) => { waits.push(ms); return new AbortController().signal; });
+    let n = 0;
+    jest.spyOn(global, "fetch").mockImplementation((async () => new Response(JSON.stringify(n++ ? fares("Enugu Air") : fails("timed out after 45s")), { status: 200 })) as never);
+    await searchAllAirlines(["ENUGU"], "ABV", "LOS", "2026-12-28", true, ["Economy"], { deadlineAt: Date.now() + 95_000 });
+    expect(waits).toEqual([45_000, 45_000]);
   });
 });

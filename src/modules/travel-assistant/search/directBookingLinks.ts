@@ -133,6 +133,10 @@ export const FLYBRO_AIRLINES: DirectLinkAirline[] = ["AIRPEACE", "AERO", "IBOM",
 // whether they fly the route; their links are shown only then.
 export const LINK_CHECK_AIRLINES: DirectLinkAirline[] = ["OVERLAND"];
 
+// The WhatsApp quote signs in to these airlines' own sites when FlyBro has no
+// price, instead of sending a link (Overland since 2026-12-24).
+export const SIGN_IN_AIRLINES: DirectLinkAirline[] = [...FLYBRO_AIRLINES, ...LINK_CHECK_AIRLINES];
+
 export function flyBroAirlinesForRoute(origin: string, destination: string): DirectLinkAirline[] {
   return airlinesServingRoute(origin, destination).filter((a) => FLYBRO_AIRLINES.includes(a));
 }

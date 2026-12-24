@@ -208,6 +208,8 @@ export interface DeskApi {
 export interface DeskIO {
   sendText(chatId: string, text: string): Promise<void>;
   sendImage(chatId: string, buffer: Buffer, caption?: string): Promise<void>;
+  /** Several pictures together, the caption on the first; throws only when none was sent. */
+  sendImages?(chatId: string, images: Buffer[], caption?: string): Promise<void>;
   groupName(chatId: string): Promise<string>;
   /** The group's WhatsApp description ("" when none): partner groups write their default phone/email there. */
   groupDescription?(chatId: string): Promise<string>;
@@ -2152,7 +2154,19 @@ export class BookingDesk {
         lines.push(overland ? overlandCaption(job.result.totalPayable) : "*Kindly confirm the itinerary before advising issuance*");
         const caption = lines.join("\n");
         let sent = false;
-        if (job.result.hasScreenshot && job.result.screenshotUrl) {
+        // Two pictures go together, the caption under them (TDIS, 2026-12-24);
+        // if that can't be done, one after the other as before.
+        let together = false;
+        if (this.io.sendImages && job.result.hasScreenshot && job.result.screenshotUrl && job.result.screenshot2Url) {
+          try {
+            const pictures = await Promise.all([this.api.screenshot(job.result.screenshotUrl), this.api.screenshot(job.result.screenshot2Url)]);
+            await this.io.sendImages(req.chatId, pictures, caption);
+            sent = together = true;
+          } catch (err) {
+            console.error(`[booking-desk] pictures couldn't go together for job ${jobId}:`, err);
+          }
+        }
+        if (!sent && job.result.hasScreenshot && job.result.screenshotUrl) {
           try {
             await this.io.sendImage(req.chatId, await this.api.screenshot(job.result.screenshotUrl), caption);
             sent = true;
@@ -2161,7 +2175,7 @@ export class BookingDesk {
           }
         }
         if (!sent) await this.io.sendText(req.chatId, caption);
-        if (job.result.screenshot2Url) {
+        if (job.result.screenshot2Url && !together) {
           try {
             await this.io.sendImage(req.chatId, await this.api.screenshot(job.result.screenshot2Url), "");
           } catch (err) {

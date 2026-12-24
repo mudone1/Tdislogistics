@@ -20,9 +20,12 @@ async function main() {
   const { BookingJobRepository } = await import("../src/modules/travel-assistant/storage/BookingJobRepository");
   const { BookingCancelledError } = await import("../src/modules/travel-assistant/booking/BookingCancelledError");
   const { categorizeBookingError } = await import("../src/modules/travel-assistant/booking/categorizeBookingError");
-  const { bookOverlandOnHold, OverlandSignedOutError } = await import("../src/modules/travel-assistant/booking/overland/OverlandBookOnHold");
+  const { bookOverlandOnHold, OverlandSignedOutError, readOverlandFlights } = await import("../src/modules/travel-assistant/booking/overland/OverlandBookOnHold");
   const { bookingFromJob } = await import("../src/modules/travel-assistant/booking/overland/overlandJob");
   const state = await import("../src/modules/travel-assistant/booking/overland/overlandHelperState");
+
+  const { answerOneQuote, QuoteStopped } = await import("../src/modules/travel-assistant/booking/overland/overlandQuote");
+  const { offShiftUsers } = await import("../src/modules/travel-assistant/booking/offShift");
 
   const verify = await import("../src/modules/travel-assistant/booking/overland/overlandVerification");
   type JobState = import("../src/modules/travel-assistant/booking/overland/overlandHelperState").OverlandJobState;
@@ -125,6 +128,39 @@ async function main() {
     }
   }
 
+  /** Fares for a quote, on a free login: staff who signed out first, then the newest saved. */
+  async function quoteFlights(q: { origin: string; destination: string; date: string }) {
+    const started = Date.now();
+    const off = await offShiftUsers();
+    const creds = (await UserCredentialRepository.listByAirline("OVERLAND" as never))
+      .filter((c) => c.encryptedUsername && c.encryptedPassword)
+      .sort((a, b) => Number(off.has(b.userId)) - Number(off.has(a.userId)) || +b.updatedAt - +a.updatedAt);
+    if (!creds.length) throw new Error("no Overland login is saved");
+    const browser = await chromium.launch({ channel: "msedge", headless: false });
+    const closeLate = setTimeout(() => void browser.close().catch(() => {}), 75_000); // a booking may be next
+    try {
+      for (let i = 0; ; i++) {
+        const context = await browser.newContext({ viewport: { width: 1400, height: 900 } }); // clean every time, like a booking's
+        await context.addInitScript({ content: "globalThis.__name ??= (f) => f;" });
+        try {
+          const login = { username: decryptSecret(creds[i]!.encryptedUsername!), password: decryptSecret(creds[i]!.encryptedPassword!) };
+          const flights = await readOverlandFlights(context, login, q, async (step) => say(`quote ${q.origin}-${q.destination}: ${step}`));
+          say(`quote ${q.origin}-${q.destination} ${q.date}: ${flights.length} flight(s) in ${Date.now() - started}ms`);
+          return flights;
+        } catch (err) {
+          say(`quote ${q.origin}-${q.destination} failed: ${err instanceof Error ? err.message.slice(0, 200) : err}`);
+          // Only a sign-in that didn't work is worth another login, once.
+          if (err instanceof QuoteStopped || i >= 1 || i + 1 >= creds.length || !(err instanceof Error && /agent sign-in/.test(err.message))) throw err;
+        } finally {
+          await context.close().catch(() => {});
+        }
+      }
+    } finally {
+      clearTimeout(closeLate);
+      await browser.close().catch(() => {});
+    }
+  }
+
   // --- One helper at a time ---
   // The last sign of life may be this computer's own helper that just crashed.
   const last = await state.lastHelper();
@@ -166,7 +202,7 @@ async function main() {
         const claimed = await prisma.bookingJob.updateMany({ where: { id: next.id, status: "PENDING" }, data: { status: "RUNNING", startedAt: new Date(), stage: null, queuePosition: null } });
         if (claimed.count === 1) await run(next);
         continue;
-      }
+      } else if (await answerOneQuote(quoteFlights)) continue; // bookings always first
     } catch (err) {
       say(`queue: ${err instanceof Error ? err.message.slice(0, 200) : err}`);
     }

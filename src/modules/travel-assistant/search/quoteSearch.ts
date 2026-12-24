@@ -4,7 +4,7 @@
 // ai/ConversationOrchestrator.ts so the WhatsApp bot and the public flight
 // search page (/flights) run the very same search code.
 import { ALL_AIRLINES, AIRLINE_NAME_MATCHERS } from "../core/airlines";
-import { flyBroAirlinesForRoute, FLYBRO_AIRLINES, LINK_CHECK_AIRLINES } from "./directBookingLinks";
+import { flyBroAirlinesForRoute, FLYBRO_AIRLINES, LINK_CHECK_AIRLINES, SIGN_IN_AIRLINES } from "./directBookingLinks";
 import { filterResultByCabins, filterResultByCabinsWithFallback, type CabinBucket } from "../formatting/formatFlightResults";
 import type { FlightOption, FlightSearchResult, SearchPurpose } from "../core/types";
 import { airlineChoice, offerMatchesAny } from "@/flights/lib/airlines";
@@ -115,7 +115,7 @@ export async function searchAllAirlines(
     // its own AIRLINE_TIMEOUT_MS, capped by the time left; without it, the
     // fixed waits below apply as before.
     deadlineAt?: number;
-    // The WhatsApp quote: Air Peace, Aero, Arik or Ibom without a FlyBro price is
+    // The WhatsApp quote: Air Peace, Aero, Arik, Ibom or Overland without a FlyBro price is
     // read on its own site, signed in, instead of being sent as a link
     // (needs deadlineAt; domestic routes).
     signIn?: boolean;
@@ -147,7 +147,7 @@ export async function searchAllAirlines(
   // cold search, so they run on their own alongside the rest: no retry, and
   // they don't hold up the retry check below.
   const isFlyBro = (a: string) => ([...FLYBRO_AIRLINES, ...LINK_CHECK_AIRLINES] as readonly string[]).includes(a);
-  const signInFor = (a: string) => !!extra.signIn && !!deadlineAt && !looksInternational(origin, destination) && (FLYBRO_AIRLINES as readonly string[]).includes(a);
+  const signInFor = (a: string) => !!extra.signIn && !!deadlineAt && !looksInternational(origin, destination) && (SIGN_IN_AIRLINES as readonly string[]).includes(a);
   const flyBroSearch = (airline: string) => {
     const flyBro = callSearch(airline, origin, destination, date, waitFor(airline, FLYBRO_TIMEOUT_MS), cabins, extra.airlineHint);
     if (!signInFor(airline)) return flyBro;
@@ -192,8 +192,12 @@ export async function searchAllAirlines(
       .filter((i) => i >= 0);
     if (retryIdx.length > 0) {
       console.warn(`[travel-assistant] retrying ${retryIdx.map((i) => airlines[i]).join(", ")} for ${origin}-${destination} ${date}`);
-      const retryMs = deadlineAt ? Math.min(PER_AIRLINE_SEARCH_TIMEOUT_MS, deadlineAt - Date.now()) : PER_AIRLINE_SEARCH_TIMEOUT_MS;
-      const retried = await Promise.allSettled(retryIdx.map((i) => callSearch(airlines[i], origin, destination, date, retryMs, cabins, extra.airlineHint)));
+      // With a deadline the second try gets the airline's full time again: it joins
+      // the first search if that is still running, and 25s once gave up 21s
+      // before four airlines' fares arrived (TDIS, 2026-12-24).
+      const retried = await Promise.allSettled(
+        retryIdx.map((i) => callSearch(airlines[i], origin, destination, date, waitFor(airlines[i], PER_AIRLINE_SEARCH_TIMEOUT_MS), cabins, extra.airlineHint))
+      );
       retryIdx.forEach((i, n) => {
         settled[i] = retried[n];
       });

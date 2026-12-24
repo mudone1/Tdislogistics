@@ -1,4 +1,4 @@
-import { chromium, type Browser, type BrowserContext, type Page } from "playwright";
+import { chromium, type BrowserContext, type Page } from "playwright";
 import type { FareClassOption, FlightOption, FlightSearchQuery, FlightSearchResult } from "../../core/types";
 import { searchAirPeace, type AirPeaceFlight } from "../../booking/airpeace/AirPeaceSearch";
 import { StaffSignInNeeded } from "../../booking/airpeace/savedSession";
@@ -8,6 +8,7 @@ import { firstOpenFare, type ClassRow } from "../../booking/crane/craneFares";
 import { craneSignIn, LoginInUse, type CraneLogin } from "../../booking/crane/craneSignIn";
 import { isLoginBusy, whileBusy } from "../../booking/airpeace/busyLogins";
 import { withBrowserSlot } from "../browserSlots";
+import { oneBrowser, warm } from "../sharedBrowser";
 import { loginKey, releaseLogin, whileBorrowed, type Borrower } from "../../booking/heldChange";
 
 /**
@@ -109,13 +110,10 @@ function fareRow(name: string, row: ClassRow | null, finalFare: (portalFare: num
   };
 }
 
-let sharedBrowser: Browser | null = null;
-async function browser(): Promise<Browser> {
-  if (sharedBrowser?.isConnected()) return sharedBrowser;
-  sharedBrowser = await chromium.launch({ headless: true, channel: craneBrowserChannel(), args: ["--no-sandbox", "--disable-setuid-sandbox"] });
-  sharedBrowser.on("disconnected", () => (sharedBrowser = null));
-  return sharedBrowser;
-}
+const browser = oneBrowser(() => chromium.launch({ headless: true, channel: craneBrowserChannel(), args: ["--no-sandbox", "--disable-setuid-sandbox"] }));
+
+/** Opens Edge before the first quote needs it. */
+export const warmCraneBrowser = () => warm(browser);
 
 // The sign-in is written back at most this often (it keeps it from going stale).
 const REFRESH_MS = 10 * 60_000;
@@ -168,9 +166,10 @@ export async function laneFree(lane: string, maxWaitMs: number): Promise<void> {
   }
 }
 
-// A quote can need up to four portals. Two at a time, so the other browser
-// slots stay free for ordinary quotes (browserSlots.ts).
-const MAX_PORTAL_QUOTES = 2;
+// A quote can need up to four portals, all at once: with two at a time Ibom,
+// third in line, missed a quote by 3 seconds (TDIS, 2026-12-24). The other
+// browser slots stay free for ordinary quotes (browserSlots.ts).
+const MAX_PORTAL_QUOTES = 4;
 let portalQuotes = 0;
 const portalQuoteLine: (() => void)[] = [];
 async function withPortalQuote<T>(run: () => Promise<T>): Promise<T> {

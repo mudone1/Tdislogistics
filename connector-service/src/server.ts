@@ -52,6 +52,9 @@ import { AirlineWorkerPool, loadAccountsFromEnv } from "./AirlineWorkerPool";
 import { AirlineWorkerSlotRepository } from "../../src/modules/travel-assistant/storage/AirlineWorkerSlotRepository";
 import type { BookingJob, BookingStage } from "@prisma/client";
 import { randomUUID } from "node:crypto";
+import { overlandSearcher } from "../../src/modules/travel-assistant/booking/overland/overlandQuote";
+import { warmVarsBrowser } from "../../src/modules/travel-assistant/search/vars-platform/VarsFlightSearch";
+import { warmCraneBrowser } from "../../src/modules/travel-assistant/search/airpeace/AirPeaceAgentSearch";
 import { offShiftUsers, setOffShift } from "../../src/modules/travel-assistant/booking/offShift";
 import { browserQueueStats, containerMemory } from "../../src/modules/travel-assistant/search/browserSlots";
 
@@ -77,9 +80,10 @@ const TRAVEL_ASSISTANT_SEARCHERS: Record<string, (query: FlightSearchQuery) => P
   XEJET: searchXeJetFlights,
   RANO: searchRanoAirFlights,
   VALUEJET: searchValueJetFlights,
-  // Overland and Arik: booking link only, on routes FlyBro lists them for.
-  // (Overland's own site blocks automated browsers.)
-  OVERLAND: flyBroRouteCheck("OVERLAND"),
+  // Overland: FlyBro only knows the routes it flies. A WhatsApp quote then reads
+  // the fares on Overland's own site, in the visible Edge window of the TDIS
+  // office computer (scripts/overland-helper.ts), with a free login.
+  OVERLAND: overlandSearcher(flyBroRouteCheck("OVERLAND")),
   TRAVELPORT: searchTravelportForAssistant, // kept registered but no longer selected for international routes — see looksInternational() in ConversationOrchestrator.ts
   TRAVELATAL: searchTravelAtalForAssistant,
   // International quotes: TravelAtal again (TDIS, 2026-12-19; Google Flights
@@ -1433,6 +1437,15 @@ const NIGHTLY_POSTS = !SEARCH_ONLY || process.env.RAILWAY_ENVIRONMENT_NAME === "
 
 app.listen(PORT, () => {
   console.log(`[connector-service] listening on :${PORT}${SEARCH_ONLY ? " (SEARCH_ONLY — scheduler disabled)" : ""}`);
+  // Both browsers open now, one after the other, so the first quote after a
+  // restart doesn't wait for them (it once took 46s; TDIS, 2026-12-24).
+  if (process.env.RAILWAY_ENVIRONMENT) {
+    const t0 = Date.now();
+    void warmVarsBrowser()
+      .then(warmCraneBrowser)
+      .then(() => console.log(`[connector-service] browsers ready in ${Date.now() - t0}ms`))
+      .catch((err) => console.warn(`[connector-service] browsers not opened early: ${err instanceof Error ? err.message : err}`));
+  }
   if (!SEARCH_ONLY) startScheduler();
   if (NIGHTLY_POSTS) {
     cron.schedule("57 23 * * *", () => void postBalanceUpdate(), { timezone: "Africa/Lagos" });

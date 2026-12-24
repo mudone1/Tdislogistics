@@ -8,7 +8,9 @@ import { readFileSync } from "node:fs";
 //
 // A slot is free when fewer than BROWSER_SEARCH_SLOTS tabs are open AND the
 // container is under BROWSER_SEARCH_MAX_MEMORY of its memory limit.
-const MAX_SLOTS = positive(process.env.BROWSER_SEARCH_SLOTS, 4);
+// 8 since 2026-12-24 (was 4): the connector now uses about 6% of its memory, and
+// one quote can need four portals and four ordinary sites.
+const MAX_SLOTS = positive(process.env.BROWSER_SEARCH_SLOTS, 8);
 const MAX_WAIT_MS = positive(process.env.BROWSER_SEARCH_WAIT_MS, 25_000);
 const MAX_MEMORY_SHARE = positive(process.env.BROWSER_SEARCH_MAX_MEMORY, 0.8);
 const POLL_MS = 400;

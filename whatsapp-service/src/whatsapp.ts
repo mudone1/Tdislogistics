@@ -10,6 +10,7 @@ import makeWASocket, {
 import qrcode from "qrcode-terminal";
 import { CHANNEL_ID } from "./monitoring";
 import { LoginPool, filePoolStore } from "./loginPool";
+import { sendAlbum } from "./album";
 import { fileWatchStore, isBareMonitorTrigger, isMonitorTrigger } from "./seatWatch";
 import P from "pino";
 import { readFileSync, readdirSync, rmSync } from "fs";
@@ -47,6 +48,9 @@ const bookingDesk = new BookingDesk(
     },
     sendImage: async (chatId, buffer, caption) => {
       await gateway.send(chatId, { kind: "image", buffer, caption }, { workflow: "BOOKING" });
+    },
+    sendImages: async (chatId, images, caption) => {
+      await gateway.send(chatId, { kind: "album", images, caption }, { workflow: "BOOKING" });
     },
     groupName: (chatId) => (liveGroupName ? liveGroupName(chatId) : Promise.resolve("a group")),
     groupDescription: (chatId) => (liveGroupDescription ? liveGroupDescription(chatId) : Promise.resolve("")),
@@ -234,6 +238,7 @@ export async function connectWhatsApp(): Promise<void> {
   // Set here, not at load: "./monitoring" isn't ready while this file loads.
   gateway.setNoPause((chatJid) => chatJid === controlRoom.get() || chatJid === mailGroup.get());
   bindSocketSend(async (jid, payload) => {
+    if (payload.kind === "album") return sendAlbum(sock, jid, payload.images, payload.caption);
     const sent =
       payload.kind === "text"
         ? await sock.sendMessage(jid, { text: payload.text })

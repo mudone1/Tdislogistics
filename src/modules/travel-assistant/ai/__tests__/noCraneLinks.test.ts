@@ -18,12 +18,13 @@ const flight = (airline: string, fare: number) => ({
   fareClasses: [{ name: "Economy", fare, currency: "NGN", soldOut: false, seatsLeft: 4, refundPolicy: null, baggage: null }],
 });
 
-async function quote(site: (a: Asked) => object, opts: { deadline?: boolean; message?: string } = {}) {
+async function quote(site: (a: Asked) => object, opts: { deadline?: boolean; message?: string; overlandFlies?: boolean } = {}) {
   jest.spyOn(global, "fetch").mockImplementation((async (_u: string, init: { body: string }) => {
     const a = JSON.parse(init.body) as Asked;
     const base = { query: a, options: [], searchedAt: "" };
     const body = a.purpose === "portal" ? site(a)
       : ["AIRPEACE", "AERO", "ARIK", "IBOM"].includes(a.airline) ? { error: "prices couldn't be read on FlyBro (status: failed)" }
+      : a.airline === "OVERLAND" && opts.overlandFlies ? {}
       : { error: `${a.airline} doesn't fly ${a.origin} to ${a.destination}` };
     return new Response(JSON.stringify({ ...base, ...body }), { status: 200 });
   }) as never);
@@ -52,6 +53,16 @@ describe("the quote sent to the group", () => {
     const only = await quote(() => ({ error: "The airline's portal is busy with another search" }), { message: "arik ABV-LOS 28 Dec" });
     expect(only).toMatch(/Couldn't reach: Arik Air/);
     expect(only).not.toMatch(/No Arik Air flights|https?:/);
+  });
+  it("Overland: its own fares, or named, never a link", async () => {
+    const own = await quote((a) => (a.airline === "OVERLAND" ? { options: [flight("Overland Airways", 210000)] } : { options: [] }), { message: "overland ABV-LOS 28 Dec", overlandFlies: true });
+    expect(own).toMatch(/overland/i);
+    expect(own).toMatch(/210,000/);
+    expect(own).not.toMatch(/https?:/);
+    const off = await quote(() => ({ error: "The Overland computer is off" }), { message: "overland ABV-LOS 28 Dec", overlandFlies: true });
+    expect(off).toMatch(/Couldn't reach: Overland Airways/);
+    expect(off).not.toMatch(/https?:|computer/);
+    expect(await quote(() => ({ options: [] }), { message: "overland ABV-LOS 28 Dec", overlandFlies: true })).toMatch(/no .*flights|Overland Airways/i);
   });
   it("the website's chat still sends links", async () => {
     expect(await quote(() => ({}), { deadline: false })).toMatch(/\/go\/ap\//);

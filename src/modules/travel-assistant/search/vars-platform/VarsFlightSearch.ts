@@ -1,6 +1,7 @@
 import { chromium, type Browser, type Page } from "playwright";
 import type { FareClassOption, FlightOption, FlightSearchQuery, FlightSearchResult } from "../../core/types";
 import { withBrowserSlot } from "../browserSlots";
+import { oneBrowser, warm } from "../sharedBrowser";
 
 // Shared automation for airlines running the VARS booking engine
 // (booking.<airline>.com/.../CustomerPanels/requirementsBS.aspx ->
@@ -83,19 +84,10 @@ export interface VarsAirlineConfig {
 // still gets its own isolated context (cookies/session), just not its own
 // OS process. If the shared process dies (crash, manual kill, etc.) the
 // next search transparently relaunches it.
-let sharedBrowser: Browser | null = null;
+const getBrowser = oneBrowser(() => chromium.launch({ headless: true, args: ["--no-sandbox", "--disable-setuid-sandbox"] }));
 
-async function getBrowser(): Promise<Browser> {
-  if (sharedBrowser && sharedBrowser.isConnected()) return sharedBrowser;
-  sharedBrowser = await chromium.launch({
-    headless: true,
-    args: ["--no-sandbox", "--disable-setuid-sandbox"],
-  });
-  sharedBrowser.on("disconnected", () => {
-    sharedBrowser = null;
-  });
-  return sharedBrowser;
-}
+/** Opens the browser before the first search needs it. */
+export const warmVarsBrowser = () => warm(getBrowser);
 
 // Each search opens a browser tab, so it waits its turn in the browser queue
 // (browserSlots.ts) instead of overloading the connector's memory.
