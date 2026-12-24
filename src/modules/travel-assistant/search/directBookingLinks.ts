@@ -29,7 +29,7 @@ export const DIRECT_LINK_AIRLINES: Record<DirectLinkAirline, DirectLinkConfig> =
     code: "ap",
     airports: new Set([
       "LOS", "ABV", "PHC", "ENU", "QOW", "CBQ", "BNI", "KAN", "ABB", "QUO", "QRW", "YOL", "MIU", "JOS",
-      "SKO", "ILR", "AKR", "GMO", "KAD", "BCU",
+      "SKO", "ILR", "AKR", "GMO", "KAD", "BCU", "ANA",
       "ACC", "DKR", "BJL", "FNA", "ROB", "ABJ", "DLA", "JNB", "LGW", "DXB", "SHJ",
     ]),
   },
