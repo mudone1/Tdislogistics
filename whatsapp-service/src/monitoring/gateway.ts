@@ -1,5 +1,5 @@
 import type { EventRecorder } from "./recorder";
-import { groupPacerFromEnv } from "./groupPacer";
+import { groupPacerFromEnv, quickPacer } from "./groupPacer";
 import { bufferHash, conversationKindOf, normalisedTextHash } from "./identity";
 import type { Workflow } from "./types";
 import type { SlipRef } from "../slipRef";
@@ -43,6 +43,7 @@ const HOLDABLE: Partial<Record<Workflow, { priority: number; ttlMs: number }>> =
 export interface SendContext {
   workflow: Workflow;
   inReplyToId?: string | null; // the inbound waMessageId this answers
+  quick?: boolean; // staff groups only: about a second between messages (mail drafts)
 }
 
 export class WaGateway {
@@ -67,7 +68,7 @@ export class WaGateway {
       await this.withhold(chatJid, payload, ctx, pausedBy);
       return null;
     }
-    await this.humanPause(chatJid);
+    await this.humanPause(chatJid, ctx.quick);
     return this.deliver(chatJid, payload, ctx);
   }
 
@@ -82,9 +83,11 @@ export class WaGateway {
   }
 
   private pacer = groupPacerFromEnv();
-  private async humanPause(chatJid: string): Promise<void> {
+  private quick = quickPacer();
+  private async humanPause(chatJid: string, quick = false): Promise<void> {
     if (!chatJid.endsWith("@g.us") || process.env.VITEST || process.env.NODE_ENV === "test") return;
     if (this.noPause(chatJid)) return;
+    if (quick) return this.quick.wait();
     const startedAt = Date.now();
     await this.pacer.wait();
     const waited = Date.now() - startedAt;

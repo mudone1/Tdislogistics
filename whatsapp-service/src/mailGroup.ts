@@ -27,6 +27,9 @@ const DRAFT = /^\s*draft\b/i;
 export const isSetMailGroup = (text: string) => SET_GROUP.test(text);
 export const isDraftRequest = (text: string) => DRAFT.test(text);
 
+// One draft is posted at a time, so two asked for together never mix their addresses.
+let posting: Promise<unknown> = Promise.resolve();
+
 export async function answerDraft(
   msg: DraftRequest,
   io: { sendText(chatId: string, text: string): Promise<unknown>; tellControlRoom(text: string): Promise<unknown> },
@@ -40,7 +43,12 @@ export async function answerDraft(
       return;
     }
     // One after the other, so they arrive in order.
-    for (const text of [d.mail, ...(d.emails ?? [])]) await io.sendText(msg.chatId, text);
+    const parts = [d.mail, ...(d.emails ?? [])];
+    const turn = posting.then(async () => {
+      for (const text of parts) await io.sendText(msg.chatId, text);
+    });
+    posting = turn.catch(() => null);
+    await turn;
   } catch (err) {
     // Plain words in the group; the technical reason in the control room.
     const reason = err instanceof Error ? err.message : String(err);

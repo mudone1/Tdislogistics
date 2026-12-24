@@ -550,7 +550,7 @@ export async function connectWhatsApp(): Promise<void> {
             return image ? `data:${pdf ? "image/png" : media.mimetype || "image/jpeg"};base64,${image.toString("base64")}` : null;
           };
           markInbound(inboundId, "ANSWERED", "mail_draft");
-          const sendText = (to: string, reply: string) => gateway.send(to, { kind: "text", text: reply }, { workflow: "GENERAL", inReplyToId: m.key.id ?? null });
+          const sendText = (to: string, reply: string) => gateway.send(to, { kind: "text", text: reply }, { workflow: "GENERAL", inReplyToId: m.key.id ?? null, quick: true });
           if (isSetMailGroup(text)) {
             const key = m.key as typeof m.key & { senderPn?: string; participantPn?: string };
             const ok = mailGroup.set(chatId, [m.key.remoteJid, m.key.participant, key.senderPn, key.participantPn]);

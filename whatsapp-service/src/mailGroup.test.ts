@@ -36,3 +36,11 @@ describe("airline mail drafts", () => {
     expect(r.room.join()).toContain("boom");
   });
 });
+
+it("two drafts asked for together: each mail is followed by its own addresses", async () => {
+  const sent: string[] = [];
+  const io = { sendText: async (_: string, text: string) => void (await new Promise((r) => setTimeout(r, 2)), sent.push(text)), tellControlRoom: async () => null };
+  const ask = (n: string) => answerDraft({ chatId: "g", text: "draft void", quotedText: "", ticket: async () => null }, io, async () => ({ mail: "mail " + n, emails: [n + "1", n + "2"] }));
+  await Promise.all([ask("a"), ask("b")]);
+  expect(sent).toEqual(["mail a", "a1", "a2", "mail b", "b1", "b2"]);
+});

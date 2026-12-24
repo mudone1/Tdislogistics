@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { GroupSendPacer } from "./groupPacer";
+import { GroupSendPacer, quickPacer } from "./groupPacer";
 
 // A fake clock: sleep() moves time forward instantly.
 function setup(random = () => 0) {
@@ -49,4 +49,13 @@ describe("group replies go out one at a time", () => {
     await send();
     expect(sentAt).toEqual([2000, 7000]);
   });
+});
+
+it("a mail draft and eight addresses go out in under 12 seconds, about a second apart (TDIS, 2026-12-24)", async () => {
+  let t = 0;
+  const sentAt: number[] = [];
+  const pacer = quickPacer({ now: () => t, sleep: async (ms) => void (t += ms), random: () => 0.999999, onTurn: (at) => sentAt.push(at) });
+  for (let i = 0; i < 9; i++) await pacer.wait();
+  expect(sentAt.at(-1)!).toBeLessThan(12_000);
+  expect(sentAt[1]! - sentAt[0]!).toBeGreaterThanOrEqual(800);
 });

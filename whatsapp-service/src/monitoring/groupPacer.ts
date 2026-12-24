@@ -57,6 +57,13 @@ export class GroupSendPacer {
   }
 }
 
+/**
+ * Airline mail drafts in the staff groups (TDIS, 2026-12-24): a mail and up to
+ * eight addresses took almost a minute at the pace above. A line of their own,
+ * about a second apart, so they neither wait for customer groups nor hold them up.
+ */
+export const quickPacer = (over: Partial<PacerOptions> = {}) => new GroupSendPacer({ pauseMinMs: 200, pauseMaxMs: 500, gapMinMs: 800, gapMaxMs: 1300, ...over });
+
 export function groupPacerFromEnv(): GroupSendPacer {
   const n = (name: string, fallback: number) => {
     const v = Number(process.env[name]);
