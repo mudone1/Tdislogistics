@@ -43,8 +43,9 @@ describe("Overland booking rules", () => {
 });
 
 describe("dates of birth for Overland", () => {
-  it("asks for each adult's, only on Overland", () => {
-    expect(missingDetails(request).join()).toMatch(/date of birth for John OKAFOR/);
+  it("asks for a child's or infant's, never an adult's", () => {
+    expect(missingDetails(request).join()).not.toMatch(/date of birth/);
+    expect(missingDetails({ ...request, passengers: [...request.passengers, { ...request.passengers[0]!, firstName: "Baby", type: "INFANT" }] }).join()).toMatch(/date of birth for Baby OKAFOR/);
     expect(missingDetails({ ...request, airline: "ARIK" })).toEqual([]);
   });
   it("takes one sent on its own, never the travel date", () => {

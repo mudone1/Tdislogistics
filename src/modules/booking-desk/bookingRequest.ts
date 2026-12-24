@@ -499,7 +499,8 @@ export function missingDetails(req: BookingRequest, today = lagosToday()): strin
     if (!p.firstName || !p.lastName) missing.push(`full name (first and last) for ${name || "a passenger"}`);
     if (!p.title) missing.push(p.type ? `Master or Miss for ${name}` : `title (Mr/Mrs/Ms/Miss) for ${name}`);
     if (req.airline === "OVERLAND") {
-      if (!p.dateOfBirth && !p.dateOfBirthIssue) missing.push(`date of birth for ${name || "the passenger"} (Overland asks for it)`);
+      // An adult's date of birth is not asked for: one is filled in when booking (TDIS, 2026-12-24).
+      if (p.type && !p.dateOfBirth && !p.dateOfBirthIssue) missing.push(`date of birth for ${name || "the passenger"}`);
       if (p.title === "Dr") missing.push(`Mr, Mrs, Ms or Miss for ${name} (Overland has no plain Dr)`);
     }
     if (p.dateOfBirthIssue) missing.push(`date of birth for ${name} (${p.dateOfBirthIssue})`);

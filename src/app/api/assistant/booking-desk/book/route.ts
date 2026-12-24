@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/prisma";
+import { adultBirthDate } from "@/modules/travel-assistant/booking/adultBirthDate";
 import { startBookOnHold } from "@/modules/travel-assistant/booking/startBookOnHold";
 import { bookingLoginsFor, toDeskAirline } from "@/modules/staff/airlineLogins";
 import { bookingDeskAuthorized, unauthorized } from "@/modules/booking-desk/internalAuth";
@@ -33,9 +34,11 @@ export async function POST(req: Request) {
   const login = (await bookingLoginsFor(airline)).find((l) => l.userId === body.userId);
   if (!login) return Response.json({ error: "That staff member has no saved login for this airline" }, { status: 400 });
 
-  const [lead, ...others] = r.passengers;
-  // Overland asks every passenger's date of birth, adults too (TDIS, 2026-12-24).
+  // Overland asks every passenger's date of birth: an adult without one gets a
+  // date from 1980 to 1990, as on Air Peace (TDIS, 2026-12-24).
   const overland = airline === "OVERLAND";
+  if (overland) r.passengers = r.passengers.map((p) => (p.type || p.dateOfBirth ? p : { ...p, dateOfBirth: adultBirthDate() }));
+  const [lead, ...others] = r.passengers;
   if (overland && r.passengers.some((p) => !p.dateOfBirth)) return Response.json({ error: "Overland needs every passenger's date of birth" }, { status: 400 });
   const result = await startBookOnHold({
     airline,
