@@ -166,13 +166,14 @@ export class PrismaMonitoringStore implements MonitoringStore, OutboxStore {
     if (!next) return null;
     const claimed = await this.db.waOutbox.updateMany({ where: { id: next.id, status: "HELD" }, data: { status: "SENDING", decidedAt: now } });
     if (claimed.count !== 1) return null; // someone else took it
-    const payload = next.payload as { text?: string };
+    const payload = next.payload as { text?: string; imageBase64?: string };
     return {
       id: next.id,
       chatJid: next.chatJid,
       workflow: next.workflow as Workflow,
       inReplyToId: next.inReplyToId,
       text: payload.text ?? "",
+      ...(payload.imageBase64 ? { image: Buffer.from(payload.imageBase64, "base64") } : {}),
       expiresAt: next.expiresAt,
     };
   }

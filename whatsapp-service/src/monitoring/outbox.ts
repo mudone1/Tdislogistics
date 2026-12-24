@@ -14,6 +14,7 @@ export interface OutboxItem {
   workflow: Workflow;
   inReplyToId: string | null;
   text: string;
+  image?: Buffer; // a staff update with a picture: the text is its caption
   expiresAt: Date | null;
 }
 
@@ -62,7 +63,7 @@ export class OutboxReleaser {
         return;
       }
       try {
-        await this.gateway.deliver(item.chatJid, { kind: "text", text: item.text }, { workflow: item.workflow, inReplyToId: item.inReplyToId });
+        await this.gateway.deliver(item.chatJid, item.image ? { kind: "image", buffer: item.image, caption: item.text } : { kind: "text", text: item.text }, { workflow: item.workflow, inReplyToId: item.inReplyToId });
         await this.store.finishOutbox(item.id, "SENT", null);
       } catch (err) {
         await this.store.finishOutbox(item.id, "FAILED", err instanceof Error ? err.message.slice(0, 300) : String(err));

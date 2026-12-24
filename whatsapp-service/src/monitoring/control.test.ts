@@ -225,3 +225,14 @@ describe("OutboxReleaser", () => {
     expect(sent).toEqual(["PNR A", "PNR C"]);
   });
 });
+
+it("a queued update with a picture goes out as that picture, its text the caption", async () => {
+  const outbox = new MemOutbox();
+  outbox.items.push({ id: "p", chatJid: "c@g.us", workflow: "BOOKING", inReplyToId: null, text: "caption", image: Buffer.from("png"), expiresAt: new Date(Date.now() + 60_000), status: "HELD", priority: 5, createdAt: 1 });
+  const control = new ControlState(async () => [row("GLOBAL", "RUNNING")], null);
+  await control.refresh();
+  const out: unknown[] = [];
+  await new OutboxReleaser("second", outbox, { deliver: async (_c: string, p: unknown) => void out.push(p) } as never, control).tick();
+  expect(out).toEqual([{ kind: "image", buffer: Buffer.from("png"), caption: "caption" }]);
+  expect(outbox.items[0].status).toBe("SENT");
+});
