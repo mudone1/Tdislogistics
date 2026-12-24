@@ -312,6 +312,7 @@ export interface ShiftPick {
   userId: string;
   name: string;
   until: number;
+  out?: number; // picked because they signed out, and when
 }
 export interface SavedPicks {
   shift: ShiftPick[];
@@ -321,7 +322,7 @@ export interface PickStore {
   load(): SavedPicks;
   save(picks: SavedPicks): void;
 }
-const LOGIN_KEYS = ["UNITED", "UNITED_USF", "VALUEJET", "ENUGU", "XEJET", "RANO", "AIRPEACE", "AERO", "IBOM", "ARIK"];
+const LOGIN_KEYS = ["UNITED", "UNITED_USF", "VALUEJET", "ENUGU", "XEJET", "RANO", "AIRPEACE", "AERO", "IBOM", "ARIK", "OVERLAND"];
 const SIGN_OUT_ASK_TTL_MS = 3 * 60 * 60_000;
 const SECOND_SIGN_OUT_TTL_MS = 15 * 60_000; // "And who else?": a number long after is for something else
 interface StaffLogins {
@@ -781,7 +782,7 @@ export class BookingDesk {
     const person = who ? people.find((p) => firstName(p.name) === firstName(who.name)) : undefined;
     if (person) {
       console.log(`[login-pool] ${who!.name} signed out: their logins are used this shift`);
-      await this.useLoginsOf(person);
+      await this.useLoginsOf(person, people);
       return true;
     }
     if (people.length === 0) {
@@ -790,10 +791,10 @@ export class BookingDesk {
     }
     // Two people often sign out together (TDIS, 2026-12-23): each is asked for.
     const asking = this.signOutAsk && Date.now() < this.signOutAsk.until ? this.signOutAsk.senders : [];
-    const sender = msg.senderIds.find((id) => !!id) ?? "";
+    const sender = msg.senderId; // the person: senderIds starts with the group's own id (TDIS, 2026-12-24)
     this.signOutAsk = { people, until: Date.now() + SIGN_OUT_ASK_TTL_MS, senders: [...asking.filter((s) => s !== sender), sender] };
     if (this.signOutAsk.senders.length > 1) {
-      await this.toControlRoom(`🔑 Another person signed out (${this.signOutAsk.senders.length} so far). Reply with a number for each of them, for example *1 3*.\n${people.map((p, i) => `${i + 1}. ${p.name}`).join("\n")}`);
+      await this.toControlRoom(`🔑 Another person signed out (${this.signOutAsk.senders.length} so far). Reply with a number for each of them, the login to use first first, for example *1 3*.\n${people.map((p, i) => `${i + 1}. ${p.name}`).join("\n")}`);
       return true;
     }
     await this.toControlRoom(
@@ -804,7 +805,8 @@ export class BookingDesk {
   }
 
   // "Who just signed out?" waiting for the control room's number.
-  private signOutAsk: { people: StaffLogins[]; until: number; senders: string[] } | null = null;
+  // more: everyone asked for was named, a second person's number is still taken.
+  private signOutAsk: { people: StaffLogins[]; until: number; senders: string[]; more?: boolean } | null = null;
 
   /** Tells the connector whose logins are free; never holds up the desk. */
   private tellOffShift(userId: string | undefined, until: number | null): void {
@@ -849,35 +851,58 @@ export class BookingDesk {
     const typed = firstName(msg.text);
     const named = ask.people.find((p) => typed && firstName(p.name) === typed);
     // "1", or one for each: "1 3", "1, 3", "1 and 3".
-    const listed = ask.senders.length > 1 && /^\s*\d{1,2}(?:\s*(?:,|&|and|\s)\s*\d{1,2})+\s*$/i.test(msg.text) ? msg.text.match(/\d+/g)! : [msg.text];
+    const listed = /^\s*\d{1,2}(?:\s*(?:,|&|and|\s)\s*\d{1,2})+\s*$/i.test(msg.text) ? msg.text.match(/\d+/g)! : [msg.text];
     const numbers = [...new Set(listed.map((t) => chosenNumber(t, ask.people.length)))];
     const chosen = numbers.every((n): n is number => n !== null) ? numbers.map((n) => ask.people[n - 1]) : named ? [named] : [];
     if (chosen.length === 0) return false;
+    // Nobody is being asked for: a number is a booking's when one waits for a login.
+    if (ask.more && (this.waitingForLogin.length > 0 || chosen.some((p) => this.shiftPicks.some((s) => p.logins.get(LOGIN_KEYS.find((k) => p.logins.has(k))!)?.userId === s.userId)))) return false;
     const left = ask.senders.slice(chosen.length);
-    this.signOutAsk = left.length > 0 ? { ...ask, senders: left, until: Date.now() + SECOND_SIGN_OUT_TTL_MS } : null;
-    for (const person of chosen) await this.useLoginsOf(person);
+    const more = left.length === 0 && !ask.more && chosen.length === 1;
+    this.signOutAsk = left.length > 0 || more ? { ...ask, senders: left, more, until: Date.now() + SECOND_SIGN_OUT_TTL_MS } : null;
+    for (const person of chosen) await this.useLoginsOf(person, ask.people, more);
     if (left.length > 0) await this.toControlRoom("🔑 And who was the other person that signed out? Reply with their number.");
     return true;
   }
 
-  /** This person's logins for every airline until the shift ends; airlines they have none for ask again. */
-  private async useLoginsOf(person: StaffLogins): Promise<void> {
+  /**
+   * This person's logins for every airline until the shift ends. Two people
+   * signing out together: the first one named is used first, the second when
+   * the first is on another booking (TDIS, 2026-12-24).
+   */
+  private async useLoginsOf(person: StaffLogins, people: StaffLogins[], askMore = false): Promise<void> {
     // Just before a shift change counts as the next shift.
-    const until = shiftEnd(new Date(Date.now() + 60 * 60_000)).getTime();
-    const used: string[] = [];
-    const none: string[] = [];
-    for (const key of LOGIN_KEYS) (person.logins.has(key) ? used : none).push(keyName(key));
+    const now = Date.now();
+    const until = shiftEnd(new Date(now + 60 * 60_000)).getTime();
     const userId = [...person.logins.values()][0]?.userId;
-    if (userId) this.shiftPicks = [{ userId, name: person.name, until }];
+    if (!userId) return;
+    // The others who signed out for this same shift stay ahead; earlier picks go.
+    const before = this.shiftPicks.filter((p) => p.out && p.until > now && (p.until === until || now - p.out < SECOND_SIGN_OUT_TTL_MS) && p.userId !== userId);
+    this.shiftPicks = [...before.map((p) => ({ ...p, until })), { userId, name: person.name, until, out: now }];
     this.tellOffShift(userId, until);
-    this.airlinePicks.clear();
+    if (before.length === 0) this.airlinePicks.clear();
     this.savePicks();
-    console.log(`[booking-desk] ${person.name}'s logins used until ${lagosTime(until)}: ${used.join(", ")}`);
-    await this.toControlRoom(
-      `✅ ${person.name}'s logins are used for bookings until ${lagosTime(until)} (end of shift): ${used.join(", ")}.` +
-        (none.length ? `\nNo login saved for ${none.join(", ")}: those bookings ask which login.` : "") +
-        `\nSend "change login" to pick another.`
-    );
+    const used = LOGIN_KEYS.filter((k) => person.logins.has(k)).map(keyName);
+    console.log(`[booking-desk] ${person.name}'s logins used until ${lagosTime(until)}${before.length ? ` (choice ${before.length + 1})` : ""}: ${used.join(", ")}`);
+    if (before.length > 0) {
+      const ahead = before.map((p) => p.name).join(" and ");
+      await this.toControlRoom(
+        `✅ ${person.name}'s logins are the ${before.length === 1 ? "second" : "next"} choice until ${lagosTime(until)}: used when ${ahead}'s login is on another booking. I only ask for another login when all of them are busy.\n\n` +
+          `${person.name}'s airlines: ${used.join(", ")}.`
+      );
+    } else {
+      const missing = LOGIN_KEYS.filter((k) => !person.logins.has(k));
+      const owners = (k: string) => people.filter((p) => p.logins.has(k));
+      const only = missing.filter((k) => owners(k).length === 1);
+      const ask = missing.filter((k) => owners(k).length !== 1);
+      await this.toControlRoom(
+        `✅ ${person.name}'s logins are used for bookings until ${lagosTime(until)} (end of shift): ${used.join(", ")}.` +
+          only.map((k) => `\n${keyName(k)} uses ${owners(k)[0]!.name}'s login, the only one saved.`).join("") +
+          (ask.length ? `\nNo login saved for ${ask.map(keyName).join(", ")}: those bookings ask which login.` : "") +
+          (askMore ? `\nDid another person sign out too? Reply with their number and theirs is the second choice.` : "") +
+          `\nSend "change login" to pick another.`
+      );
+    }
     // Requests already waiting for a login go ahead on it.
     await this.resumeWaiting();
   }
@@ -1730,7 +1755,7 @@ export class BookingDesk {
 
   /** "change login" (all airlines) or "change login United": the next booking asks again. */
   private async changeLogin(text: string): Promise<void> {
-    const named = /usf/i.test(text) ? "UNITED_USF" : airlineInText(text);
+    const named = /usf/i.test(text) ? "UNITED_USF" : /\boverland\b/i.test(text) ? "OVERLAND" : airlineInText(text);
     const had = named ? this.picksFor(named).length > 0 : LOGIN_KEYS.some((k) => this.picksFor(k).length > 0);
     if (named) this.airlinePicks.set(named, { picks: [], until: shiftEnd().getTime() });
     else {

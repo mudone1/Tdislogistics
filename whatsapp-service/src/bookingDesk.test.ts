@@ -804,7 +804,7 @@ describe("login pool: sign out frees logins (TDIS, 2026-12-17)", () => {
     );
     const say = (text: string, over: Partial<DeskMessage> = {}) =>
       desk.handle({ chatId: GROUP, isGroup: true, senderId: "don@lid", senderIds: ["don@lid"], messageId: `m${Math.random()}`, text, quoted: null, ...over });
-    const staffSays = (text: string, ids = [AKIB]) => say(text, { chatId: POOLGROUP, senderId: "akib@lid", senderIds: ids });
+    const staffSays = (text: string, ids = [AKIB]) => say(text, { chatId: POOLGROUP, senderId: ids[0], senderIds: [POOLGROUP, ...ids] });
     return { ...s, pool, say, staffSays };
   }
   const ready: ReadResult = { status: "ready", request: details, flight: { departureTime: "07:10", label: "07:10 AM" } };
@@ -866,6 +866,48 @@ describe("login pool: sign out frees logins (TDIS, 2026-12-17)", () => {
     };
     await run(["1 and 2"]);
     expect((await run(["1", "2"])).some((m) => /who was the other person/.test(m.text))).toBe(true);
+  });
+
+  it("two people signed out: the first is used first, the second while it's busy, a third booking asks (TDIS, 2026-12-24)", async () => {
+    for (const answers of [["2", "1"], ["2 1"]]) {
+      const { sent, say, staffSays, api } = poolSetup([ready, ready, ready]);
+      api.job = vi.fn(async () => ({ status: "RUNNING" }) as never);
+      const two = await api.logins("UNITED");
+      api.logins = vi.fn(async () => [...two, { userId: "u-ayo", name: "Zainab" }]);
+      await staffSays("sign out", ["2348099999999@s.whatsapp.net"]);
+      await staffSays("sign out", ["2348088888888@s.whatsapp.net"]);
+      for (const text of answers) await say(text, { chatId: ROOM });
+      expect(sent.at(-1)!.text).toMatch(/Florence's logins are the second choice until .*used when Mohammed's login is on another booking/);
+      for (const chatId of ["a@g.us", "b@g.us"]) await say(B, { chatId });
+      expect((api.book as ReturnType<typeof vi.fn>).mock.calls.map((c) => c[0].userId)).toEqual(["u-mohammed", "u-florence"]);
+      await say(B, { chatId: "c@g.us" });
+      expect(sent.at(-1)!).toMatchObject({ chatId: ROOM, text: expect.stringMatching(/Pick a second account[\s\S]*1\. Zainab/) });
+      expect(api.book).toHaveBeenCalledTimes(2);
+    }
+  });
+
+  it("one sign-out seen, two numbers sent: the second is the second choice", async () => {
+    const { sent, say, staffSays } = poolSetup([]);
+    await staffSays("sign out", ["2348099999999@s.whatsapp.net"]);
+    await say("1", { chatId: ROOM });
+    expect(sent.at(-1)!.text).toContain("Did another person sign out too?");
+    expect(await say("1", { chatId: ROOM })).toBe(false); // the same person again
+    await say("2", { chatId: ROOM });
+    expect(sent.at(-1)!.text).toContain("Mohammed's logins are the second choice");
+    expect(await say("1", { chatId: ROOM })).toBe(false); // asked no more
+  });
+
+  it("Overland is among the logins; with one saved, it says whose is used", async () => {
+    const { sent, say, staffSays, api } = poolSetup([]);
+    const all = await api.logins("UNITED");
+    api.logins = vi.fn(async (key: string) => (key === "OVERLAND" ? all.slice(1, 2) : all));
+    await staffSays("sign out", ["2348099999999@s.whatsapp.net"]);
+    await say("2", { chatId: ROOM });
+    expect(sent.at(-1)!.text).toContain("Arik Air, Overland.");
+    await vi.advanceTimersByTimeAsync(24 * 3600_000);
+    await staffSays("sign out", ["2348099999999@s.whatsapp.net"]);
+    await say("1", { chatId: ROOM });
+    expect(sent.at(-1)!.text).toContain("Overland uses Mohammed's login, the only one saved.");
   });
 
   it("someone on the staff list signs in again: no longer off shift", async () => {
