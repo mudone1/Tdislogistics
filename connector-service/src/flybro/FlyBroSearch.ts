@@ -17,6 +17,7 @@
 // FlyBro shows the airline's base fare; the price the customer actually
 // pays is higher, so each airline's fares get a percentage markup.
 
+import { withEitherCode } from "../../../src/modules/travel-assistant/core/airportCodes";
 import type { FareClassOption, FlightOption, FlightSearchQuery, FlightSearchResult } from "../../../src/modules/travel-assistant/core/types";
 
 const BASE_URL = "https://flybro.app/api";
@@ -300,13 +301,13 @@ const LINK_ONLY: Record<"ARIK" | "OVERLAND", { code: string; label: string }> = 
 // shows its booking link); throws "doesn't fly" when it doesn't.
 export function flyBroRouteCheck(airline: "ARIK" | "OVERLAND"): (query: FlightSearchQuery) => Promise<FlightSearchResult> {
   const { code, label } = LINK_ONLY[airline];
-  return async (query) => {
+  return withEitherCode(async (query) => {
     const codes = await airlinesOnRoute(query);
     if (!codes.has(code)) {
       throw new Error(`${label} doesn't fly ${query.origin} to ${query.destination} (not listed on FlyBro)`);
     }
     return { query, options: [], searchedAt: new Date().toISOString() };
-  };
+  });
 }
 
 // Air Peace international (TDIS, 2026-12-19): the same fares as domestic.
@@ -360,7 +361,7 @@ export function airPeaceSearcher(search = flyBroSearcher("AIRPEACE")): (query: F
 
 export function flyBroSearcher(airline: FlyBroAirline): (query: FlightSearchQuery) => Promise<FlightSearchResult> {
   const carrier = FLYBRO_CARRIERS[airline];
-  return async (query) => {
+  return withEitherCode(async (query) => {
     const watch = watchRoute(query);
     const deadline = Date.now() + WAIT_MS + 1_000;
     // Return as soon as this carrier is settled; don't wait for the others.
@@ -391,5 +392,5 @@ export function flyBroSearcher(airline: FlyBroAirline): (query: FlightSearchQuer
     }
     console.log(`[flybro] ${carrier.code} ${query.origin}-${query.destination} ${query.date}: ${options.length} flight(s), +${carrier.markupPercent}%`);
     return { query, options, searchedAt: new Date().toISOString() };
-  };
+  });
 }

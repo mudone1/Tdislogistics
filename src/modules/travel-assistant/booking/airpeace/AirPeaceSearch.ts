@@ -1,4 +1,5 @@
 import type { Page } from "playwright";
+import { airlineCodes, sameAirport } from "../../core/airportCodes";
 import { requireSignedIn, readPortalPage, waitForSearchForm } from "./savedSession";
 import { CRANE_PORTALS, portalUrl, type CraneAirline } from "../crane/cranePortals";
 import { parseClassRow, type ClassRow } from "../crane/craneFares";
@@ -88,11 +89,14 @@ export async function searchAirPeace(page: Page, q: AirPeaceQuery, airline: Cran
   const dmy = (iso: string) => iso.split("-").reverse().join("/");
   const [y, m, d] = q.dateISO.split("-");
   const set = await page.evaluate(
-    async ({ q, date, back }) => {
+    async ({ q, froms, tos, date, back }) => {
       const $ = (window as unknown as { jQuery: any }).jQuery;
-      $("#depPort").selectpicker("val", q.from).trigger("change");
+      // An airport with two codes (Anambra: ANA, CHE): the one in this portal's list.
+      const deps = Array.from(document.querySelectorAll<HTMLOptionElement>("#depPort option"), (o) => o.value);
+      $("#depPort").selectpicker("val", froms.find((c) => deps.includes(c)) ?? q.from).trigger("change");
       await new Promise((r) => setTimeout(r, 1500)); // the To list is rebuilt for the chosen From
-      $("#arrPort").selectpicker("val", q.to).trigger("change");
+      const arrs = Array.from(document.querySelectorAll<HTMLOptionElement>("#arrPort option"), (o) => o.value);
+      $("#arrPort").selectpicker("val", tos.find((c) => arrs.includes(c)) ?? q.to).trigger("change");
       $("#cabinClass").selectpicker("val", q.cabin ?? "ECONOMY").trigger("change");
       for (const [id, n] of [["#adult", q.adults ?? 1], ["#child", q.children ?? 0], ["#infant", q.infants ?? 0]] as const) {
         $(id).selectpicker("val", String(n)).trigger("change");
@@ -107,10 +111,10 @@ export async function searchAirPeace(page: Page, q: AirPeaceQuery, airline: Cran
       }
       return { from: $("#depPort").val(), to: $("#arrPort").val(), date: $("#departureDate").val(), back: back ? $("#returnDate").val() : null };
     },
-    { q, date: `${d}/${m}/${y}`, back: q.returnISO ? dmy(q.returnISO) : null }
+    { q, froms: airlineCodes(q.from), tos: airlineCodes(q.to), date: `${d}/${m}/${y}`, back: q.returnISO ? dmy(q.returnISO) : null }
   );
   if (q.returnISO && set.back !== dmy(q.returnISO)) throw new Error(`${name}'s search page didn't take the return date, so I stopped.`);
-  if (set.from !== q.from || set.to !== q.to) {
+  if (!sameAirport(q.from, String(set.from ?? "")) || !sameAirport(q.to, String(set.to ?? ""))) {
     throw new Error(`${name} doesn't offer ${q.from} to ${q.to} in its search list.`);
   }
 
@@ -142,7 +146,9 @@ export async function searchAirPeace(page: Page, q: AirPeaceQuery, airline: Cran
 export async function readAvailability(page: Page, q: { from: string; to: string; dateISO: string; returnISO?: string }): Promise<AirPeaceFlight[]> {
   const text = (await page.locator("body").innerText()).replace(/[ \t]+/g, " ").replace(/\n{2,}/g, "\n");
   // Only this search's route and day (the page could show another search of the same session).
-  const all = parseAvailability(text);
+  // Named as asked, whichever code the portal shows for it.
+  const asked = (code: string) => [q.from, q.to].find((c) => sameAirport(c, code)) ?? code;
+  const all = parseAvailability(text).map((f) => ({ ...f, from: asked(f.from), to: asked(f.to) }));
   const flights = all.filter((f) => f.from === q.from && f.to === q.to && f.departs.startsWith(q.dateISO));
   // A return search: the way back too, after the way out.
   if (q.returnISO) flights.push(...all.filter((f) => f.from === q.to && f.to === q.from && f.departs.startsWith(q.returnISO!)));
@@ -158,7 +164,7 @@ export async function readAvailability(page: Page, q: { from: string; to: string
   for (const block of rows) {
     const m = /([A-Z]{3})\s*-\s*([A-Z]{3})\s+([A-Z0-9]{2}-\d{2,5})\s*\|/.exec(block.head);
     if (!m) continue;
-    const f = flights.find((x) => x.from === m[1] && x.to === m[2] && x.flightNo === m[3]);
+    const f = flights.find((x) => x.from === asked(m[1]) && x.to === asked(m[2]) && x.flightNo === m[3]);
     if (f && !f.classes) f.classes = block.rows.map(parseClassRow).filter((r): r is ClassRow => r != null);
   }
   return flights;

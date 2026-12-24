@@ -1,4 +1,5 @@
 import { chromium } from "playwright";
+import { airportInList } from "./varsAirport";
 import { dateParts, establishSession, withCarriedSessionId, type BookOnHoldCredentials } from "./VarsBookOnHold";
 
 // "Q USF ..." (TDIS, 2026-12-17): fares as the logged-in agent sees them on
@@ -38,12 +39,12 @@ export async function quoteVarsWithLogin(
     if (!/agentSearch|requirements/i.test(page.url())) {
       await page.goto(withCarriedSessionId(portal.requirementsUrl, page.url()), { waitUntil: "domcontentloaded" }).catch(() => {});
     }
-    const has = async (sel: string, value: string) =>
-      page.locator(sel).locator(`option[value="${value}"]`).waitFor({ state: "attached", timeout: 8000 }).then(() => true).catch(() => false);
-    if (!(await has("#Origin", q.origin))) throw new Error(`USF doesn't fly from ${q.origin}`);
-    await page.locator("#Origin").selectOption(q.origin);
-    if (!(await has("#Destination", q.destination))) throw new Error(`USF doesn't fly ${q.origin} to ${q.destination}`);
-    await page.locator("#Destination").selectOption(q.destination);
+    const from = await airportInList(page, "#Origin", q.origin);
+    if (!from) throw new Error(`USF doesn't fly from ${q.origin}`);
+    await page.locator("#Origin").selectOption(from);
+    const to = await airportInList(page, "#Destination", q.destination);
+    if (!to) throw new Error(`USF doesn't fly ${q.origin} to ${q.destination}`);
+    await page.locator("#Destination").selectOption(to);
     await page.locator("#ReturnTrip2").evaluate((el) => {
       const input = el as HTMLInputElement;
       input.checked = true;

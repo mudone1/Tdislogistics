@@ -1,5 +1,6 @@
 import { chromium, type Browser, type Page } from "playwright";
 import type { FareClassOption, FlightOption, FlightSearchQuery, FlightSearchResult } from "../../core/types";
+import { airportInList } from "../../booking/vars-platform/varsAirport";
 import { withBrowserSlot } from "../browserSlots";
 import { oneBrowser, warm } from "../sharedBrowser";
 
@@ -138,14 +139,9 @@ async function runVarsSearch(
     // Playwright's actionability retry blindly burn its full ~30s timeout
     // (confirmed on real traffic: XeJet only flies LOS<->ABV, so a KAN
     // origin request hung for 31s before failing with an opaque timeout).
-    const originFound = await page
-      .locator("#Origin")
-      .locator(`option[value="${query.origin}"]`)
-      .waitFor({ state: "attached", timeout: 8000 })
-      .then(() => true)
-      .catch(() => false);
+    const origin = await airportInList(page, "#Origin", query.origin);
 
-    if (!originFound) {
+    if (!origin) {
       const availableOrigins = await page
         .locator("#Origin option")
         .evaluateAll((opts) => opts.map((o) => (o as HTMLOptionElement).value).filter(Boolean));
@@ -154,7 +150,7 @@ async function runVarsSearch(
       );
     }
 
-    await page.locator("#Origin").selectOption(query.origin);
+    await page.locator("#Origin").selectOption(origin);
 
     // Destination options are repopulated by the origin's change handler, so
     // wait for the target option to actually exist before selecting it.
@@ -165,14 +161,9 @@ async function runVarsSearch(
     // eating the full 15s timeout on every single search, across every
     // airline sharing this module. Confirmed via real timing logs: this
     // one line was ~60% of total search time.
-    const destinationFound = await page
-      .locator("#Destination")
-      .locator(`option[value="${query.destination}"]`)
-      .waitFor({ state: "attached", timeout: 8000 })
-      .then(() => true)
-      .catch(() => false);
+    const destination = await airportInList(page, "#Destination", query.destination);
 
-    if (!destinationFound) {
+    if (!destination) {
       // Fail fast and clearly instead of calling selectOption() on a value
       // that will never exist — Playwright's own internal actionability
       // retry for that blindly burns its full default 30s timeout before
@@ -187,8 +178,8 @@ async function runVarsSearch(
       );
     }
 
-    console.log(`[${logTag}] selecting destination: ${query.destination}`);
-    await page.locator("#Destination").selectOption(query.destination);
+    console.log(`[${logTag}] selecting destination: ${destination}`);
+    await page.locator("#Destination").selectOption(destination);
 
     console.log(`[${logTag}] forcing One Way mode`);
     // The "One Way" control is a Bootstrap .btn-check radio; clicking it via

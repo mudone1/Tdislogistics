@@ -1,3 +1,4 @@
+import { sameAirport } from "../travel-assistant/core/airportCodes";
 import { parseFlightQuery } from "../travel-assistant/parser/parseFlightQuery";
 
 // "R ..." — a staff member replies R to a customer's ticket with the new
@@ -111,10 +112,10 @@ export function pickLegToChange(
   if (req.origin && req.destination) {
     const same = legs.findIndex((l) => {
       const [from, to] = ends(l.route);
-      return from === req.origin && to === req.destination;
+      return !!from && !!to && sameAirport(from, req.origin!) && sameAirport(to, req.destination!);
     });
     if (same >= 0) return same;
-    const sameFrom = legs.findIndex((l) => ends(l.route)[0] === req.origin);
+    const sameFrom = legs.findIndex((l) => sameAirport(ends(l.route)[0] ?? "", req.origin!));
     if (sameFrom >= 0) return sameFrom;
   }
   throw new Error(

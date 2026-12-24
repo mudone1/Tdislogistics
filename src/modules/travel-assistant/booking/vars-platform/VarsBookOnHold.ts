@@ -1,6 +1,7 @@
 import { loginKey, releaseLogin } from "../heldChange";
 import { chromium } from "playwright";
 import { combinePlans, seatPlan, SeatsShortError, type CabinName } from "../SeatsShortError";
+import { airportInList } from "./varsAirport";
 import { BookingCancelledError } from "../BookingCancelledError";
 
 // Shared Book-on-Hold automation for airlines running the VARS/Videcom
@@ -452,14 +453,11 @@ export async function searchMultiCity(
   for (let i = 0; i < legs.length; i++) {
     const n = i + 1;
     const leg = legs[i]!;
-    await page.locator(`#Origin_${n}`).selectOption(leg.origin);
+    await page.locator(`#Origin_${n}`).selectOption((await airportInList(page, `#Origin_${n}`, leg.origin)) ?? leg.origin);
     // The destinations are filled in once the origin is chosen.
-    await page
-      .waitForFunction(({ n, d }) => Array.from((document.querySelector(`#Destination_${n}`) as HTMLSelectElement).options).some((o) => o.value === d), { n, d: leg.destination }, { timeout: 15000 })
-      .catch(() => {
-        throw new Error(`The portal offers no ${leg.origin} to ${leg.destination} on the multi-city page.`);
-      });
-    await page.locator(`#Destination_${n}`).selectOption(leg.destination);
+    const to = await airportInList(page, `#Destination_${n}`, leg.destination, 15000);
+    if (!to) throw new Error(`The portal offers no ${leg.origin} to ${leg.destination} on the multi-city page.`);
+    await page.locator(`#Destination_${n}`).selectOption(to);
     const d = dateParts(leg.date);
     await page.evaluate(({ n, d }) => {
       const w = window as unknown as { $: (sel: string) => { datepicker: (op: string, d: Date) => void } };
@@ -549,8 +547,8 @@ export async function bookVarsPlatformOnHold(
       await searchMultiCity(page, multiCity, { adults: 1 + extraAdults, children: childrenCount, infants: infantsCount }, logTag);
     } else {
     console.log(`[${logTag}] searching ${request.origin}->${request.destination}`);
-    await page.locator("#Origin").selectOption(request.origin);
-    await page.locator("#Destination").selectOption(request.destination);
+    await page.locator("#Origin").selectOption((await airportInList(page, "#Origin", request.origin)) ?? request.origin);
+    await page.locator("#Destination").selectOption((await airportInList(page, "#Destination", request.destination)) ?? request.destination);
     // The Return/One Way control is a Bootstrap .btn-check radio — its
     // <label> sits visually on top and intercepts pointer events, so a
     // plain click() fails Playwright's actionability check (confirmed via

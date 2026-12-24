@@ -1,3 +1,4 @@
+import { withEitherCode } from "../../core/airportCodes";
 import type { FareClassOption, FlightOption, FlightSearchQuery, FlightSearchResult } from "../../core/types";
 
 // ValueJet runs its own KIU-based booking engine (flyvaluejet.com) — not
@@ -102,7 +103,9 @@ async function fetchWithTimeout(url: string): Promise<Response> {
   }
 }
 
-export async function searchValueJetFlights(query: FlightSearchQuery): Promise<FlightSearchResult> {
+export const searchValueJetFlights = withEitherCode(searchOneRoute);
+
+async function searchOneRoute(query: FlightSearchQuery): Promise<FlightSearchResult> {
   const logTag = "valuejet";
   const searchedAt = new Date().toISOString();
 

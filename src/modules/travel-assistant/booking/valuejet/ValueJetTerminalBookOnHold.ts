@@ -1,4 +1,5 @@
 import { chromium, type BrowserContext, type Page } from "playwright";
+import { airlineCodes } from "../../core/airportCodes";
 import { BookingCancelledError } from "../BookingCancelledError";
 import type {
   BookOnHoldCredentials,
@@ -108,9 +109,15 @@ async function bookOnce(
         : []),
     ];
     const findFlight = async (leg: (typeof legs)[number]) => {
-      const shown = await terminal!.run(availabilityCommand(leg.date, leg.from, leg.to));
-      const options = parseAvailability(shown);
-      const option = pickOption(options, leg.from, leg.to, leg.time);
+      let options: ReturnType<typeof parseAvailability> = [];
+      let option: ReturnType<typeof pickOption> = null;
+      // An airport with two codes (Anambra: ANA, CHE): the next is asked only when the first has no flight.
+      for (const [from, to] of airlineCodes(leg.from).flatMap((f) => airlineCodes(leg.to).map((t) => [f, t] as const))) {
+        const shown = parseAvailability(await terminal!.run(availabilityCommand(leg.date, from, to)));
+        option = pickOption(shown, from, to, leg.time);
+        if (shown.length) options = shown;
+        if (option) break;
+      }
       if (!option) {
         const times = options.filter((o) => o.segments === 1).map((o) => `${o.flight} ${o.departure}`).join(", ");
         throw new Error(

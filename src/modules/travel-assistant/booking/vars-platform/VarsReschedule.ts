@@ -1,5 +1,6 @@
 import { changeId, finishHeldChange, holdChange, loginKey, type Finish } from "../heldChange";
 import { chromium, type BrowserContext, type Page } from "playwright";
+import { airlineCodes } from "../../core/airportCodes";
 import type { CabinName } from "../SeatsShortError";
 import { SeatsShortError } from "../SeatsShortError";
 import { pickLegToChange, type RescheduleRequest } from "../../../booking-desk/rescheduleRequest";
@@ -389,10 +390,10 @@ async function setAirport(page: Page, which: 0 | 1, code: string, logTag: string
   const count = await selects.count();
   if (count < 2) throw new Error(`Couldn't find the From/To boxes (found ${count})`);
   const select = selects.nth(which);
-  const value = await select.evaluate((el, c) => {
-    const opt = Array.from((el as HTMLSelectElement).options).find((o) => o.value.toUpperCase() === c || o.text.toUpperCase().includes(`(${c})`));
+  const value = await select.evaluate((el, codes) => {
+    const opt = Array.from((el as HTMLSelectElement).options).find((o) => codes.some((c) => o.value.toUpperCase() === c || o.text.toUpperCase().includes(`(${c})`)));
     return opt ? opt.value : null;
-  }, code);
+  }, airlineCodes(code));
   if (!value) throw new Error(`${code} isn't in the ${which === 0 ? "From" : "To"} list`);
   await select.selectOption(value);
   console.log(`[${logTag}] ${which === 0 ? "from" : "to"} ${code}`);

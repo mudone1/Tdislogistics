@@ -1,5 +1,6 @@
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright";
 import { pickLegToChange, type RescheduleRequest } from "../../../booking-desk/rescheduleRequest";
+import { airlineCodes, sameAirport } from "../../core/airportCodes";
 import { parseFlightQuery } from "../../parser/parseFlightQuery";
 import { botSessionFor, settled } from "../airpeace/AirPeaceBookOnHold";
 import { readAvailability } from "../airpeace/AirPeaceSearch";
@@ -209,7 +210,7 @@ export async function rescheduleCraneTicket(
     const from = request.origin ?? oldFrom!;
     const to = request.destination ?? oldTo!;
     if (!/^[A-Z]{3}$/.test(from) || !/^[A-Z]{3}$/.test(to)) throw new Error(`${pnr}: couldn't read the route of ${describe(leg)}. Add it, e.g. "R ABV-LOS 25 Dec".`);
-    if (mayBeDone && legs.some((l) => l.route === `${from}-${to}` && l.date === isoToDmy(request.date) && (!request.time || l.time === request.time))) {
+    if (mayBeDone && legs.some((l) => sameAirport(from, l.route.slice(0, 3)) && sameAirport(to, l.route.slice(4)) && l.date === isoToDmy(request.date) && (!request.time || l.time === request.time))) {
       throw new Error(`${pnr} already shows ${from}-${to} on ${request.date}: the change looks done. Please check it on ${NAME}.`);
     }
     const seats = bookingSeats(bookingText);
@@ -593,7 +594,13 @@ const chosenAirport = (page: Page, index: number): Promise<string> =>
  * chosen (2026-12-23), so the box's own list is asked, and failing that the box
  * is opened, typed in and clicked as a person does.
  */
-async function chooseAirport(page: Page, index: number, code: string): Promise<boolean> {
+async function chooseAirport(page: Page, index: number, airport: string): Promise<boolean> {
+  // An airport with two codes (Anambra: ANA, CHE): whichever this list has.
+  for (const code of airlineCodes(airport)) if (await chooseCode(page, index, code)) return true;
+  return false;
+}
+
+async function chooseCode(page: Page, index: number, code: string): Promise<boolean> {
   if ((await chosenAirport(page, index)) === code) return true;
   await page.evaluate(
     ({ index, code }) => {
@@ -670,7 +677,7 @@ async function fillChangeSearch(page: Page, from: string, to: string, dateISO: s
   }
   // Filling To mustn't have put From back, or the other way round.
   const now = [await chosenAirport(page, lists[0]), await chosenAirport(page, lists[1])];
-  if (now[0] !== from || now[1] !== to) throw new Error(`${NAME}'s Change Flight page shows ${now.join("-")} instead of ${from}-${to}, so I stopped. Nothing was changed.`);
+  if (!sameAirport(from, now[0]!) || !sameAirport(to, now[1]!)) throw new Error(`${NAME}'s Change Flight page shows ${now.join("-")} instead of ${from}-${to}, so I stopped. Nothing was changed.`);
   const date = await page.evaluate((date) => {
     const jq = (window as unknown as { jQuery?: (el: Element) => { trigger: (e: string) => unknown } }).jQuery;
     const oneWay = Array.from(document.querySelectorAll<HTMLInputElement>("input[type=radio]")).find((r) =>
