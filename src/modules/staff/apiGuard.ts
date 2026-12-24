@@ -18,7 +18,7 @@ export type GuardLevel = "staff" | "admin" | "staffOrBot";
  * ("[internal-key] accepted" in their logs), a staffOrBot call without one is
  * let through and logged, so the bot can't be locked out.
  */
-export const BOT_KEY_ENFORCED = false;
+export const BOT_KEY_ENFORCED = true;
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- route handlers take NextRequest or Request, with or without params
 type Handler = (req: any, ctx: any) => Promise<Response> | Response;
