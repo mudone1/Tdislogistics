@@ -81,6 +81,9 @@ const paymentConfirmations = new PaymentConfirmations(
   },
   fileConfirmationStore()
 );
+// When a message was sent (WhatsApp gives seconds).
+const postedAt = (m: { messageTimestamp?: unknown }): number | undefined => Number(m.messageTimestamp) * 1000 || undefined;
+
 // What to call a private chat that paid.
 const privateChatNames = new Map<string, string>();
 
@@ -706,7 +709,7 @@ export async function connectWhatsApp(): Promise<void> {
             const hasExplicitCommand = isExtractCommand(doc.caption ?? "");
             const task =
               docMime === "application/pdf"
-                ? handleIncomingPdf({ chatId, isGroup, senderName: m.pushName ?? null, buffer, hasExplicitCommand, onPaymentSlip: (payment) => paymentSlips.slip(chatId, payment && { ...payment, slip: slipRef(m, content) }) }, sender)
+                ? handleIncomingPdf({ chatId, isGroup, senderName: m.pushName ?? null, buffer, hasExplicitCommand, onPaymentSlip: (payment) => paymentSlips.slip(chatId, payment && { ...payment, slip: slipRef(m, content) }, postedAt(m)) }, sender)
                 : handleIncomingImage(
                     {
                       chatId,
@@ -715,7 +718,7 @@ export async function connectWhatsApp(): Promise<void> {
                       buffer,
                       mimeType: docMime,
                       source: "FILE_IMAGE",
-                      onPaymentSlip: (payment) => paymentSlips.slip(chatId, payment && { ...payment, slip: slipRef(m, content) }),
+                      onPaymentSlip: (payment) => paymentSlips.slip(chatId, payment && { ...payment, slip: slipRef(m, content) }, postedAt(m)),
                       hasExplicitCommand,
                       messageId: m.key.id ?? null,
                       skipDepositTracking: true,
@@ -753,7 +756,7 @@ export async function connectWhatsApp(): Promise<void> {
                 buffer,
                 mimeType: image.mimetype || "image/jpeg",
                 hasExplicitCommand: isExtractCommand(image.caption ?? ""),
-                onPaymentSlip: (payment) => paymentSlips.slip(chatId, payment && { ...payment, slip: slipRef(m, content) }),
+                onPaymentSlip: (payment) => paymentSlips.slip(chatId, payment && { ...payment, slip: slipRef(m, content) }, postedAt(m)),
                 messageId: m.key.id ?? null,
                 skipDepositTracking: true,
                 checkNote: true,

@@ -3,14 +3,19 @@ import { dirname, join } from "path";
 import type { SlipPayment } from "./assistantClient";
 
 // Payment slips (TDIS, 2026-12-19): a slip posted as a picture or PDF gets
-// "Thank you boss, ..." a minute later. The wait is for the word "refund":
+// "Thank you boss, ..." about 12 seconds after it was posted (a minute until
+// 2026-12-24). The wait is for the word "refund":
 // written in the chat, on the slip or in a message replying to it, it means
 // the money went the other way, and nothing is sent.
 //
-// What is waiting is saved, so a restart during that minute no longer loses
+// What is waiting is saved, so a restart during the wait no longer loses
 // the thank-you (2026-12-20): it goes out once the number is connected again.
 
-export const SLIP_WAIT_MS = 60_000;
+export const SLIP_WAIT_MS = 12_000; // from when the slip was posted, reading it included
+// A message to a group still pauses 2-6s before it goes out (groupPacer.ts): it is handed over that much sooner.
+export const GROUP_PAUSE_MS = 4_000;
+// Slips sent together, or soon after each other, get one thank-you.
+export const ONE_THANKS_MS = 60_000;
 // "refund" written shortly before the slip counts too.
 const REFUND_BEFORE_MS = 5 * 60_000;
 // After a restart: time for messages sent meanwhile (perhaps "refund") to arrive.
@@ -68,6 +73,7 @@ export class PaymentSlips {
   private readonly refundAt: Map<string, number>;
   private readonly payments: Map<string, SlipPayment[]>;
   private readonly timers = new Map<string, ReturnType<typeof setTimeout>>();
+  private readonly thankedAt = new Map<string, number>();
   private resumed = false;
 
   constructor(
@@ -107,8 +113,8 @@ export class PaymentSlips {
     this.save();
   }
 
-  /** A customer's payment slip was read. Several together get one thank-you. */
-  slip(chatId: string, payment?: SlipPayment): void {
+  /** A customer's payment slip was read; postedAt: when it was sent. Several together get one thank-you. */
+  slip(chatId: string, payment?: SlipPayment, postedAt = Date.now()): void {
     const refund = this.refundAt.get(chatId);
     if (refund && Date.now() - refund < REFUND_BEFORE_MS) {
       console.log(`[payment-slip] ${chatId}: refund mentioned, staying silent`);
@@ -119,10 +125,14 @@ export class PaymentSlips {
       this.save();
       return;
     }
-    this.pending.set(chatId, Date.now() + this.waitMs);
+    // One that arrives late (the number was off) waits from now, so a "refund" sent after it is seen.
+    const now = Date.now();
+    const from = postedAt <= now && now - postedAt < 60_000 ? postedAt : now;
+    const wait = Math.max(0, from + this.waitMs - (chatId.endsWith("@g.us") ? GROUP_PAUSE_MS : 0) - now);
+    this.pending.set(chatId, now + wait);
     this.save();
-    console.log(`[payment-slip] ${chatId}: slip read, thank-you in ${Math.round(this.waitMs / 1000)}s`);
-    this.schedule(chatId, this.waitMs);
+    console.log(`[payment-slip] ${chatId}: slip read ${Math.round((now - from) / 1000)}s after it was posted, thank-you in ${Math.round(wait / 1000)}s`);
+    this.schedule(chatId, wait);
   }
 
   private schedule(chatId: string, ms: number): void {
@@ -134,6 +144,8 @@ export class PaymentSlips {
     if (dueAt === undefined) return;
     if (Date.now() - dueAt > TOO_LATE_MS) {
       console.warn(`[payment-slip] ${chatId}: too late for a thank-you, dropped`);
+    } else if (Date.now() - (this.thankedAt.get(chatId) ?? -Infinity) < ONE_THANKS_MS) {
+      console.log(`[payment-slip] ${chatId}: thanked a moment ago, not again`);
     } else if (!this.connected()) {
       this.schedule(chatId, NOT_CONNECTED_RETRY_MS);
       return;
@@ -141,6 +153,7 @@ export class PaymentSlips {
       // Saved as waiting until it has gone out: the send queues for some seconds.
       try {
         const sent = await this.thank(chatId);
+        if (sent) this.thankedAt.set(chatId, Date.now());
         console.log(`[payment-slip] ${chatId}: ${sent ? "thank-you sent" : "thank-you not sent (paused, or documents off)"}`);
       } catch (err) {
         console.error(`[payment-slip] reply failed for ${chatId}:`, err);

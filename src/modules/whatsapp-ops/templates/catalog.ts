@@ -124,7 +124,7 @@ export const TEMPLATES: TemplateDef[] = [
     audience: "Customers & staff",
     label: "Payment slip received",
     description:
-      "Someone posted a payment slip (picture or PDF). Sent a minute later, unless a refund is mentioned.",
+      "Someone posted a payment slip (picture or PDF). Sent about 12 seconds after it was posted, unless a refund is mentioned.",
     placeholders: [],
     defaultText:
       "Thank you boss,\nWe'll acknowledge payment as soon as we receive it",

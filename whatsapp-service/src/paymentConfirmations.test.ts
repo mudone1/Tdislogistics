@@ -227,7 +227,7 @@ describe("payment confirmation group (TDIS, 2026-12-20)", () => {
     slips.slip("dap@g.us", pay(4, "First Bank"));
     vi.clearAllTimers(); // restart (this also sets the test clock back)
     make().resume();
-    await vi.advanceTimersByTimeAsync(SLIP_WAIT_MS * 2);
+    await vi.advanceTimersByTimeAsync(60_000);
     expect(order.slice(2)).toEqual(["thanks", "dap@g.us 4"]);
   });
 });
