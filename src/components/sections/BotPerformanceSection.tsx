@@ -25,11 +25,12 @@ interface Stats {
     quotes: { answered: number; failed: number; withPrices: number; avgSeconds: number | null };
     bookings: { held: number; failed: number; cancelled: number; avgSeconds: number | null };
     issued: { count: number; value: number };
+    voided: { count: number; value: number };
     reschedules: { total: number; byResult: Record<string, number> };
     opens: { done: number; failed: number };
   };
   byDay: DayRow[];
-  byAirline: { airline: string; held: number; failed: number; issued: number; issuedValue: number; reschedules: number }[];
+  byAirline: { airline: string; held: number; failed: number; issued: number; issuedValue: number; voided: number; reschedules: number }[];
   topRoutes: { route: string; count: number }[];
 }
 
@@ -129,6 +130,7 @@ export default function BotPerformanceSection() {
               lines={[`on hold, ${pct(t.bookings.held, bookings)} of ${num(bookings)} tried`, `${num(t.bookings.failed)} failed`, `Average booking ${secs(t.bookings.avgSeconds)}`]}
             />
             <Card title="Tickets issued" value={num(t.issued.count)} lines={[`${naira(t.issued.value)} issued value`, `${pct(t.issued.count, t.bookings.held)} of holds`]} />
+            <Card title="Tickets voided" value={num(t.voided.count)} lines={[`${naira(t.voided.value)} voided value`, "Counted from 24 Dec 2026"]} />
             <Card
               title="Reschedules (R)"
               value={num(t.reschedules.total)}
@@ -172,6 +174,7 @@ export default function BotPerformanceSection() {
                     <th>Success</th>
                     <th>Issued</th>
                     <th>Issued value</th>
+                    <th>Voided</th>
                     <th>Reschedules</th>
                   </tr>
                 </thead>
@@ -184,6 +187,7 @@ export default function BotPerformanceSection() {
                       <td>{pct(a.held, a.held + a.failed)}</td>
                       <td>{num(a.issued)}</td>
                       <td>{naira(a.issuedValue)}</td>
+                      <td>{num(a.voided)}</td>
                       <td>{num(a.reschedules)}</td>
                     </tr>
                   ))}

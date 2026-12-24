@@ -35,12 +35,23 @@ export async function GET(req: Request) {
         issuedPassengers: true,
       },
     });
+    const voids = await prisma.deskTicketPicture.findMany({
+      where: { jobId: { in: jobs.map((j) => j.id) }, voidedAt: { not: null }, restoredAt: null },
+      orderBy: { voidedAt: "asc" },
+      select: { jobId: true, voidedAt: true, amount: true, deletedBy: true },
+    });
     return Response.json({
       bookings: jobs.map((j) => {
         const others = Array.isArray(j.additionalPassengers) ? (j.additionalPassengers as { firstName?: string; lastName?: string }[]) : [];
         const names = [`${j.firstName} ${j.lastName}`, ...others.map((p) => `${p.firstName ?? ""} ${p.lastName ?? ""}`.trim())].filter(Boolean);
+        const voided = voids.filter((v) => v.jobId === j.id);
         return {
           id: j.id,
+          voided: j.ticketStatus === "VOIDED",
+          voidedTickets: voided.length,
+          voidedAt: voided.at(-1)?.voidedAt?.toISOString() ?? null,
+          voidedBy: voided.at(-1)?.deletedBy ?? null,
+          voidedAmount: voided.length ? voided.reduce((sum, v) => sum + Number(v.amount ?? 0), 0) : null,
           airline: j.airline,
           route: `${j.origin} → ${j.destination}`,
           date: j.departureDate,

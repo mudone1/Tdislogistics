@@ -9,6 +9,7 @@ export const dynamic = "force-dynamic";
 //   many came back with prices (flight_search_records, one per leg);
 // - bookings: holds the booking desk started (booking_jobs);
 // - issued: tickets staff posted in the groups, by the day they were issued;
+// - voided: issued tickets whose picture was deleted, by the day it was;
 // - reschedules and ticket openings: DESK_RESULT events (wa_ops_events),
 //   recorded from 13 Dec 2026.
 
@@ -33,6 +34,7 @@ interface AirlineRow {
   failed: number;
   issued: number;
   issuedValue: number;
+  voided: number;
   reschedules: number;
 }
 
@@ -45,7 +47,7 @@ export async function GET(req: Request) {
     const first = lagosDay(new Date(Date.now() - (days - 1) * 86_400_000));
     const since = new Date(`${first}T00:00:00+01:00`);
 
-    const [quoteEvents, priced, jobs, issuedJobs, deskEvents] = await Promise.all([
+    const [quoteEvents, priced, jobs, issuedJobs, voids, deskEvents] = await Promise.all([
       prisma.waMessageEvent.findMany({
         where: { direction: "IN", workflow: "FLIGHT_SEARCH", outcome: { in: ["ANSWERED", "FAILED"] }, occurredAt: { gte: since } },
         select: { occurredAt: true, outcome: true, latencyMs: true },
@@ -62,6 +64,10 @@ export async function GET(req: Request) {
         where: { createdBy: { startsWith: "booking-desk:" }, ticketStatus: "ISSUED", issuedAt: { gte: since } },
         select: { issuedAt: true, airline: true, issuedAmount: true },
       }),
+      prisma.deskTicketPicture.findMany({
+        where: { voidedAt: { gte: since }, restoredAt: null },
+        select: { airline: true, amount: true },
+      }),
       prisma.waOpsEvent.findMany({
         where: { type: "DESK_RESULT", occurredAt: { gte: since } },
         select: { occurredAt: true, detail: true },
@@ -76,7 +82,7 @@ export async function GET(req: Request) {
     const day = (d: Date) => byDay.get(lagosDay(d));
     const byAirline = new Map<string, AirlineRow>();
     const airline = (a: string) => {
-      if (!byAirline.has(a)) byAirline.set(a, { airline: a, held: 0, failed: 0, issued: 0, issuedValue: 0, reschedules: 0 });
+      if (!byAirline.has(a)) byAirline.set(a, { airline: a, held: 0, failed: 0, issued: 0, issuedValue: 0, voided: 0, reschedules: 0 });
       return byAirline.get(a)!;
     };
 
@@ -124,6 +130,9 @@ export async function GET(req: Request) {
       if (row) row.issued++;
     }
 
+    for (const v of voids) airline(v.airline).voided++;
+    const voidedValue = voids.reduce((sum, v) => sum + Number(v.amount ?? 0), 0);
+
     const rescheduleResults: Record<string, number> = {};
     let opensDone = 0;
     let opensFailed = 0;
@@ -150,6 +159,7 @@ export async function GET(req: Request) {
         quotes: { answered: quoteEvents.length - quotesFailed, failed: quotesFailed, withPrices: priced.length, avgSeconds: average(latencies) },
         bookings: { held, failed: bookFailed, cancelled, avgSeconds: average(bookDurations) },
         issued: { count: issuedJobs.length, value: issuedValue },
+        voided: { count: voids.length, value: voidedValue },
         reschedules: { total: Object.values(rescheduleResults).reduce((s, n) => s + n, 0), byResult: rescheduleResults },
         opens: { done: opensDone, failed: opensFailed },
       },

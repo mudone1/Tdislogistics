@@ -1453,3 +1453,27 @@ model PushSubscription {
 
   @@map("push_subscriptions")
 }
+
+// Issued-ticket pictures the bot recorded (TDIS, 2026-12-24). Deleting one
+// from WhatsApp voids that ticket: voidedAt is set. Posting it again sets
+// restoredAt. Voided tickets = voidedAt set, restoredAt empty.
+model DeskTicketPicture {
+  id            String     @id @default(cuid())
+  jobId         String
+  messageId     String     @unique
+  chatJid       String
+  pnr           String
+  airline       AirlineKey
+  ticketNumbers String[]   @default([])
+  passengers    String?
+  amount        Decimal?   @db.Decimal(14, 2)
+  postedAt      DateTime   @default(now())
+  deletedAt     DateTime?
+  deletedBy     String?
+  voidedAt      DateTime?
+  restoredAt    DateTime?
+
+  @@index([jobId])
+  @@index([voidedAt])
+  @@map("desk_ticket_pictures")
+}

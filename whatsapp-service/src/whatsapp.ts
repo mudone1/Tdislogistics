@@ -102,6 +102,7 @@ import { BOT_MENTION_TRIGGER, MAIN_APP_URL, SEARCH_ONLY_MODE } from "./config";
 import { answerDraft, fetchDraft, fileMailGroupStore, isDraftRequest, isSetMailGroup } from "./mailGroup";
 import { handleSearchOnlyMessage } from "./searchOnly";
 import { checkIssuedTicket } from "./issuedTickets";
+import { messageDeleted } from "./voidedTickets";
 import { deleteBotMessage, isDeleteCommand } from "./deleteCommand";
 import { bindSocketSend, featureOn, gateway, isPaused, recordExtraction, recordInbound, markInbound, replyText, noteFeedback, noteGroupTitle, opsEvent, seenInboundBefore, setConnectionState, sentByBot, setGroupTitle, type ExtractionReport, type Workflow } from "./monitoring";
 import { contentTypeOf } from "./monitoring/identity";
@@ -256,8 +257,19 @@ export async function connectWhatsApp(): Promise<void> {
     for (const g of updates) if (g.id && g.subject) setGroupTitle(g.id, g.subject);
   });
 
+  // Voided and restored tickets: the control room only.
+  const ticketNews = {
+    tell: (text: string) => gateway.send(controlRoom.get() ?? CONTROL_ROOM_GROUP, { kind: "text", text }, { workflow: "BOOKING", inReplyToId: null }),
+  };
+
   sock.ev.on("messages.update", (updates) => {
     for (const u of updates) {
+      // Deleted for everyone: an issued ticket's picture means a voided ticket.
+      if (deskOn() && u.key?.id && u.update?.messageStubType === proto.WebMessageInfo.StubType.REVOKE) {
+        const by = u.update.key?.participant ?? u.key.participant ?? null;
+        void messageDeleted(u.key.id, by, ticketNews).catch((err) => console.error(`[voided-ticket] ${u.key.id} failed:`, err));
+        continue;
+      }
       const status = u.update?.status;
       if (!u.key?.fromMe || !u.key.id || status == null) continue;
       if (status === 0) gateway.onReceipt(u.key.id, "FAILED");
@@ -565,8 +577,10 @@ export async function connectWhatsApp(): Promise<void> {
         if (media && kind) {
           void checkIssuedTicket(
             chatId,
+            m.key.id ?? null,
             { kind, mimeType: (kind === "image" ? media.imageMessage?.mimetype : doc?.mimetype) || "image/jpeg" },
-            () => downloadMediaMessage({ ...m, message: media } as never, "buffer", {}).catch(() => null) as Promise<Buffer | null>
+            () => downloadMediaMessage({ ...m, message: media } as never, "buffer", {}).catch(() => null) as Promise<Buffer | null>,
+            ticketNews
           ).catch((err) => console.error(`[issued-ticket] failed for ${chatId}:`, err));
         }
       }

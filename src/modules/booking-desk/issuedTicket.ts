@@ -18,6 +18,8 @@ export interface IssuedTicket {
   surnames?: string[];
   /** The flights on the ticket (used for "R ... same route, same time"). */
   flights?: TicketFlight[];
+  /** The 13-digit ticket numbers (Air Peace, Aero, Ibom, Arik). */
+  ticketNumbers?: string[];
 }
 
 export interface TicketFlight {
@@ -143,6 +145,7 @@ export function parseIssuedTicketJson(raw: string, opts: { anyStatus?: boolean }
     ...(airline ? { airline } : {}),
     ...(surnames.length ? { surnames } : {}),
     ...(flights.length ? { flights } : {}),
+    ...(byNumber && tickets.length ? { ticketNumbers: tickets } : {}),
   };
 }
 
@@ -160,6 +163,9 @@ const DESK = "booking-desk:";
 // How long after the hold a posted ticket is still checked for it. Holds
 // last a day or two; this leaves room for a late issue.
 const WATCH_DAYS = 14;
+// A ticket just issued: its second picture (another passenger, or the same
+// page again) is still read, so deleting one of two isn't taken for a void.
+const AFTER_ISSUE_MS = 30 * 60_000;
 
 /** True when the bot booked something on hold in this chat that isn't issued yet. */
 export async function chatHasOpenDeskBookings(chatId: string): Promise<boolean> {
@@ -169,7 +175,7 @@ export async function chatHasOpenDeskBookings(chatId: string): Promise<boolean> 
       createdBy: { startsWith: DESK },
       status: "SUCCESS",
       pnr: { not: null },
-      ticketStatus: { not: "ISSUED" },
+      OR: [{ ticketStatus: { not: "ISSUED" } }, { issuedAt: { gte: new Date(Date.now() - AFTER_ISSUE_MS) } }],
       createdAt: { gte: new Date(Date.now() - WATCH_DAYS * 86_400_000) },
     },
   });

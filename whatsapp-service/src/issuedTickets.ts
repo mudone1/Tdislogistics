@@ -1,5 +1,6 @@
 import { MAIN_APP_URL } from "./config";
 import { pdfToPngPages } from "./pdfHandler";
+import { deletedMeanwhile, type VoidIo } from "./voidedTickets";
 
 // Issued tickets posted in a customer group. When the booking desk has a
 // hold in that group that isn't issued yet, every picture (or PDF) posted
@@ -43,8 +44,10 @@ export function forgetWatch(chatId: string): void {
 
 export async function checkIssuedTicket(
   chatId: string,
+  messageId: string | null,
   media: { kind: "image" | "pdf"; mimeType: string },
-  download: () => Promise<Buffer | null>
+  download: () => Promise<Buffer | null>,
+  io?: VoidIo
 ): Promise<void> {
   if (!(await chatIsWatched(chatId))) return;
   const h = headers();
@@ -63,12 +66,15 @@ export async function checkIssuedTicket(
     const res = await fetch(`${MAIN_APP_URL}/api/assistant/booking-desk/issued`, {
       method: "POST",
       headers: h,
-      body: JSON.stringify({ image: `data:${mime};base64,${image.toString("base64")}` }),
+      body: JSON.stringify({ image: `data:${mime};base64,${image.toString("base64")}`, messageId, chatId }),
       signal: AbortSignal.timeout(75_000),
     });
-    const body = (await res.json().catch(() => null)) as { status?: string; pnr?: string; error?: string } | null;
+    const body = (await res.json().catch(() => null)) as { status?: string; pnr?: string; error?: string; restored?: boolean } | null;
     console.log(`[issued-ticket] ${chatId}: ${body?.status ?? `HTTP ${res.status}`}${body?.pnr ? ` ${body.pnr}` : ""}${body?.error ? ` (${body.error})` : ""}`);
     if (body?.status === "recorded") forgetWatch(chatId);
+    if (!io) return;
+    if (body?.restored) await io.tell(`♻️ *TICKET BACK TO ISSUED*\n\nPNR *${body.pnr}*\n\nIts picture was posted again, so it is no longer counted as voided.`);
+    if (messageId && (body?.status === "recorded" || body?.status === "already")) await deletedMeanwhile(messageId, io);
   } catch (err) {
     console.error(`[issued-ticket] check failed for ${chatId}:`, err);
   }

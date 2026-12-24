@@ -24,6 +24,11 @@ interface BotBooking {
   issuedAt: string | null;
   issuedAmount: number | null;
   issuedPassengers: string | null;
+  voided: boolean;
+  voidedTickets: number;
+  voidedAt: string | null;
+  voidedBy: string | null;
+  voidedAmount: number | null;
 }
 
 const AIRLINE: Record<string, string> = {
@@ -38,7 +43,7 @@ const money = (n: number | null, currency: string) => (n == null ? "—" : `${cu
 const when = (iso: string | null) =>
   iso ? new Date(iso).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "Africa/Lagos" }) : "—";
 
-type Filter = "all" | "hold" | "issued";
+type Filter = "all" | "hold" | "issued" | "voided";
 
 export default function BotBookingsSection() {
   const [rows, setRows] = useState<BotBooking[] | null>(null);
@@ -59,16 +64,19 @@ export default function BotBookingsSection() {
     load();
   }, [load]);
 
-  const shown = useMemo(() => rows?.filter((r) => (filter === "all" ? true : filter === "issued" ? r.issued : !r.issued)) ?? [], [rows, filter]);
+  const shown = useMemo(() => rows?.filter((r) => (filter === "all" ? true : filter === "issued" ? r.issued : filter === "voided" ? r.voidedTickets > 0 : !r.issued && !r.voided)) ?? [], [rows, filter]);
   const issuedCount = rows?.filter((r) => r.issued).length ?? 0;
   const issuedTotal = rows?.filter((r) => r.issued).reduce((sum, r) => sum + (r.issuedAmount ?? 0), 0) ?? 0;
+  const voidedCount = rows?.reduce((sum, r) => sum + r.voidedTickets, 0) ?? 0;
+  const voidedTotal = rows?.reduce((sum, r) => sum + (r.voidedAmount ?? 0), 0) ?? 0;
 
   return (
     <div className="ac-page">
       <div className="ac-intro">
         <h2>Bot Bookings</h2>
         <p>
-          Holds the WhatsApp bot made. A booking turns <b>Issued</b> when staff post its issued ticket in the customer&apos;s group.
+          Holds the WhatsApp bot made. A booking turns <b>Issued</b> when staff post its issued ticket in the customer&apos;s group, and
+          <b> Voided</b> when that ticket picture is deleted for everyone.
         </p>
       </div>
       {error && <div className="ac-error">{error}</div>}
@@ -86,11 +94,17 @@ export default function BotBookingsSection() {
               <span>
                 <b>{issuedTotal.toLocaleString("en-US", { maximumFractionDigits: 2 })}</b> issued value
               </span>
+              <span>
+                <b>{voidedCount}</b> voided
+              </span>
+              <span>
+                <b>{voidedTotal.toLocaleString("en-US", { maximumFractionDigits: 2 })}</b> voided value
+              </span>
             </div>
             <div className="bb-filters">
-              {(["all", "hold", "issued"] as Filter[]).map((f) => (
+              {(["all", "hold", "issued", "voided"] as Filter[]).map((f) => (
                 <button key={f} className={`ac-btn ghost${filter === f ? " on" : ""}`} onClick={() => setFilter(f)}>
-                  {f === "all" ? "All" : f === "hold" ? "On hold" : "Issued"}
+                  {f === "all" ? "All" : f === "hold" ? "On hold" : f === "issued" ? "Issued" : "Voided"}
                 </button>
               ))}
               <button className="ac-btn ghost" onClick={load}>
@@ -116,13 +130,14 @@ export default function BotBookingsSection() {
                     <th>Issued price</th>
                     <th>Booked</th>
                     <th>Issued</th>
+                    <th>Voided</th>
                   </tr>
                 </thead>
                 <tbody>
                   {shown.map((r) => (
                     <tr key={r.id}>
                       <td>
-                        <span className={`bb-pill${r.issued ? " issued" : ""}`}>{r.issued ? "Issued" : "On hold"}</span>
+                        <span className={`bb-pill${r.issued ? " issued" : r.voided ? " voided" : ""}`}>{r.issued ? "Issued" : r.voided ? "Voided" : "On hold"}</span>
                       </td>
                       <td className="bb-pnr">{r.pnr}</td>
                       <td>{AIRLINE[r.airline] ?? r.airline}</td>
@@ -143,6 +158,15 @@ export default function BotBookingsSection() {
                       <td>{r.issued ? money(r.issuedAmount, r.currency) : "—"}</td>
                       <td>{when(r.bookedAt)}</td>
                       <td>{when(r.issuedAt)}</td>
+                      <td>
+                        {when(r.voidedAt)}
+                        {r.voidedTickets > 0 && (
+                          <small>
+                            {money(r.voidedAmount, r.currency)}
+                            {r.voidedBy ? `, ${r.voidedBy}` : ""}
+                          </small>
+                        )}
+                      </td>
                     </tr>
                   ))}
                 </tbody>

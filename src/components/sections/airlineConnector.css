@@ -263,6 +263,7 @@
 .bb-pnr { font-family: ui-monospace, Menlo, Consolas, monospace; font-weight: 700; letter-spacing: 0.04em; }
 .bb-pill { display: inline-block; padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; background: #fff4e5; color: #a35a10; white-space: nowrap; }
 .bb-pill.issued { background: #e6f6ec; color: #1a7f45; }
+.bb-pill.voided { background: #fdeaea; color: #b3261e; }
 
 /* Bot Performance */
 .bp-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; margin-bottom: 22px; }
