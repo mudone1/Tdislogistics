@@ -4,13 +4,13 @@ import { prisma } from "@/lib/prisma";
 // The airlines the WhatsApp booking desk books on hold with a staff member's
 // own login. Each has a book-on-hold automation on connector-service
 // (BOOK_ON_HOLD_HANDLERS).
-export const DESK_AIRLINES = ["UNITED", "UNITED_USF", "ENUGU", "RANO", "XEJET", "VALUEJET", "AIRPEACE", "AERO", "IBOM", "ARIK"] as const satisfies readonly AirlineKey[];
+export const DESK_AIRLINES = ["UNITED", "UNITED_USF", "ENUGU", "RANO", "XEJET", "VALUEJET", "AIRPEACE", "AERO", "IBOM", "ARIK", "OVERLAND"] as const satisfies readonly AirlineKey[];
 export type DeskAirline = (typeof DESK_AIRLINES)[number];
 
 // The airlines staff can save their agent-portal login for (airline connector
 // page): the desk's (Aero, Ibom and Arik book on hold since 2026-12-21).
-// Overland: login saved for the balance read only (booking is blocked by the site's security check).
-export const STAFF_LOGIN_AIRLINES = [...DESK_AIRLINES, "OVERLAND"] as const satisfies readonly AirlineKey[];
+// Overland books in a visible Edge window on a TDIS computer (scripts/overland-helper.ts), not on connector-service.
+export const STAFF_LOGIN_AIRLINES = [...DESK_AIRLINES] as const satisfies readonly AirlineKey[];
 export type StaffLoginAirline = (typeof STAFF_LOGIN_AIRLINES)[number];
 
 export const STAFF_LOGIN_AIRLINE_NAMES: Record<StaffLoginAirline, string> = {

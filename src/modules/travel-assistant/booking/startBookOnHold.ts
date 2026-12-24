@@ -1,5 +1,6 @@
 import { BookingJobRepository } from "../storage/BookingJobRepository";
 import { connectorServiceClient } from "../../../lib/connectorServiceClient";
+import { HELPER_STALE_MS, helperSilentFor } from "./overland/overlandHelperState";
 import type { AirlineKey, CabinClass } from "@prisma/client";
 
 // Airlines with a Book-on-Hold automation wired up. Others are rejected up
@@ -50,7 +51,7 @@ export interface StartBookOnHoldInput {
   returnCabinClass?: CabinClass | null; // the return's cabin, when it differs
   // A multi-city hold: every journey on one PNR, in order (TDIS, 2026-12-21).
   // Multi-city journeys; or one entry carrying Future Fare's class (TDIS, 2026-12-22).
-  legs?: { origin: string; destination: string; date: string; time: string | null; fareClass?: string }[] | null;
+  legs?: { origin: string; destination: string; date: string; time: string | null; fareClass?: string; leadDateOfBirth?: string }[] | null;
   createdBy?: string | null;
   userId?: string | null;
 }
@@ -68,6 +69,12 @@ export interface StartBookOnHoldResult {
 // polled from there. If the trigger itself can't be delivered, the job is
 // marked FAILED so no client polls a run that will never start.
 export async function startBookOnHold(input: StartBookOnHoldInput): Promise<StartBookOnHoldResult> {
+  // Overland is booked by the helper on a TDIS computer, which takes the job
+  // from the queue itself. Off: said straight away, nothing queued.
+  const overland = input.airline === "OVERLAND";
+  if (overland && (await helperSilentFor()) > HELPER_STALE_MS) {
+    return { jobId: "", status: "FAILED", error: "the Overland booking computer is off or offline. Turn it on and sign in to Windows, then send \"reset\"" };
+  }
   const job = await BookingJobRepository.create({
     airline: input.airline,
     sessionKey: input.sessionKey ?? null,
@@ -89,6 +96,7 @@ export async function startBookOnHold(input: StartBookOnHoldInput): Promise<Star
     createdBy: input.createdBy ?? null,
     userId: input.userId ?? null,
   });
+  if (overland) return { jobId: job.id, status: "PENDING" };
 
   try {
     const { ok, status, body } = await connectorServiceClient.bookHold(job.id);

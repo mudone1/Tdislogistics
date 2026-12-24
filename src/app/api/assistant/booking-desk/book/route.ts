@@ -34,6 +34,9 @@ export async function POST(req: Request) {
   if (!login) return Response.json({ error: "That staff member has no saved login for this airline" }, { status: 400 });
 
   const [lead, ...others] = r.passengers;
+  // Overland asks every passenger's date of birth, adults too (TDIS, 2026-12-24).
+  const overland = airline === "OVERLAND";
+  if (overland && r.passengers.some((p) => !p.dateOfBirth)) return Response.json({ error: "Overland needs every passenger's date of birth" }, { status: 400 });
   const result = await startBookOnHold({
     airline,
     userId: login.userId,
@@ -44,7 +47,7 @@ export async function POST(req: Request) {
     cabinClass: r.cabin ?? "ECONOMY",
     returnCabinClass: r.returnDate && r.returnCabin && r.returnCabin !== r.cabin ? r.returnCabin : null,
     // Future Fare: its class rides on the job's one journey entry (no new column).
-    legs: multiCity ?? (futureFareClass(r) ? [{ origin: r.origin, destination: r.destination, date: r.date, time: null, fareClass: futureFareClass(r)! }] : null),
+    legs: multiCity ?? (overland ? [{ origin: r.origin, destination: r.destination, date: r.date, time: null, leadDateOfBirth: lead.dateOfBirth }] : futureFareClass(r) ? [{ origin: r.origin, destination: r.destination, date: r.date, time: null, fareClass: futureFareClass(r)! }] : null),
     returnDate: r.returnDate ?? null,
     preferredReturnTime: r.returnDate ? (body.returnTime ?? null) : null,
     title: lead.title ?? undefined,
@@ -57,7 +60,7 @@ export async function POST(req: Request) {
       title: portalTitle(p.title, p.type),
       firstName: p.firstName,
       lastName: p.lastName,
-      ...(p.type && p.dateOfBirth ? { dateOfBirth: p.dateOfBirth } : {}),
+      ...((p.type || overland) && p.dateOfBirth ? { dateOfBirth: p.dateOfBirth } : {}),
     })),
     preferredDepartureTime: body.departureTime ?? null,
     createdBy: body.createdBy ?? `booking-desk:${login.name}`,

@@ -1,8 +1,9 @@
 import { callSearch, AIRLINE_TIMEOUT_MS } from "@/modules/travel-assistant/search/quoteSearch";
-import { fillContactDefaults, futureFareClass, matchFlightTime, mergeBookingRequest, missingDetails, readBookingRequest, to12h, type BookingRequest } from "@/modules/booking-desk/bookingRequest";
+import { fillContactDefaults, fillLoneBirthDate, futureFareClass, matchFlightTime, mergeBookingRequest, missingDetails, readBookingRequest, to12h, type BookingRequest } from "@/modules/booking-desk/bookingRequest";
 import { readCabinRequests } from "@/modules/booking-desk/cabinSplit";
 import { readLegRequests } from "@/modules/booking-desk/legSplit";
 import { bookingDeskAuthorized, unauthorized } from "@/modules/booking-desk/internalAuth";
+import { OVERLAND_AIRPORTS } from "@/modules/travel-assistant/search/overland/overlandSite";
 import { fareForCabin, type DeskCabin, type CabinOffer } from "@/modules/booking-desk/cabinFare";
 
 // Air Peace, Aero, Ibom and Arik search their agent portals for a booking
@@ -118,10 +119,18 @@ async function readRequest(req: Request): Promise<Response> {
           chs.reduce((acc, ch, i) => mergeBookingRequest(acc, ch, changeList(changes)[i]), base)
         )
       : await readBookingRequest(text!);
-  const request = fillContactDefaults(read, typeof contactDefaults === "string" ? contactDefaults : null);
+  const request = fillLoneBirthDate(fillContactDefaults(read, typeof contactDefaults === "string" ? contactDefaults : null), `${text ?? ""}\n${changes ?? ""}`);
   const missing = missingDetails(request);
   if (missing.length > 0) return Response.json({ status: "missing", missing, request });
   const airline = request.airline!;
+
+  // Overland's flights can only be read in the helper's own window, while
+  // booking: a time that isn't there comes back with the ones that are.
+  if (airline === "OVERLAND") {
+    if (!OVERLAND_AIRPORTS.has(request.origin!) || !OVERLAND_AIRPORTS.has(request.destination!)) return Response.json({ status: "none", request });
+    const at = (time: string | null | undefined): Flight => ({ departureTime: time || "", label: time ? to12h(time) : "the day's flight" });
+    return Response.json({ status: "ready", request, flight: at(departureTime || request.time), ...(request.returnDate ? { returnFlight: at(request.returnTime) } : {}) });
+  }
 
   // Both legs searched at once, to stay inside the time limit.
   const backSearch = request.returnDate ? flightsOn(airline, request.destination!, request.origin!, request.returnDate, request.returnCabin ?? request.cabin, futureFareClass(request), watch) : null;

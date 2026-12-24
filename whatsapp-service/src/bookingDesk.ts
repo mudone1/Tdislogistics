@@ -138,12 +138,16 @@ export interface DeskLogin {
 
 export interface DeskJob {
   status: string;
+  /** Overland: its security check is open on the TDIS computer, waiting for a person. */
+  securityCheck?: { since: string } | null;
   result?: {
     pnr: string | null;
     totalPayable: number | null;
     currency: string | null;
     hasScreenshot: boolean;
     screenshotUrl: string | null;
+    /** Overland: the passengers, on a picture of their own. */
+    screenshot2Url?: string | null;
     /** ValueJet: the flight leaves within the hour, so it was held with plain 8X (about 10 minutes). */
     shortHold?: boolean;
   };
@@ -284,6 +288,9 @@ interface DeskRequest {
 export const REMINDER_MS = Number(process.env.BOOKING_DESK_REMINDER_MS) || 2 * 60_000;
 const POLL_MS = 2000; // 5s until 2026-12-23: a finished booking sat up to 5s before it was sent
 const OFFER_TIMEOUT_MS = 5 * 60_000; // a class or leg offer nobody answers is dropped quietly
+const OVERLAND_POLL_LIMIT_MS = 60 * 60_000; // its security check can wait 20 minutes for a person
+const CHECK_REMINDER_MS = 10 * 60_000;
+const OVERLAND_EXTRA = 1000; // TDIS, 2026-12-24
 const POLL_LIMIT_MS = 25 * 60_000; // a booking queued behind a busy login can wait a while
 
 // Every airline login a booking can use (USF has its own).
@@ -319,6 +326,7 @@ const AIRLINE_NAMES: Record<string, string> = {
   AERO: "Aero",
   IBOM: "Ibom Air",
   ARIK: "Arik Air",
+  OVERLAND: "Overland",
 };
 
 const keyName = (key: string) => (key === "UNITED_USF" ? "United USF" : (AIRLINE_NAMES[key] ?? key));
@@ -862,6 +870,30 @@ export class BookingDesk {
     await this.nextPart(req.chatId);
   }
 
+  /** Overland's flights are seen only while booking: the group picks from them, or hears there are none. */
+  private async overlandAnswer(req: DeskRequest, reason: string): Promise<boolean> {
+    const m = /^OVERLAND_(CHOOSE|NONE) (\{.*\})$/s.exec(reason.trim());
+    if (!m) return false;
+    const d = req.details!;
+    const said = JSON.parse(m[2]!) as { leg: "outbound" | "return"; why?: string; asked?: string | null; flights?: { departureTime: string; price: string | null }[] };
+    const back = said.leg === "return";
+    const route = back ? `${d.destination} → ${d.origin}` : `${d.origin} → ${d.destination}`;
+    const date = formatDate((back ? d.returnDate : d.date) ?? null);
+    if (m[1] === "NONE") {
+      const why = said.why ?? "";
+      await this.tell(req, !/^sold out/.test(why) ? say("desk.no_flights", { airline: "Overland", route, date }) : `${say("desk.all_sold_out", { airline: "Overland", route, date })}${why.includes(";") ? `\n\n${why.split(";")[1]!.trim()}` : ""}`);
+      return true;
+    }
+    const flights = (said.flights ?? []).map((f) => ({ departureTime: f.departureTime, label: label12h(f.departureTime), ...(f.price ? { price: f.price } : {}) }));
+    const next: DeskRequest = { ...req, id: this.nextId++, stage: "choose", flights, chooseLeg: said.leg, ...(back ? { returnFlight: null } : { flight: null }), timer: null, reminders: 0, offer: undefined };
+    const current = this.byChat.get(req.chatId);
+    // The group is on another request already: only told, so its answers aren't mixed up.
+    if (!(current && current !== req && IN_CONVERSATION.has(current.stage))) this.byChat.set(req.chatId, next);
+    const head = said.asked ? say("desk.time_not_available", { time: `${label12h(said.asked)} ${route}`, airline: "Overland" }) : `Overland ${route}, ${date} times:`;
+    await this.tell(req, `${head}\n\n${flights.map((f, i) => `${i + 1}. ${flightChoiceLine(f, d.cabin)}`).join("\n")}\n\n${say("desk.r_times_footer")}`);
+    return true;
+  }
+
   /** Passengers in different cabins: a booking each, all searched at once. */
   private async startParts(req: DeskRequest, requests: DeskRequestDetails[]): Promise<void> {
     console.log(`[booking-desk] #${req.id} ${req.group}: ${requests.length} bookings (${requests.map((r) => `${r.airline} ${r.cabin ?? "ECONOMY"}`).join(", ")})`);
@@ -1277,6 +1309,11 @@ export class BookingDesk {
           ? say("desk.ask_airline")
           : say("desk.missing", { items: result.missing.map((m) => `• ${m}`).join("\n") })
       );
+      return;
+    }
+    if (req.monitor && airline === "Overland") {
+      await this.tell(req, "Monitor & book isn't available on Overland. Send the request with B to book it on hold.");
+      this.drop(req);
       return;
     }
     if (req.monitor && (await this.readMonitor(req, result))) return;
@@ -2004,12 +2041,26 @@ export class BookingDesk {
     }
     const jobId = started.jobId;
     const startedAt = Date.now();
-    while (Date.now() - startedAt < POLL_LIMIT_MS) {
+    const overland = req.details!.airline === "OVERLAND";
+    let checkTold = 0; // when the control room last heard of Overland's security check
+    let checkSince = "";
+    while (Date.now() - startedAt < (overland ? OVERLAND_POLL_LIMIT_MS : POLL_LIMIT_MS)) {
       await new Promise((r) => setTimeout(r, POLL_MS));
       let job: DeskJob;
       try {
         job = await this.api.job(jobId);
       } catch {
+        continue;
+      }
+      if (job.securityCheck) {
+        const again = checkSince === job.securityCheck.since;
+        if (!again || (checkTold && Date.now() - checkTold > CHECK_REMINDER_MS)) {
+          checkSince = job.securityCheck.since;
+          checkTold = again ? 0 : Date.now(); // one reminder, then the helper closes it at 20 minutes
+          await this.toControlRoom(
+            `${again ? "⏰ Still waiting" : "🧑‍💻 Waiting"} for human check: Overland booking for ${req.group}\n\n${this.requestSummary(req)}\n\nPlease complete the security check in the Edge window on the Overland booking computer. The booking continues by itself after that.`
+          ).catch((err) => console.error("[booking-desk] security check notice failed:", err));
+        }
         continue;
       }
       if (job.status === "SUCCESS" && job.result) {
@@ -2018,7 +2069,7 @@ export class BookingDesk {
         // copy (TDIS, 2026-12-19).
         const lines: string[] = [];
         // USF: no price for the group; the control room compares it with the normal fare.
-        if (job.result.totalPayable != null && !req.usf) lines.push(job.result.totalPayable.toLocaleString("en-US", { maximumFractionDigits: 2 }));
+        if (job.result.totalPayable != null && !req.usf && !overland) lines.push(job.result.totalPayable.toLocaleString("en-US", { maximumFractionDigits: 2 }));
         if (req.usf) {
           const seats = passengers.filter((p) => p.type !== "INFANT").length;
           await this.toControlRoom(
@@ -2037,7 +2088,7 @@ export class BookingDesk {
           const pax = passengers.filter((p) => p.type !== "INFANT").length;
           lines.push(`${pax} pax booked`);
         }
-        lines.push("*Kindly confirm the itinerary before advising issuance*");
+        lines.push(overland ? overlandCaption(job.result.totalPayable) : "*Kindly confirm the itinerary before advising issuance*");
         const caption = lines.join("\n");
         let sent = false;
         if (job.result.hasScreenshot && job.result.screenshotUrl) {
@@ -2049,6 +2100,13 @@ export class BookingDesk {
           }
         }
         if (!sent) await this.io.sendText(req.chatId, caption);
+        if (job.result.screenshot2Url) {
+          try {
+            await this.io.sendImage(req.chatId, await this.api.screenshot(job.result.screenshot2Url), "");
+          } catch (err) {
+            console.error(`[booking-desk] second picture failed for job ${jobId}:`, err);
+          }
+        }
         // Time limit very close (any airline): the warning on its own, straight
         // after the screenshot (TDIS, 2026-12-21).
         if (job.result.shortHold) {
@@ -2071,6 +2129,7 @@ export class BookingDesk {
       }
       if (job.status === "FAILED" || job.status === "CANCELLED") {
         const reason = job.error?.detail || job.error?.message || job.status.toLowerCase();
+        if (overland && (await this.overlandAnswer(req, reason))) return "failed";
         const short = readSeatsShort(`${job.error?.message ?? ""} ${job.error?.detail ?? ""}`);
         if (short && job.status === "FAILED") return short;
         // The airline won't hold this flight (too close to departure): the
@@ -2356,6 +2415,12 @@ export function readSeatsShort(message: string): SeatsShort | null {
 }
 
 /** The marker a booking fails with when the airline only takes instant payment (see VarsBookOnHold.ts in the site). */
+/** Overland's caption (TDIS, 2026-12-24): the fare plus the ₦1,000 it attracts. */
+export function overlandCaption(total: number | null): string {
+  const amount = total != null ? `${(total + OVERLAND_EXTRA).toLocaleString("en-US", { maximumFractionDigits: 2 })}, kindly` : "Kindly";
+  return `${amount} note that Overland booking attracts 1k extra. Also confirm pax itinerary before advising issuance.`;
+}
+
 export function isInstantPaymentOnly(message: string): boolean {
   return /INSTANT_PAYMENT_ONLY/.test(message);
 }

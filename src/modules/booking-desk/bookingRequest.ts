@@ -151,7 +151,7 @@ Return ONLY JSON:
  "cabin": "economy"|"premium"|"business"|"first"|null, "passengers": [{"title": string|null, "gender": "male"|"female"|null, "fullName": string, "femaleNames": [string], "dateOfBirth": "YYYY-MM-DD"|null}],
  "phone": string|null, "email": string|null}
 Rules:
-- airline: the airline named (e.g. "United", "Enugu Air", "Rano", "XeJet", "ValueJet"). VK means ValueJet, UN means United,
+- airline: the airline named (e.g. "United", "Enugu Air", "Rano", "XeJet", "ValueJet", "Overland"). VK means ValueJet, UN means United,
   "Enugu" on its own (not a city in the route) means Enugu Air. Read a misspelt name as the airline it is closest to
   ("valujet", "vaue jet" -> "ValueJet"; "unitd" -> "United"; "xjet" -> "XeJet"; "ranno" -> "Rano").
 - origin/destination: 3-letter IATA codes (Abuja=ABV, Lagos=LOS, Port Harcourt=PHC, Kano=KAN, Enugu=ENU, Owerri=QOW, Asaba=ABB, Benin=BNI, Calabar=CBQ, Uyo=QUO, Kaduna=KAD, Sokoto=SKO, Maiduguri=MIU, Yola=YOL, Jos=JOS, Ilorin=ILR, Akure=AKR, Gombe=GMO, Bauchi=BCU, Katsina=DKA, Gusau=QUS, Jalingo=JAL, Ogun/Gateway/Iperu=GWI, Minna=MXJ, Makurdi=MDI, Warri=QRW, Ibadan=IBA,
@@ -174,7 +174,7 @@ Rules:
   as Chief, Alhaji, Honourable, Professor in it ("Chief Emeka Obi" -> "Chief Emeka Obi").
   femaleNames: the words of fullName that are widely known as female given names (e.g. "Esther", "Ngozi", "Aisha",
   "Ogechi"); [] when none.
-  dateOfBirth: a date written after a passenger's name (children and infants, e.g. "Amina Bello 12/03/2024"), or null.
+  dateOfBirth: a date written after a passenger's name, or marked DOB / date of birth for them, at any age (e.g. "Amina Bello 12/03/2024", "John Okafor DOB 4 May 1985"), or null.
   Dates are day first: 12/03/2024 and 12-03-24 mean 12 March 2024. Never use the travel date as a date of birth.
 - phone/email: the contact details, as written, or null.
 Never invent anything that isn't in the message.`;
@@ -253,7 +253,7 @@ function nameBoxes(p: Record<string, unknown>, airline: DeskAirline | null, text
 }
 
 /** A name that is only an airline's ("Arik", "Air Peace", "United Nigeria"). */
-const AIRLINE_ONLY = /^(?:arik(?:\s*air)?|air\s*-?peace|aero(?:\s*contractors?)?|ibom(?:\s*-?air)?|united(?:\s*nigeria)?(?:\s*air(?:lines?)?)?|enugu\s*air|rano(?:\s*air)?|xe\s*-?jet|value\s*-?jet|usf)$/i;
+const AIRLINE_ONLY = /^(?:arik(?:\s*air)?|air\s*-?peace|aero(?:\s*contractors?)?|ibom(?:\s*-?air)?|united(?:\s*nigeria)?(?:\s*air(?:lines?)?)?|enugu\s*air|rano(?:\s*air)?|xe\s*-?jet|value\s*-?jet|overland(?:\s*airways?)?|usf)$/i;
 
 /**
  * The AI once listed the airline as a passenger ("B Arik / Miss Bolanle
@@ -290,7 +290,7 @@ export function titledLines(text: string): Record<string, unknown>[] {
     let dateOfBirth: string | null = null;
     const d = /\s+(\d{1,2})[/.-](\d{1,2})[/.-](\d{2}|\d{4})$/.exec(rest);
     if (d) {
-      const year = d[3].length === 2 ? 2000 + Number(d[3]) : Number(d[3]);
+      const year = fullYear(d[3]);
       dateOfBirth = `${year}-${d[2].padStart(2, "0")}-${d[1].padStart(2, "0")}`;
       rest = rest.slice(0, d.index);
     }
@@ -301,6 +301,36 @@ export function titledLines(text: string): Record<string, unknown>[] {
     out.push({ title: m[1], gender: null, fullName: words.join(" "), firstName: words.filter((w) => w !== lastName).join(" "), lastName, dateOfBirth });
   }
   return out;
+}
+
+/** "85" → 1985, "24" → 2024: a birth year is never ahead of today. */
+function fullYear(y: string): number {
+  if (y.length !== 2) return Number(y);
+  const n = 2000 + Number(y);
+  return n > Number(lagosToday().slice(0, 4)) ? n - 100 : n;
+}
+
+const DOB_MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+
+/**
+ * One passenger whose date of birth came on its own ("DOB 12/03/1985", or a
+ * reply with just the date): it is theirs. A plain date counts only when it is
+ * at least 12 years back, so a travel date is never taken for one.
+ */
+export function fillLoneBirthDate(r: BookingRequest, text: string, today = lagosToday()): BookingRequest {
+  const p = r.passengers[0];
+  if (r.airline !== "OVERLAND" || r.passengers.length !== 1 || !p || p.dateOfBirth || p.dateOfBirthIssue) return r;
+  for (const m of text.matchAll(/\b(\d{1,2})(?:st|nd|rd|th)?[\s/.-]+(\d{1,2}|[a-z]{3,9})[\s,/.-]+(\d{4}|\d{2})\b/gi)) {
+    const month = /^\d/.test(m[2]!) ? Number(m[2]) : DOB_MONTHS.indexOf(m[2]!.slice(0, 3).toLowerCase()) + 1;
+    const day = Number(m[1]);
+    if (month < 1 || month > 12 || day < 1 || day > 31) continue;
+    const labelled = /(?:d\.?o\.?b\.?|date of birth|birth ?date|born)[\s:.-]*(?:on\s*)?$/i.test(text.slice(0, m.index));
+    if (m[3]!.length === 2 && !labelled) continue;
+    const iso = `${fullYear(m[3]!)}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+    if (new Date(`${iso}T00:00:00Z`).toISOString().slice(0, 10) !== iso || iso > today || ageOn(iso, today) < 12) continue;
+    return { ...r, passengers: [withAge(p, null, iso, r.date ?? today)] };
+  }
+  return r;
 }
 
 /** Age in whole years on a date (both YYYY-MM-DD). */
@@ -319,7 +349,8 @@ export function withAge(p: BookingPassenger, gender: unknown, dateOfBirth: strin
   if (!dateOfBirth) return p;
   if (dateOfBirth > travelDate) return { ...p, dateOfBirthIssue: `${dateOfBirth} is after the travel date` };
   const age = ageOn(dateOfBirth, travelDate);
-  if (age >= 12) return p;
+  // Adults keep theirs: Overland asks for it (TDIS, 2026-12-24).
+  if (age >= 12) return { ...p, dateOfBirth };
   const girl = gender === "female" || p.title === "Miss" || p.title === "Ms" || p.title === "Mrs";
   const boy = gender === "male" || p.title === "Master" || p.title === "Mr";
   return { ...p, type: age < 2 ? "INFANT" : "CHILD", dateOfBirth, title: girl ? "Miss" : boy ? "Master" : null };
@@ -444,6 +475,7 @@ function airlineFromText(text: string): DeskAirline | null {
   if (/\brano\b/.test(t)) return "RANO";
   if (/\bxe\s*-?jet\b/.test(t)) return "XEJET";
   if (/\bvalue\s*-?jet\b/.test(t)) return "VALUEJET";
+  if (/\boverland\b|\bof\s?-?1\d{3}\b/.test(t)) return "OVERLAND";
   return null;
 }
 
@@ -466,13 +498,19 @@ export function missingDetails(req: BookingRequest, today = lagosToday()): strin
     const name = `${p.firstName} ${p.lastName}`.trim();
     if (!p.firstName || !p.lastName) missing.push(`full name (first and last) for ${name || "a passenger"}`);
     if (!p.title) missing.push(p.type ? `Master or Miss for ${name}` : `title (Mr/Mrs/Ms/Miss) for ${name}`);
+    if (req.airline === "OVERLAND") {
+      if (!p.dateOfBirth && !p.dateOfBirthIssue) missing.push(`date of birth for ${name || "the passenger"} (Overland asks for it)`);
+      if (p.title === "Dr") missing.push(`Mr, Mrs, Ms or Miss for ${name} (Overland has no plain Dr)`);
+    }
     if (p.dateOfBirthIssue) missing.push(`date of birth for ${name} (${p.dateOfBirthIssue})`);
   }
   const adults = req.passengers.filter((p) => !p.type).length;
   const infants = req.passengers.filter((p) => p.type === "INFANT").length;
   if (req.passengers.length > 0 && adults === 0) missing.push("an adult travelling with the child or infant");
   else if (infants > adults) missing.push("one adult for each infant (an infant sits on an adult's lap)");
+  if (req.airline === "OVERLAND" && req.futureFare) missing.push("another airline for Future Fare (Overland has none)");
   if (!req.phone) missing.push("phone number");
+  else if (req.airline === "OVERLAND" && !nigerianPhoneIn(req.phone)) missing.push("Nigerian phone number");
   if (!req.email) missing.push("email address");
   return missing;
 }
@@ -508,6 +546,8 @@ export function nigerianPhoneIn(text: string): string | null {
   return null;
 }
 
+const nameKey = (p: BookingPassenger) => `${p.firstName} ${p.lastName}`.toLowerCase().split(/\s+/).filter(Boolean).sort().join(" ");
+
 // ─── changes replying to an earlier request ─────────────────────────────
 
 /**
@@ -532,7 +572,14 @@ export function mergeBookingRequest(base: BookingRequest, changes: BookingReques
     ...(base.returnCabin || changes.returnCabin
       ? { returnCabin: /\b(economy|premium|business|first\s*class)\b/i.test(changesText) ? (changes.returnCabin ?? null) : (base.returnCabin ?? null) }
       : {}),
-    passengers: changes.passengers.length > 0 ? changes.passengers : base.passengers,
+    // Names sent again without the dates of birth keep the ones given before.
+    passengers:
+      changes.passengers.length > 0
+        ? changes.passengers.map((p) => {
+            const same = p.dateOfBirth || p.type ? undefined : base.passengers.find((b) => !b.type && b.dateOfBirth && nameKey(b) === nameKey(p));
+            return same ? { ...p, dateOfBirth: same.dateOfBirth } : p;
+          })
+        : base.passengers,
     phone: changes.phone ?? base.phone,
     email: changes.email ?? base.email,
     ...(base.futureFare || changes.futureFare ? { futureFare: true } : {}),

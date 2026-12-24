@@ -216,8 +216,10 @@ export interface BookingJobStatus {
   stage: "QUEUED" | "SEARCHING" | "FLIGHT_FOUND" | "FILLING_PASSENGER_DETAILS" | "REVIEWING_ITINERARY" | "CREATING_HOLD" | null;
   queuePosition: number | null;
   estimatedWaitSeconds: number | null;
+  securityCheck?: { since: string } | null; // Overland: waiting for a person on the TDIS computer
   result?: {
     pnr: string | null;
+    screenshot2Url?: string | null; // Overland: the passengers' picture
     holdExpiresAt: string | null;
     totalPayable: number | null;
     currency: string | null;

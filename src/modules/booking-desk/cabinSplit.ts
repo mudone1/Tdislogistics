@@ -142,7 +142,7 @@ function fillPassengers(groups: BookingRequest[], sent: BookingPassenger[], text
     matched++;
     const q = hit.group.passengers[hit.i];
     const fuller = !!p.firstName && !!p.lastName && has.size > nameWords(q).length;
-    const next = { ...q, ...(fuller ? { firstName: p.firstName, lastName: p.lastName } : {}), ...(p.type ? { type: p.type, dateOfBirth: p.dateOfBirth, title: p.title } : { title: titleWritten(p, text) ?? q.title ?? p.title }) };
+    const next = { ...q, ...(fuller ? { firstName: p.firstName, lastName: p.lastName } : {}), ...(p.type ? { type: p.type, dateOfBirth: p.dateOfBirth, title: p.title } : { title: titleWritten(p, text) ?? q.title ?? p.title, ...(p.dateOfBirth ? { dateOfBirth: p.dateOfBirth } : {}) }) };
     hit.group.passengers = hit.group.passengers.map((x, i) => (i === hit.i ? next : x));
   }
   // "Ms" on its own: for the passengers whose title was asked, in order.

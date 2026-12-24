@@ -73,6 +73,7 @@ export const bookingDeskApi: DeskApi = {
     const job = await getBookingJobStatus(jobId);
     return {
       status: job.status,
+      securityCheck: job.securityCheck ?? null,
       result: job.result
         ? {
             pnr: job.result.pnr ?? null,
@@ -80,6 +81,7 @@ export const bookingDeskApi: DeskApi = {
             currency: job.result.currency ?? null,
             hasScreenshot: !!job.result.hasScreenshot,
             screenshotUrl: job.result.screenshotUrl ?? null,
+            screenshot2Url: job.result.screenshot2Url ?? null,
           }
         : undefined,
       error: job.error ? { message: job.error.message, detail: job.error.detail } : undefined,

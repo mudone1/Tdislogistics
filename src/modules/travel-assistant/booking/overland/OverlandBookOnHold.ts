@@ -1,0 +1,381 @@
+import type { BrowserContext, Locator, Page } from "playwright";
+import type { BookingStage } from "@prisma/client";
+import { CHOOSE_TAG, NONE_TAG, cheapestFare, holdUntil, isHoldOption, localPhone, parsePrice, pickFlight, readBookingPage, resultsUrl, siteTitle, type FlightChoices, type OverlandBooking, type SeenFlight } from "./overlandRules";
+import { HOLD_UNCLEAR } from "./overlandHelperState";
+
+// Overland Airways, booking on hold (TDIS, 2026-12-24, from the user's
+// recording): Agent Login → flight results → cheapest open fare → CONTINUE →
+// passenger details → itinerary → "Hold my booking" → the booking page.
+//
+// Runs in a visible, openly automated Edge window on a TDIS computer. When
+// Overland shows its own security check ("Additional security check"), the bot
+// touches nothing: a TDIS operator completes it in that window, and the
+// booking carries on from the step it was on. The pass is used for this one
+// booking and never kept.
+//
+// Only the free hold is ever chosen. "Pay from deposit", Paystack and
+// Interswitch are never ticked, and the last button is pressed only while the
+// hold is the ticked option.
+
+const HOME = "https://www.overlandairways.com/";
+const CHECK_LIMIT_MS = 20 * 60_000;
+
+export interface OverlandHooks {
+  log(step: string): Promise<void>;
+  stage(stage: BookingStage): Promise<void>;
+  /** The security check opened (where) or is over (null). */
+  check(where: string | null): Promise<void>;
+  /** Throws when the booking was cancelled; called between steps. */
+  stillWanted(): Promise<void>;
+  /** Written down before the hold is sent. */
+  holdPressed(): Promise<void>;
+}
+
+export interface OverlandHold {
+  pnr: string;
+  holdExpiresAt: string | null;
+  totalPayable: number;
+  flights: Buffer; // booking ref, status and flights
+  travellers: Buffer; // traveller details
+}
+
+/** Overland signed the bot out before anything was held: safe to start again. */
+export class OverlandSignedOutError extends Error {}
+
+export async function securityCheckShown(page: Page): Promise<boolean> {
+  if (await page.locator("iframe[src*='_Incapsula_Resource'], iframe[src*='hcaptcha']").count().catch(() => 0)) return true;
+  if (await page.locator("iframe[src*='recaptcha'][src*='bframe']").first().isVisible().catch(() => false)) return true;
+  return page.getByText(/Additional security check is required/i).first().isVisible().catch(() => false);
+}
+
+const visibleText = (page: Page, re: RegExp): Locator => page.getByText(re).filter({ visible: true }).first();
+const signedInLink = (page: Page) => visibleText(page, /^\s*Log off\s*$/i);
+
+/** Waits for a page state. A security check met on the way waits for the operator, on top of the time allowed. */
+async function arrive(page: Page, where: string, ready: () => Promise<boolean>, ms: number, hooks: OverlandHooks): Promise<"ready" | "no" | "after-check"> {
+  let deadline = Date.now() + ms;
+  let checked = false;
+  while (Date.now() < deadline) {
+    if (await securityCheckShown(page)) {
+      checked = true;
+      const since = Date.now();
+      await hooks.log(`security check at ${where}: waiting for a person`);
+      await hooks.check(where);
+      await page.bringToFront().catch(() => {});
+      let clear = 0;
+      while (clear < 2) {
+        if (Date.now() - since > CHECK_LIMIT_MS) {
+          await hooks.check(null);
+          await hooks.log("security check not completed in 20 minutes");
+          throw new Error("Overland's security check wasn't completed in 20 minutes, so the booking was closed. Send \"reset\" to start it again with the same details");
+        }
+        await page.waitForTimeout(2_000);
+        await hooks.stillWanted();
+        clear = (await securityCheckShown(page)) ? 0 : clear + 1; // gone twice in a row: really over
+      }
+      await hooks.check(null);
+      await hooks.log(`security check completed at ${where} after ${Math.round((Date.now() - since) / 1000)}s`);
+      deadline = Date.now() + ms;
+    }
+    if (await ready().catch(() => false)) return "ready";
+    await page.waitForTimeout(500);
+  }
+  return checked ? "after-check" : "no";
+}
+
+/** What an open notice on the page says, for the staff. */
+async function noticeText(page: Page): Promise<string> {
+  const all = await page.locator(".userPop_formTitle:visible, .userPop_formError:visible, .successPopMsg:visible, .passengersDetails_error:visible").allInnerTexts().catch(() => []);
+  return [...new Set(all.map((t) => t.replace(/\s+/g, " ").trim()).filter(Boolean))].join("; ").slice(0, 200);
+}
+
+async function fail(page: Page, what: string): Promise<never> {
+  const said = await noticeText(page);
+  throw new Error(said ? `${what} (Overland says: ${said})` : what);
+}
+
+async function signIn(page: Page, login: { username: string; password: string }, hooks: OverlandHooks): Promise<void> {
+  await page.goto(HOME, { waitUntil: "domcontentloaded", timeout: 45_000 });
+  const button = page.locator("#agentLogin");
+  if ((await arrive(page, "the home page", () => button.isVisible(), 20_000, hooks)) !== "ready") await fail(page, "Overland's site didn't open");
+  await page.waitForTimeout(2_000);
+  await page.locator("#cookieBanner").getByText(/^\s*Reject All\s*$/i).first().click({ timeout: 4_000 }).catch(() => {});
+  await button.click({ timeout: 15_000 });
+  await page.locator("input[name=userPop02Email]").fill(login.username.trim(), { timeout: 15_000 });
+  await page.locator("input[name=userPop02Password]").fill(login.password.trim());
+  await page.locator(".userPop_submit").filter({ has: page.locator("input[name=agentLogin]") }).click({ timeout: 15_000 });
+  if ((await arrive(page, "the sign-in", () => signedInLink(page).isVisible(), 30_000, hooks)) !== "ready") await fail(page, "Overland's agent sign-in didn't finish");
+  await hooks.log("signed in");
+}
+
+const listOf = (page: Page, leg: "outbound" | "return") => page.locator(leg === "outbound" ? "#outboundFlightListContainer" : "#inboundFlightListContainer");
+
+async function seenFlights(page: Page, leg: "outbound" | "return"): Promise<SeenFlight[]> {
+  const raw = await listOf(page, leg).locator(".flightHolder").evaluateAll((holders) =>
+    holders.map((h) => ({
+      time: h.querySelector(".flightItem_titleTime strong")?.textContent ?? "",
+      number: h.querySelector(".flightItem_titleRight strong")?.textContent ?? "",
+      fares: Array.from(h.querySelectorAll("li.flight-class__box[data-bookable='true']")).map((f) => ({
+        name: f.getAttribute("data-classname") ?? "",
+        id: f.getAttribute("data-fareid") ?? "",
+        price: f.querySelector(".btn-class")?.textContent ?? "",
+      })),
+    }))
+  );
+  return raw.flatMap((f) => {
+    const time = /(\d{1,2}):(\d{2})/.exec(f.time);
+    if (!time) return [];
+    return [{
+      departureTime: `${time[1]!.padStart(2, "0")}:${time[2]}`,
+      number: /OF\s*\d+/i.exec(f.number)?.[0].replace(/\s/g, "").toUpperCase() ?? "",
+      fares: f.fares.flatMap((x) => { const price = parsePrice(x.price); return price && x.id ? [{ name: x.name, id: x.id, price }] : []; }),
+    }];
+  });
+}
+
+/** Picks the asked flight's cheapest fare; tells the group what there is when it can't. */
+async function chooseFare(page: Page, leg: "outbound" | "return", b: OverlandBooking, hooks: OverlandHooks, full: Set<string>): Promise<{ fareId: string; flight: SeenFlight; price: number }> {
+  const time = leg === "outbound" ? b.time : b.returnTime;
+  const cabin = (leg === "return" ? b.returnCabin : null) ?? b.cabin;
+  // Fares Overland lists as open but refused as fully booked are left out.
+  const flights = (await seenFlights(page, leg)).map((f) => ({ ...f, fares: f.fares.filter((x) => !full.has(x.id)) }));
+  const none = (why: string) => new Error(`${NONE_TAG}${JSON.stringify({ leg, why })}`);
+  if (flights.length === 0) throw none("no flights");
+  const alone = b.passengers.length === 1;
+  const naira = (n: number) => `₦${n.toLocaleString("en-US", { maximumFractionDigits: 2 })}`;
+  const picked = pickFlight(flights, time);
+  const fare = picked && cheapestFare(picked, cabin);
+  if (picked && fare) {
+    const holder = listOf(page, leg).locator(".flightHolder").filter({ has: page.locator(`li.flight-class__box[data-fareid="${fare.id}"]`) }).first();
+    const button = holder.locator(`li.flight-class__box[data-fareid="${fare.id}"][data-bookable='true'] .btn-class`).first();
+    if (!(await button.isVisible().catch(() => false))) await holder.locator(".js-flightItem_titleBtn__btn").first().click({ timeout: 10_000 });
+    await button.click({ timeout: 15_000 });
+    await hooks.log(`${leg}: ${picked.number} ${picked.departureTime}, ${fare.name}, ${fare.price}`);
+    return { fareId: fare.id, flight: picked, price: fare.price };
+  }
+  const open = flights.map((f) => ({ f, fare: cheapestFare(f, cabin) })).filter((x) => x.fare);
+  if (open.length > 0) {
+    const choices: FlightChoices = { leg, asked: time, flights: open.map(({ f, fare }) => ({ departureTime: f.departureTime, price: alone ? naira(fare!.price) : null })) };
+    throw new Error(CHOOSE_TAG + JSON.stringify(choices));
+  }
+  const other = flights.flatMap((f) => { const o = cheapestFare(f, cabin === "ECONOMY" ? "PREMIUM" : "ECONOMY"); return o ? [`${o.name} is open on the ${f.departureTime}${alone ? ` at ${naira(o.price)}` : ""}`] : []; });
+  throw none(other.length ? `sold out; ${other.join(", ")}` : "sold out");
+}
+
+/** The cart at the top of the page, the whole party's price. */
+async function cartTotal(page: Page): Promise<number | null> {
+  const text = await page.evaluate(() => {
+    const el = Array.from(document.querySelectorAll("a,button,div")).filter((e) => /open\s*cart/i.test(e.textContent ?? "") && (e as HTMLElement).offsetParent && /\d/.test(e.textContent ?? "")).sort((a, b) => (a.textContent ?? "").length - (b.textContent ?? "").length)[0];
+    return el?.textContent ?? "";
+  });
+  return parsePrice(text);
+}
+
+async function pickDate(row: Locator, iso: string): Promise<void> {
+  const [y, m, d] = iso.split("-").map(Number);
+  await row.locator("select[class*=datepicker_day]").selectOption(String(d));
+  await row.locator("select[class*=datepicker_month]").selectOption(String(m));
+  await row.locator("select[class*=datepicker_year]").selectOption(String(y));
+}
+
+export async function fillPassengers(page: Page, b: OverlandBooking): Promise<void> {
+  const phone = localPhone(b.phone);
+  if (!phone) throw new Error(`Overland needs a Nigerian phone number; "${b.phone}" isn't one`);
+  for (let i = 0; i < b.passengers.length; i++) {
+    const p = b.passengers[i]!;
+    const n = i + 1;
+    const form = page.locator(`#passengersDetails_form_${n}`);
+    // The form's own order must be ours: adults, children, infants.
+    const kind = await page.locator(".passengersDetails_section").filter({ has: form }).locator(".passengersDetails_titleName span").first().innerText();
+    if (!new RegExp(p.type, "i").test(kind)) throw new Error(`Overland's form asks for "${kind}" where ${p.firstName} ${p.lastName} (${p.type.toLowerCase()}) should go`);
+    if (p.type === "ADULT") await form.locator(`#title_${n} select`).selectOption({ label: siteTitle(p.title) ?? "Mr." });
+    await form.locator(`#firstname_${n} input[type=text]`).fill(p.firstName);
+    await form.locator(`#lastname_${n} input[type=text]`).fill(p.lastName);
+    await pickDate(form.locator(`#birthday_${n}`), p.dateOfBirth);
+    if (p.type !== "INFANT") {
+      await form.locator(`#phone_${n} input[type=tel]`).fill(phone);
+      await form.locator(`#email_${n} input[type=email]`).fill(b.email);
+    }
+  }
+  // Each infant on an adult's lap: the first on the first adult, and so on.
+  const adults = b.passengers.filter((p) => p.type === "ADULT").length;
+  let lap = 0;
+  for (let i = 0; i < b.passengers.length; i++) {
+    if (b.passengers[i]!.type !== "INFANT") continue;
+    const select = page.locator(`#AdultCarrying_${i + 1} select`);
+    // The list fills in once the adults' names are typed.
+    await page.locator(`#lastname_1 input[type=text]`).press("Tab");
+    await page.waitForTimeout(500);
+    const values = (await select.locator("option").evaluateAll((os) => os.map((o) => (o as HTMLOptionElement).value))).filter((v) => v && v !== "0");
+    if (values.length === 0) throw new Error("Overland's form didn't offer an adult to carry the infant");
+    await select.selectOption(values[Math.min(lap++, adults - 1, values.length - 1)]!);
+  }
+  // Read back: what the form holds must be what was asked.
+  for (let i = 0; i < b.passengers.length; i++) {
+    const p = b.passengers[i]!;
+    const held = [await page.locator(`#firstname_${i + 1} input[type=text]`).inputValue(), await page.locator(`#lastname_${i + 1} input[type=text]`).inputValue()];
+    if (held[0] !== p.firstName || held[1] !== p.lastName) throw new Error(`The passenger form changed ${p.firstName} ${p.lastName} to ${held.join(" ")}`);
+  }
+}
+
+/** The label of the ticked payment option, and how many are ticked. */
+async function tickedPayment(page: Page): Promise<string[]> {
+  return page.evaluate(() =>
+    Array.from(document.querySelectorAll<HTMLInputElement>("input[type=radio]"))
+      .filter((r) => r.checked)
+      .map((r) => {
+        // The smallest box around this one option that has words in it.
+        let box: Element | null = r.labels?.[0] ?? r.parentElement;
+        while (box && !(box.textContent ?? "").trim() && box.querySelectorAll("input[type=radio]").length <= 1) box = box.parentElement;
+        return box && box.querySelectorAll("input[type=radio]").length <= 1 ? (box.textContent ?? "").replace(/\s+/g, " ").trim() : "";
+      })
+  );
+}
+
+async function pictureBetween(page: Page, from: RegExp, to: RegExp | null, fallback: number): Promise<Buffer> {
+  const y = await page.evaluate(({ from, to }) => {
+    // The site's bar follows the page down and would cover the picture.
+    document.querySelectorAll<HTMLElement>("body *").forEach((e) => { if (/fixed|sticky/.test(getComputedStyle(e).position)) e.style.setProperty("display", "none", "important"); });
+    window.scrollTo(0, 0);
+    const top = (src: string) => {
+      const re = new RegExp(src, "i");
+      const el = Array.from(document.querySelectorAll<HTMLElement>("body *")).filter((e) => e.offsetParent && re.test((e.textContent ?? "").replace(/\s+/g, " ").trim())).sort((a, b) => (a.textContent ?? "").length - (b.textContent ?? "").length)[0];
+      return el ? el.getBoundingClientRect().top + window.scrollY : null;
+    };
+    return { from: top(from), to: to ? top(to) : null, end: document.documentElement.scrollHeight };
+  }, { from: from.source, to: to?.source ?? null });
+  const start = Math.max(0, (y.from ?? 0) - 30);
+  const end = y.to && y.to > start ? y.to - 10 : Math.min(y.end, start + fallback);
+  return page.screenshot({ fullPage: true, clip: { x: 0, y: start, width: page.viewportSize()!.width, height: Math.max(120, end - start) } });
+}
+
+export interface OverlandOptions {
+  /** Look only: stop with the passenger form filled in, nothing sent. */
+  stopAtPassengers?: boolean;
+}
+
+export async function bookOverlandOnHold(context: BrowserContext, login: { username: string; password: string }, b: OverlandBooking, hooks: OverlandHooks, options: OverlandOptions = {}): Promise<OverlandHold | null> {
+  const page = await context.newPage();
+  page.setDefaultTimeout(15_000);
+  // A payment site must never open from here.
+  await page.route(/paystack|interswitch|quickteller/i, (route) => (route.request().isNavigationRequest() && route.request().frame() === page.mainFrame() ? route.abort() : route.continue()));
+
+  await hooks.stage("SEARCHING");
+  await signIn(page, login, hooks);
+  await hooks.stillWanted();
+
+  // --- Flights ---
+  const outbound = listOf(page, "outbound");
+  const resultsShown = async () => (await outbound.locator(".flightHolder").first().isVisible()) || (await visibleText(page, /can not find any seats|there are no flights|no seats available/i).isVisible());
+  // The box around the fields has no height of its own, so a field is looked for.
+  const form = page.locator("#firstname_1 input[type=text]");
+  const refused = () => /noFlight=true/i.test(page.url());
+  const full = new Set<string>();
+  let picked: Awaited<ReturnType<typeof chooseFare>>[] = [];
+  let expected = 0;
+  for (let round = 1; ; round++) {
+    let results: "ready" | "no" | "after-check" = "no";
+    // A check can swallow the page asked for: it is asked for again (nothing is chosen yet).
+    for (let i = 0; i < 2 && results !== "ready"; i++) {
+      await page.goto(resultsUrl(b), { waitUntil: "domcontentloaded", timeout: 45_000 });
+      results = await arrive(page, "the flight list", resultsShown, 25_000, hooks);
+    }
+    if (results !== "ready") throw new Error(`${NONE_TAG}${JSON.stringify({ leg: "outbound", why: "no flights" })}`);
+    await page.waitForTimeout(1_500);
+    if (!(await signedInLink(page).isVisible())) throw new OverlandSignedOutError("Overland signed the bot out");
+    picked = [await chooseFare(page, "outbound", b, hooks, full)];
+    if (b.returnDate) {
+      if ((await arrive(page, "the return flight list", () => listOf(page, "return").isVisible(), 20_000, hooks)) !== "ready") await fail(page, "Overland's return flights didn't open");
+      await page.waitForTimeout(1_500);
+      picked.push(await chooseFare(page, "return", b, hooks, full));
+    }
+    await hooks.stage("FLIGHT_FOUND");
+    expected = picked.reduce((sum, p) => sum + p.price, 0);
+    const cartRight = async () => Math.abs(((await cartTotal(page)) ?? -1) - expected) < 5;
+    if ((await arrive(page, "the cart", cartRight, 15_000, hooks)) !== "ready") await fail(page, `Overland's cart shows ${(await cartTotal(page)) ?? "nothing"}, not the fare picked (${expected})`);
+    await hooks.stillWanted();
+
+    // --- Extras, passed without adding any ---
+    await page.locator("#fr_continue_btn").click();
+    let step = await arrive(page, "the passenger form", async () => refused() || (await form.isVisible()) || /extras/i.test(new URL(page.url()).pathname), 30_000, hooks);
+    if (step === "ready" && !refused() && !(await form.isVisible())) {
+      await visibleText(page, /^\s*continue\s*$/i).click();
+      step = await arrive(page, "the passenger form", async () => refused() || (await form.isVisible()), 30_000, hooks);
+    }
+    if (refused()) {
+      // Listed as open, but no longer: the next cheapest one. On a return trip
+      // Overland doesn't say which way is full, so staff decide.
+      await hooks.log("Overland says that fare is fully booked");
+      if (b.returnDate) await fail(page, "One of the two flights is fully booked at the cheapest fare");
+      if (round >= 8) await fail(page, "Every fare tried was fully booked");
+      full.add(picked[0]!.fareId);
+      continue;
+    }
+    if (step !== "ready") {
+      if (!(await signedInLink(page).isVisible())) throw new OverlandSignedOutError("Overland signed the bot out");
+      await fail(page, "Overland's passenger form didn't open");
+    }
+    break;
+  }
+
+  // --- Passengers ---
+  await hooks.stage("FILLING_PASSENGER_DETAILS");
+  await fillPassengers(page, b);
+  await hooks.log(`${b.passengers.length} passenger(s) filled in`);
+  if (options.stopAtPassengers) return null;
+  await hooks.stillWanted();
+  await page.locator("#btn_continue").click();
+  const onItinerary = async () => /\/itinerary/i.test(page.url()) && (await visibleText(page, /Hold my booking|Pay online/i).isVisible());
+  if ((await arrive(page, "the itinerary", onItinerary, 40_000, hooks)) !== "ready") await fail(page, "Overland didn't accept the passenger details");
+
+  // --- Itinerary: the right people, on the right flights, at the right price ---
+  await hooks.stage("REVIEWING_ITINERARY");
+  const body = (await page.locator("body").innerText()).replace(/\s+/g, " ").toLowerCase();
+  for (const p of b.passengers) if (!body.includes(p.lastName.toLowerCase())) throw new Error(`Overland's itinerary doesn't show ${p.firstName} ${p.lastName}`);
+  for (const { flight } of picked) if (flight.number && !body.replace(/\s/g, "").includes(flight.number.toLowerCase())) throw new Error(`Overland's itinerary doesn't show flight ${flight.number}`);
+  for (const words of [/I have read and understood all the conditions/i, /I have read the special requirements/i]) {
+    const line = visibleText(page, words);
+    if (!(await line.isVisible())) continue;
+    const box = line.locator("xpath=ancestor-or-self::*[.//input[@type='checkbox']][1]").locator("input[type=checkbox]").first();
+    if (!(await box.isChecked())) await box.check({ force: true, timeout: 5_000 }).catch(() => line.click());
+    if (!(await box.isChecked())) throw new Error("Overland's terms box couldn't be ticked");
+  }
+
+  // --- Hold: only the free one ---
+  const holdButton = visibleText(page, /^\s*Hold my booking\s*$/i);
+  if (!(await holdButton.isVisible())) throw new Error("INSTANT_PAYMENT_ONLY: Overland offers no hold on this flight, only payment");
+  await holdButton.click();
+  const holdLine = visibleText(page, /Booking will be held until/i);
+  await holdLine.waitFor({ state: "visible" }).catch(() => {});
+  if (!(await holdLine.isVisible())) throw new Error("INSTANT_PAYMENT_ONLY: Overland offers no hold on this flight, only payment");
+  const onlyHoldTicked = async () => { const t = await tickedPayment(page); const pay = t.filter((x) => /held until|deposit|paystack|interswitch|pay with/i.test(x)); return pay.length === 1 && isHoldOption(pay[0]!) && !t.includes(""); };
+  if (!(await onlyHoldTicked())) { await holdLine.click(); await page.waitForTimeout(700); }
+  if (!(await onlyHoldTicked())) throw new Error(`The hold option couldn't be ticked, so nothing was sent (ticked: ${(await tickedPayment(page)).join(" | ") || "none"})`);
+  const holdExpiresAt = holdUntil(await holdLine.innerText());
+  const send = visibleText(page, /^\s*Click to payment\.?\s*$/i);
+  await send.waitFor({ state: "visible" });
+  await hooks.stage("CREATING_HOLD");
+  await hooks.stillWanted();
+  if (await securityCheckShown(page)) await arrive(page, "the itinerary", onItinerary, 20_000, hooks);
+  await hooks.holdPressed();
+  if (!(await onlyHoldTicked())) throw new Error("The payment option changed before the hold was sent; nothing was sent");
+  // From here nothing is ever pressed twice.
+  await hooks.log("hold sent");
+  await send.click();
+  const onBooking = async () => /\/booking\//i.test(page.url()) && readBookingPage(await page.locator("body").innerText()).ref !== null;
+  const held = await arrive(page, "the booking page", onBooking, 90_000, hooks).catch(async (err: unknown) => {
+    throw new Error(`${HOLD_UNCLEAR}: ${err instanceof Error ? err.message : String(err)}. The hold had been sent: check "Your bookings" on Overland before trying again`);
+  });
+  if (held !== "ready") {
+    const said = await noticeText(page);
+    throw new Error(`${HOLD_UNCLEAR}: the hold was sent but Overland's booking page didn't open${said ? ` (it says: ${said})` : ""}. Check "Your bookings" on Overland before trying again`);
+  }
+  await page.waitForTimeout(2_000);
+  const shown = readBookingPage(await page.locator("body").innerText());
+  await hooks.log(`held: ${shown.ref} (${shown.status ?? "no status"})`);
+  const flights = await pictureBetween(page, /^Booking ref:?\s*[A-Z0-9]+$/, /^Additional flight information/, 600);
+  const travellers = await pictureBetween(page, /^Traveler Details$/, /^Total\s*\D{0,8}[\d,.]+$/, 400);
+  return { pnr: shown.ref!, holdExpiresAt, totalPayable: shown.total ?? expected, flights, travellers };
+}
+
+export const onlyForTest = { tickedPayment, pictureBetween };

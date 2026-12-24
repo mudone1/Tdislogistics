@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { BookingJobRepository } from "@/modules/travel-assistant/storage/BookingJobRepository";
 import { bookingErrorMessage } from "@/modules/travel-assistant/booking/bookingErrorMessages";
+import { HELPER_LOST_MS, helperSilentFor, lostHelperReason, readJobState } from "@/modules/travel-assistant/booking/overland/overlandHelperState";
+import { prisma } from "@/lib/prisma";
 import { timeLimitIsClose } from "@/modules/booking-desk/holdTimeLimit";
 
 // Rough, single-passenger average — used only to give a queued user a
@@ -15,14 +17,30 @@ const AVERAGE_BOOKING_DURATION_SECONDS = 90;
 // until status is terminal (SUCCESS | FAILED).
 export async function GET(_req: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const job = await BookingJobRepository.findById(id);
+  let job = await BookingJobRepository.findById(id);
   if (!job) {
     return NextResponse.json({ error: `No booking job ${id}` }, { status: 404 });
+  }
+
+  // Overland: is its security check waiting for a person, and is the booking
+  // computer still there?
+  let securityCheck: { since: string } | null = null;
+  if (job.airline === "OVERLAND" && (job.status === "PENDING" || job.status === "RUNNING")) {
+    const state = await readJobState(job.id);
+    if (job.status === "RUNNING" && state.check) securityCheck = { since: state.check.since };
+    if ((await helperSilentFor()) > HELPER_LOST_MS) {
+      const lost = await prisma.bookingJob.updateMany({
+        where: { id: job.id, status: job.status },
+        data: { status: "FAILED", errorCategory: "UNKNOWN", errorMessage: lostHelperReason(state), finishedAt: new Date() },
+      });
+      if (lost.count) job = (await BookingJobRepository.findById(id)) ?? job;
+    }
   }
 
   return NextResponse.json({
     jobId: job.id,
     status: job.status,
+    ...(securityCheck ? { securityCheck } : {}),
     airline: job.airline,
     route: {
       origin: job.origin,
@@ -55,6 +73,8 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
         currency: job.currency,
         hasScreenshot: job.screenshot != null,
         screenshotUrl: job.screenshot != null ? `/api/assistant/book-hold/${job.id}/screenshot` : null,
+        // Overland: the passengers, on a picture of their own.
+        ...(job.airline === "OVERLAND" ? { screenshot2Url: `/api/assistant/book-hold/${job.id}/screenshot?part=2` } : {}),
       },
     }),
     ...(job.status === "FAILED" && {

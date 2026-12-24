@@ -18,7 +18,7 @@ describe("children and infants: date of birth after the name", () => {
     const p = { title: null, firstName: "Amina", lastName: "Bello" };
     expect(withAge(p, "female", "2025-03-12", "2026-12-20")).toEqual({ ...p, title: "Miss", type: "INFANT", dateOfBirth: "2025-03-12" });
     expect(withAge({ ...p, title: "Mr" }, "male", "2019-01-01", "2026-12-20")).toEqual({ ...p, title: "Master", type: "CHILD", dateOfBirth: "2019-01-01" });
-    expect(withAge(p, "female", "2010-01-01", "2026-12-20")).toEqual(p);
+    expect(withAge(p, "female", "2010-01-01", "2026-12-20")).toEqual({ ...p, dateOfBirth: "2010-01-01" }); // Overland asks adults too
     expect(withAge(p, "female", "2027-01-01", "2026-12-20").dateOfBirthIssue).toMatch(/after the travel date/);
   });
 
