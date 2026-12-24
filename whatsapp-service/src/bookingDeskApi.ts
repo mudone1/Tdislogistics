@@ -73,6 +73,15 @@ export const bookingDeskApi: DeskApi = {
     const body = (await res.json().catch(() => null)) as { jobId?: string; status?: string; error?: string } | null;
     return { jobId: body?.jobId ?? "", status: body?.status ?? (res.ok ? "PENDING" : "FAILED"), error: body?.error ?? (res.ok ? undefined : `HTTP ${res.status}`) };
   },
+  async cancel(jobId) {
+    const res = await fetch(`${MAIN_APP_URL}/api/assistant/booking-desk/cancel`, {
+      method: "POST",
+      headers: headers(),
+      body: JSON.stringify({ jobId }),
+      signal: AbortSignal.timeout(15_000),
+    });
+    return (await json<{ cancelled: boolean }>(res, "Cancel booking")).cancelled;
+  },
   async job(jobId) {
     const job = await getBookingJobStatus(jobId);
     return {

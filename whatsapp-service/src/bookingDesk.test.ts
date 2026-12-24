@@ -1531,3 +1531,134 @@ describe("seats left on alternatives (TDIS, 2026-12-22)", () => {
     expect(flightChoiceLine({ departureTime: "14:15", label: "2:15pm", price: null, offer: { cabin: "BUSINESS", name: "Business class", price: "₦480,000", seatsLeft: 1 } }, "ECONOMY")).toBe("2:15pm – no economy, Business class ₦480,000 – 1 seat left");
   });
 });
+
+describe("C replying to a B cancels it quietly (TDIS, 2026-12-24)", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+  const ready: ReadResult = { status: "ready", request: details, flight: { departureTime: "07:00", label: "07:00 AM" } };
+  const quote = (messageId: string, text = "B United ABV-LOS") => ({ quoted: { messageId, text } });
+  const inGroup = (sent: { chatId: string; text: string }[]) => sent.filter((m) => m.chatId === GROUP).map((m) => m.text);
+  const one = [{ userId: "u-florence", name: "Florence" }];
+  const running = (s: ReturnType<typeof setup>, stops: boolean) => {
+    s.api.logins = vi.fn(async () => one);
+    const state = { status: "RUNNING" };
+    s.api.job = vi.fn(async () => (state.status === "SUCCESS" ? { status: "SUCCESS", result: { pnr: "ABC123", totalPayable: 1, currency: "NGN", hasScreenshot: true, screenshotUrl: "/s" } } : { status: state.status, error: { message: "x", detail: "Confirmation page never appeared" } }) as never);
+    s.api.cancel = vi.fn(async () => { if (stops) state.status = "CANCELLED"; return stops; });
+    return state;
+  };
+
+  it("still booking: stopped, nothing more in the group or the control room, and the login is free", async () => {
+    const s = setup([ready, ready]);
+    running(s, true);
+    await s.say("B United ABV-LOS", { messageId: "b1" });
+    await vi.advanceTimersByTimeAsync(3000);
+    const before = s.sent.length;
+    expect(await s.say("c", quote("b1"))).toBe(true);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(s.api.cancel).toHaveBeenCalledWith("job1");
+    expect(s.sent.length).toBe(before);
+    await s.roomSay("reset");
+    expect(s.api.book).toHaveBeenCalledTimes(1); // reset doesn't bring it back
+    await s.say("B United ABV-LOS", { messageId: "b2" });
+    expect(s.api.book).toHaveBeenCalledTimes(2);
+  });
+
+  it("already being saved: ignored, the itinerary comes as usual", async () => {
+    const s = setup([ready]);
+    const state = running(s, false);
+    await s.say("B United ABV-LOS", { messageId: "b1" });
+    await s.say("Cancel", quote("b1"));
+    state.status = "SUCCESS";
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(inGroup(s.sent)).toContain("ABC123");
+    const before = s.sent.length;
+    expect(await s.say("C", quote("b1"))).toBe(true); // done already
+    expect(s.sent.length).toBe(before);
+  });
+
+  it("too late to stop and it failed: the control room checks the portal, the group hears nothing", async () => {
+    const s = setup([ready]);
+    const state = running(s, false);
+    await s.say("B United ABV-LOS", { messageId: "b1" });
+    await s.say("C", quote("b1"));
+    const group = inGroup(s.sent).length;
+    state.status = "FAILED";
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(s.sent.at(-1)).toMatchObject({ chatId: ROOM, text: expect.stringContaining("Please check Florence's United portal") });
+    expect(inGroup(s.sent).length).toBe(group);
+  });
+
+  it("C while the booking is being started: stopped as soon as it has a number", async () => {
+    const s = setup([ready]);
+    running(s, true);
+    let go!: () => void;
+    s.api.book = vi.fn(() => new Promise<{ jobId: string; status: string }>((r) => (go = () => r({ jobId: "job1", status: "PENDING" }))));
+    await s.say("B United ABV-LOS", { messageId: "b1" });
+    await s.say("C", quote("b1"));
+    expect(s.api.cancel).not.toHaveBeenCalled();
+    go();
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(s.api.cancel).toHaveBeenCalledWith("job1");
+  });
+
+  it("while the request is being read: nothing is booked or said", async () => {
+    const s = setup([]);
+    let done!: (r: ReadResult) => void;
+    s.api.read = vi.fn(() => new Promise<ReadResult>((r) => (done = r)));
+    const b = s.say("B United ABV-LOS", { messageId: "b1" });
+    await vi.advanceTimersByTimeAsync(10);
+    await s.say("C", quote("b1"));
+    const before = s.sent.length;
+    done(ready);
+    await b;
+    expect(s.api.book).not.toHaveBeenCalled();
+    expect(s.sent.length).toBe(before);
+  });
+
+  it("waiting for a login: the control room is told, and its next number books the other request", async () => {
+    const s = setup([ready, ready]);
+    await s.say("B United ABV-LOS", { messageId: "b1" });
+    await s.say("B United ABV-LOS", { messageId: "b2", chatId: "other@g.us" });
+    const group = inGroup(s.sent).length;
+    await s.say("C", quote("b1"));
+    expect(s.sent.at(-1)).toMatchObject({ chatId: ROOM, text: expect.stringContaining("Cancelled by the group, no login needed") });
+    expect(inGroup(s.sent).length).toBe(group);
+    await s.roomSay("1");
+    expect(s.api.book).toHaveBeenCalledTimes(1);
+    expect((s.api.book as ReturnType<typeof vi.fn>).mock.calls[0][0].sessionKey).toBe("whatsapp:other@g.us");
+  });
+
+  it("a bare B replying to the details: C works on either message, also after a correction", async () => {
+    for (const target of ["details", "bare", "fix"]) {
+      const s = setup([ready, ready]);
+      running(s, true);
+      await s.say("B", { messageId: "bare", quoted: { messageId: "details", text: "United ABV-LOS 7am Mr A B" } });
+      if (target === "fix") await s.say("B 20 Dec", { messageId: "fix", quoted: { messageId: "bare", text: "B" } });
+      expect(await s.say("C", quote(target))).toBe(true);
+      expect(s.api.cancel).toHaveBeenCalled();
+    }
+  });
+
+  it("a party booked in parts: C stops the parts not booked yet", async () => {
+    const people = ["A", "B", "C"].map((n) => ({ title: "Mr", firstName: n, lastName: "X" }));
+    const s = setup([{ ...ready, request: { ...details, passengers: people } } as ReadResult]);
+    const state = running(s, false);
+    let n = 0;
+    s.api.job = vi.fn(async () => (n++ === 0 ? { status: "FAILED", error: { message: "", detail: "SEATS_SHORT:split:1:ECONOMY" } } : state.status === "SUCCESS" ? { status: "SUCCESS", result: { pnr: "ABC123", totalPayable: 1, currency: "NGN", hasScreenshot: true, screenshotUrl: "/s" } } : { status: "RUNNING" }) as never);
+    await s.say("B United ABV-LOS", { messageId: "b1" });
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(s.api.book).toHaveBeenCalledTimes(2); // all three, then the one that fits
+    await s.say("C", quote("b1"));
+    state.status = "SUCCESS";
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(s.api.book).toHaveBeenCalledTimes(2); // the other two are never booked
+    expect(inGroup(s.sent)).toContain("ABC123");
+  });
+
+  it("C that isn't a reply to a B is left alone", async () => {
+    const s = setup([]);
+    expect(await s.say("C")).toBe(false);
+    expect(await s.say("C", quote("something else", "hello"))).toBe(false);
+    expect(s.sent).toEqual([]);
+  });
+});

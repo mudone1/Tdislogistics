@@ -46,11 +46,12 @@ import { categorizeBookingError } from "../../src/modules/travel-assistant/booki
 import { decryptSecret } from "../../src/modules/airline-connectors/services/CredentialService";
 import { UserCredentialRepository } from "../../src/modules/airline-connectors/storage/UserCredentialRepository";
 import { UserAirlineAccountPreferenceRepository } from "../../src/modules/travel-assistant/storage/UserAirlineAccountPreferenceRepository";
+import { createHoldGate } from "../../src/modules/travel-assistant/booking/holdGate";
 import { BookingCancelledError } from "../../src/modules/travel-assistant/booking/BookingCancelledError";
 import type { FlightSearchQuery, FlightSearchResult } from "../../src/modules/travel-assistant/core/types";
 import { AirlineWorkerPool, loadAccountsFromEnv } from "./AirlineWorkerPool";
 import { AirlineWorkerSlotRepository } from "../../src/modules/travel-assistant/storage/AirlineWorkerSlotRepository";
-import type { BookingJob, BookingStage } from "@prisma/client";
+import type { BookingJob } from "@prisma/client";
 import { randomUUID } from "node:crypto";
 import { overlandSearcher } from "../../src/modules/travel-assistant/booking/overland/overlandQuote";
 import { warmVarsBrowser } from "../../src/modules/travel-assistant/search/vars-platform/VarsFlightSearch";
@@ -371,15 +372,14 @@ const FARE_CLASS_PREFERENCE: Partial<Record<string, [string, string]>> = {
 // Actually runs the automation for one job and records the outcome — shared
 // by the direct (immediate, unqueued) path and every airline pool's runJob
 // callback, so both go through identical markRunning/markSuccess/
-// markFailed/markCancelled handling. onStage, when given, mirrors each
-// Playwright milestone into the job row (see VarsBookOnHold.ts's
-// reportStage) so the chat pollers can show live progress.
+// markFailed/markCancelled handling. Each Playwright milestone is
+// written to the job row (see holdGate.ts), for the chat pollers' live
+// progress and for "is it too late to cancel?".
 async function executeBookingAutomation(
   job: BookingJob,
   handler: typeof bookEnuguAirOnHold,
   credentials: { username: string; password: string },
   fareClassPreference: [string, string],
-  onStage?: (stage: BookingStage) => void,
   // True for every pool-managed job (see AirlineWorkerPool's runJob
   // callback below) — a pooled booking never reuses a cached/reused
   // session. Ignored by handlers that don't accept it (ValueJet has no
@@ -387,7 +387,10 @@ async function executeBookingAutomation(
   forceFreshLogin?: boolean
 ): Promise<void> {
   const jobId = job.id;
-  await BookingJobRepository.markRunning(jobId);
+  if (!(await BookingJobRepository.markRunning(jobId))) {
+    console.log(`[book-hold] job=${jobId} not started: cancelled while it was waiting`);
+    return;
+  }
   const startedAt = Date.now();
 
   // Best-effort CANCEL/RESET/ABORT/STOP support — a live status re-check,
@@ -401,6 +404,10 @@ async function executeBookingAutomation(
     const live = await BookingJobRepository.findById(jobId).catch(() => null);
     return live?.status === "CANCELLED";
   };
+  const gate = createHoldGate(jobId, {
+    advance: (id, stage) => BookingJobRepository.advance(id, stage),
+    isCancelled: async (id) => (await BookingJobRepository.findById(id))?.status === "CANCELLED",
+  });
 
   try {
     const result = await handler(
@@ -430,9 +437,9 @@ async function executeBookingAutomation(
         splitForPrice: job.createdBy?.startsWith("booking-desk:") ?? false,
         receivedFrom: job.createdBy?.startsWith("booking-desk:") ? job.createdBy.slice("booking-desk:".length) : undefined,
       },
-      onStage,
+      gate.onStage,
       forceFreshLogin,
-      isCancelled
+      gate.isCancelled
     );
     const durationMs = Date.now() - startedAt;
 
@@ -541,10 +548,6 @@ function getAirlinePool(airline: AirlineKey, handler: typeof bookEnuguAirOnHold,
           handler,
           account,
           fareClassPreference,
-          (stage) =>
-            BookingJobRepository.updateStage(job.id, stage).catch((err) =>
-              console.error(`[${logTag}] failed to update stage for job ${job.id}:`, err)
-            ),
           // Every pool-managed booking gets a brand-new login — never a
           // cached/reused session — per explicit product direction after a
           // real "Invalid password" failure traced back to session reuse
@@ -685,7 +688,7 @@ app.post("/internal/travel-assistant/book-hold", async (req, res) => {
   const before = personalLoginQueues.get(loginKey) ?? Promise.resolve();
   // Every booking logs in from scratch — never a saved session (TDIS team,
   // 2026-12-13: a stale session makes the booking fail).
-  const run = before.then(() => executeBookingAutomation(job, handler, credentials!, fareClassPreference, undefined, true)).catch((err) => {
+  const run = before.then(() => executeBookingAutomation(job, handler, credentials!, fareClassPreference, true)).catch((err) => {
     console.error(`[book-hold] job=${jobId} failed outside the automation:`, err);
   });
   personalLoginQueues.set(loginKey, run);

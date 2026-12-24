@@ -29,7 +29,7 @@ let liveSendText: ((chatId: string, text: string) => Promise<void>) | null = nul
 let liveGroupName: ((chatId: string) => Promise<string>) | null = null;
 // Group description lookup (partner groups' default phone/email for B requests).
 let liveGroupDescription: ((chatId: string) => Promise<string>) | null = null;
-import { BookingDesk, bookingDeskEnabled, setDeskWording, fileControlRoomStore, filePickStore, isBareTrigger, isBookingTrigger, isOpenTicketTrigger, isRescheduleTrigger } from "./bookingDesk";
+import { BookingDesk, bookingDeskEnabled, setDeskWording, fileControlRoomStore, filePickStore, isBareTrigger, isBookingTrigger, isCancelCommand, isOpenTicketTrigger, isRescheduleTrigger } from "./bookingDesk";
 import { bookingDeskApi } from "./bookingDeskApi";
 import { DEPOSIT_GROUP, isBalanceUpdateRequest } from "./dailyReport";
 import { alertNumber } from "./opsAlerts";
@@ -658,7 +658,8 @@ export async function connectWhatsApp(): Promise<void> {
           (isBareMonitorTrigger(deskText) && quotedText.trim()) ||
           isOpenTicketTrigger(deskText) ||
           (isRescheduleTrigger(deskText) && (contextInfo?.quotedMessage || captioned)) ||
-          (isBareTrigger(deskText) && quotedText.trim())
+          (isBareTrigger(deskText) && quotedText.trim()) ||
+          (isCancelCommand(deskText) && contextInfo?.quotedMessage && (isBookingTrigger(quotedText) || isBareTrigger(quotedText) || /^\s*c\b/i.test(deskText)))
         ) {
           markInbound(inboundId, "IGNORED", "booking_desk_elsewhere");
           continue;

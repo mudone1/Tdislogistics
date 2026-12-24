@@ -105,11 +105,29 @@ export const BookingJobRepository = {
     return prisma.bookingJob.findUnique({ where: { id } });
   },
 
-  markRunning(id: string) {
-    return prisma.bookingJob.update({
-      where: { id },
+  // False when it is no longer waiting: cancelled while queued behind another
+  // booking on the same login, so it must not start.
+  async markRunning(id: string): Promise<boolean> {
+    const { count } = await prisma.bookingJob.updateMany({
+      where: { id, status: "PENDING" },
       data: { status: "RUNNING", startedAt: new Date(), stage: null, queuePosition: null },
     });
+    return count > 0;
+  },
+
+  // The next step of a running booking; false when it was cancelled (see holdGate.ts).
+  async advance(id: string, stage: BookingStage): Promise<boolean> {
+    const { count } = await prisma.bookingJob.updateMany({ where: { id, status: "RUNNING" }, data: { stage, queuePosition: null } });
+    return count > 0;
+  },
+
+  // Cancels only while the airline hasn't been asked for the hold; false: too late.
+  async cancelBeforeHold(id: string): Promise<boolean> {
+    const { count } = await prisma.bookingJob.updateMany({
+      where: { id, status: { in: OPEN_STATUSES }, OR: [{ stage: null }, { stage: { not: "CREATING_HOLD" } }] },
+      data: { status: "CANCELLED", finishedAt: new Date() },
+    });
+    return count > 0;
   },
 
   // Worker-pool queue state — status stays PENDING (the job hasn't started

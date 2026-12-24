@@ -173,6 +173,8 @@ export interface DeskApi {
   verification?(input: { action: "claim" | "release" | "status"; code?: string; staff?: { id: string; name: string } }): Promise<OverlandDesk>;
   logins(airline: string): Promise<DeskLogin[]>;
   book(input: { request: DeskRequestDetails; departureTime: string; returnTime?: string; userId: string; sessionKey: string; createdBy: string; groupName?: string }): Promise<{ jobId: string; status: string; error?: string }>;
+  /** Stops a booking the airline hasn't been asked for yet; false: too late, it goes on. */
+  cancel?(jobId: string): Promise<boolean>;
   job(jobId: string): Promise<DeskJob>;
   screenshot(url: string): Promise<Buffer>;
   /** The PNR (and airline, when it shows) on a ticket picture/PDF, or null. */
@@ -227,6 +229,8 @@ export interface DeskMessage {
   messageId: string | null;
   text: string;
   quoted: { messageId: string | null; text: string; senderId?: string | null } | null; // the message this one replies to (and who sent it)
+  /** This message's own id, when messageId is the request it replies to. */
+  ownId?: string | null;
   /** The name the sender shows on WhatsApp. */
   senderName?: string | null;
   /** Downloads the picture/PDF this message replies to, when it replies to one. */
@@ -248,8 +252,18 @@ const IN_CONVERSATION = new Set<Stage>(["reading", "details", "choose", "cabin"]
 
 type Stage = "reading" | "details" | "choose" | "cabin" | "login" | "booking" | "done";
 
+// One "B ...", with every booking it turns into (a split request, the rest of
+// a party, another flight picked): "C" replying to it cancels them all (TDIS, 2026-12-24).
+interface DeskOrder {
+  cancelled: boolean;
+  ids: Set<string>; // the messages it came from
+  jobs: Set<string>; // bookings running now
+  stopped: Set<string>; // bookings stopped before the airline was asked
+}
+
 interface DeskRequest {
   id: number;
+  order?: DeskOrder; // kept by every copy of the request
   kind: "book" | "open" | "reschedule"; // open: "open tkt" on a ValueJet ticket; reschedule: "R ..." on the others
   monitor?: boolean; // "MB ...": watch the flight, and book when a seat opens (TDIS, 2026-12-19)
   exact?: { out: string | null; back: string | null }; // MB: the exact flights to watch, when listed
@@ -522,6 +536,11 @@ export function isUsfQuote(text: string): boolean {
 export const RESET_WINDOW_MS = 6 * 60 * 60 * 1000;
 
 /** "reset" / "retry" in the control room. */
+/** "C" or "cancel", replying to a B. */
+export function isCancelCommand(text: string): boolean {
+  return /^\s*(?:c|cancel)\s*[.!]?\s*$/i.test(text);
+}
+
 export function isResetCommand(text: string): boolean {
   return /^\s*(?:reset|retry|try again)\s*[.!]?\s*$/i.test(text);
 }
@@ -1009,7 +1028,7 @@ export class BookingDesk {
     });
     // The ones that need nothing from the group go first, so a question about one never holds up another.
     const ranks = await Promise.all(started.map(({ result }) => result.then((r) => (r.status === "ready" && r.flight.price !== null && r.returnFlight?.price !== null ? 0 : r.status === "choose" || r.status === "ready" ? 2 : 1), () => 1)));
-    if (this.byChat.get(req.chatId) !== req) return; // replaced by a newer request while searching
+    if (this.byChat.get(req.chatId) !== req || req.order?.cancelled) return; // replaced by a newer request while searching
     this.parts.set(req.chatId, started.map((p, i) => ({ p, rank: ranks[i] })).sort((a, b) => a.rank - b.rank).map(({ p }) => p));
     this.finish(req);
     await this.nextPart(req.chatId);
@@ -1060,6 +1079,7 @@ export class BookingDesk {
 
   private async handleMessage(msg: DeskMessage): Promise<boolean> {
     if (await this.handlePool(msg)) return true;
+    if (isCancelCommand(msg.text) && (await this.cancelOrder(msg))) return true;
     const room = this.controlRoom.get();
 
     // "reset" in the control room (TDIS, 2026-12-17): the failed booking is
@@ -1241,6 +1261,59 @@ export class BookingDesk {
     return false;
   }
 
+  // "B ..." requests by the messages they came from, for "C".
+  private orders = new Map<string, DeskOrder[]>();
+
+  private newOrder(messageIds: (string | null | undefined)[]): DeskOrder {
+    const own = messageIds.filter((id): id is string => !!id);
+    // A correction of a correction: C on any of the earlier messages finds it too.
+    const ids = new Set([...own, ...own.flatMap((id) => (this.orders.get(id) ?? []).flatMap((o) => [...o.ids]))]);
+    const order: DeskOrder = { cancelled: false, ids, jobs: new Set(), stopped: new Set() };
+    for (const id of ids) this.orders.set(id, [...(this.orders.get(id) ?? []), order]);
+    while (this.orders.size > 500) this.orders.delete(this.orders.keys().next().value!);
+    return order;
+  }
+
+  /**
+   * "C" replying to a B (TDIS, 2026-12-24): a mistake. It is dropped wherever
+   * it has got to, and nothing is said in the group. A booking the airline is
+   * already saving, or has saved, goes on and its itinerary is sent as usual.
+   */
+  private async cancelOrder(msg: DeskMessage): Promise<boolean> {
+    const orders = (msg.quoted?.messageId && this.orders.get(msg.quoted.messageId)) || [];
+    if (orders.length === 0) return false;
+    const mine = (r: DeskRequest | undefined): r is DeskRequest => !!r?.order && orders.includes(r.order);
+    for (const order of orders) order.cancelled = true;
+    this.failures = this.failures.filter((f) => !mine(f.req)); // "reset" doesn't bring it back
+    for (const [chatId, parts] of this.parts) this.parts.set(chatId, parts.filter((p) => !mine(p.req)));
+    const asked = this.waitingForLogin.filter(mine);
+    for (const req of new Set([...asked, ...this.poolQueue.filter(mine), ...[...this.byChat.values()].filter(mine)])) {
+      if (req.stage === "booking") continue; // stopped below, or let through
+      if (req.joined) req.joined.group.failed = true; // its other journeys go too, quietly
+      this.drop(req);
+    }
+    const jobs = orders.flatMap((o) => [...o.jobs].map((id) => this.stopJob(o, id)));
+    const stopped = await Promise.all(jobs);
+    console.log(`[booking-desk] C in ${msg.chatId}: ${stopped.length ? `${stopped.filter(Boolean).length} of ${stopped.length} running booking(s) stopped` : "nothing was running at the airline"}`);
+    // The control room was asked for a login: its next number is for another request.
+    for (const req of asked) await this.toControlRoom(`Cancelled by the group, no login needed:\n${this.requestSummary(req)}`);
+    return true;
+  }
+
+  /** True when the booking was stopped before the airline was asked for it. */
+  private async stopJob(order: DeskOrder, jobId: string): Promise<boolean> {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const stopped = (await this.api.cancel?.(jobId)) ?? false;
+        if (stopped) order.stopped.add(jobId);
+        return stopped;
+      } catch (err) {
+        console.error(`[booking-desk] couldn't cancel job ${jobId}:`, err);
+      }
+    }
+    return false; // it goes on, and is sent when it's done
+  }
+
   /** The reply fits more than one listed flight: asked, never guessed. */
   private async askWhich(chatId: string, indexes: number[], labels: string[]): Promise<void> {
     await this.io.sendText(chatId, say("desk.which_flight", { flights: indexes.map((i) => `${i + 1}. ${labels[i]}`).join("\n") }));
@@ -1263,7 +1336,7 @@ export class BookingDesk {
     if (chain) {
       // Replying to an earlier reply: its request, with this reply's changes last.
       const changes = newChanges ? [...chain.changes, newChanges] : chain.changes;
-      await this.start({ ...msg, text: `B ${chain.base}`, messageId: quoted.messageId }, changes.join(CHANGE_SEPARATOR) || undefined, monitor);
+      await this.start({ ...msg, text: `B ${chain.base}`, messageId: quoted.messageId, ownId: msg.messageId }, changes.join(CHANGE_SEPARATOR) || undefined, monitor);
       this.remember(msg.messageId, { base: chain.base, changes });
       return true;
     }
@@ -1279,7 +1352,7 @@ export class BookingDesk {
     }
     const base = parts.filter(Boolean).join("\n");
     if (!base) return false;
-    await this.start({ ...msg, text: `B ${base}`, messageId: quoted.messageId ?? msg.messageId }, changes || undefined, monitor);
+    await this.start({ ...msg, text: `B ${base}`, messageId: quoted.messageId ?? msg.messageId, ownId: msg.messageId }, changes || undefined, monitor);
     if (changes) this.remember(msg.messageId, { base, changes: [changes] });
     return true;
   }
@@ -1295,6 +1368,7 @@ export class BookingDesk {
       await this.io.sendText(msg.chatId, say("desk.not_set_up"));
       return;
     }
+    const order = monitor ? undefined : this.newOrder([msg.messageId, msg.ownId]); // "MB stop" ends a watch
     this.parts.delete(msg.chatId);
     // A split request's other bookings still waiting for a login are replaced too.
     for (const r of this.waitingForLogin.filter((r) => r.part && r.chatId === msg.chatId)) this.drop(r);
@@ -1305,6 +1379,7 @@ export class BookingDesk {
     const req: DeskRequest = {
       id: this.nextId++,
       kind: "book",
+      order,
       pnr: null,
       chatId: msg.chatId,
       group: msg.isGroup ? await this.io.groupName(msg.chatId).catch(() => "a group") : "a private chat",
@@ -1338,6 +1413,10 @@ export class BookingDesk {
   }
 
   private async read(req: DeskRequest, searched?: Promise<ReadResult>): Promise<void> {
+    if (req.order?.cancelled) {
+      this.drop(req);
+      return;
+    }
     req.stage = "reading";
     if (!req.part) this.latestInChat.set(req.chatId, Math.max(this.latestInChat.get(req.chatId) ?? 0, req.id));
     let result: ReadResult;
@@ -1356,6 +1435,7 @@ export class BookingDesk {
           ? await this.api.read(req.text, req.flight?.departureTime, req.contactDefaults || undefined, req.changes)
           : await this.api.read(req.text, req.flight?.departureTime, req.contactDefaults || undefined);
     } catch (err) {
+      if (req.order?.cancelled) return;
       console.error(`[booking-desk] #${req.id} ${req.group}: read failed:`, err);
       await this.toControlRoom(say("desk.read_failed", { group: req.group, error: errorText(err) }));
       this.drop(req);
@@ -1575,7 +1655,12 @@ export class BookingDesk {
     try {
       req.logins = await this.api.logins(req.usf ? "UNITED_USF" : airline);
     } catch (err) {
+      if (req.order?.cancelled) return;
       await this.toControlRoom(say("desk.logins_failed", { airline: AIRLINE_NAMES[airline] ?? airline, error: errorText(err) }));
+      this.drop(req);
+      return;
+    }
+    if (req.order?.cancelled) {
       this.drop(req);
       return;
     }
@@ -1772,6 +1857,10 @@ export class BookingDesk {
 
   /** Books (or changes) with this login; announce: say "On it" in the control room. */
   private async runWith(req: DeskRequest, login: DeskLogin, announce: boolean): Promise<void> {
+    if (req.order?.cancelled) {
+      this.drop(req);
+      return;
+    }
     if (req.monitor) {
       if (announce) await this.toControlRoom("On it");
       await this.beginWatch(req, login);
@@ -1814,6 +1903,7 @@ export class BookingDesk {
       if (outcome === "done") {
         rest = left;
         seats = most;
+        if (req.order?.cancelled) return; // too late for this one; the others aren't booked
         // From here on the request is only about the others, so "reset" or
         // another time never books the ones already held again.
         if (rest.length > 0) {
@@ -1822,6 +1912,7 @@ export class BookingDesk {
         } else if (req.watch) this.watcher?.remove(req.watch.id);
         continue;
       }
+      if (outcome === "cancelled") return;
       if (outcome === "failed") {
         // Failed for another reason: the control room has it, nothing is tried again by itself.
         if (rest.length < everyone) await this.toControlRoom(`${req.group}: the other passengers are held. Not booked yet: ${names()}.`);
@@ -2132,7 +2223,9 @@ export class BookingDesk {
     login: DeskLogin,
     passengers: DeskRequestDetails["passengers"],
     split = false
-  ): Promise<"done" | "failed" | "gone" | SeatsShort> {
+  ): Promise<"done" | "failed" | "gone" | "cancelled" | SeatsShort> {
+    const order = req.order;
+    if (order?.cancelled) return "cancelled";
     const airline = AIRLINE_NAMES[req.details!.airline!] ?? req.details!.airline;
     let started: { jobId: string; status: string; error?: string };
     try {
@@ -2149,11 +2242,31 @@ export class BookingDesk {
       started = { jobId: "", status: "FAILED", error: errorText(err) };
     }
     if (started.status === "FAILED" || !started.jobId) {
+      if (order?.cancelled) return "cancelled";
       this.rememberFailure(req, login);
       await this.toControlRoom(say("desk.booking_not_started", { airline, group: req.group, error: started.error ?? "unknown error" }));
       return "failed";
     }
     const jobId = started.jobId;
+    order?.jobs.add(jobId);
+    try {
+      if (order?.cancelled) await this.stopJob(order, jobId); // C came while it was being started
+      return await this.followJob(req, login, passengers, split, jobId);
+    } finally {
+      order?.jobs.delete(jobId);
+    }
+  }
+
+  /** Waits for the booking and sends its itinerary, or says what went wrong. */
+  private async followJob(
+    req: DeskRequest,
+    login: DeskLogin,
+    passengers: DeskRequestDetails["passengers"],
+    split: boolean,
+    jobId: string
+  ): Promise<"done" | "failed" | "gone" | "cancelled" | SeatsShort> {
+    const airline = AIRLINE_NAMES[req.details!.airline!] ?? req.details!.airline;
+    const order = req.order;
     const startedAt = Date.now();
     const overland = req.details!.airline === "OVERLAND";
     let checkTold = 0; // when the control room last heard of Overland's security check
@@ -2161,6 +2274,10 @@ export class BookingDesk {
     let check: NonNullable<DeskJob["securityCheck"]> | null = null; // the one open now
     while (Date.now() - startedAt < (overland ? OVERLAND_POLL_LIMIT_MS : POLL_LIMIT_MS)) {
       await new Promise((r) => setTimeout(r, POLL_MS));
+      if (order?.stopped.has(jobId)) {
+        if (check) await this.toControlRoom(`The Overland booking for ${req.group} was cancelled by the group. Its security check is no longer needed.`).catch(() => {});
+        return "cancelled";
+      }
       let job: DeskJob;
       try {
         job = await this.api.job(jobId);
@@ -2265,6 +2382,14 @@ export class BookingDesk {
       }
       if (job.status === "FAILED" || job.status === "CANCELLED") {
         const reason = job.error?.detail || job.error?.message || job.status.toLowerCase();
+        if (order?.cancelled) {
+          // Too late to stop, and it didn't go through either: nothing to the
+          // group. Unless the seat was gone, the hold may exist: staff look.
+          if (job.status === "FAILED" && !/SEAT_GONE|INSTANT_PAYMENT_ONLY|OVERLAND_(?:CHOOSE|NONE)/.test(reason) && !readSeatsShort(reason)) {
+            await this.toControlRoom(`⚠️ ${req.group} cancelled this ${airline} booking while the airline may have been saving it. Please check ${login.name}'s ${airline} portal for a booking that isn't needed.\n\n${this.requestSummary(req)}\n\nIt ended with: ${reason}`);
+          }
+          return "cancelled";
+        }
         if (overland && (await this.overlandAnswer(req, reason))) return "failed";
         const short = readSeatsShort(`${job.error?.message ?? ""} ${job.error?.detail ?? ""}`);
         if (short && job.status === "FAILED") return short;
