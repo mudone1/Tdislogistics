@@ -41,6 +41,8 @@ enum AirlineKey {
   // KIU-platform agent portal (kiu.click) — separate from ValueJet's own
   // public B2C booking site (flyvaluejet.com), which flight-search uses.
   VALUEJET
+  // Overland Airways agent site (overlandairways.com); balance only so far.
+  OVERLAND
 }
 
 enum CabinClass {

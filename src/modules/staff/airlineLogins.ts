@@ -9,7 +9,8 @@ export type DeskAirline = (typeof DESK_AIRLINES)[number];
 
 // The airlines staff can save their agent-portal login for (airline connector
 // page): the desk's (Aero, Ibom and Arik book on hold since 2026-12-21).
-export const STAFF_LOGIN_AIRLINES = [...DESK_AIRLINES] as const satisfies readonly AirlineKey[];
+// Overland: login saved for the balance read only (booking is blocked by the site's security check).
+export const STAFF_LOGIN_AIRLINES = [...DESK_AIRLINES, "OVERLAND"] as const satisfies readonly AirlineKey[];
 export type StaffLoginAirline = (typeof STAFF_LOGIN_AIRLINES)[number];
 
 export const STAFF_LOGIN_AIRLINE_NAMES: Record<StaffLoginAirline, string> = {
@@ -23,6 +24,7 @@ export const STAFF_LOGIN_AIRLINE_NAMES: Record<StaffLoginAirline, string> = {
   AERO: "Aero Contractors",
   IBOM: "Ibom Air",
   ARIK: "Arik Air",
+  OVERLAND: "Overland Airways",
 };
 
 const airlineKey = (raw: unknown) => (typeof raw === "string" ? raw.trim().toUpperCase().replace(/[\s-]/g, "") : "");

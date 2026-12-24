@@ -20,6 +20,7 @@ export const AIRLINE_KEY_TO_DISPLAY_NAME: Record<AirlineKey, string> = {
   RANO: "Rano Air",
   XEJET: "XeJet",
   VALUEJET: "ValueJet",
+  OVERLAND: "Overland Airways",
 };
 
 export function airlineKeyToDisplayName(key: AirlineKey): string {

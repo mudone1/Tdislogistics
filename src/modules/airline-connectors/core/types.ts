@@ -13,7 +13,8 @@ export type AirlineKey =
   | "UNITED_USF" // United's second agent login; reschedules only
   | "RANO"
   | "XEJET"
-  | "VALUEJET";
+  | "VALUEJET"
+  | "OVERLAND"; // overlandairways.com agent login; balance only so far
 
 // Category B airlines (Enugu, United, Rano, XeJet) all share one
 // platform — a VARS/Videcom ASP.NET WebForms agent portal, a different
