@@ -570,9 +570,9 @@ export async function connectWhatsApp(): Promise<void> {
         }
       }
 
-      // Issued tickets: a picture or PDF in a group or private chat where the
-      // desk has an open hold is read quietly and, if it is that hold's issued
-      // ticket, recorded. Runs alongside whatever else handles the message.
+      // Issued tickets: a picture or PDF in any group or private chat is read
+      // quietly and, if it is the issued ticket of a hold the desk made in any
+      // chat, recorded. Runs alongside whatever else handles the message.
       if (deskOn()) {
         const media = normalizeMessageContent(m.message);
         const doc = media?.documentMessage;

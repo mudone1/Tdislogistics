@@ -1,13 +1,13 @@
 import { bookingDeskAuthorized, unauthorized } from "@/modules/booking-desk/internalAuth";
-import { airlineOfPnr, chatHasOpenDeskBookings, readIssuedTicket, recordIssuedTicket } from "@/modules/booking-desk/issuedTicket";
+import { airlineOfPnr, deskHasOpenBookings, readIssuedTicket, recordIssuedTicket } from "@/modules/booking-desk/issuedTicket";
 import { keepTicketPicture, refreshAirlineBalance } from "@/modules/booking-desk/voidedTicket";
 
 export const maxDuration = 60;
 export const dynamic = "force-dynamic";
 
-// GET ?chatId= — { watching }: does this chat have a desk hold that isn't
-// issued yet? The bot asks before sending any picture, so ordinary group
-// pictures cost nothing.
+// GET ?chatId= — { watching }: should this chat's pictures be read? Yes in
+// every chat while any desk hold isn't issued yet: a hold made in one group
+// can be ticketed in another.
 export async function GET(req: Request) {
   if (!bookingDeskAuthorized(req)) return unauthorized();
   // ?pnr= — { airline }: which airline the bot booked this PNR on, if it did.
@@ -15,7 +15,7 @@ export async function GET(req: Request) {
   if (pnr) return Response.json({ airline: await airlineOfPnr(pnr) });
   const chatId = new URL(req.url).searchParams.get("chatId");
   if (!chatId) return Response.json({ error: "chatId is required" }, { status: 400 });
-  return Response.json({ watching: await chatHasOpenDeskBookings(chatId) });
+  return Response.json({ watching: await deskHasOpenBookings() });
 }
 
 // POST { image: data URL, messageId, chatId } — reads the picture; when it is an issued ticket

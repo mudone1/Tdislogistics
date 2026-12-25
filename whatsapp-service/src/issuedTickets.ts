@@ -2,9 +2,8 @@ import { MAIN_APP_URL } from "./config";
 import { pdfToPngPages } from "./pdfHandler";
 import { deletedMeanwhile, type VoidIo } from "./voidedTickets";
 
-// Issued tickets posted in a customer group. When the booking desk has a
-// hold in that group that isn't issued yet, every picture (or PDF) posted
-// there is sent to the website, which reads it and — if it is an issued
+// Issued tickets posted in any chat. While the booking desk has a hold that
+// isn't issued yet, whichever chat it was made in, every picture (or PDF) is sent to the website, which reads it and — if it is an issued
 // ticket whose PNR the desk booked — records it. Nothing is ever sent to
 // the group: this only keeps the record.
 
@@ -13,7 +12,7 @@ function headers(): Record<string, string> | null {
   return key ? { "content-type": "application/json", "x-internal-api-key": key } : null;
 }
 
-// "Does this chat have an open desk hold?" answers, kept briefly so a burst
+// "Should this chat's pictures be read?" answers, kept briefly so a burst
 // of pictures in one group asks once.
 const WATCH_CACHE_MS = 60_000;
 const watchCache = new Map<string, { watching: boolean; at: number }>();

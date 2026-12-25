@@ -1,9 +1,10 @@
 import { prisma } from "@/lib/prisma";
 import { visionJsonCompletion } from "@/modules/travel-assistant/ai/llmClient";
 
-// Issued tickets posted in a customer group. Staff issue the ticket on the
-// airline portal and post its screenshot; the bot reads the PNR and, when it
-// matches a hold the booking desk made, records the ticket as issued with the
+// Issued tickets posted in any chat. Staff issue the ticket on the airline
+// portal and post its screenshot, often in the customer's group when the hold
+// was made in the ticketers group (TDIS, 2026-12-25); the bot reads the PNR
+// and, when it matches a hold the booking desk made in any chat, records the ticket as issued with the
 // amount, the passenger names and the group. Tickets the desk didn't book
 // (manual bookings, manual rebooks of an expired hold) are ignored.
 
@@ -167,11 +168,10 @@ const WATCH_DAYS = 14;
 // page again) is still read, so deleting one of two isn't taken for a void.
 const AFTER_ISSUE_MS = 30 * 60_000;
 
-/** True when the bot booked something on hold in this chat that isn't issued yet. */
-export async function chatHasOpenDeskBookings(chatId: string): Promise<boolean> {
+/** True when the bot booked something on hold, in any chat, that isn't issued yet. */
+export async function deskHasOpenBookings(): Promise<boolean> {
   const count = await prisma.bookingJob.count({
     where: {
-      sessionKey: `whatsapp:${chatId}`,
       createdBy: { startsWith: DESK },
       status: "SUCCESS",
       pnr: { not: null },
