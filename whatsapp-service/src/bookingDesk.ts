@@ -118,6 +118,9 @@ export function looksLikeDetails(text: string): boolean {
   );
 }
 
+/** "3 pax", "only 3 passengers": answers the bot's question about how many are travelling. */
+const isPaxCount = (text: string) => /^\D{0,20}\d{1,2}\s*(?:pax|passengers?|persons?|people)\b/i.test(text.trim());
+
 const sameItems = (a: string[], b: string[]) => a.length === b.length && a.every((x) => b.includes(x));
 
 /** "Business class" / "Premium" / "Economy" for the control room. */
@@ -1369,7 +1372,7 @@ export class BookingDesk {
       (!!open.by || msg.senderId === open.senderId || (!!open.customerId && msg.senderId === open.customerId)) &&
       msg.text.trim() &&
       !isChatter(msg.text) &&
-      (replied || looksLikeDetails(msg.text))
+      (replied || looksLikeDetails(msg.text) || (isPaxCount(msg.text) && !!open.missing?.some((m) => /\bpax"/.test(m))))
     ) {
       // Only a message that fills in something counts: the rest of the chat
       // (staff asking the customer, "copy", times) is left alone, with no

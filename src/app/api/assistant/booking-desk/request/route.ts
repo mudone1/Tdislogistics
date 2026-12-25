@@ -2,6 +2,7 @@ import { callSearch, AIRLINE_TIMEOUT_MS } from "@/modules/travel-assistant/searc
 import { fillContactDefaults, fillLoneBirthDate, futureFareClass, matchFlightTime, mergeBookingRequest, missingDetails, readBookingRequest, to12h, type BookingRequest } from "@/modules/booking-desk/bookingRequest";
 import { readCabinRequests } from "@/modules/booking-desk/cabinSplit";
 import { readLegRequests } from "@/modules/booking-desk/legSplit";
+import { passengerGap } from "@/modules/booking-desk/passengerCheck";
 import { bookingDeskAuthorized, unauthorized } from "@/modules/booking-desk/internalAuth";
 import { OVERLAND_AIRPORTS } from "@/modules/travel-assistant/search/overland/overlandSite";
 import { fareForCabin, type DeskCabin, type CabinOffer } from "@/modules/booking-desk/cabinFare";
@@ -106,21 +107,33 @@ async function readRequest(req: Request): Promise<Response> {
     if (parts) {
       const requests = parts.map((p) => fillContactDefaults(p, typeof contactDefaults === "string" ? contactDefaults : null));
       const missing = [...new Set(requests.flatMap((r) => missingDetails(r)))];
+      // Each person once: a journey's passengers are on every journey.
+      const everyone = [...new Map(requests.flatMap((r) => r.passengers).map((p) => [`${p.firstName} ${p.lastName}`.toLowerCase(), p])).values()];
+      const gap = passengerGap([split.text, split.changes, split.answers].filter(Boolean).join("\n"), everyone);
+      if (gap) missing.push(gap);
       if (missing.length > 0) return Response.json({ status: "missing", missing, request: { ...requests[0], passengers: requests.flatMap((r) => r.passengers) } });
       return Response.json({ status: "split", requests });
     }
   }
 
+  // The words the passengers were read from: a reply that names people replaces the earlier ones.
+  let namesFrom = again ? null : text!;
   const read = again
     ? again
     : typeof changes === "string" && changes.trim()
-      ? await Promise.all([readBookingRequest(text!), ...changeList(changes).map((c) => readBookingRequest(c))]).then(([base, ...chs]) =>
+      ? await Promise.all([readBookingRequest(text!), ...changeList(changes).map((c) => readBookingRequest(c))]).then(([base, ...chs]) => {
+          const said = changeList(changes);
+          const last = chs.map((c) => c.passengers.length > 0).lastIndexOf(true);
+          namesFrom = (last < 0 ? [text!, ...said] : said.slice(last)).join("\n");
           // Replied to more than once: each reply's changes in order, the latest last.
-          chs.reduce((acc, ch, i) => mergeBookingRequest(acc, ch, changeList(changes)[i]), base)
-        )
+          return chs.reduce((acc, ch, i) => mergeBookingRequest(acc, ch, said[i]), base);
+        })
       : await readBookingRequest(text!);
   const request = fillLoneBirthDate(fillContactDefaults(read, typeof contactDefaults === "string" ? contactDefaults : null), `${text ?? ""}\n${changes ?? ""}`);
   const missing = missingDetails(request);
+  // Someone in the message who wasn't read: asked about, never booked without them (TDIS, 2026-12-25).
+  const gap = namesFrom === null ? null : passengerGap(namesFrom, request.passengers);
+  if (gap) missing.push(gap);
   if (missing.length > 0) return Response.json({ status: "missing", missing, request });
   const airline = request.airline!;
 

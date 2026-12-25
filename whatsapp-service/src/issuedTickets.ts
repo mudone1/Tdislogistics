@@ -48,6 +48,8 @@ export async function checkIssuedTicket(
   download: () => Promise<Buffer | null>,
   io?: VoidIo
 ): Promise<void> {
+  // WhatsApp statuses and channels are not chats: never read (TDIS, 2026-12-25).
+  if (/@(?:broadcast|newsletter)$/.test(chatId)) return;
   if (!(await chatIsWatched(chatId))) return;
   const h = headers();
   if (!h) return;
