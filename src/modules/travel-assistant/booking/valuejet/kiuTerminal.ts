@@ -217,6 +217,20 @@ export function leavesWithinAnHour(flightIsoDate: string, departureTime: string 
   return Number.isFinite(departs) && departs - now.getTime() < 60 * 60_000;
 }
 
+/**
+ * The ticket time limit the terminal shows ("TX ABV 2300/25DEC-FRI"), as
+ * "25DEC26 23:00" (Lagos time). Null when it shows none.
+ */
+export function readTimeLimit(text: string, now: Date = new Date()): string | null {
+  const m = /\bTX\s+[A-Z]{3}\s+(\d{2})(\d{2})\/(\d{2})([A-Z]{3})\b/.exec(text);
+  const month = m ? MONTHS.indexOf(m[4]!) : -1;
+  if (!m || month < 0) return null;
+  const lagos = new Date(now.getTime() + 60 * 60_000);
+  // No year is shown: a limit in January, set in December, is next year's.
+  const year = lagos.getUTCFullYear() + (month < lagos.getUTCMonth() ? 1 : 0);
+  return `${m[3]}${m[4]}${String(year).slice(2)} ${m[1]}:${m[2]}`;
+}
+
 export function receivedFromCommand(staffFirstName: string): string {
   return `RF${kiuText(staffFirstName).split(" ")[0] || "TDIS"}`;
 }

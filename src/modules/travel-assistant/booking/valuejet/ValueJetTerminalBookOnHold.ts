@@ -27,6 +27,7 @@ import {
   receivedFromCommand,
   sellCommand,
   sellConfirmed,
+  readTimeLimit,
   timeLimitCommand,
   leavesWithinAnHour,
 } from "./kiuTerminal";
@@ -167,7 +168,7 @@ async function bookOnce(
     if (request.passenger.email?.trim()) await terminal.run(emailCommand(request.passenger.email));
     // Leaving within the hour: plain 8X (about 10 minutes) instead of a time limit.
     const shortHold = forceShortHold || leavesWithinAnHour(request.departureDate, firstDeparture);
-    await terminal.run(shortHold ? "8X" : timeLimitCommand(request.departureDate));
+    const limit = await terminal.run(shortHold ? "8X" : timeLimitCommand(request.departureDate));
     await terminal.run(purgeCommand());
     await terminal.expectOk(receivedFromCommand(request.receivedFrom ?? "TDIS"));
 
@@ -233,7 +234,7 @@ async function bookOnce(
 
     return {
       pnr,
-      holdExpiresAt: shortHold ? new Date(Date.now() + 10 * 60_000).toISOString() : null,
+      holdExpiresAt: shortHold ? new Date(Date.now() + 10 * 60_000).toISOString() : readTimeLimit(record) ?? readTimeLimit(limit),
       totalPayable: perPassenger,
       currency: perPassenger != null ? "NGN" : null,
       raw: `${record}\n${priced}`,

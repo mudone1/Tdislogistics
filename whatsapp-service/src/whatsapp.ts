@@ -29,7 +29,7 @@ let liveSendText: ((chatId: string, text: string) => Promise<void>) | null = nul
 let liveGroupName: ((chatId: string) => Promise<string>) | null = null;
 // Group description lookup (partner groups' default phone/email for B requests).
 let liveGroupDescription: ((chatId: string) => Promise<string>) | null = null;
-import { BookingDesk, bookingDeskEnabled, setDeskWording, fileControlRoomStore, filePickStore, isBareTrigger, isBookingTrigger, isCancelCommand, isOpenTicketTrigger, isRescheduleTrigger } from "./bookingDesk";
+import { BookingDesk, bookingDeskEnabled, setDeskWording, fileControlRoomStore, filePickStore, isBareTrigger, isBookingTrigger, isCancelCommand, isOpenTicketTrigger, isRescheduleTrigger, withoutTimeLimit } from "./bookingDesk";
 import { bookingDeskApi } from "./bookingDeskApi";
 import { DEPOSIT_GROUP, isBalanceUpdateRequest } from "./dailyReport";
 import { alertNumber } from "./opsAlerts";
@@ -562,7 +562,7 @@ export async function connectWhatsApp(): Promise<void> {
           }
           // Not awaited: reading a ticket takes a while, and other chats shouldn't wait.
           void answerDraft(
-            { chatId, text, quotedText: quoted?.conversation || quoted?.extendedTextMessage?.text || quoted?.imageMessage?.caption || quoted?.documentMessage?.caption || "", ticket },
+            { chatId, text, quotedText: withoutTimeLimit(quoted?.conversation || quoted?.extendedTextMessage?.text || quoted?.imageMessage?.caption || quoted?.documentMessage?.caption || ""), ticket },
             { sendText, tellControlRoom: (note) => sendText(controlRoom.get() ?? CONTROL_ROOM_GROUP, note) },
             (input) => fetchDraft(MAIN_APP_URL, input)
           );

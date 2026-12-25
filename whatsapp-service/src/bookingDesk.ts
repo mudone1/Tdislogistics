@@ -118,6 +118,11 @@ export function looksLikeDetails(text: string): boolean {
   );
 }
 
+// The line under a hold picture with its ticket time limit (TDIS, 2026-12-25).
+const TIME_LIMIT = "Ticket time limit";
+/** A hold picture's caption without that line: a reply to the picture must never take it for the travel date. */
+export const withoutTimeLimit = (text: string) => text.replace(new RegExp(`\\n?^\\*?${TIME_LIMIT}:.*$`, "gim"), "");
+
 /** "3 pax", "only 3 passengers": answers the bot's question about how many are travelling. */
 const isPaxCount = (text: string) => /^\D{0,20}\d{1,2}\s*(?:pax|passengers?|persons?|people)\b/i.test(text.trim());
 
@@ -153,6 +158,8 @@ export interface DeskJob {
     screenshot2Url?: string | null;
     /** ValueJet: the flight leaves within the hour, so it was held with plain 8X (about 10 minutes). */
     shortHold?: boolean;
+    /** The ticket time limit, Lagos time: "Sat 26 Dec, 4:14 PM". */
+    timeLimit?: string | null;
   };
   error?: { message?: string; detail?: string | null };
 }
@@ -1243,6 +1250,7 @@ export class BookingDesk {
 
   /** Handles a message if it belongs to the booking desk. Returns true when it did. */
   async handle(msg: DeskMessage): Promise<boolean> {
+    if (msg.quoted) msg = { ...msg, quoted: { ...msg.quoted, text: withoutTimeLimit(msg.quoted.text) } };
     const handled = await this.handleMessage(msg);
     if (this.parts.has(msg.chatId)) await this.nextPart(msg.chatId);
     return handled;
@@ -2544,6 +2552,7 @@ export class BookingDesk {
           lines.push(`${pax} pax booked`);
         }
         lines.push(overland ? overlandCaption(job.result.totalPayable) : "*Kindly confirm the itinerary before advising issuance*");
+        if (job.result.timeLimit) lines.push(`*${TIME_LIMIT}: ${job.result.timeLimit}*`);
         const caption = lines.join("\n");
         let sent = false;
         // Two pictures go together, the caption under them (TDIS, 2026-12-24);
