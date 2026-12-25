@@ -256,13 +256,31 @@ type Stage = "reading" | "details" | "choose" | "cabin" | "login" | "booking" | 
 // a party, another flight picked): "C" replying to it cancels them all (TDIS, 2026-12-24).
 interface DeskOrder {
   cancelled: boolean;
+  booked?: boolean; // at least one booking was made
+  by?: CopyBy; // started with "copy"
   ids: Set<string>; // the messages it came from
   jobs: Set<string>; // bookings running now
   stopped: Set<string>; // bookings stopped before the airline was asked
 }
 
+// The person who replied "copy" to a request: asked privately (TDIS, 2026-12-25).
+interface CopyBy {
+  chat: string; // their private chat
+  ids: string[]; // every id WhatsApp gives for them
+}
+
+/** Whose answers a request waits for: its chat's, or, for a "copy", its own private conversation. */
+const convOf = (req: { chatId: string; conv?: string }) => req.conv ?? req.chatId;
+const plainId = (id: string) => id.replace(/:\d+@/, "@");
+const personIds = (ids: (string | null | undefined)[]) => [...new Set(ids.filter((id): id is string => !!id && !id.endsWith("@g.us")).map(plainId))];
+const COPY_ANSWER_MS = 60 * 60_000;
+const COPY_HEAD = /^\*(Request \d+ — .+?)\*/;
+
 interface DeskRequest {
   id: number;
+  by?: CopyBy; // "copy": nothing in the group but the itinerary, questions to this person
+  conv?: string; // "copy": its own key, so several can be asked about at once
+  gate?: boolean; // "copy", first read: dropped in silence unless it has a name, a date and a route
   order?: DeskOrder; // kept by every copy of the request
   kind: "book" | "open" | "reschedule"; // open: "open tkt" on a ValueJet ticket; reschedule: "R ..." on the others
   monitor?: boolean; // "MB ...": watch the flight, and book when a seat opens (TDIS, 2026-12-19)
@@ -368,6 +386,29 @@ export function isBookingTrigger(text: string): boolean {
 /** Bare "B" (a reply to an earlier request, to start it again). */
 export function isBareTrigger(text: string): boolean {
   return /^\s*b\s*[.!]?\s*$/i.test(text);
+}
+
+/** "copy", which only counts as a reply to a booking request. */
+export function isCopyCommand(text: string): boolean {
+  return /^\s*copy\s*[.!]*\s*$/i.test(text);
+}
+
+/**
+ * Whether a message "copy" replies to could be a booking request, before it is
+ * read: it has a travel date and isn't about a ticket, a price or a change.
+ * The reading then checks the name, date and route (TDIS, 2026-12-25).
+ */
+export function mayBeRequest(text: string): boolean {
+  const t = text.trim();
+  if (isBookingTrigger(t) || isBareTrigger(t) || isMonitorTrigger(t) || isRescheduleTrigger(t) || isOpenTicketTrigger(t)) return false; // has its own command
+  if (/₦|\bpnr\b|booking\s*ref|\b(?:re-?schedul|refund|cancel|void|postpone|how\s+much)/i.test(t)) return false;
+  if (/\bissu(?:e|ed|ance)\b/i.test(t) && !/\bbook/i.test(t)) return false;
+  return (
+    /\d{1,2}\s*(?:st|nd|rd|th)?\s*(?:of\s+)?[\s,.\-/]*(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)|\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*[\s,.\-/]*\d{1,2}/i.test(t) ||
+    /\b\d{1,2}\s*[/.\- ]\s*\d{1,2}\s*[/.\- ]\s*(?:20)?\d{2}\b|\b\d{1,2}[/-]\d{1,2}\b|\b20\d{2}-\d{2}-\d{2}\b/.test(t) ||
+    /\b(?:today|tonight|tomorrow|tomorow|tommorow|tommorrow|tmr|tmrw|tmw|2moro|2morrow|(?:mon|tues?|wed(?:nes)?|thur?s?|fri|sat(?:ur)?|sun)(?:day)?)\b/i.test(t) ||
+    /\b\d{1,2}(?:st|nd|rd|th)\b/i.test(t)
+  );
 }
 
 /** "B USF ..." (TDIS, 2026-12-17): a United booking on the USF login. */
@@ -942,15 +983,15 @@ export class BookingDesk {
       ...(req.partly ? { part: req.details! } : {}), // never the ones already held
       soldOutTimes: [...(req.soldOutTimes ?? []), req.flight!.departureTime],
     };
-    const current = this.byChat.get(req.chatId);
+    const current = this.byChat.get(convOf(req));
     if (req.part && current && current !== req && IN_CONVERSATION.has(current.stage)) {
       // The group is being asked about the other booking: this one is next.
-      this.parts.set(req.chatId, [...(this.parts.get(req.chatId) ?? []), { req: next }]);
+      this.parts.set(convOf(req), [...(this.parts.get(convOf(req)) ?? []), { req: next }]);
       return;
     }
-    this.byChat.set(req.chatId, next);
+    this.byChat.set(convOf(req), next);
     await this.read(next);
-    await this.nextPart(req.chatId);
+    await this.nextPart(convOf(req));
   }
 
   /** The control room's Overland commands: one person has a security check at a time. */
@@ -995,11 +1036,12 @@ export class BookingDesk {
     }
     const flights = (said.flights ?? []).map((f) => ({ departureTime: f.departureTime, label: label12h(f.departureTime), ...(f.price ? { price: f.price } : {}) }));
     const next: DeskRequest = { ...req, id: this.nextId++, stage: "choose", flights, chooseLeg: said.leg, ...(back ? { returnFlight: null } : { flight: null }), timer: null, reminders: 0, offer: undefined };
-    const current = this.byChat.get(req.chatId);
+    const current = this.byChat.get(convOf(req));
     // The group is on another request already: only told, so its answers aren't mixed up.
-    if (!(current && current !== req && IN_CONVERSATION.has(current.stage))) this.byChat.set(req.chatId, next);
+    if (!(current && current !== req && IN_CONVERSATION.has(current.stage))) this.byChat.set(convOf(req), next);
     const head = said.asked ? say("desk.time_not_available", { time: `${label12h(said.asked)} ${route}`, airline: "Overland" }) : `Overland ${route}, ${date} times:`;
     await this.tell(req, `${head}\n\n${flights.map((f, i) => `${i + 1}. ${flightChoiceLine(f, d.cabin)}`).join("\n")}\n\n${say("desk.r_times_footer")}`);
+    this.closeUnanswered(next);
     return true;
   }
 
@@ -1015,7 +1057,7 @@ export class BookingDesk {
       requests.every((r) => r.airline && ONE_PNR_MULTI_CITY.has(r.airline) && r.airline === requests[0]!.airline && (r.cabin ?? "ECONOMY") === (requests[0]!.cabin ?? "ECONOMY") && samePeople(r, requests[0]!));
     // Said at once: only one is asked about at a time, and the group took the
     // other for forgotten and sent it again, which dropped the first (TDIS, 2026-12-24).
-    if (!byLeg) {
+    if (!byLeg && !req.by) {
       const bookings = requests.map((r, i) => `${i + 1}. ${cabinLabel(r.cabin)}: ${r.passengers.map((p) => passengerLine({ ...r, passengers: [p] })).join(", ")}`).join("\n\n");
       await this.io.sendText(req.chatId, say("desk.several_bookings", { count: requests.length, bookings }));
     }
@@ -1028,10 +1070,10 @@ export class BookingDesk {
     });
     // The ones that need nothing from the group go first, so a question about one never holds up another.
     const ranks = await Promise.all(started.map(({ result }) => result.then((r) => (r.status === "ready" && r.flight.price !== null && r.returnFlight?.price !== null ? 0 : r.status === "choose" || r.status === "ready" ? 2 : 1), () => 1)));
-    if (this.byChat.get(req.chatId) !== req || req.order?.cancelled) return; // replaced by a newer request while searching
-    this.parts.set(req.chatId, started.map((p, i) => ({ p, rank: ranks[i] })).sort((a, b) => a.rank - b.rank).map(({ p }) => p));
+    if (this.byChat.get(convOf(req)) !== req || req.order?.cancelled) return; // replaced by a newer request while searching
+    this.parts.set(convOf(req), started.map((p, i) => ({ p, rank: ranks[i] })).sort((a, b) => a.rank - b.rank).map(({ p }) => p));
     this.finish(req);
-    await this.nextPart(req.chatId);
+    await this.nextPart(convOf(req));
   }
 
   /** Starts the next booking of a split request, unless the group is still being asked about one. */
@@ -1051,7 +1093,127 @@ export class BookingDesk {
 
   /** A message to the group about this request; one of several says which. */
   private async tell(req: DeskRequest, text: string): Promise<void> {
+    if (req.by) {
+      await this.tellPrivately(req, text);
+      return;
+    }
     await this.io.sendText(req.chatId, req.part ? `${partLine(req.details ?? req.part, req.byLeg)}\n${text}` : text);
+  }
+
+  /** What a "copy" request is called in the private chat: a reply to a question is matched by it. */
+  private copyHead(req: DeskRequest): string {
+    return `Request ${req.id} — ${req.group.replace(/\*/g, "")}`;
+  }
+
+  private async tellPrivately(req: DeskRequest, text: string): Promise<void> {
+    const d = req.details;
+    const about = d ? [passengerLine(d), d.origin && d.destination ? `${d.origin} to ${d.destination}` : "", d.date ? shortDate(d.date) : "", req.part && !req.byLeg ? cabinLabel(d.cabin) : ""].filter(Boolean).join(", ") : "";
+    const full = `*${this.copyHead(req)}*\n${about ? `${about}\n` : ""}\n${text}`;
+    try {
+      await this.io.sendText(req.by!.chat, full);
+    } catch (err) {
+      console.error(`[booking-desk] #${req.id}: private message failed:`, err);
+      await this.toControlRoom(`⚠️ I couldn't message the person who replied "copy" privately. Please follow this up:\n\n${full}`);
+    }
+  }
+
+  /** A private question nobody answers in an hour is closed, and they are told. */
+  private closeUnanswered(req: DeskRequest): void {
+    if (!req.by) return;
+    if (req.timer) clearTimeout(req.timer);
+    req.timer = setTimeout(() => {
+      if ((req.stage !== "details" && req.stage !== "choose" && req.stage !== "cabin") || this.byChat.get(convOf(req)) !== req) return;
+      this.drop(req);
+      void this.tellPrivately(req, "Closed: no answer for an hour. Nothing was booked. Reply *copy* to the request in the group to start again.")
+        .then(() => this.nextPart(convOf(req)))
+        .catch((err) => console.error("[booking-desk] closing an unanswered request failed:", err));
+    }, COPY_ANSWER_MS);
+  }
+
+  private copying = new Set<string>(); // requests "copy" is being started on now
+
+  /**
+   * "copy" replying to a booking request (TDIS, 2026-12-25): booked like a B,
+   * with nothing said in the group. Anything else tagged is left alone.
+   */
+  private async startCopy(msg: DeskMessage): Promise<boolean> {
+    const id = msg.quoted?.messageId;
+    if (!msg.isGroup || !id || !this.controlRoom.get() || msg.chatId === this.controlRoom.get()) return false;
+    if (!mayBeRequest(msg.quoted!.text)) return false;
+    // Being booked, booked, or failed and with the control room: a second "copy" is only talk.
+    if (this.copying.has(id) || (this.orders.get(id) ?? []).some((o) => this.stillCounts(o))) {
+      console.log(`[booking-desk] copy in ${msg.chatId}: that request is taken already`);
+      return true;
+    }
+    const ids = personIds([msg.senderId, ...msg.senderIds]);
+    const by: CopyBy = { chat: ids.find((i) => i.endsWith("@s.whatsapp.net")) ?? plainId(msg.senderId), ids };
+    this.copying.add(id);
+    try {
+      return await this.startFromReply({ ...msg, text: "B" }, false, by, true);
+    } finally {
+      this.copying.delete(id);
+    }
+  }
+
+  private stillCounts(order: DeskOrder): boolean {
+    if (order.cancelled) return false;
+    const mine = (r: DeskRequest) => r.order === order;
+    return (
+      !!order.booked ||
+      order.jobs.size > 0 ||
+      [...this.byChat.values(), ...this.waitingForLogin, ...this.poolQueue, ...this.failures.map((f) => f.req)].some(mine) ||
+      [...this.parts.values()].some((list) => list.some((p) => mine(p.req)))
+    );
+  }
+
+  /** "copy" on something that isn't a request: as if it was never sent. */
+  private forgetCopy(req: DeskRequest): void {
+    this.drop(req);
+    const order = req.order;
+    if (order) {
+      order.cancelled = true;
+      for (const id of order.ids) {
+        const left = (this.orders.get(id) ?? []).filter((o) => o !== order);
+        if (left.length > 0) this.orders.set(id, left);
+        else {
+          this.orders.delete(id);
+          this.bySource.delete(id);
+          this.replyChain.delete(id);
+        }
+      }
+    }
+  }
+
+  /** An answer, in their private chat, to a question about a request they said "copy" to. */
+  private async answerCopy(msg: DeskMessage): Promise<boolean> {
+    if (msg.isGroup) return false;
+    const ids = personIds([msg.chatId, msg.senderId, ...msg.senderIds]);
+    const open = [...this.byChat.values()].filter((r) => r.by && (r.stage === "details" || r.stage === "choose" || r.stage === "cabin") && r.by.ids.some((i) => ids.includes(i)));
+    const head = COPY_HEAD.exec(msg.quoted?.text ?? "")?.[1];
+    if (!head && (open.length === 0 || msg.quoted)) return false;
+    // Another command ("Q ...", "B ...", "R ..."), or a flight for a private reschedule.
+    if (/^\s*(?:q|quote|b|r|x|d|mb|draft|open|bot)\b/i.test(msg.text)) return false;
+    if (!head && this.timeChoices.has(msg.chatId)) return false;
+    const answers = isCancelCommand(msg.text) || isOnlyTime(msg.text) || /^\s*\d{1,2}\s*[.)]?\s*$/.test(msg.text) || looksLikeDetails(msg.text);
+    const req = head ? open.find((r) => this.copyHead(r) === head) : open.length === 1 ? open[0] : undefined;
+    if (!req) {
+      if (!answers) return false;
+      await this.io.sendText(
+        msg.chatId,
+        head
+          ? "That request is no longer waiting for an answer."
+          : `${open.length} requests are waiting for your answer. Please reply (swipe) on the question you are answering:\n\n${open.map((r) => `• ${this.copyHead(r)}`).join("\n")}`
+      );
+      return true;
+    }
+    if (isCancelCommand(msg.text)) {
+      await this.cancelOrders([req.order!], msg.chatId);
+      await this.io.sendText(msg.chatId, `Cancelled: ${this.copyHead(req)}.`);
+      return true;
+    }
+    const handled = await this.answerOpen(msg, req, !!head);
+    if (this.parts.has(convOf(req))) await this.nextPart(convOf(req));
+    return handled;
   }
 
   /** Starts waiting requests that now have a free login. */
@@ -1080,6 +1242,8 @@ export class BookingDesk {
   private async handleMessage(msg: DeskMessage): Promise<boolean> {
     if (await this.handlePool(msg)) return true;
     if (isCancelCommand(msg.text) && (await this.cancelOrder(msg))) return true;
+    if (isCopyCommand(msg.text) && msg.quoted) return this.startCopy(msg);
+    if (await this.answerCopy(msg)) return true;
     const room = this.controlRoom.get();
 
     // "reset" in the control room (TDIS, 2026-12-17): the failed booking is
@@ -1189,13 +1353,17 @@ export class BookingDesk {
     if (room && msg.chatId === room && (await this.handleControlRoom(msg))) return true;
 
     const open = this.byChat.get(msg.chatId);
-    if (!open) return false;
+    return open ? this.answerOpen(msg, open) : false;
+  }
+
+  /** A message while this request waits for its details, flight or class. replied: it answers the question for sure. */
+  private async answerOpen(msg: DeskMessage, open: DeskRequest, replied = false): Promise<boolean> {
     if (
       open.stage === "details" &&
-      (msg.senderId === open.senderId || (!!open.customerId && msg.senderId === open.customerId)) &&
+      (!!open.by || msg.senderId === open.senderId || (!!open.customerId && msg.senderId === open.customerId)) &&
       msg.text.trim() &&
       !isChatter(msg.text) &&
-      looksLikeDetails(msg.text)
+      (replied || looksLikeDetails(msg.text))
     ) {
       // Only a message that fills in something counts: the rest of the chat
       // (staff asking the customer, "copy", times) is left alone, with no
@@ -1239,7 +1407,7 @@ export class BookingDesk {
     if (open.stage === "choose") {
       const pick = pickListed(msg.text, open.flights.map((f) => f.departureTime));
       if (pick && "unsure" in pick) {
-        await this.askWhich(msg.chatId, pick.unsure, open.flights.map((f) => f.label));
+        await this.askWhich(msg.chatId, pick.unsure, open.flights.map((f) => f.label), open);
         return true;
       }
       if (pick) {
@@ -1282,6 +1450,11 @@ export class BookingDesk {
   private async cancelOrder(msg: DeskMessage): Promise<boolean> {
     const orders = (msg.quoted?.messageId && this.orders.get(msg.quoted.messageId)) || [];
     if (orders.length === 0) return false;
+    await this.cancelOrders(orders, msg.chatId);
+    return true;
+  }
+
+  private async cancelOrders(orders: DeskOrder[], from: string): Promise<void> {
     const mine = (r: DeskRequest | undefined): r is DeskRequest => !!r?.order && orders.includes(r.order);
     for (const order of orders) order.cancelled = true;
     this.failures = this.failures.filter((f) => !mine(f.req)); // "reset" doesn't bring it back
@@ -1294,10 +1467,9 @@ export class BookingDesk {
     }
     const jobs = orders.flatMap((o) => [...o.jobs].map((id) => this.stopJob(o, id)));
     const stopped = await Promise.all(jobs);
-    console.log(`[booking-desk] C in ${msg.chatId}: ${stopped.length ? `${stopped.filter(Boolean).length} of ${stopped.length} running booking(s) stopped` : "nothing was running at the airline"}`);
+    console.log(`[booking-desk] C in ${from}: ${stopped.length ? `${stopped.filter(Boolean).length} of ${stopped.length} running booking(s) stopped` : "nothing was running at the airline"}`);
     // The control room was asked for a login: its next number is for another request.
     for (const req of asked) await this.toControlRoom(`Cancelled by the group, no login needed:\n${this.requestSummary(req)}`);
-    return true;
   }
 
   /** True when the booking was stopped before the airline was asked for it. */
@@ -1315,8 +1487,10 @@ export class BookingDesk {
   }
 
   /** The reply fits more than one listed flight: asked, never guessed. */
-  private async askWhich(chatId: string, indexes: number[], labels: string[]): Promise<void> {
-    await this.io.sendText(chatId, say("desk.which_flight", { flights: indexes.map((i) => `${i + 1}. ${labels[i]}`).join("\n") }));
+  private async askWhich(chatId: string, indexes: number[], labels: string[], req?: DeskRequest): Promise<void> {
+    const text = say("desk.which_flight", { flights: indexes.map((i) => `${i + 1}. ${labels[i]}`).join("\n") });
+    if (req?.by) await this.tellPrivately(req, text);
+    else await this.io.sendText(chatId, text);
   }
 
   /** Just new details (a date, time, route, airline or name) replying to an earlier "B ..." request. */
@@ -1328,7 +1502,9 @@ export class BookingDesk {
   }
 
   /** A B built from the message replied to (text, or a ticket/ID picture's names) plus the reply's changes. */
-  private async startFromReply(msg: DeskMessage, monitor = false): Promise<boolean> {
+  private async startFromReply(msg: DeskMessage, monitor = false, by?: CopyBy, gate = false): Promise<boolean> {
+    // Only a correction, to a request started with "copy": it stays as quiet.
+    if (!by && !monitor && msg.quoted?.messageId && !isBareTrigger(msg.text) && !isBookingTrigger(msg.text)) by = this.orders.get(msg.quoted.messageId)?.at(-1)?.by;
     // An earlier "MB ..." is read like the same "B ...".
     const quoted = { ...msg.quoted!, text: monitorToBooking(msg.quoted!.text) };
     const chain = quoted.messageId ? this.replyChain.get(quoted.messageId) : undefined;
@@ -1336,7 +1512,7 @@ export class BookingDesk {
     if (chain) {
       // Replying to an earlier reply: its request, with this reply's changes last.
       const changes = newChanges ? [...chain.changes, newChanges] : chain.changes;
-      await this.start({ ...msg, text: `B ${chain.base}`, messageId: quoted.messageId, ownId: msg.messageId }, changes.join(CHANGE_SEPARATOR) || undefined, monitor);
+      await this.start({ ...msg, text: `B ${chain.base}`, messageId: quoted.messageId, ownId: msg.messageId }, changes.join(CHANGE_SEPARATOR) || undefined, monitor, by);
       this.remember(msg.messageId, { base: chain.base, changes });
       return true;
     }
@@ -1352,7 +1528,7 @@ export class BookingDesk {
     }
     const base = parts.filter(Boolean).join("\n");
     if (!base) return false;
-    await this.start({ ...msg, text: `B ${base}`, messageId: quoted.messageId ?? msg.messageId, ownId: msg.messageId }, changes || undefined, monitor);
+    await this.start({ ...msg, text: `B ${base}`, messageId: quoted.messageId ?? msg.messageId, ownId: msg.messageId }, changes || undefined, monitor, by, gate);
     if (changes) this.remember(msg.messageId, { base, changes: [changes] });
     return true;
   }
@@ -1363,23 +1539,32 @@ export class BookingDesk {
     if (this.replyChain.size > 500) this.replyChain.delete(this.replyChain.keys().next().value!);
   }
 
-  private async start(msg: DeskMessage, changes?: string, monitor = false): Promise<void> {
+  private async start(msg: DeskMessage, changes?: string, monitor = false, by?: CopyBy, gate = false): Promise<void> {
     if (!this.controlRoom.get()) {
       await this.io.sendText(msg.chatId, say("desk.not_set_up"));
       return;
     }
     const order = monitor ? undefined : this.newOrder([msg.messageId, msg.ownId]); // "MB stop" ends a watch
-    this.parts.delete(msg.chatId);
-    // A split request's other bookings still waiting for a login are replaced too.
-    for (const r of this.waitingForLogin.filter((r) => r.part && r.chatId === msg.chatId)) this.drop(r);
-    const previous = this.byChat.get(msg.chatId);
-    if (previous && previous.stage !== "booking" && previous.stage !== "done") this.drop(previous);
+    if (order && by) order.by = by;
+    // The same request, started with "copy" before: this replaces it, asked about or waiting for a login.
+    const again = (r: DeskRequest) => !!r.conv && !!msg.messageId && !!r.order?.ids.has(msg.messageId) && r.stage !== "booking" && r.stage !== "done";
+    for (const [conv, list] of this.parts) if (list.some((p) => again(p.req))) this.parts.delete(conv);
+    for (const r of new Set([...this.byChat.values(), ...this.waitingForLogin].filter(again))) this.drop(r);
+    if (!by) {
+      this.parts.delete(msg.chatId);
+      // A split request's other bookings still waiting for a login are replaced too.
+      for (const r of this.waitingForLogin.filter((r) => r.part && !r.conv && r.chatId === msg.chatId)) this.drop(r);
+      const previous = this.byChat.get(msg.chatId);
+      if (previous && previous.stage !== "booking" && previous.stage !== "done") this.drop(previous);
+    }
+    const id = this.nextId++;
 
-    console.log(`[booking-desk] ${monitor ? "MB" : "B"} in ${msg.chatId}${changes ? " (reply with changes)" : ""}`);
+    console.log(`[booking-desk] ${monitor ? "MB" : by ? "copy" : "B"} in ${msg.chatId}${changes ? " (reply with changes)" : ""}`);
     const req: DeskRequest = {
-      id: this.nextId++,
+      id,
       kind: "book",
       order,
+      ...(by ? { by, conv: `copy:${id}`, gate } : {}),
       pnr: null,
       chatId: msg.chatId,
       group: msg.isGroup ? await this.io.groupName(msg.chatId).catch(() => "a group") : "a private chat",
@@ -1404,7 +1589,11 @@ export class BookingDesk {
     };
     if (msg.messageId) this.bySource.set(msg.messageId, msg.text);
     if (this.bySource.size > 500) this.bySource.delete(this.bySource.keys().next().value!);
-    this.byChat.set(msg.chatId, req);
+    this.byChat.set(convOf(req), req);
+    if (by) {
+      await this.read(req);
+      return;
+    }
     // "Copy" goes out while the request is read: the group's pause doesn't
     // hold up the control room (messages to one chat still keep their order).
     const ack = this.io.sendText(msg.chatId, say("desk.ack"));
@@ -1418,7 +1607,7 @@ export class BookingDesk {
       return;
     }
     req.stage = "reading";
-    if (!req.part) this.latestInChat.set(req.chatId, Math.max(this.latestInChat.get(req.chatId) ?? 0, req.id));
+    if (!req.part) this.latestInChat.set(convOf(req), Math.max(this.latestInChat.get(convOf(req)) ?? 0, req.id));
     let result: ReadResult;
     // Two cabins named: the reader says whether that is two bookings.
     const asked = req.asked ?? { text: req.text, changes: req.changes };
@@ -1443,9 +1632,17 @@ export class BookingDesk {
       this.rememberFailure(req);
       return;
     }
-    if (this.byChat.get(req.chatId) !== req) {
+    if (this.byChat.get(convOf(req)) !== req) {
       console.log(`[booking-desk] #${req.id} ${req.group}: replaced by a newer request while reading, dropped`);
       return;
+    }
+    if (req.gate) {
+      req.gate = false;
+      if (result.status === "missing" && result.missing.some((m) => /^(?:route \(|passenger name|travel date$)/.test(m))) {
+        console.log(`[booking-desk] #${req.id} ${req.group}: "copy" on a message without ${result.missing.join(", ")}, not a request`);
+        this.forgetCopy(req);
+        return;
+      }
     }
     const followUp = req.followUp;
     req.followUp = undefined;
@@ -1459,9 +1656,10 @@ export class BookingDesk {
       req.stage = "details";
       const remind = !req.remindedMissing && !(result.missing.length === 1 && result.missing[0] === "airline");
       console.log(`[booking-desk] #${req.id} ${req.group}: follow-up filled in nothing, ${remind ? "reminded" : "ignored"}`);
+      this.closeUnanswered(req);
       if (remind) {
         req.remindedMissing = true;
-        await this.io.sendText(req.chatId, say("desk.still_missing", { items: result.missing.map((m) => `• ${m}`).join("\n") }));
+        await (req.by ? this.tellPrivately.bind(this, req) : this.io.sendText.bind(this.io, req.chatId))(say("desk.still_missing", { items: result.missing.map((m) => `• ${m}`).join("\n") }));
       }
       return;
     }
@@ -1472,7 +1670,7 @@ export class BookingDesk {
       this.drop(req);
       return;
     }
-    if (followUp) await this.io.sendText(req.chatId, say("desk.ack"));
+    if (followUp) await this.io.sendText(req.by?.chat ?? req.chatId, say("desk.ack"));
     if (result.status === "split") {
       await this.startParts(req, result.requests);
       return;
@@ -1484,12 +1682,13 @@ export class BookingDesk {
     if (result.status === "missing") {
       req.stage = "details";
       req.missing = result.missing;
-      await this.io.sendText(
-        req.chatId,
+      const ask =
         result.missing.length === 1 && result.missing[0] === "airline"
           ? say("desk.ask_airline")
-          : say("desk.missing", { items: result.missing.map((m) => `• ${m}`).join("\n") })
-      );
+          : say("desk.missing", { items: result.missing.map((m) => `• ${m}`).join("\n") });
+      if (req.by) await this.tellPrivately(req, ask);
+      else await this.io.sendText(req.chatId, ask);
+      this.closeUnanswered(req);
       return;
     }
     if (req.monitor && airline === "Overland") {
@@ -1538,6 +1737,7 @@ export class BookingDesk {
         req,
         `${head}\n\n${result.flights.map((f, i) => `${i + 1}. ${flightChoiceLine(f, req.chooseLeg === "return" ? (result.request.returnCabin ?? result.request.cabin) : result.request.cabin)}`).join("\n")}\n\n${say("desk.r_times_footer")}`
       );
+      this.closeUnanswered(req);
       return;
     }
     // Round trips come back here after the outbound pick: keep that pick (with its fare).
@@ -1588,11 +1788,15 @@ export class BookingDesk {
     req.stage = "cabin";
     req.offer = offer;
     await this.tell(req, text);
+    if (req.by) {
+      this.closeUnanswered(req);
+      return;
+    }
     if (req.timer) clearTimeout(req.timer);
     req.timer = setTimeout(() => {
       if (req.stage !== "cabin") return;
       this.drop(req);
-      void this.nextPart(req.chatId).catch((err) => console.error("[booking-desk] starting the next booking failed:", err));
+      void this.nextPart(convOf(req)).catch((err) => console.error("[booking-desk] starting the next booking failed:", err));
     }, OFFER_TIMEOUT_MS);
   }
 
@@ -1612,7 +1816,7 @@ export class BookingDesk {
     const legs = picks.map((p) => ({ origin: p.details.origin!, destination: p.details.destination!, date: p.details.date!, time: p.flight.departureTime }));
     const whole: DeskRequest = { ...req, id: this.nextId++, part: undefined, byLeg: undefined, joined: undefined, stage: "reading", details: { ...first.details, legs }, flight: first.flight, returnFlight: null, timer: null };
     console.log(`[booking-desk] #${whole.id} ${req.group}: multi-city, one booking (${legs.map((l) => `${l.origin}-${l.destination} ${l.date} ${l.time}`).join(", ")})`);
-    this.byChat.set(req.chatId, whole);
+    this.byChat.set(convOf(req), whole);
     await this.askControlRoom(whole);
   }
 
@@ -2305,6 +2509,7 @@ export class BookingDesk {
         continue;
       }
       if (job.status === "SUCCESS" && job.result) {
+        if (order) order.booked = true;
         // Screenshot caption: the price alone ("153,000"), then the
         // reminder in bold. The PNR follows alone in its own message, easy to
         // copy (TDIS, 2026-12-19).
@@ -2567,7 +2772,7 @@ export class BookingDesk {
 
   private finish(req: DeskRequest): void {
     req.stage = "done";
-    if (this.byChat.get(req.chatId) === req) this.byChat.delete(req.chatId);
+    if (this.byChat.get(convOf(req)) === req) this.byChat.delete(convOf(req));
     // A login may have come free for a waiting request.
     if (this.poolQueue.length > 0) void this.drainPool().catch((err) => console.error("[login-pool] drain failed:", err));
   }
@@ -2577,7 +2782,8 @@ export class BookingDesk {
     if (req.joined && !req.joined.group.picks[req.joined.index] && !req.joined.group.failed) {
       req.joined.group.failed = true;
       const airline = AIRLINE_NAMES[req.details?.airline ?? ""] ?? req.details?.airline ?? "";
-      void this.io.sendText(req.chatId, say("desk.multi_city_stopped", { airline })).catch(() => {});
+      const text = say("desk.multi_city_stopped", { airline });
+      void (req.by ? this.tellPrivately(req, text) : this.io.sendText(req.chatId, text)).catch(() => {});
     }
     if (req.timer) clearTimeout(req.timer);
     req.timer = null;
@@ -2624,7 +2830,7 @@ export class BookingDesk {
   private async reset(msg: DeskMessage): Promise<void> {
     // A failure is out of date once a newer request was sent in its group:
     // reset once brought back a morning request after a new B (TDIS, 2026-12-21).
-    const fresh = this.failures.filter((f) => Date.now() - f.at < RESET_WINDOW_MS && (this.latestInChat.get(f.req.chatId) ?? 0) <= f.req.id);
+    const fresh = this.failures.filter((f) => Date.now() - f.at < RESET_WINDOW_MS && (this.latestInChat.get(convOf(f.req)) ?? 0) <= f.req.id);
     // Replying to the failure message picks that one; otherwise the latest.
     const quoted = msg.quoted?.text ?? "";
     const pick = (quoted && [...fresh].reverse().find((f) => quoted.includes(f.req.group))) || fresh.at(-1);
@@ -2637,7 +2843,7 @@ export class BookingDesk {
     if (!pick.login) {
       // Failed while being read: read again.
       const again: DeskRequest = { ...old, id: this.nextId++, timer: null, reminders: 0, followUp: undefined };
-      this.byChat.set(again.chatId, again);
+      this.byChat.set(convOf(again), again);
       console.log(`[booking-desk] reset: #${old.id} ${old.group} read again as #${again.id}`);
       await this.toControlRoom(say("desk.reset_reading", { group: again.group }));
       await this.read(again);
@@ -2648,8 +2854,8 @@ export class BookingDesk {
     const loginAirline = old.usf ? "UNITED_USF" : airline;
     await this.api.forgetSessions?.({ userId: login.userId, airline: loginAirline }).catch((err) => console.warn("[booking-desk] forget sessions failed:", err));
     const req: DeskRequest = { ...old, id: this.nextId++, timer: null, reminders: 0, stage: "booking", watch: undefined };
-    const current = this.byChat.get(req.chatId);
-    if (!current || current.stage === "done") this.byChat.set(req.chatId, req);
+    const current = this.byChat.get(convOf(req));
+    if (!current || current.stage === "done") this.byChat.set(convOf(req), req);
     console.log(`[booking-desk] reset: #${old.id} ${old.group} again as #${req.id} with ${login.name}'s login`);
     await this.toControlRoom(say("desk.reset_again", { airline: AIRLINE_NAMES[airline] ?? airline, group: req.group, login: login.name }));
     await this.runWith(req, login, false);
