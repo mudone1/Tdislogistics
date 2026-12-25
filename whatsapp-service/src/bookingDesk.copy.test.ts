@@ -4,6 +4,7 @@ import { BookingDesk, isCopyCommand, mayBeRequest, type DeskApi, type DeskMessag
 const GROUP = "dons@g.us";
 const OTHER = "other@g.us";
 const ROOM = "room@g.us";
+const LID = "77@lid"; // where private messages go
 const STAFF = "2348030000001@s.whatsapp.net";
 const REQUEST = "United Abuja to Lagos 2 Jan 7am\nMr John Okafor";
 const details = {
@@ -19,7 +20,7 @@ const choose: ReadResult = {
 
 function setup(results: ReadResult[]) {
   const sent: { chatId: string; text: string }[] = [];
-  const state = { status: "SUCCESS", privateFails: false };
+  const state = { status: "SUCCESS", privateFails: false, refuses: "" };
   const api = {
     read: vi.fn(async () => results.shift()!),
     logins: vi.fn(async () => [{ userId: "u1", name: "Florence" }]),
@@ -32,7 +33,7 @@ function setup(results: ReadResult[]) {
     api as unknown as DeskApi,
     {
       sendText: async (chatId, text) => {
-        if (state.privateFails && !chatId.endsWith("@g.us")) throw new Error("not on WhatsApp");
+        if (chatId === state.refuses || (state.privateFails && !chatId.endsWith("@g.us"))) throw new Error("not on WhatsApp");
         sent.push({ chatId, text });
       },
       sendImage: async (chatId, _b, caption) => void sent.push({ chatId, text: caption ?? "" }),
@@ -42,10 +43,10 @@ function setup(results: ReadResult[]) {
   );
   let n = 0;
   const say = (text: string, over: Partial<DeskMessage> = {}) =>
-    desk.handle({ chatId: GROUP, isGroup: true, senderId: "77@lid", senderIds: [GROUP, "77@lid", STAFF], messageId: `m${++n}`, text, quoted: null, ...over });
+    desk.handle({ chatId: GROUP, isGroup: true, senderId: LID, senderIds: [GROUP, LID, STAFF], messageId: `m${++n}`, text, quoted: null, ...over });
   const copy = (id = "r1", text = REQUEST, chatId = GROUP) => say("Copy", { chatId, quoted: { messageId: id, text, senderId: "cust@lid" } });
   // The private chat can come under either id.
-  const dm = (text: string, quoted?: string, chatId = "77@lid") =>
+  const dm = (text: string, quoted?: string, chatId = LID) =>
     say(text, { chatId, isGroup: false, senderId: chatId, senderIds: [chatId], quoted: quoted ? { messageId: "q", text: quoted } : null });
   const to = (chatId: string) => sent.filter((m) => m.chatId === chatId).map((m) => m.text);
   return { api, sent, state, say, copy, dm, to };
@@ -93,7 +94,7 @@ describe('"copy" replying to a request (TDIS, 2026-12-25)', () => {
     const s = setup([missing("airline", "title (Mr/Mrs/Ms/Miss) for John Okafor"), ready]);
     await s.copy();
     expect(s.to(GROUP)).toEqual([]);
-    expect(s.to(STAFF)[0]).toMatch(/^\*Request 1 — Don's group\*\nMr John Okafor, ABV to LOS, 2 Jan 2099\n\nPlease send:/);
+    expect(s.to(LID)[0]).toMatch(/^\*Request 1 — Don's group\*\nMr John Okafor, ABV to LOS, 2 Jan 2099\n\nPlease send:/);
     // The customer writing in the group isn't an answer.
     expect(await s.say("United, Mr John Okafor", { senderId: "cust@lid", senderIds: ["cust@lid"] })).toBe(false);
     await s.dm("united mr");
@@ -123,15 +124,15 @@ describe('"copy" replying to a request (TDIS, 2026-12-25)', () => {
     const s = setup([choose, choose]);
     await s.copy("r1");
     await s.copy("r2", REQUEST, OTHER);
-    const [, second] = s.to(STAFF);
+    const [, second] = s.to(LID);
     await s.dm("1");
-    expect(s.to("77@lid").at(-1)).toContain("2 requests are waiting for your answer");
+    expect(s.to(LID).at(-1)).toContain("2 requests are waiting for your answer");
     expect(s.api.book).not.toHaveBeenCalled();
     await s.dm("1", second);
     expect(s.api.book).toHaveBeenCalledTimes(1);
     expect(s.api.book).toHaveBeenCalledWith(expect.objectContaining({ sessionKey: `whatsapp:${OTHER}` }));
     await s.dm("1", second); // answered already
-    expect(s.to("77@lid").at(-1)).toBe("That request is no longer waiting for an answer.");
+    expect(s.to(LID).at(-1)).toBe("That request is no longer waiting for an answer.");
     expect(s.api.book).toHaveBeenCalledTimes(1);
   });
 
@@ -183,7 +184,7 @@ describe('"copy" replying to a request (TDIS, 2026-12-25)', () => {
     const s = setup([choose, ready]);
     await s.copy();
     await vi.advanceTimersByTimeAsync(61 * 60_000);
-    expect(s.to(STAFF).at(-1)).toContain("Closed: no answer for an hour");
+    expect(s.to(LID).at(-1)).toContain("Closed: no answer for an hour");
     expect(await s.dm("1")).toBe(false);
     await s.copy();
     expect(s.api.book).toHaveBeenCalledTimes(1);
@@ -193,12 +194,22 @@ describe('"copy" replying to a request (TDIS, 2026-12-25)', () => {
     const s = setup([{ status: "none", request: details }]);
     await s.copy();
     expect(s.to(GROUP)).toEqual([]);
-    expect(s.to(STAFF)[0]).toContain("No United");
+    expect(s.to(LID)[0]).toContain("No United");
     const f = setup([choose]);
     f.state.privateFails = true;
     await f.copy();
     expect(f.to(ROOM)[0]).toContain("I couldn't message the person");
     expect(f.to(GROUP)).toEqual([]);
+  });
+
+  it("one of their ids refused: the other is used, and nobody else is told", async () => {
+    const s = setup([choose]);
+    s.state.refuses = LID;
+    await s.copy();
+    expect(s.to(STAFF)[0]).toContain("Request 1");
+    expect(s.to(ROOM)).toEqual([]);
+    expect(await s.dm("1", undefined, STAFF)).toBe(true);
+    expect(s.api.book).toHaveBeenCalledTimes(1);
   });
 
   it("other commands in the private chat are not answers", async () => {

@@ -1109,12 +1109,17 @@ export class BookingDesk {
     const d = req.details;
     const about = d ? [passengerLine(d), d.origin && d.destination ? `${d.origin} to ${d.destination}` : "", d.date ? shortDate(d.date) : "", req.part && !req.byLeg ? cabinLabel(d.cabin) : ""].filter(Boolean).join(", ") : "";
     const full = `*${this.copyHead(req)}*\n${about ? `${about}\n` : ""}\n${text}`;
-    try {
-      await this.io.sendText(req.by!.chat, full);
-    } catch (err) {
-      console.error(`[booking-desk] #${req.id}: private message failed:`, err);
-      await this.toControlRoom(`⚠️ I couldn't message the person who replied "copy" privately. Please follow this up:\n\n${full}`);
+    const by = req.by!;
+    for (const chat of [by.chat, ...by.ids.filter((id) => id !== by.chat)]) {
+      try {
+        await this.io.sendText(chat, full);
+        by.chat = chat; // the one that works is used from now on
+        return;
+      } catch (err) {
+        console.error(`[booking-desk] #${req.id}: private message failed (${chat.split("@")[1]}): ${errorText(err)}`);
+      }
     }
+    await this.toControlRoom(`⚠️ I couldn't message the person who replied "copy" privately. Please follow this up:\n\n${full}`);
   }
 
   /** A private question nobody answers in an hour is closed, and they are told. */
@@ -1146,7 +1151,8 @@ export class BookingDesk {
       return true;
     }
     const ids = personIds([msg.senderId, ...msg.senderIds]);
-    const by: CopyBy = { chat: ids.find((i) => i.endsWith("@s.whatsapp.net")) ?? plainId(msg.senderId), ids };
+    // Their @lid first: WhatsApp refused the phone number ("bad-request", 2026-12-25).
+    const by: CopyBy = { chat: ids.find((i) => i.endsWith("@lid")) ?? plainId(msg.senderId), ids };
     this.copying.add(id);
     try {
       return await this.startFromReply({ ...msg, text: "B" }, false, by, true);
