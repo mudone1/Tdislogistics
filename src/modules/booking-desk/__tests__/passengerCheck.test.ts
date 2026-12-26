@@ -59,3 +59,17 @@ describe("nothing is asked when everyone was read", () => {
     expect(passengerGap("5 pax", [])).toBeNull();
   });
 });
+
+describe("a date on its own line is not a passenger (TDIS, 2026-12-26)", () => {
+  const mary = [{ firstName: "Mary", lastName: "ULO" }];
+  it("the request that was asked about twice", () => {
+    expect(passengerGap("Abuja Lagos\n6:30pm\n Mrs Mary ULO\n27th Dec\n08039182596\nmary@example.com\nAirpeace", mary)).toBeNull();
+  });
+  it.each(["27th Dec", "27th December", "27 Dec", "27 Dec Sunday", "Sunday 27th Dec", "1st of January", "2nd Jan, Saturday", "27TH DEC 2026", "3rd May", "27th Dec evening", "30kg extra luggage", "Sun Dec 27"])("%s", (line) => {
+    expect(passengerGap(`Mrs Mary ULO\n${line}\nAirpeace`, mary)).toBeNull();
+    expect(passengerGap(`${line}\nMrs Mary ULO`, mary)).toBeNull();
+  });
+  it.each(["Sunday Okafor", "2. May Johnson", "3 June Adeyemi", "Augusta Obi"])("%s is still a passenger", (line) => {
+    expect(passengerGap(`Mrs Mary ULO\n${line}`, mary)).toContain("the message also has");
+  });
+});

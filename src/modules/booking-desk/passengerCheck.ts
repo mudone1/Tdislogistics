@@ -28,6 +28,10 @@ const NOT_NAMES = new Set(
 );
 for (const name of Object.keys(AIRPORT_ALIASES)) for (const w of name.toLowerCase().split(/[^a-z]+/)) if (w.length > 1) NOT_NAMES.add(w);
 
+/** A line that is only a date, its numbers aside. Sunday, May and June are names too, so they count only when nothing else is there. */
+const DATE_ONLY =
+  /^(?:[\s\d.,/()*_-]|(?:st|nd|rd|th|of|jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?|mon(?:day)?|tue(?:s|sday)?|wed(?:nesday)?|thur?s?(?:day)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?)(?![\p{L}]))+$/iu;
+
 const wordsOf = (s: string) => s.toLowerCase().split(/[^\p{L}'-]+/u).filter((w) => w.length > 1);
 
 /** The same word, one slip of the pen allowed in a longer one. */
@@ -59,6 +63,8 @@ function leadingName(text: string): string[] {
 
 /** The names on a line that is nothing but names ("3. Faith Omosogie", "John Okafor, Mary Obi"), else none. */
 function plainNames(line: string): string[][] {
+  // "27th Dec" lost its number below and "th Dec" was asked about as a passenger (TDIS, 2026-12-26).
+  if (DATE_ONLY.test(line) || /^\s*\d+(?:st|nd|rd|th|kgs?)(?![\p{L}])/iu.test(line)) return [];
   const text = line
     .replace(/^\s*b\s+/i, "")
     .replace(/^[\s\d.):*•_-]+/, "")
