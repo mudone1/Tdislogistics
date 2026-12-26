@@ -218,10 +218,13 @@ export async function readBookingRequest(text: string): Promise<BookingRequest> 
     }))
     .filter((p) => p.firstName || p.lastName);
   const code = (v: unknown) => (typeof v === "string" && /^[A-Za-z]{3}$/.test(v.trim()) ? v.trim().toUpperCase() : null);
-  const date = typeof ai.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(ai.date) ? ai.date : plain.date;
+  const date = comingDate(typeof ai.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(ai.date) ? ai.date : plain.date, text, today);
   const timeParsed = parseClockTime(typeof ai.time === "string" ? ai.time : null);
-  const returnDate =
-    typeof ai.returnDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(ai.returnDate) ? ai.returnDate : plain.isRoundTrip ? plain.returnDate : null;
+  const returnDate = comingDate(
+    typeof ai.returnDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(ai.returnDate) ? ai.returnDate : plain.isRoundTrip ? plain.returnDate : null,
+    text,
+    today
+  );
   const returnTimeParsed = returnDate ? parseClockTime(typeof ai.returnTime === "string" ? ai.returnTime : null) : null;
   const phoneRaw = typeof ai.phone === "string" && ai.phone.trim() ? ai.phone : findPhoneInText(text);
   const emailRaw = typeof ai.email === "string" && EMAIL_SEARCH_RE.test(ai.email) ? ai.email : (EMAIL_SEARCH_RE.exec(text)?.[0] ?? null);
@@ -498,6 +501,17 @@ function airlineFromText(text: string): DeskAirline | null {
 export function cleanEmail(raw: string): string {
   const found = /[A-Za-z0-9_%+'-][A-Za-z0-9._%+'-]*@(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,}/.exec(raw)?.[0] ?? raw;
   return found.trim().toLowerCase();
+}
+
+/**
+ * "3 Jan" sent on 26 December is next week, not last January: a passed date
+ * whose year isn't written moves to its next year, when that is within six
+ * months. "21 Dec" sent on 26 December stays passed, and is asked about.
+ */
+export function comingDate(date: string | null, text: string, today = lagosToday()): string | null {
+  if (!date || date >= today || text.includes(date.slice(0, 4))) return date;
+  const next = `${Number(today.slice(0, 4)) + (date.slice(5) < today.slice(5) ? 1 : 0)}${date.slice(4)}`;
+  return next <= addDays(today, 180) ? next : date;
 }
 
 /** What still has to come from the customer before the control room is asked. */

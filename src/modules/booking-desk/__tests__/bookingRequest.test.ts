@@ -3,7 +3,17 @@ import { describe, it, expect, jest } from "@jest/globals";
 jest.mock("@/modules/travel-assistant/ai/llmClient", () => ({ jsonCompletion: jest.fn() }));
 jest.mock("@/lib/prisma", () => ({ prisma: {} }));
 
-import { cleanEmail, matchFlightTime, missingDetails, parseClockTime, to12h, type BookingRequest, fixRepeatedSurname, honorificIntoName, sharedSurname } from "../bookingRequest";
+import { cleanEmail, comingDate, matchFlightTime, missingDetails, parseClockTime, to12h, type BookingRequest, fixRepeatedSurname, honorificIntoName, sharedSurname } from "../bookingRequest";
+
+describe("comingDate (TDIS, 2026-12-26)", () => {
+  it.each([
+    ["2026-01-03", "3 Jan", "2027-01-03"],
+    ["2025-12-28", "28 Dec", "2026-12-28"],
+    ["2026-12-21", "21 Dec", "2026-12-21"], // five days ago: asked about
+    ["2026-01-03", "3 Jan 2026", "2026-01-03"], // the year is written
+    ["2026-12-28", "28 Dec", "2026-12-28"],
+  ])("%s from %s is %s", (read, text, want) => expect(comingDate(read, text, "2026-12-26")).toBe(want));
+});
 
 describe("cleanEmail (Air Peace refused \"name@gmail.com.\", TDIS, 2026-12-26)", () => {
   it.each([

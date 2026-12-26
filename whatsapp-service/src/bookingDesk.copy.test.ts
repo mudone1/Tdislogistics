@@ -71,6 +71,30 @@ describe('"copy" replying to a request (TDIS, 2026-12-25)', () => {
     expect(s.sent.length).toBe(2);
   });
 
+  it("a passed date: the new one replaces it, never added under the old one", async () => {
+    const s = setup([missing("travel date (the date given has passed)"), ready]);
+    await s.copy();
+    expect(s.to(LID)[0]).toContain("has passed");
+    await s.dm("28 Dec");
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(s.api.read.mock.calls[1]).toEqual([REQUEST, undefined, undefined, "28 Dec"]);
+    expect(s.api.book).toHaveBeenCalledTimes(1);
+  });
+
+  it("copy again while waiting for the answer: started afresh with the message as it is now, and booked once", async () => {
+    const s = setup([missing("travel date (the date given has passed)"), missing("phone number"), ready]);
+    await s.copy();
+    const edited = REQUEST.replace("2 Jan", "5 Jan");
+    await s.copy("r1", edited);
+    expect((s.api.read.mock.calls[1] as unknown[])[0]).toBe(edited);
+    expect(s.to(LID)).toHaveLength(2);
+    await s.dm("08031234567");
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(s.api.book).toHaveBeenCalledTimes(1);
+    expect(await s.copy("r1", edited)).toBe(true); // booked: only talk now
+    expect(s.api.read).toHaveBeenCalledTimes(3);
+  });
+
   it("copy on its own, or on something that isn't a request: nothing read, nothing said", async () => {
     const s = setup([]);
     expect(await s.say("copy")).toBe(false);

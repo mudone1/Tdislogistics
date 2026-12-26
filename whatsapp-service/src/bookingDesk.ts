@@ -1229,12 +1229,18 @@ export class BookingDesk {
     const id = msg.quoted?.messageId;
     if (!msg.isGroup || !id || !this.controlRoom.get() || msg.chatId === this.controlRoom.get()) return false;
     if (!mayBeRequest(msg.quoted!.text)) return false;
+    const ids = personIds([msg.senderId, ...msg.senderIds]);
+    // Only waiting for this person's answer: "copy" again starts it afresh, and asks again (TDIS, 2026-12-26).
+    const waiting = [...this.byChat.values()].find((r) => r.by && r.order?.ids.has(id) && ["details", "choose", "cabin"].includes(r.stage) && r.by.ids.some((i) => ids.includes(i)));
+    if (waiting && !waiting.joined && !this.copying.has(id) && !this.parts.has(convOf(waiting))) {
+      console.log(`[booking-desk] copy again in ${msg.chatId}: #${waiting.id} was waiting for an answer, started afresh`);
+      this.forgetCopy(waiting);
+    }
     // Being booked, booked, or failed and with the control room: a second "copy" is only talk.
     if (this.copying.has(id) || (this.orders.get(id) ?? []).some((o) => this.stillCounts(o))) {
       console.log(`[booking-desk] copy in ${msg.chatId}: that request is taken already`);
       return true;
     }
-    const ids = personIds([msg.senderId, ...msg.senderIds]);
     // Their @lid first: WhatsApp refused the phone number ("bad-request", 2026-12-25).
     const by: CopyBy = { chat: ids.find((i) => i.endsWith("@lid")) ?? plainId(msg.senderId), ids };
     this.copying.add(id);
@@ -1469,7 +1475,9 @@ export class BookingDesk {
       open.followUp = { text: open.text, ...(open.changes ? { changes: open.changes } : {}), answers: open.answers };
       open.asked ??= { text: open.text, changes: open.changes };
       open.answers = [...(open.answers ?? []), msg.text.trim()];
-      if (open.changes) open.changes = `${open.changes}\n${msg.text.trim()}`;
+      // A date to replace, not to add to: under the old one, the old one could be read again (TDIS, 2026-12-26).
+      if (open.missing?.some((m) => /has passed|before the departure/.test(m))) open.changes = [open.changes, msg.text.trim()].filter(Boolean).join(CHANGE_SEPARATOR);
+      else if (open.changes) open.changes = `${open.changes}\n${msg.text.trim()}`;
       else open.text = `${open.text}\n${msg.text.trim()}`;
       await this.read(open);
       return true;
