@@ -76,16 +76,26 @@ const letters = (s: string, upper: number, lower: number, digit: number) =>
     : c
   ).join("");
 const heading = (s: string) => letters(s, 0x1d5d4, 0x1d5ee, 0x1d7ec);
-const handwriting = (s: string) => letters(s, 0x1d4d0, 0x1d4ea, 0x1d7ce);
+// Slanted, not handwriting: that was unreadable on phones (TDIS, 2026-12-26).
+const slanted = (s: string) => letters(s, 0x1d608, 0x1d622, 0x1d7e2);
+/** Handwriting letters (an older write-up copied back) as ordinary ones. */
+const unhandwritten = (s: string) =>
+  Array.from(s, (c) => {
+    const n = c.codePointAt(0)!;
+    if (n >= 0x1d4d0 && n < 0x1d4ea) return String.fromCharCode(65 + n - 0x1d4d0);
+    if (n >= 0x1d4ea && n < 0x1d504) return String.fromCharCode(97 + n - 0x1d4ea);
+    if (n >= 0x1d7ce && n < 0x1d7d8) return String.fromCharCode(48 + n - 0x1d7ce);
+    return c;
+  }).join("");
 
-/** What staff typed in ordinary letters takes the write-up's lettering: a line in capitals is a heading, the rest handwriting. Links stay as they are. */
+/** What staff typed in ordinary letters takes the write-up's lettering: a line in capitals is a heading, the rest slanted. Links stay as they are. */
 export function inNewsLettering(text: string): string {
-  return text
+  return unhandwritten(text)
     .trim()
     .split("\n")
     .map((line) => {
-      const isHeading = /[\u{1D5D4}-\u{1D607}]/u.test(line) || (/[A-Z]{2}/.test(line) && !/[a-z\u{1D4D0}-\u{1D503}]/u.test(line));
-      const style = isHeading ? heading : handwriting;
+      const isHeading = /[\u{1D5D4}-\u{1D607}]/u.test(line) || (/[A-Z]{2}/.test(line) && !/[a-z\u{1D608}-\u{1D63B}]/u.test(line));
+      const style = isHeading ? heading : slanted;
       return line.split(/(https?:\/\/\S+|\bwww\.\S+)/).map((part, i) => (i % 2 ? part : style(part))).join("");
     })
     .join("\n");

@@ -122,7 +122,8 @@ describe("partner news", () => {
 
   it("puts ordinary letters into the write-up's lettering", () => {
     const t = inNewsLettering("BIG NEWS 1\nHello 2 https://a.example/Ab");
-    expect(t).toBe("𝗕𝗜𝗚 𝗡𝗘𝗪𝗦 𝟭\n𝓗𝓮𝓵𝓵𝓸 𝟐 https://a.example/Ab");
+    expect(t).toBe("𝗕𝗜𝗚 𝗡𝗘𝗪𝗦 𝟭\n𝘏𝘦𝘭𝘭𝘰 𝟤 https://a.example/Ab");
+    expect(inNewsLettering("𝓗𝓮𝓵𝓵𝓸 𝟐")).toBe("𝘏𝘦𝘭𝘭𝘰 𝟤"); // an older write-up copied back
     expect(inNewsLettering(t)).toBe(t);
   });
 });
