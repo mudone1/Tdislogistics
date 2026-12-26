@@ -9,10 +9,9 @@ const RUNNING_MS = 20 * 60_000;
 export async function findRebook(pnrRaw: string, now = new Date()): Promise<RebookAnswer> {
   const pnr = pnrRaw.trim().toUpperCase();
   const job = await prisma.bookingJob.findFirst({ where: { pnr, status: "SUCCESS" }, orderBy: { createdAt: "desc" }, omit: { screenshot: true, pdf: true } });
-  if (!job) return { status: "no", reason: "not_found" };
   // Asked twice, or rebooked already on a new PNR that is still valid: never two bookings for one trip.
   const again = await prisma.bookingJob.findMany({
-    where: { legs: { array_contains: [{ rebookOf: pnr }] }, status: { in: ["PENDING", "RUNNING", "SUCCESS"] }, createdAt: { gt: job.createdAt } },
+    where: { legs: { array_contains: [{ rebookOf: pnr }] }, status: { in: ["PENDING", "RUNNING", "SUCCESS"] }, createdAt: { gt: job?.createdAt ?? new Date(now.getTime() - 14 * 86_400_000) } },
     orderBy: { createdAt: "desc" },
     select: { status: true, ticketStatus: true, holdExpiresAt: true, createdAt: true },
   });
@@ -21,5 +20,6 @@ export async function findRebook(pnrRaw: string, now = new Date()): Promise<Rebo
   if (done.some((j) => j.ticketStatus === "ISSUED")) return { status: "no", reason: "issued" };
   const valid = done.find((j) => (timeLimitAt(j.holdExpiresAt)?.getTime() ?? 0) > now.getTime());
   if (valid) return { status: "valid", until: valid.holdExpiresAt! };
-  return rebookAnswer(job, now);
+  // Not the bot's own: the desk reads the PNR itself (rebookByHand.ts).
+  return job ? rebookAnswer(job, now) : { status: "no", reason: "not_found" };
 }

@@ -9,6 +9,7 @@ import { cabinsIn } from "../../src/modules/booking-desk/cabinSections";
 import { splitLegs } from "../../src/modules/booking-desk/legSections";
 import { timeLimitAt, timeLimitLabel } from "../../src/modules/booking-desk/holdTimeLimit";
 import { readRebookStop } from "../../src/modules/travel-assistant/booking/rebookErrors";
+import { canReadPnr, cabinOf, eachFlightOnce, handRequest, onTicket, type Cabin, type PnrOnSite } from "../../src/modules/booking-desk/rebookByHand";
 import { resolveTemplate } from "../../src/modules/whatsapp-ops/templates/catalog";
 import { AIRLINE_EMAIL_CONFIG, ALWAYS_COPY } from "../../src/modules/email-management/config/airlineEmailConfig";
 import { dailyReportMessage, isDailyReportCommand, readReportDay, type DailyReportResult } from "./dailyReport";
@@ -146,6 +147,9 @@ export function stillValid(until: string | null, now = Date.now()): string {
   return say("desk.rebook_still_valid", { time: label, left });
 }
 
+/** The flight as it was on the ticket. */
+const sameFlight = (time: string | null | undefined): DeskFlight => ({ departureTime: time ?? "", label: time ? label12h(time) : "the same flight" });
+
 /** "3 pax", "only 3 passengers": answers the bot's question about how many are travelling. */
 const isPaxCount = (text: string) => /^\D{0,20}\d{1,2}\s*(?:pax|passengers?|persons?|people)\b/i.test(text.trim());
 
@@ -211,9 +215,11 @@ export interface DeskApi {
   /** Overland: who handles its security check, and the day's bookings (TDIS, 2026-12-24). */
   verification?(input: { action: "claim" | "release" | "status"; code?: string; staff?: { id: string; name: string } }): Promise<OverlandDesk>;
   logins(airline: string): Promise<DeskLogin[]>;
-  book(input: { request: DeskRequestDetails; departureTime: string; returnTime?: string; userId: string; sessionKey: string; createdBy: string; groupName?: string; rebook?: { pnr: string; samePnr: boolean; more?: boolean } }): Promise<{ jobId: string; status: string; error?: string }>;
+  book(input: { request: DeskRequestDetails; departureTime: string; returnTime?: string; userId: string; sessionKey: string; createdBy: string; groupName?: string; rebook?: { pnr: string; samePnr: boolean; more?: boolean; byHand?: boolean } }): Promise<{ jobId: string; status: string; error?: string }>;
   /** "rebook": what the bot saved for this PNR. */
   rebookOf?(pnr: string): Promise<RebookLookup>;
+  /** "rebook" on a ticket staff booked by hand: who is on the PNR, contacts and flights, read on the airline's site. */
+  pnrOnSite?(input: { userId: string; airline: string; pnr: string }): Promise<PnrOnSite>;
   /** Stops a booking the airline hasn't been asked for yet; false: too late, it goes on. */
   cancel?(jobId: string): Promise<boolean>;
   job(jobId: string): Promise<DeskJob>;
@@ -330,7 +336,11 @@ interface DeskRequest {
   watch?: Watch; // a seat opened on this watch: this is its booking
   usf?: boolean; // "B USF ...": United on the USF login (TDIS, 2026-12-17)
   // "rebook" on an expired ticket (TDIS, 2026-12-26): its PNR, whether the flight goes back on it, and its old price.
-  rebook?: { pnr: string; samePnr: boolean; oldTotal: number | null };
+  rebook?: { pnr: string; samePnr: boolean; oldTotal: number | null; byHand?: boolean };
+  // The same on a ticket staff booked by hand (TDIS, 2026-12-26): its PNR is read
+  // with the picked login first, then it goes on as any rebook on that login.
+  byHand?: { pnr: string; ticket: TicketRead; cabin: Cabin | null };
+  picked?: DeskLogin; // the login that read the PNR: not asked for again
   saved?: DeskRequestDetails; // rebook: the saved booking, searched as it is (nothing is read from text)
   pnr: string | null; // open and reschedule
   change?: RescheduleChange; // reschedule only
@@ -499,7 +509,8 @@ export interface TicketRead {
   pnr: string;
   airline: string | null;
   surnames?: string[];
-  flights: { from: string; to: string; date: string | null; time: string | null }[];
+  flights: { from: string; to: string; date: string | null; time: string | null; cls?: string; baggageKg?: number }[];
+  amount?: number | null;
 }
 
 /** Between the changes of a request replied to more than once; the site applies them in order. */
@@ -660,10 +671,16 @@ export function isOpenTicketTrigger(text: string): boolean {
 const REBOOK_FILLER = /^(?:it|this|that|again|the|ticket|tkt|pnr|booking|pls|plz|please|boss|sir|ma|for|me|us)$/i;
 // "Reinstate" is the same command (TDIS, 2026-12-26).
 const REBOOK_WORD = /^\s*re[\s-]?(?:book|instate)\b/i;
-const rebookWords = (text: string) => (REBOOK_WORD.test(text) ? text.replace(REBOOK_WORD, "").split(/[\s:,.!-]+/).filter((w) => w && !REBOOK_FILLER.test(w)) : null);
+// "rebook business": the cabin, asked for when the ticket doesn't show it.
+const REBOOK_CABIN = /\b(?:(economy|premium|business)(?:\s+class)?|(first)\s+class)\b/i;
+export const rebookCabin = (text: string): Cabin | null => {
+  const m = REBOOK_CABIN.exec(text);
+  return m ? ((m[1] ?? m[2])!.toUpperCase() as Cabin) : null;
+};
+const rebookWords = (text: string) => (REBOOK_WORD.test(text) ? text.replace(REBOOK_WORD, "").replace(REBOOK_CABIN, "").split(/[\s:,.!-]+/).filter((w) => w && !REBOOK_FILLER.test(w)) : null);
 const isPnrWord = (w: string) => /^[A-Za-z0-9]{6}$/.test(w) && /[A-Za-z]/.test(w) && (/\d/.test(w) || w === w.toUpperCase());
 
-/** "rebook", "Rebook 1CCHPL", "rebook this ticket please". Never a sentence with anything else in it. */
+/** "rebook", "Rebook 1ABCD2", "rebook business", "rebook this ticket please". Never a sentence with anything else in it. */
 export function isRebookTrigger(text: string): boolean {
   const words = rebookWords(text);
   return !!words && (words.length === 0 || (words.length === 1 && isPnrWord(words[0]!)));
@@ -1910,6 +1927,16 @@ export class BookingDesk {
       return `🔁 ${AIRLINE_NAMES[req.details!.airline ?? ""] ?? req.details!.airline} rescheduling — ${req.group}\nChange to: ${to}`;
     }
     const d = req.details!;
+    if (req.byHand && !req.saved) {
+      const leg = (from: string | null, to: string | null, date: string | null | undefined, time: string | null | undefined) => `${from} → ${to} · ${formatDate(date ?? null)}${time ? ` · ${label12h(time)}` : ""}`;
+      return [
+        `🔁 ${AIRLINE_NAMES[d.airline ?? ""] ?? d.airline} rebook request — ${req.group}`,
+        `Expired PNR: ${req.byHand.pnr} (booked by hand)`,
+        ...(d.origin ? [leg(d.origin, d.destination, d.date, d.time)] : []),
+        ...(d.returnDate ? [`${leg(d.destination, d.origin, d.returnDate, d.returnTime)} (return)`] : []),
+        ...(req.byHand.ticket.surnames?.length ? [[...new Set(req.byHand.ticket.surnames)].join(", ")] : []),
+      ].join("\n");
+    }
     const airline = req.usf ? "United USF" : AIRLINE_NAMES[d.airline ?? ""] ?? d.airline;
     const anyTime = (t: string | null | undefined) => (req.monitor ? (t ? label12h(t) : "any time") : "");
     return [
@@ -1939,6 +1966,12 @@ export class BookingDesk {
     }
     const airline = req.details!.airline!;
     req.second = false;
+    if (req.picked) {
+      const login = req.picked; // picked already, to read the PNR
+      req.picked = undefined;
+      await this.runWith(req, login, false);
+      return;
+    }
     try {
       req.logins = await this.api.logins(req.usf ? "UNITED_USF" : airline);
     } catch (err) {
@@ -2163,6 +2196,21 @@ export class BookingDesk {
     console.log(`[booking-desk] #${req.id} ${req.group}: ${req.kind} with ${login.name}'s login${announce ? "" : " (the only one, no approval asked)"}`);
 
     this.busyLogins.set(busyKey, busy + 1);
+    if (req.byHand && !req.saved) {
+      void this.readByHand(req, login)
+        .catch((err) => {
+          console.error(`[booking-desk] #${req.id} reading ${req.byHand!.pnr} failed:`, err);
+          return false;
+        })
+        .then(async (ok) => {
+          this.release(busyKey);
+          if (!ok) this.finish(req);
+          else if (req.rebook!.samePnr) await this.askControlRoom(req);
+          else await this.read(req);
+        })
+        .catch((err) => console.error(`[booking-desk] #${req.id} rebook failed:`, err));
+      return;
+    }
     void (req.kind === "open" ? this.runOpen(req, login) : req.kind === "reschedule" ? this.runReschedule(req, login) : this.bookAll(req, login)).finally(() => {
       this.release(busyKey);
       this.finish(req);
@@ -2241,6 +2289,99 @@ export class BookingDesk {
    * flight goes back on the same PNR. The others: a new booking from the saved
    * details. Not expired yet: "Ticket still valid till ...", nothing is done.
    */
+  /** "rebook" on a ticket the bot didn't book: a login is picked, then the PNR is read with it (readByHand). */
+  private async startByHand(msg: DeskMessage, group: string, pnr: string, ticket: TicketRead | null, cabin: Cabin | null): Promise<void> {
+    if (!ticket || ticket.pnr.toUpperCase() !== pnr.toUpperCase()) {
+      await this.io.sendText(msg.chatId, say("desk.rebook_need_picture", { pnr }));
+      return;
+    }
+    const airline = ticket.airline;
+    if (!canReadPnr(airline)) {
+      await this.io.sendText(msg.chatId, say("desk.rebook_not_found", { pnr }));
+      return;
+    }
+    const flights = eachFlightOnce(ticket.flights);
+    if (!cabin && (!flights.length || flights.some((f) => !cabinOf(airline, f)))) {
+      await this.io.sendText(msg.chatId, say("desk.rebook_which_cabin", { pnr }));
+      return;
+    }
+    const [out, back] = flights;
+    const previous = this.byChat.get(msg.chatId);
+    if (previous && previous.stage !== "booking" && previous.stage !== "done") this.drop(previous);
+    const req: DeskRequest = {
+      id: this.nextId++,
+      kind: "book",
+      order: this.newOrder([msg.messageId]),
+      pnr: null,
+      byHand: { pnr, ticket, cabin },
+      chatId: msg.chatId,
+      group,
+      senderId: msg.senderId,
+      sourceMessageId: msg.messageId,
+      text: msg.text,
+      stage: "reading",
+      // For the control room's question; the booking uses what the PNR says.
+      details: { airline, origin: out?.from ?? null, destination: out?.to ?? null, date: out?.date ?? null, time: out?.time ?? null, returnDate: back?.date ?? null, returnTime: back?.time ?? null, passengers: [], phone: null, email: null },
+      flights: [],
+      flight: null,
+      returnFlight: null,
+      chooseLeg: "outbound",
+      logins: [],
+      reminders: 0,
+      timer: null,
+    };
+    this.byChat.set(msg.chatId, req);
+    this.latestInChat.set(convOf(req), Math.max(this.latestInChat.get(convOf(req)) ?? 0, req.id));
+    await this.askControlRoom(req);
+  }
+
+  /** The PNR read on the airline's site. True: the request is ready and goes on; false: it ended here, and why was said. */
+  private async readByHand(req: DeskRequest, login: DeskLogin): Promise<boolean> {
+    const { pnr, ticket, cabin } = req.byHand!;
+    const airline = req.details!.airline!;
+    let site: PnrOnSite;
+    try {
+      site = await this.api.pnrOnSite!({ userId: login.userId, airline, pnr });
+    } catch (err) {
+      if (!req.order?.cancelled) await this.toControlRoom(say("desk.rebook_failed", { pnr, group: req.group, error: errorText(err) }));
+      return false;
+    }
+    if (req.order?.cancelled) return false;
+    if (site.passengers.length && ticket.surnames?.length && !onTicket(site.passengers, ticket.surnames)) {
+      await this.toControlRoom(say("desk.rebook_failed", { pnr, group: req.group, error: "the names on that PNR aren't the ones on the tagged ticket. Nothing was booked" }));
+      return false;
+    }
+    const answer = handRequest(airline, site, ticket.flights, cabin);
+    console.log(`[booking-desk] #${req.id} rebook ${pnr} (booked by hand): ${answer.status}${answer.status === "need" ? ` (${answer.missing.length} missing)` : ""}`);
+    if (answer.status !== "ready") {
+      const text =
+        answer.status === "valid"
+          ? stillValid(answer.until)
+          : answer.status === "need"
+            ? say("desk.rebook_need_details", { pnr, items: answer.missing.map((m) => `• ${m}`).join("\n") })
+            : answer.status === "cabin"
+              ? say("desk.rebook_which_cabin", { pnr })
+              : say("desk.rebook_cant", { pnr, reason: REBOOK_NO[answer.status] });
+      await this.io.sendText(req.chatId, text);
+      return false;
+    }
+    const d = answer.request;
+    req.details = d;
+    req.saved = d;
+    req.rebook = { pnr, samePnr: answer.samePnr, oldTotal: ticket.amount ?? null, byHand: true };
+    req.picked = login;
+    if (answer.samePnr) {
+      req.flight = sameFlight(d.time);
+      return true;
+    }
+    if (this.byChat.get(convOf(req)) !== req) {
+      // Its flight still has to be searched, and the chat has moved on to a newer request.
+      await this.toControlRoom(say("desk.rebook_failed", { pnr, group: req.group, error: "a newer request came in the group meanwhile. Tag the ticket and reply rebook again" }));
+      return false;
+    }
+    return true;
+  }
+
   private async startRebook(msg: DeskMessage): Promise<void> {
     let pnr = taggedPnr(msg.quoted!.text);
     if (!pnr && !msg.quotedMedia) return; // no ticket on the tagged message: people talking
@@ -2250,9 +2391,14 @@ export class BookingDesk {
     }
     const ack = this.io.sendText(msg.chatId, say("desk.ack"));
     ack.catch(() => {});
+    let ticket: TicketRead | null = null;
+    const readTicket = async () => {
+      const media = msg.quotedMedia ? await msg.quotedMedia().catch(() => null) : null;
+      return media ? await this.api.readPnr(media).catch(() => null) : null;
+    };
     if (!pnr) {
-      const media = await msg.quotedMedia!().catch(() => null);
-      pnr = (media ? await this.api.readPnr(media).catch(() => null) : null)?.pnr ?? null;
+      ticket = await readTicket();
+      pnr = ticket?.pnr ?? null;
     }
     await ack.catch(() => {});
     if (!pnr) {
@@ -2272,12 +2418,20 @@ export class BookingDesk {
       await this.io.sendText(msg.chatId, stillValid(found.until));
       return;
     }
+    const cabin = rebookCabin(msg.text);
+    if (found.status === "no" && found.reason === "not_found" && this.api.pnrOnSite) {
+      await this.startByHand(msg, group, pnr, ticket ?? (await readTicket()), cabin);
+      return;
+    }
     if (found.status === "no") {
       await this.io.sendText(msg.chatId, found.reason === "not_found" ? say("desk.rebook_not_found", { pnr }) : say("desk.rebook_cant", { pnr, reason: REBOOK_NO[found.reason] }));
       return;
     }
     const d = found.request;
-    const at = (time: string | null | undefined): DeskFlight => ({ departureTime: time ?? "", label: time ? label12h(time) : "the same flight" });
+    if (cabin && cabin !== (d.cabin ?? "ECONOMY")) {
+      await this.io.sendText(msg.chatId, say("desk.rebook_cant", { pnr, reason: `it was booked in ${(d.cabin ?? "ECONOMY").toLowerCase()}. For another cabin, reply *B* to the request` }));
+      return;
+    }
     const previous = this.byChat.get(msg.chatId);
     if (previous && previous.stage !== "booking" && previous.stage !== "done") this.drop(previous);
     const req: DeskRequest = {
@@ -2306,8 +2460,8 @@ export class BookingDesk {
     this.byChat.set(msg.chatId, req);
     // Same PNR: the flight is looked up while rebooking. Multi-city: booked as it was.
     if (found.samePnr || d.legs?.length || !this.api.check) {
-      req.flight = at(d.time);
-      req.returnFlight = d.returnDate ? at(d.returnTime) : null;
+      req.flight = sameFlight(d.time);
+      req.returnFlight = d.returnDate ? sameFlight(d.returnTime) : null;
       this.latestInChat.set(convOf(req), Math.max(this.latestInChat.get(convOf(req)) ?? 0, req.id));
       await this.askControlRoom(req);
       return;
@@ -2604,7 +2758,7 @@ export class BookingDesk {
         sessionKey: `whatsapp:${req.chatId}`,
         createdBy: `booking-desk:${login.name}`,
         groupName: req.chatId.endsWith("@g.us") ? req.group : undefined,
-        ...(req.rebook ? { rebook: { pnr: req.rebook.pnr, samePnr: req.rebook.samePnr, ...(req.partly ? { more: true } : {}) } } : {}),
+        ...(req.rebook ? { rebook: { pnr: req.rebook.pnr, samePnr: req.rebook.samePnr, ...(req.rebook.byHand ? { byHand: true } : {}), ...(req.partly ? { more: true } : {}) } } : {}),
       });
     } catch (err) {
       started = { jobId: "", status: "FAILED", error: errorText(err) };

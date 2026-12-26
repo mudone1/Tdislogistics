@@ -35,6 +35,7 @@ export async function POST(req: Request) {
         airline: ticket.airline ?? null,
         surnames: ticket.surnames ?? [],
         flights: ticket.flights ?? [],
+        amount: ticket.amount,
       });
     const recorded = await recordIssuedTicket(ticket);
     // A new issuance: that airline's balance is read again for the back

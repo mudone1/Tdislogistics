@@ -1221,7 +1221,7 @@ export const TEMPLATES: TemplateDef[] = [
     "label": "Bot how",
     "description": "The commands with examples, sent in the login (Innovation) group when someone writes \"bot how\".",
     "placeholders": [],
-    "defaultText": "*TDIS BOT COMMANDS* ✈️\n\n*1. Q = QUOTE*\nQ ABV-LOS 20 Dec\nQ United ABV-LOS 20 Dec\nQ ABV-LOS 20 Dec return 27 Dec\n\nOr reply to a customer's request with:\n• *Q*: quotes the airline in the request, or every airline if none is named\n• *Q all*: every airline and every cabin\n• *Q ValueJet*: that airline only\n• *Q 22 Dec*: same trip, new date\n\nA customer who can take any of several days gets each one:\nQ ABV-LOS today or tomorrow\nQ ABV-LOS 21st to 23rd Dec\n\n*2. B = BOOK ON HOLD*\nUnited, ValueJet, Enugu Air, XeJet, Rano Air, Air Peace, Aero, Ibom Air and Arik Air only.\n• Air Peace, Aero, Ibom and Arik: one way or return, with children and infants; not multi-city yet\n• Premium, biz or business: business class, 25kg first, then the cheapest 30kg\n• Cheapest fare too small for everyone: some booked on it, the rest on the next fare\n• *B Air Peace future fare economy LOS-ABV, Mr ...*: 10 days from today, Y only (business: J only)\n\nOne way:\nB United ABV-LOS 2 Jan 7am, Mr John Okafor, 08031234567, john@example.com\n\nReturn:\nB United ABV-LOS 2 Jan 7am, return 5 Jan 4pm, Mr John Okafor, 08031234567, john@example.com\n\nDifferent cabin each way:\nB ValueJet ABV-LOS 2 Jan business, return 9 Jan economy, Mr John Okafor, 08031234567, john@example.com\n\nPassengers in different cabins (booked separately):\nB United ABV-LOS 2 Jan 7am\nBusiness: Mr John Okafor\nEconomy: Mrs Ada Bello\n08031234567, john@example.com\n• For two airlines, write each one beside its cabin: *ValueJet business*, *United economy*\n• On United and Enugu Air, premium and business are the same: the bot books whichever is available, and the cheaper one if both are\n\nMulti-city: each journey on its own line\nB Enugu Air\nMr John Okafor\nQRW-LOS 26 Dec 12:35pm\nLOS-ABV 2 Jan 10:50am\n08031234567, john@example.com\n• Enugu Air: every journey on one booking, one PNR\n• Other airlines: one booking per journey\n• Up to 4 journeys\n\nChild or infant (ValueJet too): write the date of birth after the name, day first\nB ValueJet ABV-LOS 2 Jan 7am, Mrs Ada Okafor, Miss Amina Okafor 12/03/2020, Master David Okafor 05/06/2025, 08031234567, ada@example.com\n• Under 2 is an infant, 2 to 11 is a child\n• Each infant needs an adult\n\n• Reply *B* to a customer's message to book from it\n• To change a request, reply to it with only the change: *B 20 Dec 4pm*\n• Sent by mistake: reply *C* to the B request while it is still booking, and it is dropped quietly. If the booking is already made, the itinerary comes as usual\n\nExpired ticket:\n• Tag the ticket the bot sent and reply *rebook* or *reinstate*\n• Air Peace, Aero, Ibom, Arik and ValueJet keep the same PNR. United, Enugu Air, Rano Air and XeJet get a new PNR\n• If the price changed, the bot shows the new fare\n• If it hasn't expired, the bot says how long is left\n\nBook quietly with *copy*:\n• Reply *copy* to a customer's request in the group. It must have the passenger name, travel date and route\n• The bot says nothing in the group. It sends only the itinerary when the seat is held\n• Anything missing, or another flight time to pick, is asked in your private chat\n• *copy* on any other message does nothing\n\n*3. MB = MONITOR AND BOOK*\nFor a sold-out flight. The bot keeps checking and books on hold once a seat opens.\nMB United ABV-LOS 24 Dec 7am, Mr John Okafor, 08031234567, john@example.com\n• Or reply *MB* to the request\n• *MB list*: flights being monitored\n• *MB stop*: cancel\n\n*4. X = GET THE NAME AND PNR FROM A TICKET*\n• Reply *X* to the ticket picture\n• Or send the ticket picture or PDF with *X* as the caption\nExample reply:\nABC123\nMr. John Okafor\nID cards and passports don't need X. Just send the picture.\n\n*5. R = RESCHEDULE*\nReply to the ticket with the new date, time or route, or write it as the ticket picture's caption:\nR 20 Dec\nR JOS-ABV 20 Dec 12:20pm\nEvery airline except ValueJet (done by staff). Same class; if it is full, the next cheapest one above it.\n• Air Peace, Aero, Ibom, Arik: economy stays economy and business stays business. If that cabin is full, the bot says so\n• An amount to pay: the bot sends the payment summary and stops. It never pays\n• Nothing to pay: the control room confirms with *Y* first\n\n*6. OPEN TICKET (ValueJet only)*\nopen tkt ABC123\nOr reply *open tkt* to the ticket picture.\n\n*7. UNITED USF*\nQ USF ABV-LOS 20 Dec\nB USF ABV-LOS 2 Jan 7am, Mr John Okafor, 08031234567, john@example.com\nUSF prices go to the control room only.\n\n*8. CONTROL ROOM*\n• *1, 2, 3...*: pick a login\n• *change login*: new login for all airlines\n• *change login United*: new login for United only\n• *reset*: start a failed booking again (within 6 hours)\n• *disregard*: ignore a private chat request\n• *Y* or *N*: accept or refuse a reschedule when asked\n• *daily report 21 Dec*: Air Peace, Aero, Ibom, Arik sales to the Daily Report tab\n\n*9. LOGIN GROUP*\n• *sign out*: send this when your shift ends\n\n*10. D = DELETE*\nReply *D* to a message the bot sent, and it is deleted for everyone.\n\n*Picking a flight*\nReply with the number, or the time written any way: 7:30am, 7.30, 730\n\nStart the message with the command. Capital or small letters both work."
+    "defaultText": "*TDIS BOT COMMANDS* ✈️\n\n*1. Q = QUOTE*\nQ ABV-LOS 20 Dec\nQ United ABV-LOS 20 Dec\nQ ABV-LOS 20 Dec return 27 Dec\n\nOr reply to a customer's request with:\n• *Q*: quotes the airline in the request, or every airline if none is named\n• *Q all*: every airline and every cabin\n• *Q ValueJet*: that airline only\n• *Q 22 Dec*: same trip, new date\n\nA customer who can take any of several days gets each one:\nQ ABV-LOS today or tomorrow\nQ ABV-LOS 21st to 23rd Dec\n\n*2. B = BOOK ON HOLD*\nUnited, ValueJet, Enugu Air, XeJet, Rano Air, Air Peace, Aero, Ibom Air and Arik Air only.\n• Air Peace, Aero, Ibom and Arik: one way or return, with children and infants; not multi-city yet\n• Premium, biz or business: business class, 25kg first, then the cheapest 30kg\n• Cheapest fare too small for everyone: some booked on it, the rest on the next fare\n• *B Air Peace future fare economy LOS-ABV, Mr ...*: 10 days from today, Y only (business: J only)\n\nOne way:\nB United ABV-LOS 2 Jan 7am, Mr John Okafor, 08031234567, john@example.com\n\nReturn:\nB United ABV-LOS 2 Jan 7am, return 5 Jan 4pm, Mr John Okafor, 08031234567, john@example.com\n\nDifferent cabin each way:\nB ValueJet ABV-LOS 2 Jan business, return 9 Jan economy, Mr John Okafor, 08031234567, john@example.com\n\nPassengers in different cabins (booked separately):\nB United ABV-LOS 2 Jan 7am\nBusiness: Mr John Okafor\nEconomy: Mrs Ada Bello\n08031234567, john@example.com\n• For two airlines, write each one beside its cabin: *ValueJet business*, *United economy*\n• On United and Enugu Air, premium and business are the same: the bot books whichever is available, and the cheaper one if both are\n\nMulti-city: each journey on its own line\nB Enugu Air\nMr John Okafor\nQRW-LOS 26 Dec 12:35pm\nLOS-ABV 2 Jan 10:50am\n08031234567, john@example.com\n• Enugu Air: every journey on one booking, one PNR\n• Other airlines: one booking per journey\n• Up to 4 journeys\n\nChild or infant (ValueJet too): write the date of birth after the name, day first\nB ValueJet ABV-LOS 2 Jan 7am, Mrs Ada Okafor, Miss Amina Okafor 12/03/2020, Master David Okafor 05/06/2025, 08031234567, ada@example.com\n• Under 2 is an infant, 2 to 11 is a child\n• Each infant needs an adult\n\n• Reply *B* to a customer's message to book from it\n• To change a request, reply to it with only the change: *B 20 Dec 4pm*\n• Sent by mistake: reply *C* to the B request while it is still booking, and it is dropped quietly. If the booking is already made, the itinerary comes as usual\n\nExpired ticket:\n• Tag the ticket and reply *rebook* or *reinstate*\n• If staff booked it by hand, tag the ticket picture. The bot asks the cabin when the ticket doesn't show it (*rebook economy*). Not for ValueJet or Overland\n• Air Peace, Aero, Ibom, Arik and ValueJet keep the same PNR. United, Enugu Air, Rano Air and XeJet get a new PNR\n• If the price changed, the bot shows the new fare\n• If it hasn't expired, the bot says how long is left\n\nBook quietly with *copy*:\n• Reply *copy* to a customer's request in the group. It must have the passenger name, travel date and route\n• The bot says nothing in the group. It sends only the itinerary when the seat is held\n• Anything missing, or another flight time to pick, is asked in your private chat\n• *copy* on any other message does nothing\n\n*3. MB = MONITOR AND BOOK*\nFor a sold-out flight. The bot keeps checking and books on hold once a seat opens.\nMB United ABV-LOS 24 Dec 7am, Mr John Okafor, 08031234567, john@example.com\n• Or reply *MB* to the request\n• *MB list*: flights being monitored\n• *MB stop*: cancel\n\n*4. X = GET THE NAME AND PNR FROM A TICKET*\n• Reply *X* to the ticket picture\n• Or send the ticket picture or PDF with *X* as the caption\nExample reply:\nABC123\nMr. John Okafor\nID cards and passports don't need X. Just send the picture.\n\n*5. R = RESCHEDULE*\nReply to the ticket with the new date, time or route, or write it as the ticket picture's caption:\nR 20 Dec\nR JOS-ABV 20 Dec 12:20pm\nEvery airline except ValueJet (done by staff). Same class; if it is full, the next cheapest one above it.\n• Air Peace, Aero, Ibom, Arik: economy stays economy and business stays business. If that cabin is full, the bot says so\n• An amount to pay: the bot sends the payment summary and stops. It never pays\n• Nothing to pay: the control room confirms with *Y* first\n\n*6. OPEN TICKET (ValueJet only)*\nopen tkt ABC123\nOr reply *open tkt* to the ticket picture.\n\n*7. UNITED USF*\nQ USF ABV-LOS 20 Dec\nB USF ABV-LOS 2 Jan 7am, Mr John Okafor, 08031234567, john@example.com\nUSF prices go to the control room only.\n\n*8. CONTROL ROOM*\n• *1, 2, 3...*: pick a login\n• *change login*: new login for all airlines\n• *change login United*: new login for United only\n• *reset*: start a failed booking again (within 6 hours)\n• *disregard*: ignore a private chat request\n• *Y* or *N*: accept or refuse a reschedule when asked\n• *daily report 21 Dec*: Air Peace, Aero, Ibom, Arik sales to the Daily Report tab\n\n*9. LOGIN GROUP*\n• *sign out*: send this when your shift ends\n\n*10. D = DELETE*\nReply *D* to a message the bot sent, and it is deleted for everyone.\n\n*Picking a flight*\nReply with the number, or the time written any way: 7:30am, 7.30, 730\n\nStart the message with the command. Capital or small letters both work."
   },
   {
     "key": "desk.login_group_set",
@@ -1484,11 +1484,65 @@ export const TEMPLATES: TemplateDef[] = [
       {
         "name": "pnr",
         "required": true,
-        "sample": "1CCHPL",
+        "sample": "1ABCD2",
         "description": "the booking reference"
       }
     ],
     "defaultText": "I can't find {pnr} among the bookings I made. If the PNR is right, reply *B* to the customer's request to book it again."
+  },
+  {
+    "key": "desk.rebook_need_picture",
+    "group": "Booking desk (B, R, open tkt)",
+    "audience": "Customers & staff",
+    "label": "Rebook: ticket picture needed",
+    "description": "\"rebook\" on a PNR the bot didn't book, tagged without its ticket picture.",
+    "placeholders": [
+      {
+        "name": "pnr",
+        "required": true,
+        "sample": "1ABCD2",
+        "description": "the booking reference"
+      }
+    ],
+    "defaultText": "I didn't book {pnr} myself. Tag the ticket picture and reply *rebook* so I can see the airline and flight."
+  },
+  {
+    "key": "desk.rebook_which_cabin",
+    "group": "Booking desk (B, R, open tkt)",
+    "audience": "Customers & staff",
+    "label": "Rebook: which cabin",
+    "description": "\"rebook\" on a ticket staff booked by hand, when it doesn't show the cabin.",
+    "placeholders": [
+      {
+        "name": "pnr",
+        "required": true,
+        "sample": "1ABCD2",
+        "description": "the booking reference"
+      }
+    ],
+    "defaultText": "Which cabin is {pnr}? Tag the ticket again and reply *rebook economy*, *rebook premium* or *rebook business*."
+  },
+  {
+    "key": "desk.rebook_need_details",
+    "group": "Booking desk (B, R, open tkt)",
+    "audience": "Customers & staff",
+    "label": "Rebook: details missing on the PNR",
+    "description": "\"rebook\" on a ticket staff booked by hand, when the PNR doesn't show everything.",
+    "placeholders": [
+      {
+        "name": "pnr",
+        "required": true,
+        "sample": "1ABCD2",
+        "description": "the booking reference"
+      },
+      {
+        "name": "items",
+        "required": true,
+        "sample": "• phone number",
+        "description": "what is missing"
+      }
+    ],
+    "defaultText": "I opened {pnr} but couldn't find:\n{items}\n\nReply *B* to the customer's request with these details to book it again."
   },
   {
     "key": "desk.rebook_cant",
@@ -1500,7 +1554,7 @@ export const TEMPLATES: TemplateDef[] = [
       {
         "name": "pnr",
         "required": true,
-        "sample": "1CCHPL",
+        "sample": "1ABCD2",
         "description": "the booking reference"
       },
       {
@@ -1522,7 +1576,7 @@ export const TEMPLATES: TemplateDef[] = [
       {
         "name": "pnr",
         "required": true,
-        "sample": "1CCHPL",
+        "sample": "1ABCD2",
         "description": "the booking reference"
       },
       {

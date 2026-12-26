@@ -3,7 +3,7 @@ import { BookingDesk, isRebookTrigger, stillValid, taggedPnr, type DeskApi, type
 
 const GROUP = "g@g.us";
 const ROOM = "room@g.us";
-const details = { airline: "ARIK", origin: "ABV", destination: "LOS", date: "2099-01-02", time: "12:45", returnDate: null, cabin: "ECONOMY" as const, passengers: [{ title: "Mr", firstName: "Abdul", lastName: "Omoto" }], phone: "0803", email: "a@b.com" };
+const details = { airline: "ARIK", origin: "ABV", destination: "LOS", date: "2099-01-02", time: "12:45", returnDate: null, cabin: "ECONOMY" as const, passengers: [{ title: "Mr", firstName: "Musa", lastName: "Bello" }], phone: "0803", email: "a@b.com" };
 const ready = (over: object = {}): RebookLookup => ({ status: "ready", request: details, samePnr: true, oldTotal: 149859, usf: false, ...over });
 
 function setup(found: RebookLookup, job: Partial<DeskJob> & { total?: number } = {}) {
@@ -13,9 +13,9 @@ function setup(found: RebookLookup, job: Partial<DeskJob> & { total?: number } =
     rebookOf: vi.fn(async () => found),
     check: vi.fn(async (request: typeof details) => ({ status: "ready", request, flight: { departureTime: "12:45", label: "12:45 PM", price: "₦1" } })),
     book: vi.fn(async () => ({ jobId: "j1", status: "PENDING" })),
-    job: vi.fn(async () => ({ status: "SUCCESS", result: { pnr: "1CCHPL", totalPayable: job.total ?? 149859, currency: "NGN", hasScreenshot: true, screenshotUrl: "/s", timeLimit: "Fri 2 Jan, 10:13 AM" }, ...job })),
+    job: vi.fn(async () => ({ status: "SUCCESS", result: { pnr: "1ABCD2", totalPayable: job.total ?? 149859, currency: "NGN", hasScreenshot: true, screenshotUrl: "/s", timeLimit: "Fri 2 Jan, 10:13 AM" }, ...job })),
     screenshot: vi.fn(async () => Buffer.from("png")),
-    readPnr: vi.fn(async () => ({ pnr: "1CCHPL", airline: "ARIK", surnames: [], flights: [] })),
+    readPnr: vi.fn(async () => ({ pnr: "1ABCD2", airline: "ARIK", surnames: [], flights: [] })),
     airlineOf: vi.fn(async () => "ARIK"),
   };
   const desk = new BookingDesk(
@@ -28,13 +28,13 @@ function setup(found: RebookLookup, job: Partial<DeskJob> & { total?: number } =
   const room = () => sent.filter((s) => s.chatId === ROOM).map((s) => s.text);
   return { api, say, group, room };
 }
-const onPnr = { quoted: { messageId: "x", text: "1CCHPL" } };
+const onPnr = { quoted: { messageId: "x", text: "1ABCD2" } };
 
 describe("the word", () => {
   it("rebook alone, with the PNR, or politely", () => {
-    for (const t of ["rebook", "Rebook.", "re-book", "REBOOK 1CCHPL", "rebook this ticket please", "Rebook PNR: 1cchpl", "reinstate", "Re-instate it please", "REINSTATE 1CCHPL"]) expect(isRebookTrigger(t)).toBe(true);
+    for (const t of ["rebook", "Rebook.", "re-book", "REBOOK 1ABCD2", "rebook this ticket please", "Rebook PNR: 1abcd2", "reinstate", "Re-instate it please", "REINSTATE 1ABCD2"]) expect(isRebookTrigger(t)).toBe(true);
     for (const t of ["rebook him for tomorrow", "please can we rebook", "rebooked", "rebook sister", "reinstate him tomorrow", "reinstated", "R 20 Dec", "book"]) expect(isRebookTrigger(t)).toBe(false);
-    expect(taggedPnr("1CCHPL")).toBe("1CCHPL");
+    expect(taggedPnr("1ABCD2")).toBe("1ABCD2");
     expect(taggedPnr("MIIBMR")).toBe("MIIBMR");
     expect(taggedPnr("PNR: MIIBMR Lagos")).toBe("MIIBMR");
     expect(taggedPnr("he travels MONDAY ok")).toBeNull();
@@ -56,8 +56,8 @@ describe("rebook in a group", () => {
     expect(await say("rebook", onPnr)).toBe(true);
     await vi.advanceTimersByTimeAsync(6000);
     expect(api.check).not.toHaveBeenCalled();
-    expect(api.book).toHaveBeenCalledWith(expect.objectContaining({ departureTime: "12:45", rebook: { pnr: "1CCHPL", samePnr: true } }));
-    expect(group()).toEqual(["Copy", "149,859\n*Kindly confirm the itinerary before advising issuance*\n*Ticket time limit: Fri 2 Jan, 10:13 AM*", "1CCHPL"]);
+    expect(api.book).toHaveBeenCalledWith(expect.objectContaining({ departureTime: "12:45", rebook: { pnr: "1ABCD2", samePnr: true } }));
+    expect(group()).toEqual(["Copy", "149,859\n*Kindly confirm the itinerary before advising issuance*\n*Ticket time limit: Fri 2 Jan, 10:13 AM*", "1ABCD2"]);
   });
   it.each([[133000, "133,000"], [170000, "170,000"]])("another price: New fare %s", async (total, text) => {
     const { say, group } = setup(ready(), { total });
@@ -69,14 +69,14 @@ describe("rebook in a group", () => {
     const { api, say } = setup(ready());
     await say("rebook", { quoted: { messageId: "x", text: "149,859\n*Kindly confirm the itinerary before advising issuance*\n*Ticket time limit: Sat 26 Dec, 8:45 AM*" }, quotedMedia: async () => ({ buffer: Buffer.from("p"), mimeType: "image/png" }) });
     expect(api.readPnr).toHaveBeenCalled();
-    expect(api.rebookOf).toHaveBeenCalledWith("1CCHPL");
+    expect(api.rebookOf).toHaveBeenCalledWith("1ABCD2");
   });
   it("the other airlines: the flight is searched, then booked new", async () => {
     const { api, say } = setup(ready({ samePnr: false, request: { ...details, airline: "UNITED" } }));
     await say("rebook", onPnr);
     await vi.advanceTimersByTimeAsync(6000);
     expect(api.check).toHaveBeenCalledTimes(1);
-    expect(api.book).toHaveBeenCalledWith(expect.objectContaining({ rebook: { pnr: "1CCHPL", samePnr: false } }));
+    expect(api.book).toHaveBeenCalledWith(expect.objectContaining({ rebook: { pnr: "1ABCD2", samePnr: false } }));
   });
   it("a return ticket: both flights and both times as they were", async () => {
     const request = { ...details, airline: "UNITED", returnDate: "2099-01-09", returnTime: "16:20" };
@@ -89,7 +89,7 @@ describe("rebook in a group", () => {
     const vj = setup(ready({ request: { ...request, airline: "VALUEJET" } }));
     await vj.say("rebook", onPnr);
     await vi.advanceTimersByTimeAsync(6000);
-    expect(vj.api.book).toHaveBeenCalledWith(expect.objectContaining({ departureTime: "12:45", returnTime: "16:20", rebook: { pnr: "1CCHPL", samePnr: true } }));
+    expect(vj.api.book).toHaveBeenCalledWith(expect.objectContaining({ departureTime: "12:45", returnTime: "16:20", rebook: { pnr: "1ABCD2", samePnr: true } }));
   });
   it("a multi-trip ticket: every journey in one booking", async () => {
     const legs = [{ origin: "QRW", destination: "LOS", date: "2099-01-02", time: "12:35" }, { origin: "LOS", destination: "ABV", date: "2099-01-05", time: "10:50" }];
@@ -121,10 +121,10 @@ describe("rebook in a group", () => {
   it("not the bot's booking, or issued: said so", async () => {
     const a = setup({ status: "no", reason: "not_found" });
     await a.say("rebook", onPnr);
-    expect(a.group()[1]).toContain("I can't find 1CCHPL");
+    expect(a.group()[1]).toContain("I can't find 1ABCD2");
     const b = setup({ status: "no", reason: "issued" });
     await b.say("reinstate", onPnr);
-    expect(b.group()[1]).toBe("1CCHPL wasn't rebooked: it is already issued.");
+    expect(b.group()[1]).toBe("1ABCD2 wasn't rebooked: it is already issued.");
   });
   it("no seat in the cabin: the group is told", async () => {
     const { say, group } = setup(ready(), { status: "FAILED", result: undefined, error: { detail: "SEATS_SHORT:cabin:0:ECONOMY — x" } });
@@ -137,7 +137,7 @@ describe("rebook in a group", () => {
     const picture = async () => ({ buffer: Buffer.from("p"), mimeType: "image/png" });
     await say("rebook", { quoted: { messageId: "x", text: "ok noted, he travels MONDAY" } });
     await say("rebook");
-    await say("reinstate 1CCHPL");
+    await say("reinstate 1ABCD2");
     // A ticket posted just before, not tagged (whatsapp.ts passes it with no message id).
     await say("rebook", { quoted: { messageId: null, text: "" }, quotedMedia: picture });
     expect([...group(), ...room()]).toEqual([]);
@@ -148,6 +148,6 @@ describe("rebook in a group", () => {
     const { api, say } = setup(ready());
     await say("Reinstate", onPnr);
     await vi.advanceTimersByTimeAsync(6000);
-    expect(api.book).toHaveBeenCalledWith(expect.objectContaining({ rebook: { pnr: "1CCHPL", samePnr: true } }));
+    expect(api.book).toHaveBeenCalledWith(expect.objectContaining({ rebook: { pnr: "1ABCD2", samePnr: true } }));
   });
 });

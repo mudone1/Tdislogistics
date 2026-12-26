@@ -21,7 +21,7 @@ export async function POST(req: Request) {
     sessionKey?: string;
     createdBy?: string;
     groupName?: string;
-    rebook?: { pnr: string; samePnr: boolean; more?: boolean }; // more: the rest of a party split over two bookings
+    rebook?: { pnr: string; samePnr: boolean; more?: boolean; byHand?: boolean }; // more: the rest of a party split over two bookings; byHand: staff booked it, the PNR was read
   };
   const r = body.request;
   const airline = toDeskAirline(r?.airline);
@@ -44,7 +44,8 @@ export async function POST(req: Request) {
   const rebook = body.rebook?.pnr ? { rebookOf: body.rebook.pnr.trim().toUpperCase(), ...(body.rebook.samePnr ? { samePnr: true } : {}) } : null;
   if (rebook && !body.rebook!.more) {
     const now = await findRebook(rebook.rebookOf);
-    if (now.status !== "ready") {
+    const byHand = body.rebook!.byHand === true && now.status === "no" && now.reason === "not_found";
+    if (now.status !== "ready" && !byHand) {
       const why = now.status === "valid" ? "it is still valid" : now.reason === "running" ? "it is being rebooked already" : now.reason;
       return Response.json({ jobId: "", status: "FAILED", error: `${rebook.rebookOf} wasn't rebooked: ${why}` }, { status: 409 });
     }

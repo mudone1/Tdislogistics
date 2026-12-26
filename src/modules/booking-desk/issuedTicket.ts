@@ -28,6 +28,8 @@ export interface TicketFlight {
   to: string;
   date: string | null; // YYYY-MM-DD
   time: string | null; // HH:MM departure
+  cls?: string; // "K": the class letter, when printed
+  baggageKg?: number;
 }
 
 export const TICKET_AIRLINES = ["VALUEJET", "UNITED", "ENUGU", "XEJET", "RANO", "AIRPEACE", "AERO", "IBOM", "ARIK"] as const;
@@ -64,7 +66,7 @@ Counts as ISSUED:
 NOT issued: a booking still on hold (for example a page with a "Pay Now" button and no invoice), a flight search, a quote, a bank receipt, anything else.
 
 Reply with JSON only:
-{"issued": true|false, "airline": "VALUEJET" | "UNITED" | "ENUGU" | "XEJET" | "RANO" | "AIRPEACE" | "AERO" | "IBOM" | "ARIK" | null (from the logo/name on the page), "airlineCode": "the 2-character airline code printed under AIRLINE CODE, before the flight number, or between the cities in Fare Construction (P4 in 'LOS P4 ABV'; P4, N2, QI, W3, UN, VK...), or null", "pnr": "the 6-character booking reference / PNR (letters and digits), or null", "passengers": ["each passenger name as printed"], "amount": the final total price as a plain number with no commas (e.g. 231000 or 185000.01), or null, "currency": "NGN" or the currency shown, or null, "surnames": ["each passenger's SURNAME (family name) only, in capitals"], "ticketNumbers": ["each 13-digit ticket number exactly as printed; never a phone number, never a guess"], "totals": [on an Air Peace, Aero, Ibom Air or Arik Air page only, each passenger's own TOTAL as a plain number, one per passenger], "flights": [{"from": "3-letter airport code", "to": "3-letter airport code", "date": "YYYY-MM-DD", "time": "HH:MM departure, 24-hour"}]}
+{"issued": true|false, "airline": "VALUEJET" | "UNITED" | "ENUGU" | "XEJET" | "RANO" | "AIRPEACE" | "AERO" | "IBOM" | "ARIK" | null (from the logo/name on the page), "airlineCode": "the 2-character airline code printed under AIRLINE CODE, before the flight number, or between the cities in Fare Construction (P4 in 'LOS P4 ABV'; P4, N2, QI, W3, UN, VK...), or null", "pnr": "the 6-character booking reference / PNR (letters and digits), or null", "passengers": ["each passenger name as printed"], "amount": the final total price as a plain number with no commas (e.g. 231000 or 185000.01), or null, "currency": "NGN" or the currency shown, or null, "surnames": ["each passenger's SURNAME (family name) only, in capitals"], "ticketNumbers": ["each 13-digit ticket number exactly as printed; never a phone number, never a guess"], "totals": [on an Air Peace, Aero, Ibom Air or Arik Air page only, each passenger's own TOTAL as a plain number, one per passenger], "flights": [{"from": "3-letter airport code", "to": "3-letter airport code", "date": "YYYY-MM-DD", "time": "HH:MM departure, 24-hour", "class": "the single letter under Rez Class for this flight, or null", "baggageKg": the Baggage Allowance in KG as a number, or null}]}
 
 The amount is the last/total price on the ticket: the Invoice line amount, the TRANSACTION TOTAL, or the FARE INFORMATION Total — never the fare or tax alone.`;
 
@@ -134,7 +136,9 @@ export function parseIssuedTicketJson(raw: string, opts: { anyStatus?: boolean }
           const to = code(o.to);
           const date = typeof o.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(o.date) ? o.date : null;
           const time = typeof o.time === "string" && /^\d{1,2}:\d{2}$/.test(o.time.trim()) ? o.time.trim().padStart(5, "0") : null;
-          return from && to ? { from, to, date, time } : null;
+          const cls = typeof o.class === "string" && /^[A-Za-z]$/.test(o.class.trim()) ? o.class.trim().toUpperCase() : null;
+          const kg = Number(String(o.baggageKg ?? "").replace(/[^0-9]/g, ""));
+          return from && to ? { from, to, date, time, ...(cls ? { cls } : {}), ...(kg > 0 && kg < 100 ? { baggageKg: kg } : {}) } : null;
         })
         .filter((f): f is TicketFlight => !!f)
     : [];

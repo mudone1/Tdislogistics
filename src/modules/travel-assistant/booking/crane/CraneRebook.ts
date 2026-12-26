@@ -11,7 +11,7 @@ import { CRANE_PORTALS, type CraneAirline } from "./cranePortals";
 import { bookingSeats, clickText, fillChangeSearch, flightRows, flightsAtTime, openPnr, readTicketLegs } from "./CraneReschedule";
 
 // "rebook": an expired hold put back on its own PNR (Air Peace, Aero, Ibom,
-// Arik), from a TDIS screen recording on Arik (1CCHPL, 2026-12-26):
+// Arik), from a TDIS screen recording on Arik (1ABCD2, 2026-12-26):
 //   the PNR in the "PNR or Ticket" box -> the booking: "Canceled PNR", "No
 //     flights were found", the passengers still on it
 //   Flight Options: Reason "voluntary", "Add Flight"
@@ -167,7 +167,7 @@ export async function rebookCraneHold(
 }
 
 /**
- * Arik's price page was 900 by 600 on a rebook (1CCHPL, 2026-12-26), and its
+ * Arik's price page was 900 by 600 on a rebook (1ABCD2, 2026-12-26), and its
  * footer covered the total in the picture. Back to a first booking's window.
  * Set on the browser itself: setViewportSize does nothing when it believes the
  * size is already this one.

@@ -3,9 +3,9 @@ import { rebookAnswer, type RebookJob } from "../rebook";
 
 const now = new Date("2026-12-26T09:00:00Z"); // 10:00 AM Lagos
 const job = (over: Partial<RebookJob> = {}): RebookJob => ({
-  airline: "ARIK", pnr: "1CCHPL", origin: "ABV", destination: "LOS", departureDate: "2026-12-26", returnDate: null, preferredDepartureTime: "12:45", preferredReturnTime: null,
-  cabinClass: "ECONOMY", returnCabinClass: null, title: "Mr", firstName: "Abdul", lastName: "Omoto", phone: "0803", email: "a@b.com",
-  additionalPassengers: [{ type: "CHILD", title: "Mstr", firstName: "David", lastName: "Omoto", dateOfBirth: "2020-03-12" }, { type: "ADULT", title: "Mrs", firstName: "Ada", lastName: "Omoto" }],
+  airline: "ARIK", pnr: "1ABCD2", origin: "ABV", destination: "LOS", departureDate: "2026-12-26", returnDate: null, preferredDepartureTime: "12:45", preferredReturnTime: null,
+  cabinClass: "ECONOMY", returnCabinClass: null, title: "Mr", firstName: "Musa", lastName: "Bello", phone: "0803", email: "a@b.com",
+  additionalPassengers: [{ type: "CHILD", title: "Mstr", firstName: "David", lastName: "Bello", dateOfBirth: "2020-03-12" }, { type: "ADULT", title: "Mrs", firstName: "Ada", lastName: "Bello" }],
   legs: null, ticketStatus: "BOOKED", holdExpiresAt: "2026-12-26T08:45:00.000Z", totalPayable: "149859", ...over,
 });
 const ready = (over: Partial<RebookJob> = {}) => {
@@ -20,9 +20,9 @@ describe("rebook: the saved booking (TDIS, 2026-12-26)", () => {
     expect(a).toMatchObject({ samePnr: true, oldTotal: 149859, usf: false });
     expect(a.request).toMatchObject({ airline: "ARIK", origin: "ABV", destination: "LOS", date: "2026-12-26", time: "12:45", phone: "0803", email: "a@b.com" });
     expect(a.request.passengers).toEqual([
-      { title: "Mr", firstName: "Abdul", lastName: "Omoto" },
-      { title: "Master", firstName: "David", lastName: "Omoto", type: "CHILD", dateOfBirth: "2020-03-12" },
-      { title: "Mrs", firstName: "Ada", lastName: "Omoto" },
+      { title: "Mr", firstName: "Musa", lastName: "Bello" },
+      { title: "Master", firstName: "David", lastName: "Bello", type: "CHILD", dateOfBirth: "2020-03-12" },
+      { title: "Mrs", firstName: "Ada", lastName: "Bello" },
     ]);
   });
   it("same PNR on the four and ValueJet, a new one on the others", () => {

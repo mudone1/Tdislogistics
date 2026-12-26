@@ -2,7 +2,8 @@ import { MAIN_APP_URL } from "./config";
 import type { DailyReportResult } from "./dailyReport";
 import { getBookingJobStatus, getBookingScreenshot } from "./assistantClient";
 import { pdfToPngPages } from "./pdfHandler";
-import type { DeskApi, DeskLogin, ReadResult, RebookLookup, RescheduleAsk } from "./bookingDesk";
+import type { DeskApi, DeskLogin, ReadResult, RebookLookup, RescheduleAsk, TicketRead } from "./bookingDesk";
+import type { PnrOnSite } from "../../src/modules/booking-desk/rebookByHand";
 
 // Website endpoints behind the booking desk, called with the internal key
 // the website shares with connector-service (CONNECTOR_SERVICE_API_KEY).
@@ -77,6 +78,12 @@ export const bookingDeskApi: DeskApi = {
     const res = await fetch(`${MAIN_APP_URL}/api/assistant/booking-desk/rebook?pnr=${encodeURIComponent(pnr)}`, { headers: headers(), signal: AbortSignal.timeout(30_000) });
     return json<RebookLookup>(res, "Rebook lookup");
   },
+  async pnrOnSite(input) {
+    const res = await fetch(`${connectorBase()}/internal/rebook/read-pnr`, { method: "POST", headers: headers(), body: JSON.stringify(input), signal: AbortSignal.timeout(6 * 60_000) });
+    const body = (await res.json().catch(() => null)) as (PnrOnSite & { error?: string }) | null;
+    if (!res.ok || !body?.state) throw new Error(body?.error || `Reading the PNR returned HTTP ${res.status}`);
+    return body;
+  },
   async cancel(jobId) {
     const res = await fetch(`${MAIN_APP_URL}/api/assistant/booking-desk/cancel`, {
       method: "POST",
@@ -125,9 +132,10 @@ export const bookingDeskApi: DeskApi = {
       pnr?: string;
       airline?: string | null;
       surnames?: string[];
-      flights?: { from: string; to: string; date: string | null; time: string | null }[];
+      flights?: TicketRead["flights"];
+      amount?: number | null;
     } | null;
-    return body?.pnr ? { pnr: body.pnr, airline: body.airline ?? null, surnames: body.surnames ?? [], flights: body.flights ?? [] } : null;
+    return body?.pnr ? { pnr: body.pnr, airline: body.airline ?? null, surnames: body.surnames ?? [], flights: body.flights ?? [], amount: body.amount ?? null } : null;
   },
   async readNames(media) {
     let png = media.buffer;

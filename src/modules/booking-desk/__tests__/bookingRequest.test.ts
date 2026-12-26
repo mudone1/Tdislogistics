@@ -3,7 +3,19 @@ import { describe, it, expect, jest } from "@jest/globals";
 jest.mock("@/modules/travel-assistant/ai/llmClient", () => ({ jsonCompletion: jest.fn() }));
 jest.mock("@/lib/prisma", () => ({ prisma: {} }));
 
-import { matchFlightTime, missingDetails, parseClockTime, to12h, type BookingRequest, fixRepeatedSurname, honorificIntoName, sharedSurname } from "../bookingRequest";
+import { cleanEmail, matchFlightTime, missingDetails, parseClockTime, to12h, type BookingRequest, fixRepeatedSurname, honorificIntoName, sharedSurname } from "../bookingRequest";
+
+describe("cleanEmail (Air Peace refused \"name@gmail.com.\", TDIS, 2026-12-26)", () => {
+  it.each([
+    ["name12@example.com.", "name12@example.com"],
+    ["name12@example.com,", "name12@example.com"],
+    ["(Name12@Example.com)", "name12@example.com"],
+    ["*Email:name12@example.com*", "name12@example.com"],
+    ["name12@example.com/08000000000", "name12@example.com"],
+    ["ada.eze_1+tdis@mail.example.co.uk", "ada.eze_1+tdis@mail.example.co.uk"],
+    ["info@web-2.com.ng", "info@web-2.com.ng"],
+  ])("%s", (raw, clean) => expect(cleanEmail(raw)).toBe(clean));
+});
 
 describe("parseClockTime", () => {
   it.each([

@@ -33,6 +33,8 @@ import { bookEnuguAirOnHold } from "../../src/modules/travel-assistant/booking/e
 import { bookUnitedNigeriaOnHold, bookUnitedUsfOnHold } from "../../src/modules/travel-assistant/booking/united/UnitedBookOnHold";
 import { bookRanoAirOnHold } from "../../src/modules/travel-assistant/booking/rano/RanoBookOnHold";
 import { bookXeJetOnHold } from "../../src/modules/travel-assistant/booking/xejet/XeJetBookOnHold";
+import { readCranePnr } from "../../src/modules/travel-assistant/booking/crane/CranePnrRead";
+import { readVarsPnr } from "../../src/modules/travel-assistant/booking/vars-platform/VarsPnrRead";
 import { finishVarsChange, rescheduleVarsTicket, VARS_PORTALS } from "../../src/modules/travel-assistant/booking/vars-platform/VarsReschedule";
 import { parseRescheduleText } from "../../src/modules/booking-desk/rescheduleRequest";
 import { parseFlightQuery } from "../../src/modules/travel-assistant/parser/parseFlightQuery";
@@ -1388,6 +1390,41 @@ app.post("/internal/vars/reschedule", async (req, res) => {
     return;
   }
   res.json({ status: r.status, amount: r.status === "quote" ? r.amount : 0, flight: r.flight, screenshot: r.screenshot.toString("base64") });
+});
+
+// POST { userId, airline, pnr } — "rebook" on a ticket staff booked by hand
+// (TDIS, 2026-12-26): who is on the PNR, their contacts and its flights, with
+// the picked staff member's login. Reads only.
+app.post("/internal/rebook/read-pnr", requireInternalApiKey, async (req, res) => {
+  const { userId, airline, pnr } = (req.body ?? {}) as { userId?: string; airline?: string; pnr?: string };
+  const crane = isCraneAirline(airline) ? airline : null;
+  const portal = !crane && airline ? VARS_PORTALS[airline as keyof typeof VARS_PORTALS] : undefined;
+  if (!userId || !pnr || !/^[A-Za-z0-9]{5,8}$/.test(pnr) || (!crane && !portal)) {
+    res.status(400).json({ error: "userId, airline and pnr are required" });
+    return;
+  }
+  const loginKey = `${userId}:${airline}`;
+  const before = personalLoginQueues.get(loginKey) ?? Promise.resolve();
+  const read = before.then(async () => {
+    const cred = await UserCredentialRepository.findByUserAndAirline(userId, airline as never);
+    if (!cred?.encryptedUsername || !cred.encryptedPassword) throw new Error("That staff member has no login saved for this airline");
+    const credentials = { username: decryptSecret(cred.encryptedUsername), password: decryptSecret(cred.encryptedPassword) };
+    // Crane keeps one search per portal session: in turn with the bookings and quotes.
+    return crane
+      ? await inTurn(() => whileBusy(crane, credentials.username, () => readCranePnr(crane, credentials, pnr)), 3 * 60_000, crane)
+      : await readVarsPnr(portal!, credentials, pnr);
+  });
+  const settled = read.then(() => undefined, () => undefined);
+  personalLoginQueues.set(loginKey, settled);
+  try {
+    res.json(await read);
+  } catch (err) {
+    const error = err instanceof Error ? err.message.split("\n")[0] : String(err);
+    console.warn(`[read-pnr] ${airline} ${pnr} failed: ${error}`);
+    res.status(422).json({ error });
+  } finally {
+    if (personalLoginQueues.get(loginKey) === settled) personalLoginQueues.delete(loginKey);
+  }
 });
 
 app.post("/internal/valuejet/open-ticket", async (req, res) => {

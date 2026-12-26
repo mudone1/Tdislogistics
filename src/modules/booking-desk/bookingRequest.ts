@@ -249,7 +249,7 @@ export async function readBookingRequest(text: string): Promise<BookingRequest> 
     ...legCabins(cabinFrom(ai.cabin, text), text, returnDate),
     passengers: adultsFirst(sharedSurname(passengers.map((p) => fixRepeatedSurname(p))).map(({ gender, dob, ...p }) => withAge(p, gender, dob, date ?? today))),
     phone: phoneRaw ? (normalizePhone(phoneRaw) ?? phoneRaw.trim()) : null,
-    email: emailRaw ? emailRaw.trim().toLowerCase() : null,
+    email: emailRaw ? cleanEmail(emailRaw) : null,
   }, text, today);
 }
 
@@ -491,6 +491,15 @@ function airlineFromText(text: string): DeskAirline | null {
   return null;
 }
 
+/**
+ * The address alone, without the sentence around it: "name@gmail.com." was
+ * refused by Air Peace, "Email is not valid" (TDIS, 2026-12-26).
+ */
+export function cleanEmail(raw: string): string {
+  const found = /[A-Za-z0-9_%+'-][A-Za-z0-9._%+'-]*@(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,}/.exec(raw)?.[0] ?? raw;
+  return found.trim().toLowerCase();
+}
+
 /** What still has to come from the customer before the control room is asked. */
 export function missingDetails(req: BookingRequest, today = lagosToday()): string[] {
   const missing: string[] = [];
@@ -543,7 +552,7 @@ export function fillContactDefaults(req: BookingRequest, description: string | n
   return {
     ...req,
     phone: req.phone ?? (phoneRaw ? (normalizePhone(phoneRaw) ?? phoneRaw.trim()) : null),
-    email: req.email ?? (emailRaw ? emailRaw.replace(/[.,;:)]+$/, "").trim().toLowerCase() : null),
+    email: req.email ?? (emailRaw ? cleanEmail(emailRaw) : null),
   };
 }
 

@@ -303,7 +303,7 @@ export async function confirmChange(
   return { kind: "done", result: { status: "done", screenshot, flight: flightLine } };
 }
 
-async function openBooking(page: Page, pnr: string, logTag: string): Promise<void> {
+export async function openBooking(page: Page, pnr: string, logTag: string): Promise<void> {
   const dashboard = portalPage(page.url(), "Dashboard.aspx");
   if (dashboard) await page.goto(withCarriedSessionId(dashboard, page.url()), { waitUntil: "domcontentloaded" }).catch(() => {});
   const toggle = page.locator("a.dropdown-toggle", { hasText: /find booking/i }).first();
