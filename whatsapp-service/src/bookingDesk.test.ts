@@ -671,7 +671,7 @@ describe("booking desk: prices, sold-out class, instant payment, short hold (TDI
     expect(done.chatId).toBe(GROUP);
     expect(done.text).toBe("98,000\n*Kindly confirm the itinerary before advising issuance*\n*Note: ValueJet seat may still be taken if not issued in time. We will reconfirm ticket validity once you give a go-ahead.*");
     const after = sent.slice(sent.indexOf(done) + 1).filter((s) => s.chatId === GROUP).map((s) => s.text);
-    expect(after.slice(0, 2)).toEqual(["*Kindly confirm availability and advise issuance. This ticket will time out in less than 5 minutes if not issued.*", "MIIBMR"]);
+    expect(after.slice(0, 2)).toEqual(["*Kindly confirm availability and advise issuance. This ticket will time out soon if not issued.*", "MIIBMR"]);
     expect(sent.filter((s) => s.chatId === ROOM).some((s) => /10 minutes/.test(s.text))).toBe(false);
   });
 });

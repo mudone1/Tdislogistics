@@ -1,6 +1,6 @@
 /**
  * Whether a hold's ticket time limit is very close, so staff get the
- * "times out in less than 5 minutes" warning (TDIS, 2026-12-21).
+ * "will time out soon" warning (TDIS, 2026-12-21).
  *
  * ValueJet holds close to departure with plain 8X (about 10 minutes) and
  * stores an ISO time; its other holds store "25DEC26 23:00". VARS airlines (United, Enugu Air...) store the portal's
