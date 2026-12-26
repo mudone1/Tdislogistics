@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { GAP_MS, PartnerNews, inNewsLettering, isPartnerGroup, type PartnerNewsState } from "./partnerNews";
+import { GAP_MS, PartnerNews, duration, inNewsLettering, isPartnerGroup, type PartnerNewsState } from "./partnerNews";
 
 const ROOM = "room@g.us";
 const flush = () => new Promise((r) => setTimeout(r, 5));
@@ -7,6 +7,7 @@ function setup(opts: { fail?: string; onSend?: (n: number) => void } = {}) {
   let saved: PartnerNewsState | null = null;
   const sent: { to: string; text: string; id: string }[] = [];
   const sleeps: number[] = [];
+  let clock = 1_800_000_000_000;
   const io = {
     send: async (to: string, text: string) => {
       if (to === opts.fail) return null;
@@ -21,7 +22,8 @@ function setup(opts: { fail?: string; onSend?: (n: number) => void } = {}) {
       { id: "x@g.us", name: "Trading Challenge" },
     ],
     ready: () => true,
-    sleep: async (ms: number) => void sleeps.push(ms),
+    sleep: async (ms: number) => void (sleeps.push(ms), (clock += ms)),
+    now: () => clock,
   };
   const store = { load: () => saved, save: (s: PartnerNewsState) => void (saved = s) };
   const news = new PartnerNews(io, store);
@@ -31,7 +33,7 @@ function setup(opts: { fail?: string; onSend?: (n: number) => void } = {}) {
     await flush();
     return r !== null;
   };
-  return { news, sent, sleeps, tag, out: () => sent.filter((x) => x.to !== ROOM), last: () => sent.at(-1)!, again: () => new PartnerNews(io, store) };
+  return { news, sent, sleeps, tag, out: () => sent.filter((x) => x.to !== ROOM), last: () => sent.at(-1)!, again: () => new PartnerNews(io, store), state: () => saved, put: store.save };
 }
 
 describe("partner news", () => {
@@ -42,7 +44,7 @@ describe("partner news", () => {
     expect(is("X & TDIS", "120363411036125264@g.us")).toBe(false);
   });
 
-  it("shows the write-up, asks, and on Y sends one by one, 20 seconds apart", async () => {
+  it("shows the write-up, asks, and on Y sends one by one, 10 groups every 30 minutes", async () => {
     const s = setup();
     await s.news.propose(ROOM, "STORY");
     expect(s.sent[0]!.text).toBe("STORY");
@@ -54,6 +56,8 @@ describe("partner news", () => {
     expect(await s.tag("Y", "m2")).toBe(true);
     expect(s.out().map((x) => [x.to, x.text])).toEqual([["a@g.us", "STORY"], ["b@g.us", "STORY"], ["c@g.us", "STORY"]]);
     expect(s.sleeps).toEqual([GAP_MS, GAP_MS]);
+    expect(GAP_MS * 10).toBe(30 * 60_000);
+    expect(duration(61 * GAP_MS)).toBe("3 hours");
     expect(s.last().text).toContain("sent to 3 partner groups");
     await s.tag("Y", "m2");
     expect(s.out()).toHaveLength(3);
@@ -103,6 +107,17 @@ describe("partner news", () => {
     s.again().resume();
     await flush();
     expect(s.out()).toHaveLength(2);
+  });
+
+  it("keeps the gap when it goes on after a restart", async () => {
+    const s = setup();
+    await s.news.propose(ROOM, "STORY");
+    s.put({ ...s.state()!, stage: "SENDING", left: [{ id: "c@g.us", name: "C" }], sent: 2, lastAt: 1_800_000_000_000 - 60_000 });
+    s.again().resume();
+    await flush();
+    expect(s.sleeps).toEqual([GAP_MS - 60_000]);
+    expect(s.out().map((x) => x.to)).toEqual(["c@g.us"]);
+    expect(s.last().text).toContain("sent to 3 partner groups");
   });
 
   it("puts ordinary letters into the write-up's lettering", () => {

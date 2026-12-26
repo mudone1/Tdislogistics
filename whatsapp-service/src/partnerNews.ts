@@ -8,7 +8,8 @@ import { dirname, join } from "node:path";
 // write-up, the bot posts that and asks again. Untagged messages are ordinary
 // chat, and only the latest question counts.
 
-export const GAP_MS = 20_000;
+export const GAP_MS = 3 * 60_000; // 10 groups every 30 minutes (TDIS, 2026-12-26)
+const NOT_READY_MS = 20_000;
 
 interface Group {
   id: string;
@@ -25,6 +26,7 @@ export interface PartnerNewsState {
   left: Group[];
   sent: number;
   failed: string[];
+  lastAt?: number; // when the last group's turn was: the gap holds across restarts
 }
 export interface PartnerNewsStore {
   load(): PartnerNewsState | null;
@@ -98,6 +100,15 @@ const question = (groups: number) =>
     "*E* to edit it",
   ].join("\n\n");
 
+/** "about" this long, to the nearest quarter of an hour once it's over an hour. */
+export function duration(ms: number): string {
+  const minutes = Math.max(1, Math.round(ms / 60_000));
+  if (minutes < 60) return `${minutes} minute${minutes === 1 ? "" : "s"}`;
+  const quarters = Math.round(minutes / 15);
+  const [h, m] = [Math.floor(quarters / 4), (quarters % 4) * 15];
+  return `${h} hour${h === 1 ? "" : "s"}${m ? ` ${m} minutes` : ""}`;
+}
+
 export class PartnerNews {
   private state: PartnerNewsState | null;
   private running = false;
@@ -109,6 +120,7 @@ export class PartnerNews {
       groups: () => Promise<Group[]>;
       ready: () => boolean;
       sleep?: (ms: number) => Promise<void>;
+      now?: () => number;
     },
     private readonly store: PartnerNewsStore
   ) {
@@ -197,8 +209,7 @@ export class PartnerNews {
     }
     if (this.state?.stage !== "SENDING") return;
     this.save({ ...this.state, left });
-    const minutes = Math.max(1, Math.round((left.length * GAP_MS) / 60_000));
-    const note = await this.io.send(this.state.chatId, `Sending to ${left.length} partner groups, one at a time, 20 seconds apart. It takes about ${minutes} minute${minutes === 1 ? "" : "s"}.\n\nTo stop it, tag this message and reply *N*.`);
+    const note = await this.io.send(this.state.chatId, `Sending to ${left.length} partner groups, one at a time, 10 groups every 30 minutes. It takes about ${duration((left.length - 1) * GAP_MS)}.\n\nTo stop it, tag this message and reply *N*.`);
     if (note && this.state.stage === "SENDING") this.save({ ...this.state, tags: [...this.state.tags, note] });
     await this.run();
   }
@@ -207,21 +218,26 @@ export class PartnerNews {
     if (this.running) return;
     this.running = true;
     const sleep = this.io.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+    const now = this.io.now ?? Date.now;
     try {
       while (this.state?.stage === "SENDING" && this.state.left.length) {
         if (!this.io.ready()) {
-          await sleep(GAP_MS);
+          await sleep(NOT_READY_MS);
           continue;
+        }
+        const wait = (this.state.lastAt ?? 0) + GAP_MS - now();
+        if (wait > 0) {
+          await sleep(wait);
+          continue; // it may have been stopped meanwhile
         }
         const [group, ...left] = this.state.left as [Group, ...Group[]];
         // Off the list before it is sent: after a crash a group may miss it, but never gets it twice.
-        this.save({ ...this.state, left });
+        this.save({ ...this.state, left, lastAt: now() });
         const id = await this.io.send(group.id, this.state.text).catch((err) => {
           console.error(`[partner-news] ${group.id}:`, err);
           return null;
         });
         this.save({ ...this.state, ...(id ? { sent: this.state.sent + 1 } : { failed: [...this.state.failed, group.name.trim()] }) });
-        if (this.state.stage === "SENDING" && left.length) await sleep(GAP_MS);
       }
       const s = this.state;
       if (s?.stage !== "SENDING") return;
