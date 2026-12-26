@@ -50,7 +50,7 @@ export class WaGateway {
   private failureSeq = 0;
   // Bot-sent message IDs, so delivery receipts for messages a human sent
   // from the linked phone aren't written as bot sends.
-  private recentSentIds = new Set<string>();
+  private recentSentIds = new Map<string, number>(); // id → when (ms)
 
   constructor(
     private readonly channelId: string,
@@ -199,14 +199,14 @@ export class WaGateway {
     this.recorder.setOutcome(this.channelId, waMessageId, "OUT", status, status === "FAILED" ? "provider_error_receipt" : null);
   }
 
-  sentRecently(id: string): boolean {
-    return this.recentSentIds.has(id);
+  sentRecentlyAt(id: string): number | null {
+    return this.recentSentIds.get(id) ?? null;
   }
 
   private rememberSent(id: string): void {
-    this.recentSentIds.add(id);
+    this.recentSentIds.set(id, this.now().getTime());
     if (this.recentSentIds.size > 5000) {
-      const oldest = this.recentSentIds.values().next().value;
+      const oldest = this.recentSentIds.keys().next().value;
       if (oldest !== undefined) this.recentSentIds.delete(oldest);
     }
   }

@@ -101,12 +101,12 @@ export class PrismaMonitoringStore implements MonitoringStore, OutboxStore {
   }
 
   /** A message this number's bot sent in this chat. */
-  async hasSentEvent(channelId: string, chatJid: string, waMessageId: string): Promise<boolean> {
+  async sentEventAt(channelId: string, chatJid: string, waMessageId: string): Promise<Date | null> {
     const row = await this.db.waMessageEvent.findUnique({
       where: { channelId_waMessageId_direction: { channelId, waMessageId, direction: "OUT" } },
-      select: { chatJid: true },
+      select: { chatJid: true, occurredAt: true },
     });
-    return row?.chatJid === chatJid;
+    return row?.chatJid === chatJid ? row.occurredAt : null;
   }
 
   async setOptedOut(channelId: string, chatJid: string, at: Date): Promise<void> {

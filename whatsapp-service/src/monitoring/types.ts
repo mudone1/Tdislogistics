@@ -108,5 +108,6 @@ export interface MonitoringStore {
   upsertParticipants(rows: ParticipantSeen[]): Promise<void>;
   insertOpsEvents(rows: OpsEventRow[]): Promise<void>;
   hasInboundEvent(channelId: string, waMessageId: string): Promise<boolean>;
-  hasSentEvent(channelId: string, chatJid: string, waMessageId: string): Promise<boolean>;
+  /** When the bot sent that message in that chat; null when it didn't. */
+  sentEventAt(channelId: string, chatJid: string, waMessageId: string): Promise<Date | null>;
 }

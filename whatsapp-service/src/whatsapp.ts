@@ -106,8 +106,9 @@ import { answerDraft, fetchDraft, fileMailGroupStore, isDraftRequest, isSetMailG
 import { handleSearchOnlyMessage } from "./searchOnly";
 import { checkIssuedTicket } from "./issuedTickets";
 import { messageDeleted } from "./voidedTickets";
+import { correctBotMessage, correctedAmount, editSentMessage, isMember } from "./correctCommand";
 import { deleteBotMessage, isDeleteCommand } from "./deleteCommand";
-import { bindSocketSend, featureOn, gateway, isPaused, recordExtraction, recordInbound, markInbound, replyText, noteFeedback, noteGroupTitle, opsEvent, seenInboundBefore, setConnectionState, sentByBot, setGroupTitle, type ExtractionReport, type Workflow } from "./monitoring";
+import { bindSocketSend, featureOn, gateway, isPaused, recordExtraction, recordInbound, markInbound, replyText, noteFeedback, noteGroupTitle, opsEvent, seenInboundBefore, setConnectionState, sentAt, sentByBot, setGroupTitle, type ExtractionReport, type Workflow } from "./monitoring";
 import { contentTypeOf } from "./monitoring/identity";
 
 // What this number does is set per number in the ops dashboard; the env
@@ -260,6 +261,9 @@ export async function connectWhatsApp(): Promise<void> {
     for (const g of updates) if (g.id && g.subject) setGroupTitle(g.id, g.subject);
   });
 
+  // Corrections WhatsApp turned down after they were sent: edit id → what to say.
+  const editRefused = new Map<string, () => void>();
+
   // Voided and restored tickets: the control room only.
   const ticketNews = {
     tell: (text: string) => gateway.send(controlRoom.get() ?? CONTROL_ROOM_GROUP, { kind: "text", text }, { workflow: "BOOKING", inReplyToId: null }),
@@ -275,6 +279,7 @@ export async function connectWhatsApp(): Promise<void> {
       }
       const status = u.update?.status;
       if (!u.key?.fromMe || !u.key.id || status == null) continue;
+      if (status === 0) editRefused.get(u.key.id)?.();
       if (status === 0) gateway.onReceipt(u.key.id, "FAILED");
       else if (status === 3) gateway.onReceipt(u.key.id, "DELIVERED");
       else if (status >= 4) gateway.onReceipt(u.key.id, "READ");
@@ -482,6 +487,52 @@ export async function connectWhatsApp(): Promise<void> {
           if (result === "failed") markInbound(inboundId, "FAILED", "delete_failed");
           else markInbound(inboundId, "IGNORED", result === "deleted" ? "bot_message_deleted" : "not_this_bots_message");
           continue;
+        }
+      }
+
+      // "correct 910,998" replying to a message the bot sent: staff only, the
+      // amount in it is edited; anything that stops it is told to the control
+      // room. Works while paused, as "D" does.
+      {
+        const said = normalizeMessageContent(m.message)?.extendedTextMessage;
+        const quotedId = said?.contextInfo?.stanzaId;
+        const amount = correctedAmount(said?.text ?? "", quotedId);
+        if (quotedId && amount) {
+          const quoted = normalizeMessageContent(said?.contextInfo?.quotedMessage ?? undefined);
+          const picture = !!quoted?.imageMessage;
+          const key = m.key as typeof m.key & { senderPn?: string; participantPn?: string; participantAlt?: string; senderLid?: string; participantLid?: string };
+          const ids = [m.key.participant ?? m.key.remoteJid, key.senderPn, key.participantPn, key.participantAlt, key.participantLid, key.senderLid];
+          const group = (await liveGroupName?.(chatId).catch(() => "")) || "a chat";
+          const tellControlRoom = (text: string) => gateway.send(controlRoom.get() ?? CONTROL_ROOM_GROUP, { kind: "text", text }, { workflow: "GENERAL", inReplyToId: null });
+          const result = await correctBotMessage(
+            { chatJid: chatId, quotedId, amount, group, quotedText: quoted?.imageMessage?.caption || quoted?.extendedTextMessage?.text || quoted?.conversation || "" },
+            {
+              sentAt,
+              isStaff: async () => {
+                for (const staff of [controlRoom.get() ?? CONTROL_ROOM_GROUP, TICKETERS_GROUP]) {
+                  const members = await sock.groupMetadata(staff).then((g) => g.participants, () => []);
+                  if (isMember(ids, members)) return true;
+                }
+                return false;
+              },
+              edit: async (text) => {
+                const editId = await editSentMessage(sock, chatId, quotedId, text, picture);
+                editRefused.set(editId, () => {
+                  editRefused.delete(editId);
+                  void tellControlRoom(`⚠️ Amount not corrected to ${amount} in ${group}: WhatsApp didn't take the edit. Please reply to it in the group with the right amount.`).catch((err) => console.error("[correct] control room notice failed:", err));
+                });
+                setTimeout(() => editRefused.delete(editId), 5 * 60_000).unref();
+              },
+              tellControlRoom,
+            }
+          );
+          console.log(`[correct] ${chatId} ${quotedId}: ${result}`);
+          // Someone else's message (or the other number's): an ordinary message here.
+          if (result !== "not_ours") {
+            if (result === "failed") markInbound(inboundId, "FAILED", "correct_failed");
+            else markInbound(inboundId, result === "corrected" ? "ANSWERED" : "IGNORED", `correct_${result}`);
+            continue;
+          }
         }
       }
 
