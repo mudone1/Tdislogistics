@@ -1,7 +1,7 @@
 // The bot's version (TDIS, 2026-12-26: started at 2.0). Raise it and the date
 // with every update staff would notice: 2.1, 2.2 ... Staff see it by sending
-// "version" to the bot.
-export const BOT_VERSION = "2.0";
+// "version" to the bot in a private chat.
+export const BOT_VERSION = "2.1";
 export const BOT_UPDATED = "2026-12-26"; // Lagos date
 
 export const isVersionCommand = (text: string) => /^\s*(?:@\S+\s+)?(?:bot\s+)?version\s*[?.!]?\s*$/i.test(text);

@@ -550,11 +550,11 @@ export async function connectWhatsApp(): Promise<void> {
 
       const isGroup = chatId.endsWith("@g.us");
 
-      // "version", staff only. In a group the booking desk's number answers, so
-      // two numbers never both do; in a private chat, the number written to.
+      // "version": staff only, and only in a private chat (TDIS, 2026-12-26); in a
+      // group it is ordinary chat.
       {
         const said = normalizeMessageContent(m.message);
-        if (isVersionCommand(said?.conversation || said?.extendedTextMessage?.text || "") && (!isGroup || deskOn()) && (await isStaff())) {
+        if (isVersionCommand(said?.conversation || said?.extendedTextMessage?.text || "") && !isGroup && (await isStaff())) {
           markInbound(inboundId, "ANSWERED", "version");
           void gateway.send(chatId, { kind: "text", text: versionReply() }, { workflow: "GENERAL", inReplyToId: inboundId }).catch((err) => console.error("[version] reply failed:", err));
           continue;
