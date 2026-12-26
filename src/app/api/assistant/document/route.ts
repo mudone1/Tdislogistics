@@ -1,6 +1,8 @@
 import { guarded } from "@/modules/staff/apiGuard";
 import { NextResponse } from "next/server";
 import { parseUnknownDocumentImage } from "@/modules/travel-assistant/passport/DocumentParser";
+import { idReplyLine } from "@/modules/travel-assistant/passport/idReply";
+import { lagosToday } from "@/modules/travel-assistant/deposits/lagosDate";
 import { ChatMemoryRepository } from "@/modules/travel-assistant/storage/ChatMemoryRepository";
 import { loadSlots } from "@/modules/travel-assistant/ai/ConversationOrchestrator";
 import { toSurnameCase, toTitleCase } from "@/modules/travel-assistant/nameFormat";
@@ -83,10 +85,11 @@ async function handlePOST(req: Request) {
       if (id.dateOfBirth) slots.passengerDateOfBirth = id.dateOfBirth;
       await ChatMemoryRepository.updateSlots(session.id, slots);
 
-      const reply =
+      const name =
         formattedFirstName && formattedLastName
           ? `${formattedLastName} ${formattedFirstName}`
           : id.fullName ?? "";
+      const reply = idReplyLine(name, id.dateOfBirth, lagosToday());
       await ChatMemoryRepository.appendMessage(session.id, "USER", "[ID image uploaded]");
       await ChatMemoryRepository.appendMessage(session.id, "ASSISTANT", reply);
       // namesSplit / hasDateOfBirth: for the ops dashboard check level only.
