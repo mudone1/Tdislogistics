@@ -106,6 +106,7 @@ import { answerDraft, fetchDraft, fileMailGroupStore, isDraftRequest, isSetMailG
 import { handleSearchOnlyMessage } from "./searchOnly";
 import { checkIssuedTicket } from "./issuedTickets";
 import { messageDeleted } from "./voidedTickets";
+import { isVersionCommand, versionReply } from "./version";
 import { correctBotMessage, correctedAmount, editSentMessage, isMember } from "./correctCommand";
 import { deleteBotMessage, isDeleteCommand } from "./deleteCommand";
 import { bindSocketSend, featureOn, gateway, isPaused, recordExtraction, recordInbound, markInbound, replyText, noteFeedback, noteGroupTitle, opsEvent, seenInboundBefore, setConnectionState, sentAt, sentByBot, setGroupTitle, type ExtractionReport, type Workflow } from "./monitoring";
@@ -473,6 +474,17 @@ export async function connectWhatsApp(): Promise<void> {
         },
       };
 
+      // Staff: whoever is in the control room or TDIS TICKETERS.
+      const isStaff = async (): Promise<boolean> => {
+        const key = m.key as typeof m.key & { senderPn?: string; participantPn?: string; participantAlt?: string; senderLid?: string; participantLid?: string };
+        const ids = [m.key.participant ?? m.key.remoteJid, key.senderPn, key.participantPn, key.participantAlt, key.participantLid, key.senderLid];
+        for (const staff of [controlRoom.get() ?? CONTROL_ROOM_GROUP, TICKETERS_GROUP]) {
+          const members = await sock.groupMetadata(staff).then((g) => g.participants, () => []);
+          if (isMember(ids, members)) return true;
+        }
+        return false;
+      };
+
       // "D" replying to a message the bot sent: deleted for everyone, at once
       // and even while paused. Nothing is said, and the other number stays quiet.
       {
@@ -500,21 +512,13 @@ export async function connectWhatsApp(): Promise<void> {
         if (quotedId && amount) {
           const quoted = normalizeMessageContent(said?.contextInfo?.quotedMessage ?? undefined);
           const picture = !!quoted?.imageMessage;
-          const key = m.key as typeof m.key & { senderPn?: string; participantPn?: string; participantAlt?: string; senderLid?: string; participantLid?: string };
-          const ids = [m.key.participant ?? m.key.remoteJid, key.senderPn, key.participantPn, key.participantAlt, key.participantLid, key.senderLid];
           const group = (await liveGroupName?.(chatId).catch(() => "")) || "a chat";
           const tellControlRoom = (text: string) => gateway.send(controlRoom.get() ?? CONTROL_ROOM_GROUP, { kind: "text", text }, { workflow: "GENERAL", inReplyToId: null });
           const result = await correctBotMessage(
             { chatJid: chatId, quotedId, amount, group, quotedText: quoted?.imageMessage?.caption || quoted?.extendedTextMessage?.text || quoted?.conversation || "" },
             {
               sentAt,
-              isStaff: async () => {
-                for (const staff of [controlRoom.get() ?? CONTROL_ROOM_GROUP, TICKETERS_GROUP]) {
-                  const members = await sock.groupMetadata(staff).then((g) => g.participants, () => []);
-                  if (isMember(ids, members)) return true;
-                }
-                return false;
-              },
+              isStaff,
               edit: async (text) => {
                 const editId = await editSentMessage(sock, chatId, quotedId, text, picture);
                 editRefused.set(editId, () => {
@@ -545,6 +549,17 @@ export async function connectWhatsApp(): Promise<void> {
       }
 
       const isGroup = chatId.endsWith("@g.us");
+
+      // "version", staff only. In a group the booking desk's number answers, so
+      // two numbers never both do; in a private chat, the number written to.
+      {
+        const said = normalizeMessageContent(m.message);
+        if (isVersionCommand(said?.conversation || said?.extendedTextMessage?.text || "") && (!isGroup || deskOn()) && (await isStaff())) {
+          markInbound(inboundId, "ANSWERED", "version");
+          void gateway.send(chatId, { kind: "text", text: versionReply() }, { workflow: "GENERAL", inReplyToId: inboundId }).catch((err) => console.error("[version] reply failed:", err));
+          continue;
+        }
+      }
 
       // The payment confirmation group: numbers confirm payments, and nothing
       // posted there is a slip to thank for.
