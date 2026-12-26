@@ -1,5 +1,6 @@
 import { chromium, type BrowserContext, type Page } from "playwright";
 import type { FareClassOption, FlightOption, FlightSearchQuery, FlightSearchResult } from "../../core/types";
+import { isAbroad, NIGERIAN_DOMESTIC_AIRPORT_CODES } from "../../core/nigerianAirports";
 import { searchAirPeace, type AirPeaceFlight } from "../../booking/airpeace/AirPeaceSearch";
 import { StaffSignInNeeded } from "../../booking/airpeace/savedSession";
 import { clearSignInAlert, raiseSignInAlert, refreshSignIn, signInAlert, storeSignIn, storedSignIn, type SignInAlert } from "../../booking/airpeace/sessionStore";
@@ -25,10 +26,7 @@ import { loginKey, releaseLogin, whileBorrowed, type Borrower } from "../../book
 // of them: domestic, and routes abroad like Accra-Lagos on Ibom (TDIS,
 // 2026-12-23). A place the portal doesn't sell finds nothing, and FlyBro is
 // asked as before.
-const DOMESTIC = new Set([
-  "LOS", "ABV", "PHC", "ENU", "QOW", "CBQ", "BNI", "KAN", "ABB", "QUO", "QRW", "YOL", "MIU", "JOS",
-  "SKO", "ILR", "AKR", "GMO", "KAD", "BCU", "ANA", "IBA", "MXJ", "MDI", "DKA", "BIA", "EKK", "QUS", "JAL", "GWI",
-]);
+const DOMESTIC = NIGERIAN_DOMESTIC_AIRPORT_CODES;
 
 export type Cabin = "ECONOMY" | "BUSINESS";
 
@@ -63,7 +61,7 @@ export function toFlightOptions(
         // The fare the booking would take (TDIS rules: cheapest economy;
         // business 25 kg, then the cheapest 30 kg), with its seats left; and
         // Future Fare's own class (Y or J), named apart (2026-12-22).
-        const row = firstOpenFare(f.classes, cabin, airline);
+        const row = firstOpenFare(f.classes, cabin, airline, null, isAbroad(f.from, f.to));
         classes.push(row ? fareRow(name, row, finalFare, f.currency) : { ...fareRow(name, null, finalFare, f.currency), soldOut: true });
         const only = cabin === "BUSINESS" ? "J" : "Y";
         const own = f.classes.filter((r) => r.cls === only).sort((a, b) => a.price - b.price);

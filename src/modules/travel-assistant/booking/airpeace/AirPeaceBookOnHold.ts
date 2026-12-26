@@ -17,6 +17,7 @@ import { storedSignIn } from "./sessionStore";
 import { inTurn } from "../../search/airpeace/AirPeaceAgentSearch";
 import { searchAirPeace, type AirPeaceFlight } from "./AirPeaceSearch";
 import { SeatsShortError, combinePlans, seatPlan } from "../SeatsShortError";
+import { isAbroad } from "../../core/nigerianAirports";
 import { businessLetters, cabinFares, parseClassRow, type ClassRow } from "../crane/craneFares";
 
 export { parseClassRow, type ClassRow };
@@ -352,7 +353,7 @@ export async function prepareAirPeaceHold(
     // Economy: the cheapest fare first, as many passengers as it seats; the
     // rest are booked next on the next fare (the desk splits the booking).
     // Business: 25 kg first, then the cheapest 30 kg (TDIS, 2026-12-22).
-    const fares = cabinFares(rows, cabin, airline, fareClass);
+    const fares = cabinFares(rows, cabin, airline, fareClass, isAbroad(leg.from, leg.to));
     const fit = seatPlan(fares, seats);
     plans.push(fit);
     console.log(`[${LOG}] ${flight.flightNo} order: ${fares.map((r) => `${r.cls}${r.seats}/${r.baggageKg ?? "?"}kg=${r.price}`).join(" ")} -> ${fit.kind}${fit.kind === "ok" ? " " + fares[fit.index]!.cls : " " + fit.count}`);

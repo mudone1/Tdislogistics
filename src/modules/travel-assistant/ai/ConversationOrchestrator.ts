@@ -26,8 +26,8 @@ import { EMAIL_RE, EMAIL_SEARCH_RE, findPhoneInText, normalizePhone } from "../c
 import { parseFlightQuery } from "../parser/parseFlightQuery";
 import { correctAirportsFromText } from "../parser/airportCheck";
 import { cityOf } from "@/flights/lib/airports";
-import { directBookingLinksBlock, airlinesServingRoute, DIRECT_LINK_AIRLINES, FLYBRO_AIRLINES, LINK_CHECK_AIRLINES, SIGN_IN_AIRLINES } from "../search/directBookingLinks";
-import { saysNoFlight, airlinesForChosen, airlinesToQuery, chosenWithoutFares, looksInternational, keepChosenAirlines, searchAllAirlines, callSearchWithRetry, type FailedAirline } from "../search/quoteSearch";
+import { directBookingLinksBlock, airlinesServingRoute, DIRECT_LINK_AIRLINES, FLYBRO_AIRLINES, LINK_CHECK_AIRLINES } from "../search/directBookingLinks";
+import { saysNoFlight, airlinesForChosen, airlinesToQuery, chosenWithoutFares, looksInternational, keepChosenAirlines, searchAllAirlines, callSearchWithRetry, signInAirlinesFor, type FailedAirline } from "../search/quoteSearch";
 import { airlineChoice, airlinesNamedIn } from "@/flights/lib/airlines";
 import {
   AIRLINE_NAME_MATCHERS,
@@ -539,7 +539,7 @@ async function runFlightQuote(
   // a domestic route: without a FlyBro price the bot signs in to the airline's
   // own site (quoteSearch signIn). One it couldn't read is named as such.
   const signIn = opts.deadlineAt !== undefined;
-  const signedInFor = (from: string, to: string): readonly string[] => (signIn && !looksInternational(from, to) ? SIGN_IN_AIRLINES : []);
+  const signedInFor = (from: string, to: string): readonly string[] => (signIn ? signInAirlinesFor(from, to) : []);
   const unread = (leg: { query: { origin: string; destination: string }; failedAirlines: FailedAirline[] }) =>
     leg.failedAirlines.filter((f) => signedInFor(leg.query.origin, leg.query.destination).includes(f.airline) && !saysNoFlight(f.error)).map((f) => f.airline);
   const legText = (leg: FlightSearchResult & { failedAirlines: FailedAirline[] }, from: string, to: string, date: string, all: FlightSearchResult = leg) => {

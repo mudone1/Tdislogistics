@@ -7,6 +7,7 @@ import { ALL_AIRLINES, AIRLINE_NAME_MATCHERS } from "../core/airlines";
 import { flyBroAirlinesForRoute, FLYBRO_AIRLINES, LINK_CHECK_AIRLINES, SIGN_IN_AIRLINES } from "./directBookingLinks";
 import { filterResultByCabins, filterResultByCabinsWithFallback, type CabinBucket } from "../formatting/formatFlightResults";
 import type { FlightOption, FlightSearchResult, SearchPurpose } from "../core/types";
+import { isRegional, NIGERIAN_DOMESTIC_AIRPORT_CODES } from "../core/nigerianAirports";
 import { airlineChoice, offerMatchesAny } from "@/flights/lib/airlines";
 import { airlinesForDomesticRoute, noteRouteSeen } from "../routes/domesticRoutes";
 
@@ -24,14 +25,7 @@ const API_KEY = process.env.CONNECTOR_SERVICE_API_KEY;
 // connectors still run), and false negatives just mean TravelAtal runs an
 // extra search that returns nothing for a route it doesn't cover.
 // Low-stakes either way.
-export const NIGERIAN_DOMESTIC_AIRPORT_CODES = new Set([
-  "LOS", "ABV", "PHC", "KAN", "ENU", "CBQ", "ILR", "JOS", "MIU", "QOW",
-  "SKO", "MDI", "BNI", "AKR", "YOL", "ABB", "ZAR", "KAD", "GMO", "IBA",
-  "QUO", "QRW", "BCU", // Uyo, Warri, Bauchi
-  // Served by United / XeJet / ValueJet / Overland (domesticRoutes.json):
-  // Anambra, Ekiti, Yenagoa, Gusau, Ogun (Gateway), Jalingo, Minna, Katsina.
-  "ANA", "EKK", "BIA", "QUS", "GWI", "JAL", "MXJ", "DKA",
-]);
+export { NIGERIAN_DOMESTIC_AIRPORT_CODES };
 
 export function looksInternational(origin: string | null, destination: string | null): boolean {
   const isDomestic = (code: string | null) =>
@@ -56,8 +50,9 @@ export function airlinesToQuery(
   // message names one.
   // International: also Air Peace where it flies, its fares found as on
   // domestic routes; the international search leaves Air Peace out.
+  // Regional (Accra...): every Nigerian airline that flies it (Ibom too).
   const airPeace = (): readonly string[] =>
-    origin && destination ? flyBroAirlinesForRoute(origin, destination).filter((a) => a === "AIRPEACE") : [];
+    origin && destination ? flyBroAirlinesForRoute(origin, destination).filter((a) => a === "AIRPEACE" || isRegional(origin, destination)) : [];
   // Domestic: also Air Peace / Aero / Arik / Ibom (via FlyBro) where they fly the route.
   // Domestic: only the airlines the route intelligence says are worth
   // searching (routes/domesticRoutes.ts) — never a guess about seats.
@@ -77,6 +72,26 @@ export function airlinesToQuery(
     if (p.includes(name)) return [key];
   }
   return looksInternational(origin, destination) ? [...ALL_AIRLINES, ...airPeace(), "GOOGLEFLIGHTS"] : ALL_AIRLINES;
+}
+
+/**
+ * The airlines a WhatsApp quote reads on their own sites, signed in: on a
+ * domestic route when FlyBro has no price; on a regional one (Accra...) before
+ * anything else (TDIS, 2026-12-26). None on the other routes abroad.
+ */
+export function signInAirlinesFor(origin: string, destination: string): readonly string[] {
+  if (!looksInternational(origin, destination)) return SIGN_IN_AIRLINES;
+  return isRegional(origin, destination) ? FLYBRO_AIRLINES : [];
+}
+
+/**
+ * On a regional route, the international search's own price for a Nigerian
+ * airline we asked directly is left out: it sold Ibom's Accra-Lagos at
+ * 385,648 with seats from 325,200 on Ibom's site (TDIS, 2026-12-26).
+ */
+export function withoutAskedAirlines<T extends FlightSearchResult>(result: T, asked: readonly string[]): T {
+  const own = asked.filter((a) => a !== "GOOGLEFLIGHTS");
+  return { ...result, options: result.options.filter((o) => !offerMatchesAny({ airline: o.airline, airlineKey: "" }, own)) };
 }
 
 export interface FailedAirline {
@@ -147,8 +162,19 @@ export async function searchAllAirlines(
   // cold search, so they run on their own alongside the rest: no retry, and
   // they don't hold up the retry check below.
   const isFlyBro = (a: string) => ([...FLYBRO_AIRLINES, ...LINK_CHECK_AIRLINES] as readonly string[]).includes(a);
-  const signInFor = (a: string) => !!extra.signIn && !!deadlineAt && !looksInternational(origin, destination) && (SIGN_IN_AIRLINES as readonly string[]).includes(a);
+  const signInFor = (a: string) => !!extra.signIn && !!deadlineAt && signInAirlinesFor(origin, destination).includes(a);
+  const regional = isRegional(origin, destination);
   const flyBroSearch = (airline: string) => {
+    // Regional: the airline's own site first; FlyBro only when it gives no price or is slow.
+    if (regional && signInFor(airline)) {
+      return fareOrSignIn(
+        airline,
+        callSearch(airline, origin, destination, date, Math.max(5000, deadlineAt! - Date.now()), portalSiteCabins(cabins), undefined, "portal"),
+        () => callSearch(airline, origin, destination, date, Math.max(5000, Math.min(AIRLINE_TIMEOUT_MS[airline] ?? FLYBRO_TIMEOUT_MS, deadlineAt! - Date.now())), cabins),
+        OWN_SITE_FIRST_MS,
+        ["its own site", "asking FlyBro"]
+      );
+    }
     const flyBro = callSearch(airline, origin, destination, date, waitFor(airline, FLYBRO_TIMEOUT_MS), cabins, extra.airlineHint);
     if (!signInFor(airline)) return flyBro;
     return fareOrSignIn(airline, flyBro, () =>
@@ -169,7 +195,8 @@ export async function searchAllAirlines(
     airlines.map((airline, i) =>
       isFlyBro(airline)
         ? Promise.resolve(null as unknown as FlightSearchResult & { error?: string })
-        : callSearch(airline, origin, destination, date, waitFor(airline, retryFailures ? SEARCH_ONLY_AIRLINE_TIMEOUT_MS : PER_AIRLINE_SEARCH_TIMEOUT_MS), cabins, extra.airlineHint).then((r) => {
+        : callSearch(airline, origin, destination, date, waitFor(airline, retryFailures ? SEARCH_ONLY_AIRLINE_TIMEOUT_MS : PER_AIRLINE_SEARCH_TIMEOUT_MS), cabins, extra.airlineHint).then((answer) => {
+            const r = regional && airline === "GOOGLEFLIGHTS" ? withoutAskedAirlines(answer, airlines) : answer;
             if (isFinalFirstTry(r)) report(i, { status: "fulfilled", value: r });
             return r;
           })
@@ -199,7 +226,8 @@ export async function searchAllAirlines(
         retryIdx.map((i) => callSearch(airlines[i], origin, destination, date, waitFor(airlines[i], PER_AIRLINE_SEARCH_TIMEOUT_MS), cabins, extra.airlineHint))
       );
       retryIdx.forEach((i, n) => {
-        settled[i] = retried[n];
+        const again = retried[n]!;
+        settled[i] = regional && airlines[i] === "GOOGLEFLIGHTS" && again.status === "fulfilled" ? { ...again, value: withoutAskedAirlines(again.value, airlines) } : again;
       });
     }
   }
@@ -315,6 +343,8 @@ export const FLYBRO_TIMEOUT_MS = 44000;
 // FlyBro usually answers within this; after it the sign-in starts too, and
 // whichever has the price first is used.
 export const SIGN_IN_AFTER_MS = 30_000;
+// Regional: how long the airline's own site has before FlyBro is asked too.
+const OWN_SITE_FIRST_MS = 45_000;
 
 /** The airline said it has no flight (or doesn't sell the route): an answer, not a failure. */
 export const saysNoFlight = (error: string) => /doesn'?t fly|no flight scheduled/i.test(error);
@@ -328,14 +358,15 @@ export async function fareOrSignIn(
   airline: string,
   flyBro: Promise<AirlineSearchResult>,
   signIn: () => Promise<AirlineSearchResult>,
-  afterMs = SIGN_IN_AFTER_MS
+  afterMs = SIGN_IN_AFTER_MS,
+  [source, next] = ["FlyBro", "signing in to its own site"]
 ): Promise<AirlineSearchResult> {
   const answers = (r: AirlineSearchResult) => (r.error ? saysNoFlight(r.error) : r.options.length > 0);
   let timer: ReturnType<typeof setTimeout> | undefined;
   const first = await Promise.race([flyBro, new Promise<null>((r) => (timer = setTimeout(() => r(null), afterMs)))]);
   clearTimeout(timer);
   if (first && answers(first)) return first;
-  console.log(`[travel-assistant] ${airline}: ${first ? `no FlyBro price (${first.error ?? "no flights"})` : "FlyBro is slow"}, signing in to its own site`);
+  console.log(`[travel-assistant] ${airline}: ${first ? `no price from ${source} (${first.error ?? "no flights"})` : `${source} is slow`}, ${next}`);
   const own = signIn().then((r): AirlineSearchResult => {
     const { origin, destination, date } = r.query;
     // Read, and there is nothing: said the way FlyBro's "no flight" is.

@@ -9,6 +9,7 @@ import type { RescheduleResult } from "../vars-platform/VarsReschedule";
 import { whileBusy } from "../airpeace/busyLogins";
 import { changeId, finishHeldChange, holdChange, loginKey, releaseLogin, type Finish } from "../heldChange";
 import { CRANE_PORTALS, craneBrowserChannel, portalUrl, type CraneAirline } from "./cranePortals";
+import { isAbroad } from "../../core/nigerianAirports";
 import { businessLetters, isBusinessRow, parseClassRow, type ClassRow } from "./craneFares";
 import { craneSignIn, type CraneLogin } from "./craneSignIn";
 
@@ -96,14 +97,14 @@ export type FareChoice =
  * times), else its class, else the next cheapest open class above it. A lower
  * class is never taken by itself: that would downgrade the ticket.
  */
-export function rescheduleFare(rows: ClassRow[], ticket: { cls: string; basis?: string | null }, seats: number, airline: CraneAirline): FareChoice {
+export function rescheduleFare(rows: ClassRow[], ticket: { cls: string; basis?: string | null }, seats: number, airline: CraneAirline, abroad = false): FareChoice {
   const own = rows.find((r) => !!ticket.basis && r.basis === ticket.basis && r.cls === ticket.cls) ?? null;
   const sameClass = rows.filter((r) => r.cls === ticket.cls).sort((a, b) => a.price - b.price);
   const known = own ?? sameClass[0] ?? null;
-  const business = known ? isBusinessRow(known, airline) : businessLetters(airline).has(ticket.cls);
+  const business = known ? isBusinessRow(known, airline, abroad) : businessLetters(airline).has(ticket.cls);
   const cabin = business ? "BUSINESS" : "ECONOMY";
   if (own && own.seats >= seats) return { kind: "ok", row: own };
-  const open = rows.filter((r) => r.seats >= seats && isBusinessRow(r, airline) === business).sort((a, b) => a.price - b.price);
+  const open = rows.filter((r) => r.seats >= seats && isBusinessRow(r, airline, abroad) === business).sort((a, b) => a.price - b.price);
   if (!open.length) return { kind: "none", cabin };
   // The class isn't listed on that flight: the cabin's cheapest.
   if (!known) return { kind: "ok", row: open[0]! };
@@ -257,7 +258,7 @@ export async function rescheduleCraneTicket(
       console.log(`[${LOG}] ${f.flightNo}: ${rows.map((r) => `${r.cls}${r.seats}=${r.price}`).join(" ")} (ticket ${leg.cls} ${basis ?? ""})`);
       // Nothing readable isn't "no seat": the group must not be told that.
       if (!rows.length) throw new Error(`Couldn't read the classes of ${f.flightNo} on ${NAME}, so I stopped.`);
-      const c = rescheduleFare(rows, { cls: leg.cls, basis }, seats, airline);
+      const c = rescheduleFare(rows, { cls: leg.cls, basis }, seats, airline, isAbroad(from, to));
       if (!choice || c.kind === "ok" || (choice.kind === "none" && c.kind === "lower")) {
         choice = c;
         flight = f;

@@ -40,8 +40,15 @@ const BUSINESS_LETTERS = new Set(["J", "C", "D", "R", "W", "I", "Z"]);
 const IBOM_BUSINESS_LETTERS = new Set([...BUSINESS_LETTERS, "P"]);
 export const businessLetters = (airline: CraneAirline) => (airline === "IBOM" ? IBOM_BUSINESS_LETTERS : BUSINESS_LETTERS);
 
-/** Business: 25 kg baggage or more; by the letter only when the row gives no baggage. */
-export function isBusinessRow(row: ClassRow, airline: CraneAirline): boolean {
+/**
+ * Business: 25 kg baggage or more; by the letter only when the row gives no
+ * baggage. A flight abroad: always by the letter. Ibom's Accra-Lagos economy
+ * (Y B M L K Q) carries 30 kg, and the bot took all of it for business (TDIS,
+ * 2026-12-26).
+ */
+export function isBusinessRow(row: ClassRow, airline: CraneAirline, abroad = false): boolean {
+  // Aero sells R as economy (its business is J, C, D: every booking of 22-26 Dec 2026).
+  if (abroad) return businessLetters(airline).has(row.cls) && !(airline === "AERO" && row.cls === "R");
   return row.baggageKg != null ? row.baggageKg >= 25 : businessLetters(airline).has(row.cls);
 }
 
@@ -54,22 +61,24 @@ const baggageTier = (kg: number | null) => (kg === 25 ? 0 : kg === 30 ? 1 : 2);
  * The cabin's fares in the order the bot books them, one row per class (its
  * cheapest; the seats are the class's): economy cheapest first; business 25 kg,
  * then 30 kg, cheapest first within each. `onlyClass`: Future Fare's Y or J.
+ * `abroad` (one end outside Nigeria): the letter tells the cabin, and both
+ * cabins go cheapest first, whatever the baggage.
  */
-export function cabinFares(rows: ClassRow[], cabin: FareCabin, airline: CraneAirline, onlyClass?: string | null): ClassRow[] {
+export function cabinFares(rows: ClassRow[], cabin: FareCabin, airline: CraneAirline, onlyClass?: string | null, abroad = false): ClassRow[] {
   const business = cabin !== "ECONOMY";
-  const inCabin = rows.filter((r) => (onlyClass ? r.cls === onlyClass : isBusinessRow(r, airline) === business));
+  const inCabin = rows.filter((r) => (onlyClass ? r.cls === onlyClass : isBusinessRow(r, airline, abroad) === business));
   const byClass = new Map<string, ClassRow>();
   for (const r of inCabin) {
     const seen = byClass.get(r.cls);
     if (!seen || r.price < seen.price || (r.price === seen.price && r.seats > seen.seats)) byClass.set(r.cls, r);
   }
   const fares = [...byClass.values()];
-  return business && !onlyClass
+  return business && !onlyClass && !abroad
     ? fares.sort((a, b) => baggageTier(a.baggageKg) - baggageTier(b.baggageKg) || a.price - b.price)
     : fares.sort((a, b) => a.price - b.price);
 }
 
 /** The fare a booking would take for one seat (open, first in the booking order), or null. */
-export function firstOpenFare(rows: ClassRow[], cabin: FareCabin, airline: CraneAirline, onlyClass?: string | null): ClassRow | null {
-  return cabinFares(rows, cabin, airline, onlyClass).find((r) => r.seats > 0) ?? null;
+export function firstOpenFare(rows: ClassRow[], cabin: FareCabin, airline: CraneAirline, onlyClass?: string | null, abroad = false): ClassRow | null {
+  return cabinFares(rows, cabin, airline, onlyClass, abroad).find((r) => r.seats > 0) ?? null;
 }
