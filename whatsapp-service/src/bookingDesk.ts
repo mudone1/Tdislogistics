@@ -153,6 +153,9 @@ const sameFlight = (time: string | null | undefined): DeskFlight => ({ departure
 /** "3 pax", "only 3 passengers": answers the bot's question about how many are travelling. */
 const isPaxCount = (text: string) => /^\D{0,20}\d{1,2}\s*(?:pax|passengers?|persons?|people)\b/i.test(text.trim());
 
+/** The bot asked for the count and got the number alone: "6" is "6 pax" (TDIS, 2026-12-26). */
+const bareCount = (text: string) => /^[\s"'*]*(\d{1,2})[\s"'*.!]*$/.exec(text)?.[1] ?? null;
+
 const sameItems = (a: string[], b: string[]) => a.length === b.length && a.every((x) => b.includes(x));
 
 /** "Business class" / "Premium" / "Economy" for the control room. */
@@ -1462,23 +1465,26 @@ export class BookingDesk {
 
   /** A message while this request waits for its details, flight or class. replied: it answers the question for sure. */
   private async answerOpen(msg: DeskMessage, open: DeskRequest, replied = false): Promise<boolean> {
+    const asksCount = open.stage === "details" && !!open.missing?.some((m) => /\bpax"/.test(m));
+    const alone = asksCount ? bareCount(msg.text) : null;
+    const said = alone ? `${Number(alone)} pax` : msg.text.trim();
     if (
       open.stage === "details" &&
       (!!open.by || msg.senderId === open.senderId || (!!open.customerId && msg.senderId === open.customerId)) &&
       msg.text.trim() &&
       !isChatter(msg.text) &&
-      (replied || looksLikeDetails(msg.text) || (isPaxCount(msg.text) && !!open.missing?.some((m) => /\bpax"/.test(m))))
+      (replied || looksLikeDetails(msg.text) || (asksCount && isPaxCount(said)))
     ) {
       // Only a message that fills in something counts: the rest of the chat
       // (staff asking the customer, "copy", times) is left alone, with no
       // "Copy" and no second "Please send" (TDIS, 2026-12-18).
       open.followUp = { text: open.text, ...(open.changes ? { changes: open.changes } : {}), answers: open.answers };
       open.asked ??= { text: open.text, changes: open.changes };
-      open.answers = [...(open.answers ?? []), msg.text.trim()];
+      open.answers = [...(open.answers ?? []), said];
       // A date to replace, not to add to: under the old one, the old one could be read again (TDIS, 2026-12-26).
-      if (open.missing?.some((m) => /has passed|before the departure|12 months ahead/.test(m))) open.changes = [open.changes, msg.text.trim()].filter(Boolean).join(CHANGE_SEPARATOR);
-      else if (open.changes) open.changes = `${open.changes}\n${msg.text.trim()}`;
-      else open.text = `${open.text}\n${msg.text.trim()}`;
+      if (open.missing?.some((m) => /has passed|before the departure|12 months ahead/.test(m))) open.changes = [open.changes, said].filter(Boolean).join(CHANGE_SEPARATOR);
+      else if (open.changes) open.changes = `${open.changes}\n${said}`;
+      else open.text = `${open.text}\n${said}`;
       await this.read(open);
       return true;
     }

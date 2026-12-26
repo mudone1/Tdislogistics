@@ -41,6 +41,19 @@ describe("fewer passengers read than the message has (TDIS, 2026-12-25)", () => 
     expect(s.api.book).toHaveBeenCalledTimes(1);
   });
 
+  it('the number alone answers it too, tagged or not', async () => {
+    for (const text of ["3", "*3*"]) {
+      const s = setup([missing(GAP), ready]);
+      await s.say("B United BNI ABV 3 Jan 12pm Mr A B");
+      expect(await s.say(text)).toBe(true);
+      expect(s.api.read.mock.calls[1]![0]).toMatch(/\n3 pax$/);
+      expect(s.api.book).toHaveBeenCalledTimes(1);
+    }
+    const other = setup([missing("phone number")]);
+    await other.say("B United BNI ABV 3 Jan 12pm Mr A B");
+    expect(await other.say("3")).toBe(false);
+  });
+
   it('"3 pax" in the chat is no answer when something else was asked', async () => {
     const s = setup([missing("phone number")]);
     await s.say("B United BNI ABV 3 Jan 12pm Mr A B");

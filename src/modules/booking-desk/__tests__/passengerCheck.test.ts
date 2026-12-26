@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@jest/globals";
-import { passengerGap, saidCount } from "../passengerCheck";
+import { passengerGap, saidCount, splitStuckTitles } from "../passengerCheck";
 
 const p = (firstName: string, lastName: string) => ({ firstName, lastName });
 const three = [p("Daniel Favour", "Ojone"), p("Faith", "Omosogie"), p("Esther", "Edeki Osarenoma")];
@@ -71,5 +71,18 @@ describe("a date on its own line is not a passenger (TDIS, 2026-12-26)", () => {
   });
   it.each(["Sunday Okafor", "2. May Johnson", "3 June Adeyemi", "Augusta Obi"])("%s is still a passenger", (line) => {
     expect(passengerGap(`Mrs Mary ULO\n${line}`, mary)).toContain("the message also has");
+  });
+});
+
+describe("a title stuck to the name (TDIS, 2026-12-26)", () => {
+  it("is taken off, only where the capital shows it", () => {
+    expect(splitStuckTitles("MissADA OBI\nMrJohn Obi\n1.MrsNGOZI OBI\nMasterTobi Obi\nmissADA OBI")).toBe("Miss ADA OBI\nMr John Obi\n1.Mrs NGOZI OBI\nMaster Tobi Obi\nmiss ADA OBI");
+    for (const same of ["Missy Obi", "Drake Obi", "MASTERS OBI", "MRSAMUEL OBI", "Miss ADA OBI", "MrS OBI", "Msheliza OBI", "Mrs. Obi"]) expect(splitStuckTitles(same)).toBe(same);
+  });
+  it("isn't asked about as another passenger", () => {
+    const text = "Mrs NGOZI OBI\nMr EMEKA OBI\nMissADA OBI\nMissCHIOMA OBI";
+    const people = ["NGOZI", "EMEKA", "ADA", "CHIOMA"].map((firstName) => ({ firstName, lastName: "OBI" }));
+    expect(passengerGap(text, people)).toBeNull();
+    expect(passengerGap(text, people.slice(0, 3))).toContain("CHIOMA OBI");
   });
 });

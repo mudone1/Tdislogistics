@@ -14,6 +14,15 @@ interface Person {
 const TITLE = "mr|mrs|ms|miss|master|mstr|dr|doctor";
 const TITLED = new RegExp(`(?:^|[^\\p{L}])(?:${TITLE})(?![\\p{L}])[.*_:]*\\s+`, "giu");
 
+/**
+ * "MissJIDENNA NJOKU" as "Miss JIDENNA NJOKU" (TDIS, 2026-12-26: three passengers typed so
+ * were asked about as three more). Only where the capital shows the join ("MrJohn", "MissADA").
+ * All capitals stay: "MRSAMUEL" may be MR SAMUEL or MRS AMUEL, so the group is asked.
+ */
+export function splitStuckTitles(text: string): string {
+  return text.replace(/(^|[^\p{L}])([Mm]rs|[Mm]r|[Mm]iss|[Mm]s|[Mm]aster|[Mm]str|[Dd]r)(?=\p{Lu}[\p{L}'-]*\p{L})/gu, "$1$2 ");
+}
+
 /** Words that are never part of a list of names. */
 const NOT_NAMES = new Set(
   (
@@ -102,7 +111,8 @@ export function saidCount(text: string): number | null {
 }
 
 /** What to ask when the passengers read aren't everyone in the message; null when they are. */
-export function passengerGap(text: string, passengers: Person[]): string | null {
+export function passengerGap(written: string, passengers: Person[]): string | null {
+  const text = splitStuckTitles(written);
   const people = passengers.map((p) => wordsOf(`${p.firstName} ${p.lastName}`)).filter((p) => p.length > 0);
   const count = passengers.length;
   if (count === 0) return null; // the names are asked for already

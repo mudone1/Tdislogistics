@@ -4,6 +4,7 @@ import { findAirlineNames } from "@/flights/lib/airlines";
 import { parseFlightQuery } from "@/modules/travel-assistant/parser/parseFlightQuery";
 import { tooFarAhead, travelDate } from "../travel-assistant/parser/travelDate";
 import { EMAIL_SEARCH_RE, findPhoneInText, normalizePhone } from "@/modules/travel-assistant/contactFields";
+import { splitStuckTitles } from "./passengerCheck";
 import { caseAsWritten, splitPassengerName } from "./passengerName";
 import { DESK_AIRLINES, STAFF_LOGIN_AIRLINE_NAMES, toDeskAirline, type DeskAirline } from "@/modules/staff/airlineLogins";
 
@@ -196,7 +197,8 @@ Rules:
 - phone/email: the contact details, as written, or null.
 Never invent anything that isn't in the message.`;
 
-export async function readBookingRequest(text: string): Promise<BookingRequest> {
+export async function readBookingRequest(written: string): Promise<BookingRequest> {
+  const text = splitStuckTitles(written);
   const today = lagosToday();
   let ai: Record<string, unknown> = {};
   try {
