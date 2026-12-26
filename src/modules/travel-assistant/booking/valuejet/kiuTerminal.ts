@@ -242,17 +242,19 @@ export function readPnr(text: string): string | null {
 }
 
 /**
- * The price per passenger from WS: an adult's (ADT) line, last figure (PER
- * PSGR), so a child's or infant's own fare never mixes in; else the TOTALS
- * line's, e.g. "TOTALS 2   240000   142000   0   382000" → 382000.
+ * The whole booking's price from WS: the TOTALS line's last figure. Each line
+ * above it already covers everyone of that type, whatever its "PER PSGR"
+ * heading says (one adult ABV-GWI 261499, two 522998, both on one ADT line),
+ * so 2 adults and 2 children read ADT 501998, CHD 409000, TOTALS 910998
+ * (TDIS, 2026-12-26: the caption had given the adults' line alone). With no
+ * TOTALS line, the lines are added up.
  */
-export function readPerPassengerPrice(text: string): number | null {
-  const adult = /\sADT\s+[\d.,]+\s+[\d.,]+\s+[\d.,]+\s+([\d.,]+)/.exec(text)?.[1];
-  const totals = /TOTALS\s+\d+\s+([\d.,]+)\s+([\d.,]+)\s+([\d.,]+)\s+([\d.,]+)/.exec(text);
-  const value = adult ?? totals?.[4] ?? /^\s*\d+\.\s+\S+\s+[A-Z]{3}\s+[\d.,]+\s+[\d.,]+\s+[\d.,]+\s+([\d.,]+)/m.exec(text)?.[1];
-  if (!value) return null;
-  const n = Number(value.replace(/,/g, ""));
-  return Number.isFinite(n) && n > 0 ? n : null;
+export function readBookingTotal(text: string): number | null {
+  const figure = (value: string) => Number(value.replace(/,/g, ""));
+  const totals = Array.from(text.matchAll(/TOTALS\s+\d+\s+[\d.,]+\s+[\d.,]+\s+[\d.,]+\s+([\d.,]+)/g)).pop();
+  const lines = Array.from(text.matchAll(/^>?\s*\d+\.\s*\S.*?\s[A-Z][A-Z0-9]{2}\s+[\d.,]+\s+[\d.,]+\s+[\d.,]+\s+([\d.,]+)/gm));
+  const total = totals ? figure(totals[1]) : lines.reduce((sum, m) => sum + figure(m[1]), 0);
+  return Number.isFinite(total) && total > 0 ? total : null;
 }
 
 /** True when a sell reply confirms the seats ("VK203 L 23DEC WE ABVLOS SS2"). */

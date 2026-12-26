@@ -11,7 +11,7 @@ import {
   parseAvailability,
   phoneCommand,
   pickOption,
-  readPerPassengerPrice,
+  readBookingTotal,
   readPnr,
   receivedFromCommand,
   sellCommand,
@@ -120,16 +120,22 @@ describe("reading the terminal", () => {
     expect(sellConfirmed("UNABLE - CLASS CLOSED", 2)).toBe(false);
   });
 
-  it("reads the PNR and the per-passenger price", () => {
+  it("reads the PNR and the booking's total", () => {
     expect(readPnr(ER)).toBe("MIIBMR");
     expect(readPnr("ITINERARY * MIIBMR")).toBe("MIIBMR");
     expect(readPnr("NEED RECEIVED FROM")).toBeNull();
-    expect(readPerPassengerPrice(WS)).toBe(382000);
-    expect(readPerPassengerPrice("NO FARE")).toBeNull();
-    const family = ` 1. OKAFOR NWOSU/ADA     ADT      240000    142000     0    382000
- 2. ONUMAEGBU/ESTHER MISS CHD   120000    71000     0    191000
-              TOTALS    2             360000    213000         0        573000`;
-    expect(readPerPassengerPrice(family)).toBe(382000);
+    expect(readBookingTotal(WS)).toBe(382000);
+    expect(readBookingTotal("NO FARE")).toBeNull();
+    // Figures from the hold of 26 Dec (names changed): the caption said 501,998.
+    const family = `     PASSENGER          TYPE      FARE (IN NGN)       TAX       FEE      PER PSGR
+  1. TESTER/ADAEZE MAY.. ADT             354284    147714         0        501998
+  2. TESTER/OBI MSTR     CHD             265714    143286         0        409000
+               TOTALS    4             619998    291000         0        910998
+
+BAGGAGE ALLOWANCE`;
+    expect(readBookingTotal(family)).toBe(910998);
+    expect(readBookingTotal(family.replace(/\n/g, "\r\n"))).toBe(910998);
+    expect(readBookingTotal(family.replace(/^.*TOTALS.*$/m, ""))).toBe(910998); // no TOTALS line: added up
   });
 });
 

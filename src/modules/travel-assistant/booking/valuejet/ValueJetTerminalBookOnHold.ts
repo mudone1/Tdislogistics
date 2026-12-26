@@ -18,7 +18,7 @@ import {
   parseAvailability,
   phoneCommand,
   pickOption,
-  readPerPassengerPrice,
+  readBookingTotal,
   childNameCommand,
   infantNameCommand,
   infantSsrCommand,
@@ -250,15 +250,15 @@ async function bookOnce(
       });
     }
 
-    // --- Price: WS, per passenger ---
-    const perPassenger = readPerPassengerPrice(priced);
-    if (perPassenger == null) console.warn(`[${LOG}] no price read from WS: ${tidy(priced)}`);
+    // --- Price: WS, for everyone on the booking ---
+    const total = readBookingTotal(priced);
+    if (total == null) console.warn(`[${LOG}] no price read from WS: ${tidy(priced)}`);
 
     return {
       pnr,
       holdExpiresAt: shortHold ? new Date(Date.now() + 10 * 60_000).toISOString() : readTimeLimit(record) ?? readTimeLimit(limit),
-      totalPayable: perPassenger,
-      currency: perPassenger != null ? "NGN" : null,
+      totalPayable: total,
+      currency: total != null ? "NGN" : null,
       raw: `${record}\n${priced}`,
       screenshot,
     };
