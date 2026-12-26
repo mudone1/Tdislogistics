@@ -120,8 +120,10 @@ export function looksLikeDetails(text: string): boolean {
 
 // The line under a hold picture with its ticket time limit (TDIS, 2026-12-25).
 const TIME_LIMIT = "Ticket time limit";
-/** A hold picture's caption without that line: a reply to the picture must never take it for the travel date. */
-export const withoutTimeLimit = (text: string) => text.replace(new RegExp(`\\n?^\\*?${TIME_LIMIT}:.*$`, "gim"), "");
+// ValueJet can sell a held seat before its time limit (TDIS, 2026-12-26).
+const VALUEJET_NOTE = "Note: ValueJet seat may still be taken if not issued in time. We will reconfirm ticket validity once you give a go-ahead.";
+/** A hold picture's caption without those lines: a reply to the picture must never take it for the travel date. */
+export const withoutTimeLimit = (text: string) => text.replace(new RegExp(`\\n?^\\*?(?:${TIME_LIMIT}:|Note: ValueJet seat may).*$`, "gim"), "");
 
 /** "3 pax", "only 3 passengers": answers the bot's question about how many are travelling. */
 const isPaxCount = (text: string) => /^\D{0,20}\d{1,2}\s*(?:pax|passengers?|persons?|people)\b/i.test(text.trim());
@@ -2553,6 +2555,7 @@ export class BookingDesk {
         }
         lines.push(overland ? overlandCaption(job.result.totalPayable) : "*Kindly confirm the itinerary before advising issuance*");
         if (job.result.timeLimit) lines.push(`*${TIME_LIMIT}: ${job.result.timeLimit}*`);
+        if (req.details?.airline === "VALUEJET") lines.push(`*${VALUEJET_NOTE}*`);
         const caption = lines.join("\n");
         let sent = false;
         // Two pictures go together, the caption under them (TDIS, 2026-12-24);

@@ -43,6 +43,15 @@ describe("ticket time limit with the hold picture (TDIS, 2026-12-25)", () => {
     expect(none.sent[1]).toBe("150,000\n*Kindly confirm the itinerary before advising issuance*");
   });
 
+  it("ValueJet: the seat may still be taken; a reply to the picture never reads that note", async () => {
+    const note = "*Note: ValueJet seat may still be taken if not issued in time. We will reconfirm ticket validity once you give a go-ahead.*";
+    const s = setup("Sat 26 Dec, 4:14 PM", "VALUEJET");
+    await s.say("B ValueJet ABV LOS 2 Jan 7am Mr John Okafor");
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(s.sent).toEqual(["Copy", `${CAPTION}\n${note}`, "ABC123"]);
+    expect(withoutTimeLimit(`${CAPTION}\n${note}`)).toBe("150,000\n*Kindly confirm the itinerary before advising issuance*");
+  });
+
   it("a reply to the picture never takes it for the travel date", async () => {
     expect(withoutTimeLimit(CAPTION)).toBe("150,000\n*Kindly confirm the itinerary before advising issuance*");
     expect(withoutTimeLimit("ABV LOS 2 Jan\nMr John Okafor")).toBe("ABV LOS 2 Jan\nMr John Okafor");
