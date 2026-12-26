@@ -85,6 +85,11 @@ describe("missingDetails", () => {
   });
 
   it("names the airlines we book when another is asked for", () => {
+    const noTitle = [{ title: null, firstName: "Ada", lastName: "Eze" }];
+    // ValueJet needs no title (TDIS, 2026-12-26); a child's Master or Miss is still asked.
+    expect(missingDetails({ ...full, airline: "VALUEJET", passengers: noTitle }, "2099-01-01")).toEqual([]);
+    expect(missingDetails({ ...full, airline: "UNITED", passengers: noTitle }, "2099-01-01")).toEqual(["title (Mr/Mrs/Ms/Miss) for Ada Eze"]);
+    expect(missingDetails({ ...full, airline: "VALUEJET", passengers: [...noTitle, { title: null, firstName: "Obi", lastName: "Eze", type: "CHILD", dateOfBirth: "2095-01-01" }] }, "2099-01-01")).toEqual(["Master or Miss for Obi Eze"]);
     const m = missingDetails({ ...full, airline: null, airlineText: "Air Peace" }, "2099-01-01");
     expect(m[0]).toContain("not Air Peace");
   });

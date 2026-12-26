@@ -7,6 +7,8 @@ import { SeatWatcher, MAX_WATCHES, from12h, hasSeat, isBareMonitorTrigger, isFul
 import { dirname, join } from "node:path";
 import { cabinsIn } from "../../src/modules/booking-desk/cabinSections";
 import { splitLegs } from "../../src/modules/booking-desk/legSections";
+import { timeLimitAt, timeLimitLabel } from "../../src/modules/booking-desk/holdTimeLimit";
+import { readRebookStop } from "../../src/modules/travel-assistant/booking/rebookErrors";
 import { resolveTemplate } from "../../src/modules/whatsapp-ops/templates/catalog";
 import { AIRLINE_EMAIL_CONFIG, ALWAYS_COPY } from "../../src/modules/email-management/config/airlineEmailConfig";
 import { dailyReportMessage, isDailyReportCommand, readReportDay, type DailyReportResult } from "./dailyReport";
@@ -125,6 +127,25 @@ const VALUEJET_NOTE = "Note: ValueJet seat may still be taken if not issued in t
 /** A hold picture's caption without those lines: a reply to the picture must never take it for the travel date. */
 export const withoutTimeLimit = (text: string) => text.replace(new RegExp(`\\n?^\\*?(?:${TIME_LIMIT}:|Note: ValueJet seat may).*$`, "gim"), "");
 
+const REBOOK_NO = {
+  issued: "it is already issued",
+  departed: "the flight has already left",
+  running: "it is being rebooked already",
+  airline: "rebook isn't available on this airline yet. Reply *B* to the request to book it again",
+};
+
+/** "Ticket still valid till Sat 26 Dec, 4:14 PM (25 minutes left)". until: a hold's time limit, as saved. */
+export function stillValid(until: string | null, now = Date.now()): string {
+  const at = timeLimitAt(until);
+  const label = timeLimitLabel(until);
+  if (!at || !label) return "Ticket still valid";
+  const min = Math.floor((at.getTime() - now) / 60_000);
+  const unit = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+  const hours = Math.floor(min / 60);
+  const left = min < 1 ? "less than a minute" : min < 60 ? unit(min, "minute") : [unit(hours, "hour"), min % 60 ? unit(min % 60, "minute") : ""].filter(Boolean).join(" ");
+  return say("desk.rebook_still_valid", { time: label, left });
+}
+
 /** "3 pax", "only 3 passengers": answers the bot's question about how many are travelling. */
 const isPaxCount = (text: string) => /^\D{0,20}\d{1,2}\s*(?:pax|passengers?|persons?|people)\b/i.test(text.trim());
 
@@ -166,6 +187,12 @@ export interface DeskJob {
   error?: { message?: string; detail?: string | null };
 }
 
+/** "rebook": the bot's saved booking, or why it can't be booked again (website's rebook.ts). */
+export type RebookLookup =
+  | { status: "ready"; request: DeskRequestDetails; samePnr: boolean; oldTotal: number | null; usf: boolean }
+  | { status: "valid"; until: string }
+  | { status: "no"; reason: "not_found" | "issued" | "departed" | "running" | "airline" };
+
 export interface OverlandDesk {
   result?: "yours" | "taken" | "closed" | "not-yours" | "released";
   handler?: string | null;
@@ -184,7 +211,9 @@ export interface DeskApi {
   /** Overland: who handles its security check, and the day's bookings (TDIS, 2026-12-24). */
   verification?(input: { action: "claim" | "release" | "status"; code?: string; staff?: { id: string; name: string } }): Promise<OverlandDesk>;
   logins(airline: string): Promise<DeskLogin[]>;
-  book(input: { request: DeskRequestDetails; departureTime: string; returnTime?: string; userId: string; sessionKey: string; createdBy: string; groupName?: string }): Promise<{ jobId: string; status: string; error?: string }>;
+  book(input: { request: DeskRequestDetails; departureTime: string; returnTime?: string; userId: string; sessionKey: string; createdBy: string; groupName?: string; rebook?: { pnr: string; samePnr: boolean; more?: boolean } }): Promise<{ jobId: string; status: string; error?: string }>;
+  /** "rebook": what the bot saved for this PNR. */
+  rebookOf?(pnr: string): Promise<RebookLookup>;
   /** Stops a booking the airline hasn't been asked for yet; false: too late, it goes on. */
   cancel?(jobId: string): Promise<boolean>;
   job(jobId: string): Promise<DeskJob>;
@@ -300,6 +329,9 @@ interface DeskRequest {
   openNow?: string[]; // MB: other flights that have seats now
   watch?: Watch; // a seat opened on this watch: this is its booking
   usf?: boolean; // "B USF ...": United on the USF login (TDIS, 2026-12-17)
+  // "rebook" on an expired ticket (TDIS, 2026-12-26): its PNR, whether the flight goes back on it, and its old price.
+  rebook?: { pnr: string; samePnr: boolean; oldTotal: number | null };
+  saved?: DeskRequestDetails; // rebook: the saved booking, searched as it is (nothing is read from text)
   pnr: string | null; // open and reschedule
   change?: RescheduleChange; // reschedule only
   time?: string; // reschedule: the flight time the group picked
@@ -412,7 +444,7 @@ export function isCopyCommand(text: string): boolean {
  */
 export function mayBeRequest(text: string): boolean {
   const t = text.trim();
-  if (isBookingTrigger(t) || isBareTrigger(t) || isMonitorTrigger(t) || isRescheduleTrigger(t) || isOpenTicketTrigger(t)) return false; // has its own command
+  if (isBookingTrigger(t) || isBareTrigger(t) || isMonitorTrigger(t) || isRescheduleTrigger(t) || isOpenTicketTrigger(t) || isRebookTrigger(t)) return false; // has its own command
   if (/₦|\bpnr\b|booking\s*ref|\b(?:re-?schedul|refund|cancel|void|postpone|how\s+much)/i.test(t)) return false;
   if (/\bissu(?:e|ed|ance)\b/i.test(t) && !/\bbook/i.test(t)) return false;
   return (
@@ -623,6 +655,29 @@ export function stripRescheduleTrigger(text: string): string {
 /** "open tkt", "open ticket", "Open TKT ABC123". */
 export function isOpenTicketTrigger(text: string): boolean {
   return /^\s*open\s*(?:tkt|ticket)\b/i.test(text);
+}
+
+const REBOOK_FILLER = /^(?:it|this|that|again|the|ticket|tkt|pnr|booking|pls|plz|please|boss|sir|ma|for|me|us)$/i;
+// "Reinstate" is the same command (TDIS, 2026-12-26).
+const REBOOK_WORD = /^\s*re[\s-]?(?:book|instate)\b/i;
+const rebookWords = (text: string) => (REBOOK_WORD.test(text) ? text.replace(REBOOK_WORD, "").split(/[\s:,.!-]+/).filter((w) => w && !REBOOK_FILLER.test(w)) : null);
+const isPnrWord = (w: string) => /^[A-Za-z0-9]{6}$/.test(w) && /[A-Za-z]/.test(w) && (/\d/.test(w) || w === w.toUpperCase());
+
+/** "rebook", "Rebook 1CCHPL", "rebook this ticket please". Never a sentence with anything else in it. */
+export function isRebookTrigger(text: string): boolean {
+  const words = rebookWords(text);
+  return !!words && (words.length === 0 || (words.length === 1 && isPnrWord(words[0]!)));
+}
+
+/**
+ * The PNR on a tagged message. An ordinary message's capitals ("MONDAY") are
+ * no PNR: one without a number is taken only when labelled or on its own line.
+ */
+export function taggedPnr(text: string): string | null {
+  const pnr = pnrIn(withoutTimeLimit(text));
+  if (!pnr || /\d/.test(pnr)) return pnr;
+  const labelled = new RegExp(`\\b(?:PNR|REF(?:ERENCE)?|CODE)\\b[\\s:#-]*${pnr}\\b`, "i");
+  return labelled.test(text) || text.split("\n").some((l) => l.replace(/[^A-Za-z0-9]/g, "") === pnr) ? pnr : null;
 }
 
 export function stripOpenTicketTrigger(text: string): string {
@@ -1311,6 +1366,13 @@ export class BookingDesk {
       return true;
     }
 
+    // "rebook" or "reinstate" replying to the ticket: an expired hold booked again.
+    // Only on a real reply (messageId): the word alone, even after a ticket, is chat (TDIS, 2026-12-26).
+    if (this.api.rebookOf && msg.quoted?.messageId && isRebookTrigger(msg.text)) {
+      await this.startRebook(msg);
+      return true;
+    }
+
     // A correction replying to an earlier "R ...": same ticket, the reply's
     // details replace the earlier ones ("R" optional: "22 Dec", "R 3pm").
     const earlierR = msg.quoted?.messageId ? this.rescheduleBySource.get(msg.quoted.messageId) : undefined;
@@ -1630,11 +1692,12 @@ export class BookingDesk {
     let result: ReadResult;
     // Two cabins named: the reader says whether that is two bookings.
     const asked = req.asked ?? { text: req.text, changes: req.changes };
-    const mixed = !!this.api.check && !req.part && !req.monitor && (cabinsIn(`${req.text}\n${req.changes ?? ""}`).length > 1 || splitLegs(asked.text) !== null);
+    const known = req.part ?? req.saved;
+    const mixed = !!this.api.check && !known && !req.monitor && (cabinsIn(`${req.text}\n${req.changes ?? ""}`).length > 1 || splitLegs(asked.text) !== null);
     const split = mixed ? { text: asked.text, ...(asked.changes ? { changes: asked.changes } : {}), ...(req.answers ? { answers: req.answers.join("\n") } : {}) } : undefined;
     try {
-      result = req.part
-        ? await (searched ?? this.api.check!(req.part, { departureTime: req.flight?.departureTime, soldOutTimes: req.soldOutTimes }))
+      result = known
+        ? await (searched ?? this.api.check!(known, { departureTime: req.flight?.departureTime, soldOutTimes: req.soldOutTimes }))
         : split
         ? await this.api.read(req.text, req.flight?.departureTime, req.contactDefaults || undefined, req.changes, req.soldOutTimes, split)
         : req.soldOutTimes?.length
@@ -1850,7 +1913,8 @@ export class BookingDesk {
     const airline = req.usf ? "United USF" : AIRLINE_NAMES[d.airline ?? ""] ?? d.airline;
     const anyTime = (t: string | null | undefined) => (req.monitor ? (t ? label12h(t) : "any time") : "");
     return [
-      `${req.monitor ? "👀" : "📋"} ${airline} ${req.monitor ? "monitor & book" : "booking"} request — ${req.group}`,
+      `${req.monitor ? "👀" : req.rebook ? "🔁" : "📋"} ${airline} ${req.monitor ? "monitor & book" : req.rebook ? "rebook" : "booking"} request — ${req.group}`,
+      ...(req.rebook ? [req.rebook.samePnr ? `Expired PNR: ${req.rebook.pnr}` : `Expired PNR: ${req.rebook.pnr} (new booking)`] : []),
       ...(d.legs?.length
         ? d.legs.map((l, i) => `${i + 1}. ${l.origin} → ${l.destination} · ${formatDate(l.date)} · ${l.time ? label12h(l.time) : "any time"}`)
         : [`${d.origin} → ${d.destination} · ${formatDate(d.date)} · ${req.flight?.label ?? anyTime(d.time)}`]),
@@ -2171,6 +2235,86 @@ export class BookingDesk {
     }
   }
 
+  /**
+   * "rebook" replying to a ticket the bot booked, once its time limit has
+   * passed (TDIS, 2026-12-26). Air Peace, Aero, Ibom, Arik and ValueJet: the
+   * flight goes back on the same PNR. The others: a new booking from the saved
+   * details. Not expired yet: "Ticket still valid till ...", nothing is done.
+   */
+  private async startRebook(msg: DeskMessage): Promise<void> {
+    let pnr = taggedPnr(msg.quoted!.text);
+    if (!pnr && !msg.quotedMedia) return; // no ticket on the tagged message: people talking
+    if (!this.controlRoom.get()) {
+      await this.io.sendText(msg.chatId, say("desk.not_set_up"));
+      return;
+    }
+    const ack = this.io.sendText(msg.chatId, say("desk.ack"));
+    ack.catch(() => {});
+    if (!pnr) {
+      const media = await msg.quotedMedia!().catch(() => null);
+      pnr = (media ? await this.api.readPnr(media).catch(() => null) : null)?.pnr ?? null;
+    }
+    await ack.catch(() => {});
+    if (!pnr) {
+      await this.io.sendText(msg.chatId, say("desk.rebook_need_pnr"));
+      return;
+    }
+    const group = msg.isGroup ? await this.io.groupName(msg.chatId).catch(() => "a group") : "a private chat";
+    let found: RebookLookup;
+    try {
+      found = await this.api.rebookOf!(pnr);
+    } catch (err) {
+      await this.toControlRoom(say("desk.rebook_failed", { pnr, group, error: errorText(err) }));
+      return;
+    }
+    console.log(`[booking-desk] rebook ${pnr} in ${group}: ${found.status}${found.status === "no" ? ` (${found.reason})` : ""}`);
+    if (found.status === "valid") {
+      await this.io.sendText(msg.chatId, stillValid(found.until));
+      return;
+    }
+    if (found.status === "no") {
+      await this.io.sendText(msg.chatId, found.reason === "not_found" ? say("desk.rebook_not_found", { pnr }) : say("desk.rebook_cant", { pnr, reason: REBOOK_NO[found.reason] }));
+      return;
+    }
+    const d = found.request;
+    const at = (time: string | null | undefined): DeskFlight => ({ departureTime: time ?? "", label: time ? label12h(time) : "the same flight" });
+    const previous = this.byChat.get(msg.chatId);
+    if (previous && previous.stage !== "booking" && previous.stage !== "done") this.drop(previous);
+    const req: DeskRequest = {
+      id: this.nextId++,
+      kind: "book",
+      order: this.newOrder([msg.messageId]),
+      pnr: null,
+      rebook: { pnr, samePnr: found.samePnr, oldTotal: found.oldTotal },
+      saved: d,
+      ...(found.usf ? { usf: true } : {}),
+      chatId: msg.chatId,
+      group,
+      senderId: msg.senderId,
+      sourceMessageId: msg.messageId,
+      text: msg.text,
+      stage: "reading",
+      details: d,
+      flights: [],
+      flight: null,
+      returnFlight: null,
+      chooseLeg: "outbound",
+      logins: [],
+      reminders: 0,
+      timer: null,
+    };
+    this.byChat.set(msg.chatId, req);
+    // Same PNR: the flight is looked up while rebooking. Multi-city: booked as it was.
+    if (found.samePnr || d.legs?.length || !this.api.check) {
+      req.flight = at(d.time);
+      req.returnFlight = d.returnDate ? at(d.returnTime) : null;
+      this.latestInChat.set(convOf(req), Math.max(this.latestInChat.get(convOf(req)) ?? 0, req.id));
+      await this.askControlRoom(req);
+      return;
+    }
+    await this.read(req); // a new booking: its flight is searched first, as for any B
+  }
+
   private async startOpen(msg: DeskMessage): Promise<void> {
     if (!this.controlRoom.get()) {
       await this.io.sendText(msg.chatId, say("desk.not_set_up"));
@@ -2460,6 +2604,7 @@ export class BookingDesk {
         sessionKey: `whatsapp:${req.chatId}`,
         createdBy: `booking-desk:${login.name}`,
         groupName: req.chatId.endsWith("@g.us") ? req.group : undefined,
+        ...(req.rebook ? { rebook: { pnr: req.rebook.pnr, samePnr: req.rebook.samePnr, ...(req.partly ? { more: true } : {}) } } : {}),
       });
     } catch (err) {
       started = { jobId: "", status: "FAILED", error: errorText(err) };
@@ -2534,7 +2679,13 @@ export class BookingDesk {
         // copy (TDIS, 2026-12-19).
         const lines: string[] = [];
         // USF: no price for the group; the control room compares it with the normal fare.
-        if (job.result.totalPayable != null && !req.usf && !overland) lines.push(job.result.totalPayable.toLocaleString("en-US", { maximumFractionDigits: 2 }));
+        if (job.result.totalPayable != null && !req.usf && !overland) {
+          const amount = job.result.totalPayable.toLocaleString("en-US", { maximumFractionDigits: 2 });
+          // A rebook at another price, higher or lower, says so (TDIS, 2026-12-26).
+          const old = req.rebook?.oldTotal;
+          const changed = !split && old != null && Math.abs(old - job.result.totalPayable) >= 1;
+          lines.push(changed ? `*New fare: ${amount}*` : amount);
+        }
         if (req.usf) {
           const seats = passengers.filter((p) => p.type !== "INFANT").length;
           await this.toControlRoom(
@@ -2615,6 +2766,11 @@ export class BookingDesk {
             await this.toControlRoom(`⚠️ ${req.group} cancelled this ${airline} booking while the airline may have been saving it. Please check ${login.name}'s ${airline} portal for a booking that isn't needed.\n\n${this.requestSummary(req)}\n\nIt ended with: ${reason}`);
           }
           return "cancelled";
+        }
+        const stop = req.rebook ? readRebookStop(reason) : null;
+        if (stop) {
+          await this.tell(req, stop.why === "on_hold" ? stillValid(stop.until) : say("desk.rebook_cant", { pnr: req.rebook!.pnr, reason: REBOOK_NO.issued }));
+          return "failed";
         }
         if (overland && (await this.overlandAnswer(req, reason))) return "failed";
         const short = readSeatsShort(`${job.error?.message ?? ""} ${job.error?.detail ?? ""}`);

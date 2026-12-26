@@ -2,7 +2,7 @@ import { MAIN_APP_URL } from "./config";
 import type { DailyReportResult } from "./dailyReport";
 import { getBookingJobStatus, getBookingScreenshot } from "./assistantClient";
 import { pdfToPngPages } from "./pdfHandler";
-import type { DeskApi, DeskLogin, ReadResult, RescheduleAsk } from "./bookingDesk";
+import type { DeskApi, DeskLogin, ReadResult, RebookLookup, RescheduleAsk } from "./bookingDesk";
 
 // Website endpoints behind the booking desk, called with the internal key
 // the website shares with connector-service (CONNECTOR_SERVICE_API_KEY).
@@ -72,6 +72,10 @@ export const bookingDeskApi: DeskApi = {
     });
     const body = (await res.json().catch(() => null)) as { jobId?: string; status?: string; error?: string } | null;
     return { jobId: body?.jobId ?? "", status: body?.status ?? (res.ok ? "PENDING" : "FAILED"), error: body?.error ?? (res.ok ? undefined : `HTTP ${res.status}`) };
+  },
+  async rebookOf(pnr) {
+    const res = await fetch(`${MAIN_APP_URL}/api/assistant/booking-desk/rebook?pnr=${encodeURIComponent(pnr)}`, { headers: headers(), signal: AbortSignal.timeout(30_000) });
+    return json<RebookLookup>(res, "Rebook lookup");
   },
   async cancel(jobId) {
     const res = await fetch(`${MAIN_APP_URL}/api/assistant/booking-desk/cancel`, {

@@ -312,6 +312,13 @@ export function futureFareClass(legs: unknown): { fareClass?: string } {
   return typeof c === "string" && /^[A-Z]$/.test(c) ? { fareClass: c } : {};
 }
 
+/** "rebook" on the airlines that keep the PNR: the expired booking the flight goes back on (kept like Future Fare's class). */
+export function rebookPnrOf(legs: unknown): { rebookPnr?: string } {
+  if (!Array.isArray(legs) || legs.length !== 1) return {};
+  const leg = legs[0] as { rebookOf?: unknown; samePnr?: unknown } | null;
+  return leg?.samePnr === true && typeof leg.rebookOf === "string" && /^[A-Z0-9]{5,8}$/.test(leg.rebookOf) ? { rebookPnr: leg.rebookOf } : {};
+}
+
 const BOOK_ON_HOLD_HANDLERS: Record<string, typeof bookEnuguAirOnHold> = {
   ENUGU: bookEnuguAirOnHold,
   UNITED: bookUnitedNigeriaOnHold,
@@ -421,6 +428,7 @@ async function executeBookingAutomation(
         cabinClass: job.cabinClass,
         ...(job.returnCabinClass ? { returnCabinClass: job.returnCabinClass } : {}),
         ...futureFareClass(job.legs),
+        ...rebookPnrOf(job.legs),
         ...(Array.isArray(job.legs) && job.legs.length > 1 ? { legs: job.legs as { origin: string; destination: string; date: string; time: string | null }[] } : {}),
         preferredDepartureTime: job.preferredDepartureTime ?? undefined,
         preferredReturnTime: job.preferredReturnTime ?? undefined,

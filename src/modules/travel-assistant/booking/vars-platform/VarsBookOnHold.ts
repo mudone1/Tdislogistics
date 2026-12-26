@@ -186,6 +186,8 @@ export interface BookOnHoldRequest {
   additionalPassengers?: AdditionalBookOnHoldPassenger[];
   // The booking desk only: it books the rest when SeatsShortError says how many go first (seatsAtSinglePrice).
   splitForPrice?: boolean;
+  // "rebook" (TDIS, 2026-12-26): the expired booking to put the flight back on, instead of making a new one (Air Peace, Aero, Ibom, Arik, ValueJet).
+  rebookPnr?: string;
   // First name of the staff whose login is used (ValueJet terminal RF line).
   receivedFrom?: string;
 }

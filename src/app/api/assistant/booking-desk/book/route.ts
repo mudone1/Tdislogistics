@@ -4,6 +4,7 @@ import { startBookOnHold } from "@/modules/travel-assistant/booking/startBookOnH
 import { bookingLoginsFor, toDeskAirline } from "@/modules/staff/airlineLogins";
 import { bookingDeskAuthorized, unauthorized } from "@/modules/booking-desk/internalAuth";
 import { futureFareClass, type BookingRequest } from "@/modules/booking-desk/bookingRequest";
+import { findRebook } from "@/modules/booking-desk/rebookLookup";
 
 export const maxDuration = 60;
 export const dynamic = "force-dynamic";
@@ -20,6 +21,7 @@ export async function POST(req: Request) {
     sessionKey?: string;
     createdBy?: string;
     groupName?: string;
+    rebook?: { pnr: string; samePnr: boolean; more?: boolean }; // more: the rest of a party split over two bookings
   };
   const r = body.request;
   const airline = toDeskAirline(r?.airline);
@@ -38,6 +40,15 @@ export async function POST(req: Request) {
   // date from 1980 to 1990, as on Air Peace (TDIS, 2026-12-24).
   const overland = airline === "OVERLAND";
   if (overland) r.passengers = r.passengers.map((p) => (p.type || p.dateOfBirth ? p : { ...p, dateOfBirth: adultBirthDate() }));
+  // "rebook": looked at once more, as minutes can pass before a login is picked.
+  const rebook = body.rebook?.pnr ? { rebookOf: body.rebook.pnr.trim().toUpperCase(), ...(body.rebook.samePnr ? { samePnr: true } : {}) } : null;
+  if (rebook && !body.rebook!.more) {
+    const now = await findRebook(rebook.rebookOf);
+    if (now.status !== "ready") {
+      const why = now.status === "valid" ? "it is still valid" : now.reason === "running" ? "it is being rebooked already" : now.reason;
+      return Response.json({ jobId: "", status: "FAILED", error: `${rebook.rebookOf} wasn't rebooked: ${why}` }, { status: 409 });
+    }
+  }
   const [lead, ...others] = r.passengers;
   if (overland && r.passengers.some((p) => !p.dateOfBirth)) return Response.json({ error: "Overland needs every passenger's date of birth" }, { status: 400 });
   const result = await startBookOnHold({
@@ -50,7 +61,8 @@ export async function POST(req: Request) {
     cabinClass: r.cabin ?? "ECONOMY",
     returnCabinClass: r.returnDate && r.returnCabin && r.returnCabin !== r.cabin ? r.returnCabin : null,
     // Future Fare: its class rides on the job's one journey entry (no new column).
-    legs: multiCity ?? (overland ? [{ origin: r.origin, destination: r.destination, date: r.date, time: null, leadDateOfBirth: lead.dateOfBirth }] : futureFareClass(r) ? [{ origin: r.origin, destination: r.destination, date: r.date, time: null, fareClass: futureFareClass(r)! }] : null),
+    // A rebook's old PNR rides there too, on the first journey.
+    legs: rebook ? withRebook(multiCity, r, rebook) : multiCity ?? (overland ? [{ origin: r.origin, destination: r.destination, date: r.date, time: null, leadDateOfBirth: lead.dateOfBirth }] : futureFareClass(r) ? [{ origin: r.origin, destination: r.destination, date: r.date, time: null, fareClass: futureFareClass(r)! }] : null),
     returnDate: r.returnDate ?? null,
     preferredReturnTime: r.returnDate ? (body.returnTime ?? null) : null,
     title: lead.title ?? undefined,
@@ -73,6 +85,12 @@ export async function POST(req: Request) {
     await prisma.bookingJob.update({ where: { id: result.jobId }, data: { groupName: body.groupName.slice(0, 200) } }).catch(() => null);
   }
   return Response.json(result, { status: result.status === "FAILED" ? 502 : 202 });
+}
+
+function withRebook(multiCity: { origin: string; destination: string; date: string; time: string | null }[] | null, r: BookingRequest, rebook: { rebookOf: string; samePnr?: boolean }) {
+  const fareClass = futureFareClass(r);
+  const legs = multiCity ?? [{ origin: r.origin!, destination: r.destination!, date: r.date!, time: null, ...(fareClass ? { fareClass } : {}) }];
+  return legs.map((l, i) => (i === 0 ? { ...l, ...rebook } : l));
 }
 
 // The airline sites' title lists: boys are "Mstr"; an infant boy is "Mr"

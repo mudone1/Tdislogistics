@@ -51,7 +51,7 @@ export interface StartBookOnHoldInput {
   returnCabinClass?: CabinClass | null; // the return's cabin, when it differs
   // A multi-city hold: every journey on one PNR, in order (TDIS, 2026-12-21).
   // Multi-city journeys; or one entry carrying Future Fare's class (TDIS, 2026-12-22).
-  legs?: { origin: string; destination: string; date: string; time: string | null; fareClass?: string; leadDateOfBirth?: string }[] | null;
+  legs?: { origin: string; destination: string; date: string; time: string | null; fareClass?: string; leadDateOfBirth?: string; rebookOf?: string; samePnr?: boolean }[] | null;
   createdBy?: string | null;
   userId?: string | null;
 }

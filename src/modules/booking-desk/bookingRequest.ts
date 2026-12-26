@@ -505,11 +505,12 @@ export function missingDetails(req: BookingRequest, today = lagosToday()): strin
   if (!req.date) missing.push("travel date");
   else if (req.date < today) missing.push("travel date (the date given has passed)");
   if (req.returnDate && req.date && req.returnDate < req.date) missing.push("return date (it's before the departure)");
-  if (req.passengers.length === 0) missing.push("passenger name with title (Mr/Mrs/Ms)");
+  if (req.passengers.length === 0) missing.push(req.airline === "VALUEJET" ? "passenger name (first and last)" : "passenger name with title (Mr/Mrs/Ms)");
   for (const p of req.passengers) {
     const name = `${p.firstName} ${p.lastName}`.trim();
     if (!p.firstName || !p.lastName) missing.push(`full name (first and last) for ${name || "a passenger"}`);
-    if (!p.title) missing.push(p.type ? `Master or Miss for ${name}` : `title (Mr/Mrs/Ms/Miss) for ${name}`);
+    // ValueJet takes an adult's two names alone (TDIS, 2026-12-26); a child's is written MSTR or MISS there.
+    if (!p.title && (p.type || req.airline !== "VALUEJET")) missing.push(p.type ? `Master or Miss for ${name}` : `title (Mr/Mrs/Ms/Miss) for ${name}`);
     if (req.airline === "OVERLAND") {
       // An adult's date of birth is not asked for: one is filled in when booking (TDIS, 2026-12-24).
       if (p.type && !p.dateOfBirth && !p.dateOfBirthIssue) missing.push(`date of birth for ${name || "the passenger"}`);

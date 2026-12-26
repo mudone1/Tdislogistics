@@ -30,8 +30,12 @@ import {
   readTimeLimit,
   timeLimitCommand,
   leavesWithinAnHour,
+  bookingSegments,
+  issuedTicketNumbers,
+  retrieveCommand,
 } from "./kiuTerminal";
-import { combinePlans, seatPlan } from "../SeatsShortError";
+import { SeatsShortError, combinePlans, seatPlan } from "../SeatsShortError";
+import { RebookStopError } from "../rebookErrors";
 
 // ValueJet on hold through the KIU terminal (kiu.click/bypass/), the way
 // staff do it by hand — see kiuTerminal.ts for the commands. Children and
@@ -101,6 +105,18 @@ async function bookOnce(
     await login(page, credentials);
     terminal = await KiuTerminal.open(page);
 
+    // "rebook" (TDIS, 2026-12-26): the expired booking first (*PNR), then the
+    // same search and sale; its names and contacts are on it already, so only
+    // the time limit, RF and ER follow.
+    const rebook = request.rebookPnr?.trim().toUpperCase() ?? null;
+    if (rebook) {
+      const shown = await terminal.run(retrieveCommand(rebook), 30000);
+      if (!/RP\//.test(shown) || !shown.includes(rebook)) throw new Error(`Couldn't open booking ${rebook}: ${tidy(shown)}`);
+      if (issuedTicketNumbers(shown).length) throw new RebookStopError("issued", `${rebook} shows an issued ticket on ValueJet`);
+      if (bookingSegments(shown).some((s) => /\b(?:HK|KK|SS|TK)\d/.test(s))) throw new RebookStopError("on_hold", `${rebook} still has a flight on it on ValueJet`, readTimeLimit(shown));
+      console.log(`[${LOG}] ${rebook}: expired booking open, putting the flight back`);
+    }
+
     // --- Flights ---
     await stage("SEARCHING");
     const legs = [
@@ -136,6 +152,11 @@ async function bookOnce(
       firstDeparture ??= option.departure;
       const fares = cabinFares(option.classes, leg.cabin);
       console.log(`[${LOG}] ${option.flight} ${option.departure} ${leg.cabin.toLowerCase()} seats: ${fares.map((f) => `${f.code}${f.seats}`).join(" ")}`);
+      if (rebook) {
+        // One booking, so one class for everyone: the cheapest with enough seats.
+        if (!cheapestClass(option.classes, seats, leg.cabin)) throw new SeatsShortError("cabin", Math.max(0, ...fares.map((f) => f.seats)), leg.cabin);
+        continue;
+      }
       const plan = seatPlan(fares, seats);
       if (plan.kind === "cabin") combinePlans([plan], leg.cabin);
       plans.push(plan);
@@ -156,20 +177,20 @@ async function bookOnce(
     // --- Names and contacts ---
     await stage("FILLING_PASSENGER_DETAILS");
     // ValueJet has no title field: a Dr goes in front of the first name (TDIS rule).
-    for (const p of adults) {
+    for (const p of rebook ? [] : adults) {
       const first = /^dr\.?$/i.test(p.title ?? "") && !/^dr\b/i.test(p.firstName) ? `DR ${p.firstName}` : p.firstName;
       await terminal.expectOk(nameCommand(p.lastName, first));
     }
     // Infants before children: with only adults on the booking so far, P1,
     // P2... can only be an adult.
-    for (const [i, p] of infants.entries()) await terminal.expectOk(infantNameCommand(p.lastName, p.firstName, p.title, i + 1));
-    for (const p of children) await terminal.expectOk(childNameCommand(p.lastName, p.firstName, p.title));
-    await terminal.run(phoneCommand(request.passenger.mobileNumber));
-    if (request.passenger.email?.trim()) await terminal.run(emailCommand(request.passenger.email));
+    for (const [i, p] of rebook ? [] : infants.entries()) await terminal.expectOk(infantNameCommand(p.lastName, p.firstName, p.title, i + 1));
+    for (const p of rebook ? [] : children) await terminal.expectOk(childNameCommand(p.lastName, p.firstName, p.title));
+    if (!rebook) await terminal.run(phoneCommand(request.passenger.mobileNumber));
+    if (!rebook && request.passenger.email?.trim()) await terminal.run(emailCommand(request.passenger.email));
     // Leaving within the hour: plain 8X (about 10 minutes) instead of a time limit.
     const shortHold = forceShortHold || leavesWithinAnHour(request.departureDate, firstDeparture);
     const limit = await terminal.run(shortHold ? "8X" : timeLimitCommand(request.departureDate));
-    await terminal.run(purgeCommand());
+    if (!rebook) await terminal.run(purgeCommand());
     await terminal.expectOk(receivedFromCommand(request.receivedFrom ?? "TDIS"));
 
     // --- Save ---
@@ -184,6 +205,7 @@ async function bookOnce(
       throw new Error(`SEAT_GONE: the seat on the ${firstDeparture ?? ""} flight is no longer available (${tidy(record)})`);
     }
     if (!pnr) throw new Error(`The booking didn't save: ${tidy(record)}`);
+    if (rebook && pnr !== rebook) throw new Error(`ER showed ${pnr} instead of ${rebook}. Please check both on ValueJet.`);
     saved = true;
     console.log(`[${LOG}] saved, PNR ${pnr}`);
 

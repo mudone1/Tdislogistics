@@ -400,7 +400,7 @@ async function recentSession(browser: Browser, airline: CraneAirline, login: str
   return null;
 }
 
-async function openPnr(page: Page, pnr: string, NAME: string, LOG: string): Promise<void> {
+export async function openPnr(page: Page, pnr: string, NAME: string, LOG: string): Promise<void> {
   const box = page.locator("input[placeholder*='PNR' i]").filter({ visible: true }).first();
   await box.waitFor({ state: "visible", timeout: 20_000 });
   await box.fill(pnr);
@@ -496,7 +496,7 @@ const describeTerms = (page: Page): Promise<string> =>
   });
 
 /** The rows of the Flight Details table, as text cells, with whether each has a usable tick box. Innermost rows only: Air Peace nests the table in another one. */
-async function flightRows(page: Page): Promise<{ cells: string[]; hasBox: boolean }[]> {
+export async function flightRows(page: Page): Promise<{ cells: string[]; hasBox: boolean }[]> {
   return page.evaluate(() =>
     Array.from(document.querySelectorAll("tr")).filter((tr) => !tr.querySelector("tr"))
       .map((tr) => {
@@ -525,7 +525,7 @@ async function tickFlight(page: Page, index: number): Promise<void> {
 }
 
 /** A link or button by its words; the portal's own buttons are <div onclick> with a picture and a label (Air Peace, 2026-12-22). */
-async function clickText(page: Page, text: RegExp, what: string, inMain = false): Promise<void> {
+export async function clickText(page: Page, text: RegExp, what: string, inMain = false): Promise<void> {
   const scope = inMain ? page.locator("form, main, body").last() : page.locator("body");
   const el = scope.locator("a, button, input[type=button], input[type=submit], div[onclick]", { hasText: text }).filter({ visible: true }).last();
   if (await el.count()) {
@@ -553,7 +553,7 @@ async function clickText(page: Page, text: RegExp, what: string, inMain = false)
  * told by its name, by showing the ticket's own airport, by being visible and by
  * its place. Read before anything is changed. -1: not found.
  */
-async function findAirportLists(page: Page, was: [string, string]): Promise<[number, number]> {
+async function findAirportLists(page: Page, was: [string, string] | null): Promise<[number, number]> {
   // No helper functions inside: the page code stays one plain function (a bundler's name helpers don't exist in the page).
   return page.evaluate((was) => {
     const names = [/dep|from|orig/i, /arr|dest|toPort/i];
@@ -570,7 +570,7 @@ async function findAirportLists(page: Page, was: [string, string]): Promise<[num
         const name = sel.id + " " + sel.name;
         const score =
           (names[end]!.test(name) ? 4 : 0) - (names[1 - end]!.test(name) && !names[end]!.test(name) ? 6 : 0) +
-          (sel.offsetParent !== null ? 2 : 0) + (shown.startsWith(was[end]!) ? 2 : 0) - (shown.startsWith(was[1 - end]!) ? 4 : 0) + (i === end ? 1 : 0);
+          (sel.offsetParent !== null ? 2 : 0) + (was && shown.startsWith(was[end]!) ? 2 : 0) - (was && shown.startsWith(was[1 - end]!) ? 4 : 0) + (i === end ? 1 : 0);
         if (score > top) {
           top = score;
           found[end] = at;
@@ -658,8 +658,13 @@ const describeLists = (page: Page): Promise<string> =>
       .slice(0, 3500)
   );
 
-/** The Change Flight form: From, To ("ABV - Abuja"), One way, Departure Date (dd/mm/yyyy). */
-async function fillChangeSearch(page: Page, from: string, to: string, dateISO: string, NAME: string, was: [string, string]): Promise<void> {
+/**
+ * The Change Flight form: From, To ("ABV - Abuja"), One way, Departure Date (dd/mm/yyyy).
+ * Add Flight (a rebook) is the same form, but it opens on the portal's own
+ * route and on Round trip: `was` is null then, and One way must take.
+ */
+export async function fillChangeSearch(page: Page, from: string, to: string, dateISO: string, NAME: string, was: [string, string] | null): Promise<void> {
+  const PAGE = was ? "Change Flight" : "Add Flight";
   const lists = await findAirportLists(page, was);
   const codes = [from, to];
   for (let end = 0; end < 2; end++) {
@@ -671,15 +676,15 @@ async function fillChangeSearch(page: Page, from: string, to: string, dateISO: s
       ok = await chooseAirport(page, lists[end]!, code);
     }
     if (!ok) {
-      console.log(`[crane-reschedule] ${NAME} Change Flight lists (${lists.join(",")}): ${await describeLists(page).catch(() => "unreadable")}`);
-      throw new Error(`${NAME}'s Change Flight page didn't let me choose ${code} under ${end === 0 ? "From" : "To"} (ticket ${was.join("-")}), so I stopped. Nothing was changed.`);
+      console.log(`[crane-reschedule] ${NAME} ${PAGE} lists (${lists.join(",")}): ${await describeLists(page).catch(() => "unreadable")}`);
+      throw new Error(`${NAME}'s ${PAGE} page didn't let me choose ${code} under ${end === 0 ? "From" : "To"}${was ? ` (ticket ${was.join("-")})` : ""}, so I stopped. Nothing was changed.`);
     }
-    if (code !== was[end]) await page.waitForTimeout(1_500);
+    if (code !== was?.[end]) await page.waitForTimeout(1_500);
   }
   // Filling To mustn't have put From back, or the other way round.
   const now = [await chosenAirport(page, lists[0]), await chosenAirport(page, lists[1])];
-  if (!sameAirport(from, now[0]!) || !sameAirport(to, now[1]!)) throw new Error(`${NAME}'s Change Flight page shows ${now.join("-")} instead of ${from}-${to}, so I stopped. Nothing was changed.`);
-  const date = await page.evaluate((date) => {
+  if (!sameAirport(from, now[0]!) || !sameAirport(to, now[1]!)) throw new Error(`${NAME}'s ${PAGE} page shows ${now.join("-")} instead of ${from}-${to}, so I stopped. Nothing was changed.`);
+  const { date, oneWay } = await page.evaluate((date) => {
     const jq = (window as unknown as { jQuery?: (el: Element) => { trigger: (e: string) => unknown } }).jQuery;
     const oneWay = Array.from(document.querySelectorAll<HTMLInputElement>("input[type=radio]")).find((r) =>
       /one\s*way/i.test((r.parentElement?.textContent ?? "") + (r.nextSibling?.textContent ?? "") + r.value)
@@ -694,9 +699,10 @@ async function fillChangeSearch(page: Page, from: string, to: string, dateISO: s
       dep.dispatchEvent(new Event("change", { bubbles: true }));
       if (jq) jq(dep).trigger("change");
     }
-    return dep?.value ?? null;
+    return { date: dep?.value ?? null, oneWay: !!oneWay?.checked };
   }, isoToDmy(dateISO));
-  if (date !== isoToDmy(dateISO)) throw new Error(`${NAME}'s Change Flight page didn't take the date, so I stopped.`);
+  if (!was && !oneWay) throw new Error(`${NAME}'s Add Flight page didn't take One way, so I stopped. Nothing was changed.`);
+  if (date !== isoToDmy(dateISO)) throw new Error(`${NAME}'s ${PAGE} page didn't take the date, so I stopped.`);
   await page.waitForTimeout(800);
 }
 

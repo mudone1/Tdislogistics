@@ -230,7 +230,13 @@ async function bookInTurn(
       page = await craneSignIn(context, airline, credentials).catch((err) => { throw plainMessage(err); });
     }
     page.context().on("page", (p) => p.on("dialog", (d) => { dialogs.push(d.message()); d.dismiss().catch(() => {}); }));
-    page.on("dialog", (d) => { dialogs.push(d.message()); d.dismiss().catch(() => {}); });
+    // A rebook answers the portal's questions itself (CraneRebook).
+    if (!request.rebookPnr) page.on("dialog", (d) => { dialogs.push(d.message()); d.dismiss().catch(() => {}); });
+    if (request.rebookPnr) {
+      // Loaded here: CraneRebook uses this file's helpers too.
+      const { rebookCraneHold } = await import("../crane/CraneRebook");
+      return await rebookCraneHold(page, airline, request, plan, stage);
+    }
     await prepareAirPeaceHold(page, request, plan, stage, airline);
 
     // --- Save: this creates the hold ---
@@ -520,7 +526,7 @@ async function pageErrors(page: Page): Promise<string> {
  * Limit", full width: every passenger and price, without the discounts or
  * payment below. As TDIS cropped it (2026-12-21).
  */
-async function holdPicture(page: Page): Promise<Buffer> {
+export async function holdPicture(page: Page): Promise<Buffer> {
   await settled(page);
   const bottom = await box(page.getByText(/Ticket Time Limit/i).first());
   await page.evaluate(() => window.scrollTo(0, 0));
