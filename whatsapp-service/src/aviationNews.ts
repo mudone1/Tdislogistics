@@ -1,0 +1,144 @@
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { internalKey } from "./internalKey";
+
+// The daily Nigerian aviation news (TDIS, 2026-12-26), sent privately to the
+// boss to check before anything goes to the groups. Off unless
+// AVIATION_NEWS_NUMBER (digits, 2348012345678) is set on the service: the
+// number is never in the code. WhatsApp refuses a first message to a bare
+// number, so the boss sends "news" to the bot once; that chat is kept, and
+// "news" also fetches the latest at any time.
+
+export interface NewsState {
+  chatId: string | null;
+  lastDay: string | null; // Lagos day already handled
+  seen: string[]; // headlines already sent
+}
+export interface NewsStore {
+  load(): NewsState;
+  save(s: NewsState): void;
+}
+export type FetchNews = (seen: string[]) => Promise<{ message: string | null; titles: string[] }>;
+
+const FROM_HOUR = 8; // 8 AM Lagos; after a restart it still goes out until the evening
+const TO_HOUR = 20;
+const CHECK_EVERY_MS = 10 * 60_000;
+const TRIES_A_DAY = 3;
+const KEEP_SEEN = 60;
+
+export const isNewsCommand = (text: string) => /^\s*(?:aviation\s+)?news\s*(?:please|pls|now)?\s*[.!?]*\s*$/i.test(text);
+
+export function newsNumber(): string | null {
+  const digits = (process.env.AVIATION_NEWS_NUMBER ?? "").replace(/\D/g, "");
+  return digits.length >= 10 ? digits : null;
+}
+
+export function fileNewsStore(file = join(process.env.AUTH_DIR || "auth_info", "aviation-news.json")): NewsStore {
+  return {
+    load() {
+      try {
+        const s = JSON.parse(readFileSync(file, "utf8")) as Partial<NewsState>;
+        return { chatId: s.chatId ?? null, lastDay: s.lastDay ?? null, seen: Array.isArray(s.seen) ? s.seen : [] };
+      } catch {
+        return { chatId: null, lastDay: null, seen: [] };
+      }
+    },
+    save(s) {
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(file, JSON.stringify(s));
+    },
+  };
+}
+
+export function fetchNews(baseUrl: string): FetchNews {
+  return async (seen) => {
+    const res = await fetch(`${baseUrl}/api/assistant/aviation-news`, {
+      method: "POST",
+      headers: { "content-type": "application/json", ...internalKey() },
+      body: JSON.stringify({ seen }),
+      signal: AbortSignal.timeout(65_000),
+    });
+    const body = (await res.json().catch(() => null)) as { message?: string | null; titles?: string[]; error?: string } | null;
+    if (!res.ok || !body) throw new Error(body?.error || `HTTP ${res.status}`);
+    return { message: body.message ?? null, titles: body.titles ?? [] };
+  };
+}
+
+export class AviationNews {
+  private busy = false;
+  private tries = { day: "", n: 0 };
+  private timer: ReturnType<typeof setInterval> | null = null;
+
+  constructor(
+    private readonly io: {
+      number: () => string | null;
+      ready: () => boolean; // connected, and not paused
+      /** false when the message didn't go out. */
+      send: (chatId: string, text: string) => Promise<boolean>;
+      fetch: FetchNews;
+      now?: () => Date;
+    },
+    private readonly store: NewsStore
+  ) {}
+
+  start(): void {
+    if (this.timer) return;
+    console.log(`[aviation-news] ${this.io.number() ? `on, daily from ${FROM_HOUR}:00 Lagos${this.store.load().chatId ? "" : ' (waiting for the first "news" message)'}` : "off (AVIATION_NEWS_NUMBER not set)"}`);
+    this.timer = setInterval(() => void this.tick(), CHECK_EVERY_MS);
+    this.timer.unref?.();
+  }
+
+  /** Whether one of the sender's ids is the boss's number, or the chat is the one already kept. */
+  isBoss(chatId: string, senderIds: (string | null | undefined)[]): boolean {
+    const number = this.io.number();
+    if (!number) return false;
+    const numbers = senderIds.filter((id): id is string => !!id && /@s\.whatsapp\.net$/.test(id)).map((id) => id.split(/[:@]/)[0]);
+    return numbers.length ? numbers.includes(number) : this.store.load().chatId === chatId;
+  }
+
+  /** "news" from the boss: keeps the chat and sends the latest now. */
+  async asked(chatId: string): Promise<void> {
+    this.store.save({ ...this.store.load(), chatId });
+    if (this.busy) return;
+    this.busy = true;
+    try {
+      await this.io.send(chatId, "Checking the latest Nigerian aviation news. One moment.");
+      if (!(await this.deliver(chatId))) await this.io.send(chatId, "There is no new aviation news since the last one I sent you.");
+    } catch (err) {
+      console.error("[aviation-news] asked for, failed:", err);
+      await this.io.send(chatId, "I couldn't get the aviation news just now. Please send news again in a few minutes.").catch(() => {});
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  async tick(): Promise<void> {
+    const lagos = new Date((this.io.now?.() ?? new Date()).getTime() + 60 * 60_000); // UTC+1, no summer time
+    const day = lagos.toISOString().slice(0, 10);
+    const hour = lagos.getUTCHours();
+    const { chatId, lastDay } = this.store.load();
+    if (this.busy || !this.io.number() || !chatId || lastDay === day || hour < FROM_HOUR || hour >= TO_HOUR || !this.io.ready()) return;
+    if (this.tries.day !== day) this.tries = { day, n: 0 };
+    if (this.tries.n >= TRIES_A_DAY) return;
+    this.tries.n++;
+    this.busy = true;
+    try {
+      const sent = await this.deliver(chatId);
+      this.store.save({ ...this.store.load(), lastDay: day });
+      console.log(`[aviation-news] ${day}: ${sent ? "sent" : "nothing new"}`);
+    } catch (err) {
+      console.error(`[aviation-news] ${day}: try ${this.tries.n} failed:`, err);
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  private async deliver(chatId: string): Promise<boolean> {
+    const { message, titles } = await this.io.fetch(this.store.load().seen);
+    if (!message) return false;
+    if (!(await this.io.send(chatId, message))) throw new Error("the message was not sent");
+    const s = this.store.load();
+    this.store.save({ ...s, seen: [...s.seen, ...titles].slice(-KEEP_SEEN) });
+    return true;
+  }
+}

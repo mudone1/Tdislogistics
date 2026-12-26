@@ -1,0 +1,71 @@
+import { describe, expect, it } from "vitest";
+import { AviationNews, isNewsCommand, type NewsState } from "./aviationNews";
+
+const BOSS = "2348000000001";
+function setup(over: { fetch?: () => Promise<{ message: string | null; titles: string[] }>; chatId?: string | null; ready?: boolean; sends?: boolean } = {}) {
+  let state: NewsState = { chatId: over.chatId === undefined ? "boss@lid" : over.chatId, lastDay: null, seen: [] };
+  const sent: string[] = [];
+  let calls = 0;
+  let now = new Date("2026-12-27T07:05:00Z"); // 8:05 AM Lagos
+  const news = new AviationNews(
+    {
+      number: () => BOSS,
+      ready: () => over.ready ?? true,
+      send: async (_c, t) => (over.sends === false ? false : (sent.push(t), true)),
+      fetch: async () => (calls++, over.fetch ? over.fetch() : { message: "NEWS", titles: ["A"] }),
+      now: () => now,
+    },
+    { load: () => state, save: (s) => void (state = s) }
+  );
+  return { news, sent, calls: () => calls, state: () => state, at: (iso: string) => void (now = new Date(iso)) };
+}
+
+describe("aviation news", () => {
+  it("reads only the word itself as the command", () => {
+    for (const t of ["news", "News", "aviation news please", "news now!"]) expect(isNewsCommand(t)).toBe(true);
+    for (const t of ["any news on my refund", "newspaper", "good news", ""]) expect(isNewsCommand(t)).toBe(false);
+  });
+  it("sends once a day, from 8 AM Lagos", async () => {
+    const s = setup();
+    s.at("2026-12-27T06:59:00Z");
+    await s.news.tick();
+    expect(s.sent).toEqual([]);
+    s.at("2026-12-27T07:00:00Z");
+    await s.news.tick();
+    await s.news.tick();
+    expect(s.sent).toEqual(["NEWS"]);
+    expect(s.state()).toMatchObject({ lastDay: "2026-12-27", seen: ["A"] });
+    s.at("2026-12-28T07:10:00Z");
+    await s.news.tick();
+    expect(s.sent).toHaveLength(2);
+  });
+  it("stays silent when nothing is new, while not connected, and before the first \"news\"", async () => {
+    const none = setup({ fetch: async () => ({ message: null, titles: [] }) });
+    await none.news.tick();
+    expect(none.sent).toEqual([]);
+    expect(none.state().lastDay).toBe("2026-12-27");
+    for (const s of [setup({ ready: false }), setup({ chatId: null })]) {
+      await s.news.tick();
+      expect(s.calls()).toBe(0);
+    }
+  });
+  it("tries three times when it fails, and doesn't count an unsent story as seen", async () => {
+    const s = setup({ sends: false });
+    for (let i = 0; i < 5; i++) await s.news.tick();
+    expect(s.calls()).toBe(3);
+    expect(s.state()).toMatchObject({ lastDay: null, seen: [] });
+  });
+  it("knows the boss by number, or by the kept chat when no number is shown", () => {
+    const s = setup();
+    expect(s.news.isBoss("x@lid", ["x@lid", `${BOSS}@s.whatsapp.net`])).toBe(true);
+    expect(s.news.isBoss("boss@lid", ["boss@lid", null])).toBe(true);
+    expect(s.news.isBoss("x@lid", ["x@lid", "2348000000002@s.whatsapp.net"])).toBe(false);
+    expect(setup({ chatId: null }).news.isBoss("x@lid", ["x@lid"])).toBe(false);
+  });
+  it("answers when asked and keeps the chat", async () => {
+    const s = setup({ chatId: null });
+    await s.news.asked("new@lid");
+    expect(s.state().chatId).toBe("new@lid");
+    expect(s.sent.at(-1)).toBe("NEWS");
+  });
+});

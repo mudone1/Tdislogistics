@@ -107,9 +107,11 @@ import { handleSearchOnlyMessage } from "./searchOnly";
 import { checkIssuedTicket } from "./issuedTickets";
 import { messageDeleted } from "./voidedTickets";
 import { isVersionCommand, versionReply } from "./version";
+import { PartnerNews, filePartnerNewsStore } from "./partnerNews";
+import { AviationNews, fetchNews, fileNewsStore, isNewsCommand, newsNumber } from "./aviationNews";
 import { correctBotMessage, correctedAmount, editSentMessage, isMember } from "./correctCommand";
 import { deleteBotMessage, isDeleteCommand } from "./deleteCommand";
-import { bindSocketSend, featureOn, gateway, isPaused, recordExtraction, recordInbound, markInbound, replyText, noteFeedback, noteGroupTitle, opsEvent, seenInboundBefore, setConnectionState, sentAt, sentByBot, setGroupTitle, type ExtractionReport, type Workflow } from "./monitoring";
+import { outboxReleaser, bindSocketSend, featureOn, gateway, isPaused, recordExtraction, recordInbound, markInbound, replyText, noteFeedback, noteGroupTitle, opsEvent, seenInboundBefore, setConnectionState, sentAt, sentByBot, setGroupTitle, type ExtractionReport, type Workflow } from "./monitoring";
 import { contentTypeOf } from "./monitoring/identity";
 
 // What this number does is set per number in the ops dashboard; the env
@@ -118,6 +120,30 @@ const deskOn = () => featureOn("BOOKING_DESK", bookingDeskEnabled());
 // The desk's fixed messages follow the dashboard's edited wording.
 setDeskWording(replyText);
 bookingDesk.startWatching();
+
+// The day's Nigerian aviation news, privately to the boss (TDIS, 2026-12-26).
+const aviationNews = new AviationNews(
+  {
+    number: newsNumber,
+    ready: () => connectionStatus === "open" && !isPaused(),
+    send: async (chatId, text) => (await gateway.send(chatId, { kind: "text", text }, { workflow: "GENERAL" })) !== null,
+    fetch: fetchNews(MAIN_APP_URL),
+  },
+  fileNewsStore()
+);
+aviationNews.start();
+
+// News for the partner groups: shown in Innovations first, where staff reply
+// Y, N or E to the bot's question (TDIS, 2026-12-26).
+const partnerNews = new PartnerNews(
+  {
+    send: async (chatId, text) => gateway.send(chatId, { kind: "text", text }, { workflow: "GENERAL" }),
+    groups: () => (liveGroups ? liveGroups() : Promise.reject(new Error("WhatsApp is not connected"))),
+    ready: () => connectionStatus === "open" && !isPaused() && !isPaused("GENERAL"),
+  },
+  filePartnerNewsStore()
+);
+outboxReleaser.onPartnerNews = (chatId, text) => partnerNews.propose(chatId, text);
 
 // Where "draft ..." writes airline mails, besides the control room: the mail
 // group, and TDIS TICKETERS, where staff first asked for one (2026-12-23).
@@ -334,6 +360,7 @@ export async function connectWhatsApp(): Promise<void> {
       connectionStatus = "open";
       console.log("[whatsapp] connected");
       paymentSlips.resume();
+      partnerNews.resume();
       liveGroups = async () => Object.values(await sock.groupFetchAllParticipating()).map((g) => ({ id: g.id, name: g.subject }));
       opsEvent("CONNECTION_OPEN", "INFO");
       setConnectionState("OPEN");
@@ -558,6 +585,25 @@ export async function connectWhatsApp(): Promise<void> {
           markInbound(inboundId, "ANSWERED", "version");
           void gateway.send(chatId, { kind: "text", text: versionReply() }, { workflow: "GENERAL", inReplyToId: inboundId }).catch((err) => console.error("[version] reply failed:", err));
           continue;
+        }
+        // Y, N or E tagged to the bot's question about the partner groups.
+        if (isGroup && m.key.id) {
+          const reply = said?.extendedTextMessage;
+          const took = partnerNews.reply(chatId, { id: m.key.id, text: reply?.text ?? "", quotedId: reply?.contextInfo?.stanzaId ?? null });
+          if (took) {
+            markInbound(inboundId, "ANSWERED", "partner_news");
+            void took.catch((err) => console.error("[partner-news] reply failed:", err));
+            continue;
+          }
+        }
+        // "news" from the boss, in private: the latest aviation news now.
+        if (!isGroup && isNewsCommand(said?.conversation || said?.extendedTextMessage?.text || "")) {
+          const key = m.key as typeof m.key & { senderPn?: string; remoteJidAlt?: string };
+          if (aviationNews.isBoss(chatId, [m.key.remoteJid, key.senderPn, key.remoteJidAlt])) {
+            markInbound(inboundId, "ANSWERED", "aviation_news");
+            void aviationNews.asked(chatId).catch((err) => console.error("[aviation-news] reply failed:", err));
+            continue;
+          }
         }
       }
 
