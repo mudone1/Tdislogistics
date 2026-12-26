@@ -222,6 +222,8 @@ export interface BookingJobStatus {
     pnr: string | null;
     screenshot2Url?: string | null; // Overland: the passengers' picture
     holdExpiresAt: string | null;
+    shortHold?: boolean; // the ticket time limit is very close
+    timeLimit?: string | null; // "Sat 26 Dec, 4:14 PM", Lagos time
     totalPayable: number | null;
     currency: string | null;
     hasScreenshot: boolean;

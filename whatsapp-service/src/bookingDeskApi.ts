@@ -95,6 +95,8 @@ export const bookingDeskApi: DeskApi = {
             hasScreenshot: !!job.result.hasScreenshot,
             screenshotUrl: job.result.screenshotUrl ?? null,
             screenshot2Url: job.result.screenshot2Url ?? null,
+            shortHold: !!job.result.shortHold,
+            timeLimit: job.result.timeLimit ?? null,
           }
         : undefined,
       error: job.error ? { message: job.error.message, detail: job.error.detail } : undefined,
