@@ -155,6 +155,7 @@ export async function rebookCraneHold(
     if (hold.pnr && hold.pnr !== pnr) throw new Error(`the price page shows ${hold.pnr}, not ${pnr}`);
     if (hold.total == null) throw new Error("the price page didn't show the total");
     console.log(`[${LOG}] ${pnr}: held again, total ${hold.total}, time limit ${hold.timeLimit ?? optionDate}`);
+    await fullWindow(page);
     const screenshot = await holdPicture(page).catch((err) => {
       console.warn(`[${LOG}] picture failed:`, err);
       return null;
@@ -162,5 +163,28 @@ export async function rebookCraneHold(
     return { pnr, holdExpiresAt: hold.timeLimit ?? optionDate, totalPayable: hold.total, currency: "NGN", raw: text.replace(/[ \t]+/g, " ").slice(0, 4000), screenshot };
   } catch (err) {
     throw new Error(`${pnr}: ${err instanceof Error ? err.message.split("\n")[0] : String(err)}. ${check}`);
+  }
+}
+
+/**
+ * Arik's price page was 900 by 600 on a rebook (1CCHPL, 2026-12-26), and its
+ * footer covered the total in the picture. Back to a first booking's window.
+ * Set on the browser itself: setViewportSize does nothing when it believes the
+ * size is already this one.
+ */
+export async function fullWindow(page: Page): Promise<void> {
+  const size = () => page.evaluate(() => `${window.innerWidth}x${window.innerHeight}`);
+  try {
+    const before = await size();
+    if (before === "1400x1000") return;
+    await page.setViewportSize({ width: 1400, height: 1000 });
+    if ((await size()) !== "1400x1000") {
+      const cdp = await page.context().newCDPSession(page);
+      await cdp.send("Emulation.setDeviceMetricsOverride", { width: 1400, height: 1000, deviceScaleFactor: 1, mobile: false });
+    }
+    await page.waitForTimeout(500); // the page lays itself out again
+    console.log(`[crane-rebook] window was ${before}, now ${await size()}`);
+  } catch (err) {
+    console.warn("[crane-rebook] couldn't widen the window:", err instanceof Error ? err.message.split("\n")[0] : err);
   }
 }
