@@ -112,7 +112,7 @@ export function looksLikeDetails(text: string): boolean {
     /\d{7,}|\+?\d[\d\s-]{8,}\d/.test(t) || // phone
     /\S+@\S+\.\S+/.test(t) || // email
     /\b(?:united|value\s*jet|vk|enugu|rano|xe\s*jet|overland|air\s*peace|arik|ibom|umza|max\s*air)\b/i.test(t) || // airline
-    /\b\d{1,2}(?:st|nd|rd|th)?\s*(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b|\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+\d{1,2}\b|\b\d{1,2}[/.-]\d{1,2}(?:[/.-]\d{2,4})?\b|\b(?:today|tomorrow|tmrw)\b/i.test(t) || // date
+    /\b\d{1,2}(?:st|nd|rd|th)?\s*(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b|\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+\d{1,2}\b|\b\d{1,2}[/.-]\d{1,2}(?:[/.-]\d{2,4})?\b|\b(?:today|tomorrow|tmrw)\b|\b\d{1,2}(?:st|nd|rd|th)\b/i.test(t) || // date
     /\b\d{1,2}(?::\d{2})?\s*(?:am|pm)\b|\b\d{1,2}:\d{2}\b/i.test(t) || // time
     /\b[A-Z]{3}\b/.test(t) || // airport code
     /\b(?:mr|mrs|ms|miss|master|mstr|dr|chief|alhaji|alhaja|prof|engr|pastor|rev)\b\.?/i.test(t) || // title
@@ -1476,7 +1476,7 @@ export class BookingDesk {
       open.asked ??= { text: open.text, changes: open.changes };
       open.answers = [...(open.answers ?? []), msg.text.trim()];
       // A date to replace, not to add to: under the old one, the old one could be read again (TDIS, 2026-12-26).
-      if (open.missing?.some((m) => /has passed|before the departure/.test(m))) open.changes = [open.changes, msg.text.trim()].filter(Boolean).join(CHANGE_SEPARATOR);
+      if (open.missing?.some((m) => /has passed|before the departure|12 months ahead/.test(m))) open.changes = [open.changes, msg.text.trim()].filter(Boolean).join(CHANGE_SEPARATOR);
       else if (open.changes) open.changes = `${open.changes}\n${msg.text.trim()}`;
       else open.text = `${open.text}\n${msg.text.trim()}`;
       await this.read(open);

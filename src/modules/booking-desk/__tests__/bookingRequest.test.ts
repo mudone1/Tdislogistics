@@ -3,17 +3,11 @@ import { describe, it, expect, jest } from "@jest/globals";
 jest.mock("@/modules/travel-assistant/ai/llmClient", () => ({ jsonCompletion: jest.fn() }));
 jest.mock("@/lib/prisma", () => ({ prisma: {} }));
 
-import { cleanEmail, comingDate, matchFlightTime, missingDetails, parseClockTime, to12h, type BookingRequest, fixRepeatedSurname, honorificIntoName, sharedSurname } from "../bookingRequest";
+import { cleanEmail, matchFlightTime, missingDetails, parseClockTime, to12h, type BookingRequest, fixRepeatedSurname, honorificIntoName, sharedSurname } from "../bookingRequest";
 
-describe("comingDate (TDIS, 2026-12-26)", () => {
-  it.each([
-    ["2026-01-03", "3 Jan", "2027-01-03"],
-    ["2025-12-28", "28 Dec", "2026-12-28"],
-    ["2026-12-21", "21 Dec", "2026-12-21"], // five days ago: asked about
-    ["2026-01-03", "3 Jan 2026", "2026-01-03"], // the year is written
-    ["2026-12-28", "28 Dec", "2026-12-28"],
-  ])("%s from %s is %s", (read, text, want) => expect(comingDate(read, text, "2026-12-26")).toBe(want));
-});
+// The dates in here ("20 Dec") are read against this day, whatever day the tests run.
+beforeAll(() => void jest.useFakeTimers({ now: new Date("2026-12-10T12:00:00Z"), advanceTimers: true }));
+afterAll(() => void jest.useRealTimers());
 
 describe("cleanEmail (Air Peace refused \"name@gmail.com.\", TDIS, 2026-12-26)", () => {
   it.each([
@@ -225,10 +219,10 @@ describe("shared surname (TDIS, 2026-12-22)", () => {
 });
 
 describe("the airline read as a passenger (TDIS, 2026-12-23)", () => {
-  const text = "Arik\nMiss Bolanle OLUKANNI\nABV-LOS 25 Dec 2030 12:45pm\n08031234567\nbola@example.com";
+  const text = "Arik\nMiss Bolanle OLUKANNI\nABV-LOS 25 Dec 2026 12:45pm\n08031234567\nbola@example.com";
   const read = async (passengers: unknown[], message = text) => {
     const { jsonCompletion } = jest.requireMock<{ jsonCompletion: jest.Mock }>("@/modules/travel-assistant/ai/llmClient");
-    jsonCompletion.mockResolvedValueOnce(JSON.stringify({ airline: "Arik", origin: "ABV", destination: "LOS", date: "2030-12-25", passengers }) as never);
+    jsonCompletion.mockResolvedValueOnce(JSON.stringify({ airline: "Arik", origin: "ABV", destination: "LOS", date: "2026-12-25", passengers }) as never);
     const { readBookingRequest } = await import("../bookingRequest");
     return readBookingRequest(message);
   };

@@ -2,6 +2,7 @@ import { jsonCompletion } from "@/modules/travel-assistant/ai/llmClient";
 import { correctAirportsFromText } from "@/modules/travel-assistant/parser/airportCheck";
 import { findAirlineNames } from "@/flights/lib/airlines";
 import { parseFlightQuery } from "@/modules/travel-assistant/parser/parseFlightQuery";
+import { tooFarAhead, travelDate } from "../travel-assistant/parser/travelDate";
 import { EMAIL_SEARCH_RE, findPhoneInText, normalizePhone } from "@/modules/travel-assistant/contactFields";
 import { caseAsWritten, splitPassengerName } from "./passengerName";
 import { DESK_AIRLINES, STAFF_LOGIN_AIRLINE_NAMES, toDeskAirline, type DeskAirline } from "@/modules/staff/airlineLogins";
@@ -168,7 +169,11 @@ Rules:
   ("valujet", "vaue jet" -> "ValueJet"; "unitd" -> "United"; "xjet" -> "XeJet"; "ranno" -> "Rano").
 - origin/destination: 3-letter IATA codes (Abuja=ABV, Lagos=LOS, Port Harcourt=PHC, Kano=KAN, Enugu=ENU, Owerri=QOW, Asaba=ABB, Benin=BNI, Calabar=CBQ, Uyo=QUO, Kaduna=KAD, Sokoto=SKO, Maiduguri=MIU, Yola=YOL, Jos=JOS, Ilorin=ILR, Akure=AKR, Gombe=GMO, Bauchi=BCU, Katsina=DKA, Gusau=QUS, Jalingo=JAL, Ogun/Gateway/Iperu=GWI, Minna=MXJ, Makurdi=MDI, Warri=QRW, Ibadan=IBA,
   Anambra=ANA, Ekiti=EKK, Yenagoa=BIA). CHE and ANA both mean Anambra: always answer ANA. Codes may be written on their own, origin first: "ANA ABV 03 JAN" is Anambra to Abuja.
-- date: resolve words like "tomorrow" or "Friday" against today's date, given below.
+- date: resolve words like "tomorrow" or "Friday" against today's date, given below. "Next tomorrow" is the day after tomorrow.
+  A travel date is always ahead of today, and at most 12 months ahead. Written as staff do: "26DEC", "26/12", "26.12", "Dec 26", "26th of December", "Feb 3".
+  A day without a month ("26th", "on the 3rd") is the coming one: this month, or next month when it has passed this month.
+  A day and month without a year is the coming one: "3 Jan" sent in December is next January.
+  A return day without a month is the first one after the outbound date.
 - time: the departure time asked for, exactly as written ("7am", "13:00", "1 pm", "7.30", "730", "0730hrs", "7 30", "7"), or null.
   "7.30", "730", "7 30" after the date is a time, not a date, a price or a flight number.
 - returnDate/returnTime: for a round trip ("to return", "return on", "coming back", a second line with the route reversed,
@@ -218,12 +223,13 @@ export async function readBookingRequest(text: string): Promise<BookingRequest> 
     }))
     .filter((p) => p.firstName || p.lastName);
   const code = (v: unknown) => (typeof v === "string" && /^[A-Za-z]{3}$/.test(v.trim()) ? v.trim().toUpperCase() : null);
-  const date = comingDate(typeof ai.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(ai.date) ? ai.date : plain.date, text, today);
+  const date = travelDate(typeof ai.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(ai.date) ? ai.date : plain.date, text, today);
   const timeParsed = parseClockTime(typeof ai.time === "string" ? ai.time : null);
-  const returnDate = comingDate(
+  const returnDate = travelDate(
     typeof ai.returnDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(ai.returnDate) ? ai.returnDate : plain.isRoundTrip ? plain.returnDate : null,
     text,
-    today
+    today,
+    date ?? today
   );
   const returnTimeParsed = returnDate ? parseClockTime(typeof ai.returnTime === "string" ? ai.returnTime : null) : null;
   const phoneRaw = typeof ai.phone === "string" && ai.phone.trim() ? ai.phone : findPhoneInText(text);
@@ -503,16 +509,8 @@ export function cleanEmail(raw: string): string {
   return found.trim().toLowerCase();
 }
 
-/**
- * "3 Jan" sent on 26 December is next week, not last January: a passed date
- * whose year isn't written moves to its next year, when that is within six
- * months. "21 Dec" sent on 26 December stays passed, and is asked about.
- */
-export function comingDate(date: string | null, text: string, today = lagosToday()): string | null {
-  if (!date || date >= today || text.includes(date.slice(0, 4))) return date;
-  const next = `${Number(today.slice(0, 4)) + (date.slice(5) < today.slice(5) ? 1 : 0)}${date.slice(4)}`;
-  return next <= addDays(today, 180) ? next : date;
-}
+/** "21 Dec 2026" */
+const dayLabel = (iso: string) => new Date(`${iso}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
 
 /** What still has to come from the customer before the control room is asked. */
 export function missingDetails(req: BookingRequest, today = lagosToday()): string[] {
@@ -526,8 +524,10 @@ export function missingDetails(req: BookingRequest, today = lagosToday()): strin
   }
   if (!req.origin || !req.destination) missing.push("route (from and to)");
   if (!req.date) missing.push("travel date");
-  else if (req.date < today) missing.push("travel date (the date given has passed)");
+  else if (req.date < today) missing.push(`travel date (${dayLabel(req.date)} has passed)`);
+  else if (tooFarAhead(req.date, today)) missing.push(`travel date (${dayLabel(req.date)} is more than 12 months ahead)`);
   if (req.returnDate && req.date && req.returnDate < req.date) missing.push("return date (it's before the departure)");
+  else if (req.returnDate && tooFarAhead(req.returnDate, today)) missing.push(`return date (${dayLabel(req.returnDate)} is more than 12 months ahead)`);
   if (req.passengers.length === 0) missing.push(req.airline === "VALUEJET" ? "passenger name (first and last)" : "passenger name with title (Mr/Mrs/Ms)");
   for (const p of req.passengers) {
     const name = `${p.firstName} ${p.lastName}`.trim();

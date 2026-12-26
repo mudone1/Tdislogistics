@@ -8,7 +8,7 @@ jest.mock("@/modules/travel-assistant/search/quoteSearch", () => ({ callSearch: 
 jest.mock("@/modules/booking-desk/internalAuth", () => ({ bookingDeskAuthorized: () => true, unauthorized: () => Response.json({}, { status: 401 }) }));
 
 const request = {
-  airline: "UNITED", airlineText: null, origin: "ABV", destination: "LOS", date: "2099-12-24", time: "07:00", returnDate: null, returnTime: null, cabin: "ECONOMY",
+  airline: "UNITED", airlineText: null, origin: "ABV", destination: "LOS", date: new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10), time: "07:00", returnDate: null, returnTime: null, cabin: "ECONOMY",
   passengers: [{ title: "Mr", firstName: "John", lastName: "Okafor" }], phone: "08031234567", email: "john@example.com",
 };
 const option = (economy: number | null) => ({

@@ -2,6 +2,10 @@ import { describe, expect, it } from "@jest/globals";
 import { isRescheduleTrigger, parseRescheduleText, pickLegToChange, writtenTime } from "../rescheduleRequest";
 import { passengerSurnames, passengerSeats, pickDepartureTime, readTotalPayable, ticketCabin } from "../../travel-assistant/booking/vars-platform/VarsReschedule";
 
+// The dates in here ("20 Dec") are read against this day, whatever day the tests run.
+beforeAll(() => void jest.useFakeTimers({ now: new Date("2026-12-10T12:00:00Z"), advanceTimers: true }));
+afterAll(() => void jest.useRealTimers());
+
 describe("R: reading the change", () => {
   it("trigger", () => {
     expect(isRescheduleTrigger("R ABV-LOS 20 Dec")).toBe(true);

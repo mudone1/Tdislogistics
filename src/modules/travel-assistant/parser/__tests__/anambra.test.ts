@@ -3,6 +3,10 @@ import { spellOutAnambra } from "../anambra";
 import { parseFlightQuery } from "../parseFlightQuery";
 import { parseRescheduleText } from "@/modules/booking-desk/rescheduleRequest";
 
+// The dates in here ("20 Dec") are read against this day, whatever day the tests run.
+beforeAll(() => void jest.useFakeTimers({ now: new Date("2026-12-10T12:00:00Z"), advanceTimers: true }));
+afterAll(() => void jest.useRealTimers());
+
 const route = (text: string) => {
   const r = parseFlightQuery(text);
   return `${r.origin}-${r.destination}`;

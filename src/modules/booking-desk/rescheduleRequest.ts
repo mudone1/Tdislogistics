@@ -1,5 +1,7 @@
 import { sameAirport } from "../travel-assistant/core/airportCodes";
+import { lagosDateString } from "../travel-assistant/deposits/lagosDate";
 import { parseFlightQuery } from "../travel-assistant/parser/parseFlightQuery";
+import { tooFarAhead, travelDate } from "../travel-assistant/parser/travelDate";
 
 // "R ..." — a staff member replies R to a customer's ticket with the new
 // route (optional) and date, and maybe a time: "R ABV-LOS 20th Dec 2pm",
@@ -65,6 +67,10 @@ export function parseRescheduleText(raw: string, earlier?: RescheduleRequest | n
   // The leg words too, so "return 22 Dec" isn't read as a round trip.
   const dateText = (written ? text.slice(0, written.at) + " " + text.slice(written.at + written.words.length) : text).replace(/\b(return|returning|back|coming back|outbound|going|departure|(?:1st|2nd|first|second) leg)\b/gi, " ");
   const plain = parseFlightQuery(dateText);
+  const today = lagosDateString();
+  plain.date = travelDate(plain.date, dateText, today);
+  if (plain.date && plain.date < today) throw new Error(`The date in "${text}" has passed. Send the new date, like "R 20 Dec".`);
+  if (plain.date && tooFarAhead(plain.date, today)) throw new Error(`The date in "${text}" is more than 12 months ahead. Send the new date, like "R 20 Dec".`);
   // A correction replying to an earlier "R ..." (TDIS, 2026-12-15): what it
   // gives replaces the earlier ask, the rest is kept.
   if (earlier) {

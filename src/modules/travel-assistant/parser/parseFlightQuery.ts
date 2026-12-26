@@ -1,5 +1,7 @@
 import { AIRPORT_ALIASES, AIRPORT_NAMES_BY_LENGTH } from "./aliases";
 import { spellOutAnambra } from "./anambra";
+import { lagosDateString } from "../deposits/lagosDate";
+import { comingDay, comingDayMonth, isoOf, MONTH_WORD, monthOf, plusDays } from "./travelDate";
 
 export interface ParsedQuery {
   origin: string | null;
@@ -11,12 +13,7 @@ export interface ParsedQuery {
   needsReturnDate: boolean;
 }
 
-const MONTHS: Record<string, number> = {
-  jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5,
-  jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11,
-};
-
-const WEEKDAYS = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
+const WEEKDAYS = ["sun(?:day)?", "mon(?:day)?", "tue(?:s(?:day)?)?", "wed(?:nesday)?", "thu(?:r(?:s(?:day)?)?)?", "fri(?:day)?", "sat(?:urday)?"];
 
 const ROUND_TRIP_PATTERN = /\breturn(?:ing)?\b|\bround[\s-]?trip\b|\bgoing\s+and\s+coming\b|\bback\s+on\b/;
 
@@ -39,8 +36,7 @@ export function parseFlightQuery(rawText: string): ParsedQuery {
   const afterText = text.slice(splitAt);
 
   const outboundDate = extractDate(beforeText, null);
-  const returnRefDate = outboundDate ? new Date(outboundDate + "T00:00:00") : null;
-  const returnDate = extractDate(afterText, returnRefDate);
+  const returnDate = extractDate(afterText, outboundDate);
 
   return {
     origin,
@@ -116,81 +112,57 @@ function matchAirport(fragment: string): string | null {
   return found[found.length - 1].code;
 }
 
-function extractDate(text: string, refDate: Date | null): string | null {
-  const now = new Date();
+const DAY_MONTH = new RegExp(`\\b(\\d{1,2})\\s*(?:st|nd|rd|th)?[\\s,.-]*(?:of\\s+)?(${MONTH_WORD})(?:[\\s,-]*(20\\d{2})\\b)?`);
+const MONTH_DAY = new RegExp(`\\b(${MONTH_WORD})[\\s,.-]*(\\d{1,2})(?:st|nd|rd|th)?\\b(?:[\\s,]*(20\\d{2})\\b)?`);
+const BIRTH_YEAR = /\b(19\d{2})\b/;
 
-  if (/\btoday\b/.test(text)) {
-    return toISO(now);
-  }
-  if (/\btomorrow\b/.test(text)) {
-    const d = new Date(now);
-    d.setDate(d.getDate() + 1);
-    return toISO(d);
-  }
+/** refDate: the outbound date, which a return without a month is counted from. */
+function extractDate(text: string, refDate: string | null): string | null {
+  const today = lagosDateString();
+  const from = refDate ?? today;
 
-  const dateWordMatch = text.match(
-    /\b(\d{1,2})(?:st|nd|rd|th)?\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b/
-  );
-  if (dateWordMatch) {
-    const day = parseInt(dateWordMatch[1], 10);
-    const month = MONTHS[dateWordMatch[2]];
-    return resolveDayMonth(day, month, now);
-  }
-  const monthFirstMatch = text.match(
-    /\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+(\d{1,2})\b/
-  );
-  if (monthFirstMatch) {
-    const month = MONTHS[monthFirstMatch[1]];
-    const day = parseInt(monthFirstMatch[2], 10);
-    return resolveDayMonth(day, month, now);
+  if (/\b(?:next\s+(?:tomm?orr?ow|tmrw?)|day\s+after\s+tomm?orr?ow)\b/.test(text)) return plusDays(today, 2);
+  if (/\b(?:today|tonight)\b/.test(text)) return today;
+  if (/\b(?:tomm?orr?ow|tmrw?|tmw|2moro|2morrow)\b/.test(text)) return plusDays(today, 1);
+
+  const iso = text.match(/\b(20\d{2})-(\d{1,2})-(\d{1,2})\b/);
+  if (iso) return isoOf(Number(iso[1]), Number(iso[2]), Number(iso[3]));
+
+  // "26 dec", "26th of dec", "26dec", "dec 26", with or without the year.
+  const dayMonth = text.match(DAY_MONTH);
+  const monthDay = dayMonth ? null : text.match(MONTH_DAY);
+  if (dayMonth || monthDay) {
+    const day = Number(dayMonth ? dayMonth[1] : monthDay![2]);
+    const month = monthOf(dayMonth ? dayMonth[2] : monthDay![1]);
+    const year = (dayMonth ?? monthDay)![3] ?? BIRTH_YEAR.exec(text)?.[1];
+    return year ? isoOf(Number(year), month, day) : comingDayMonth(day, month, today);
   }
 
   for (let i = 0; i < WEEKDAYS.length; i++) {
-    if (new RegExp(`\\b${WEEKDAYS[i]}\\b`).test(text)) {
-      return toISO(nextWeekday(now, i));
+    if (new RegExp(`\\b${WEEKDAYS[i]}\\b`).test(text)) return nextWeekday(from, i);
+  }
+
+  const numeric = text.match(/\b(\d{1,2})[/-](\d{1,2})(?:[/-](\d{4}|\d{2}))?\b/) ?? text.match(/\b(\d{1,2})\.(\d{1,2})\.(\d{4}|\d{2})\b/);
+  if (numeric) {
+    const day = Number(numeric[1]);
+    const month = Number(numeric[2]);
+    if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+      if (numeric[3]) return isoOf(Number(numeric[3].length === 2 ? `20${numeric[3]}` : numeric[3]), month, day);
+      return comingDayMonth(day, month, today);
     }
   }
 
-  const numericMatch = text.match(/\b(\d{1,2})[/-](\d{1,2})\b/);
-  if (numericMatch) {
-    const day = parseInt(numericMatch[1], 10);
-    const month = parseInt(numericMatch[2], 10) - 1;
-    if (month >= 0 && month <= 11 && day >= 1 && day <= 31) {
-      return resolveDayMonth(day, month, now);
-    }
-  }
-
-  const bareDayMatch = text.match(/\b(\d{1,2})(?:st|nd|rd|th)?\b/);
-  if (bareDayMatch) {
-    const day = parseInt(bareDayMatch[1], 10);
-    if (day >= 1 && day <= 31) {
-      const base = refDate ?? now;
-      return resolveDayMonth(day, base.getMonth(), base, base.getFullYear());
-    }
+  // A day on its own: "26th" first, else a number that isn't a time or a count of people.
+  const bareDay = text.match(/\b(\d{1,2})\s*(?:st|nd|rd|th)\b/) ?? text.match(/(?:^|[^\d:.,])(\d{1,2})(?![:.,]?\d|\s*(?:am|pm|a\.m|p\.m|hrs?|hours?|pax|passengers?|persons?|people|adults?|child|children|infants?)\b)\b/);
+  if (bareDay) {
+    const day = Number(bareDay[1]);
+    if (day >= 1 && day <= 31) return comingDay(day, from);
   }
 
   return null;
 }
 
-function resolveDayMonth(day: number, month: number, now: Date, forceYear?: number): string {
-  let year = forceYear ?? now.getFullYear();
-  const candidate = new Date(year, month, day);
-  if (forceYear === undefined && candidate < new Date(now.getFullYear(), now.getMonth(), now.getDate())) {
-    year += 1;
-  }
-  return toISO(new Date(year, month, day));
-}
-
-function nextWeekday(from: Date, targetDay: number): Date {
-  const d = new Date(from);
-  const diff = (targetDay - d.getDay() + 7) % 7;
-  d.setDate(d.getDate() + (diff === 0 ? 7 : diff));
-  return d;
-}
-
-function toISO(d: Date): string {
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, "0");
-  const day = String(d.getDate()).padStart(2, "0");
-  return `${y}-${m}-${day}`;
+function nextWeekday(from: string, targetDay: number): string {
+  const diff = (targetDay - new Date(`${from}T00:00:00Z`).getUTCDay() + 7) % 7;
+  return plusDays(from, diff === 0 ? 7 : diff);
 }
