@@ -454,7 +454,8 @@ export function isCopyCommand(text: string): boolean {
 
 /**
  * Whether a message "copy" replies to could be a booking request, before it is
- * read: it has a travel date and isn't about a ticket, a price or a change.
+ * read: it has a travel date, or asks for Future Fare, whose date is always 10
+ * days ahead (2026-12-27), and isn't about a ticket, a price or a change.
  * The reading then checks the name, date and route (TDIS, 2026-12-25).
  */
 export function mayBeRequest(text: string): boolean {
@@ -463,6 +464,7 @@ export function mayBeRequest(text: string): boolean {
   if (/₦|\bpnr\b|booking\s*ref|\b(?:re-?schedul|refund|cancel|void|postpone|how\s+much)/i.test(t)) return false;
   if (/\bissu(?:e|ed|ance)\b/i.test(t) && !/\bbook/i.test(t)) return false;
   return (
+    /\bfuture\s*(?:full\s*)?fare\b/i.test(t) ||
     /\d{1,2}\s*(?:st|nd|rd|th)?\s*(?:of\s+)?[\s,.\-/]*(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)|\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*[\s,.\-/]*\d{1,2}/i.test(t) ||
     /\b\d{1,2}\s*[/.\- ]\s*\d{1,2}\s*[/.\- ]\s*(?:20)?\d{2}\b|\b\d{1,2}[/-]\d{1,2}\b|\b20\d{2}-\d{2}-\d{2}\b/.test(t) ||
     /\b(?:today|tonight|tomorrow|tomorow|tommorow|tommorrow|tmr|tmrw|tmw|2moro|2morrow|(?:mon|tues?|wed(?:nes)?|thur?s?|fri|sat(?:ur)?|sun)(?:day)?)\b/i.test(t) ||

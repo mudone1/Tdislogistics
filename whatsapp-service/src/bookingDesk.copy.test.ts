@@ -59,8 +59,8 @@ describe('"copy" replying to a request (TDIS, 2026-12-25)', () => {
   it("which messages could be requests", () => {
     expect(isCopyCommand("Copy.")).toBe(true);
     expect(isCopyCommand("copy boss")).toBe(false);
-    for (const t of [REQUEST, "john okafor lagos abuja tomorrow", "27Dec LOS-ABV Ada Bello", "26TH OF DEC PHC to Lagos Mr A B", "28/12 kano abuja musa ali", "Pls book and issue 2 Jan ABV LOS Mr A B"]) expect(mayBeRequest(t), t).toBe(true);
-    for (const t of ["", "Good morning", "I have paid 150,000", "B United ABV-LOS 2 Jan", "R 22 Dec", "Kindly reschedule to 22 Dec", "PNR ABC123 2 Jan", "How much is Abuja to Lagos tomorrow", "Please issue 2 Jan"]) expect(mayBeRequest(t), t).toBe(false);
+    for (const t of [REQUEST, "john okafor lagos abuja tomorrow", "27Dec LOS-ABV Ada Bello", "26TH OF DEC PHC to Lagos Mr A B", "28/12 kano abuja musa ali", "Pls book and issue 2 Jan ABV LOS Mr A B", "Air Peace future fare economy LOS-ABV\nMr John Okafor", "Future Full Fare business Arik ABV LOS Mrs Ada Obi"]) expect(mayBeRequest(t), t).toBe(true);
+    for (const t of ["", "Good morning", "I have paid 150,000", "B United ABV-LOS 2 Jan", "R 22 Dec", "Kindly reschedule to 22 Dec", "PNR ABC123 2 Jan", "How much is Abuja to Lagos tomorrow", "Please issue 2 Jan", "How much is the future fare"]) expect(mayBeRequest(t), t).toBe(false);
   });
 
   it("everything there: only the itinerary reaches the group", async () => {
@@ -69,6 +69,14 @@ describe('"copy" replying to a request (TDIS, 2026-12-25)', () => {
     await vi.advanceTimersByTimeAsync(5000);
     expect(s.to(GROUP)).toEqual(["150,000\n*Kindly confirm the itinerary before advising issuance*", "ABC123"]);
     expect(s.sent.length).toBe(2);
+  });
+
+  it("Future Fare has no date in the message: booked like the others (TDIS, 2026-12-27)", async () => {
+    const s = setup([ready]);
+    expect(await s.copy("ff1", "Air Peace future fare economy LOS-ABV\nMr John Okafor")).toBe(true);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect((s.api.read.mock.calls[0] as unknown[])[0]).toBe("Air Peace future fare economy LOS-ABV\nMr John Okafor");
+    expect(s.to(GROUP).at(-1)).toBe("ABC123");
   });
 
   it("a passed date: the new one replaces it, never added under the old one", async () => {
