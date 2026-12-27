@@ -1181,6 +1181,22 @@ export async function bookVarsPlatformOnHold(
   }
 }
 
+/** What the Manage My Booking lookup shows: the booking, "not found", or still its login box. */
+export function lookupShows(text: string, pnr: string): "booking" | "not_found" | "loading" {
+  if (BOOKING_NOT_FOUND_MARKER.test(text)) return "not_found";
+  return text.toUpperCase().includes(pnr.toUpperCase()) && !/please wait/i.test(text) ? "booking" : "loading";
+}
+
+async function lookupState(page: import("playwright").Page, pnr: string, timeoutMs = 20_000): Promise<"booking" | "not_found" | "loading"> {
+  const until = Date.now() + timeoutMs;
+  for (;;) {
+    // What is typed in the PNR box isn't part of innerText. Reading fails while the page changes: read again.
+    const shows = lookupShows(await page.locator("body").innerText({ timeout: 2000 }).catch(() => ""), pnr);
+    if (shows !== "loading" || Date.now() > until) return shows;
+    await page.waitForTimeout(250);
+  }
+}
+
 // Confirms a PNR is real via the public Manage My Booking lookup (Surname +
 // Booking Reference, no agent login needed) rather than trusting whatever
 // page the in-flow agent session happened to land on. Runs in a fresh page
@@ -1199,29 +1215,34 @@ export async function verifyBookingReference(
     await page.locator("#txtSurname").fill(surname);
     await page.locator("#txtPNR").fill(pnr);
     await page.locator("#btnOk").click();
-    // Same non-submit #btnOk / async-postback pattern as the agent login —
-    // there's no confirmed "found" marker to wait on (only the negative
-    // "Booking not found!" case is verified for Enugu Air), so wait for the
-    // postback's network activity to settle rather than a fixed sleep.
-    // The reference shown on the page (or "not found") ends the wait sooner.
-    await Promise.race([
-      page.waitForLoadState("networkidle", { timeout: 10000 }).catch(() => {}),
-      page
-        .waitForFunction((ref) => {
-          const text = document.body?.innerText ?? "";
-          return text.includes(ref) || /booking not found|no itinerary/i.test(text);
-        }, pnr, { timeout: 10000 })
-        .then(() => page.waitForLoadState("networkidle", { timeout: 2500 }).catch(() => {}))
-        .catch(() => page.waitForLoadState("networkidle", { timeout: 10000 }).catch(() => {})),
-    ]);
-    const bodyText = await page.locator("body").innerText().catch(() => "");
-    const found = !BOOKING_NOT_FOUND_MARKER.test(bodyText);
-    if (!found) return { found, picture: null };
+    // The lookup logs in behind a "Login... Please Wait" box. A quiet network
+    // says nothing here: it can be quiet before the login has started, and the
+    // group got a picture of that box (AH2J5U, 2026-12-27). Only the booking
+    // itself, or "not found", ends the wait.
+    let state = await lookupState(page, pnr);
+    if (state === "loading") {
+      console.warn(`[${logTag}] Manage Booking still loading for "${pnr}", trying once more`);
+      state = await (async () => {
+        await page.goto(mmbUrl, { waitUntil: "domcontentloaded" });
+        await page.locator("#txtSurname").fill(surname);
+        await page.locator("#txtPNR").fill(pnr);
+        await page.locator("#btnOk").click();
+        return lookupState(page, pnr);
+      })().catch(() => "loading" as const);
+    }
+    if (state === "not_found") return { found: false, picture: null };
+    // Never opened: the airline's hold page already gave this PNR, so the hold
+    // stands (failing it would book the seat twice), with that page's picture.
+    if (state === "loading") {
+      console.warn(`[${logTag}] Manage Booking never opened for "${pnr}": the hold page's own picture is used`);
+      return { found: true, picture: null };
+    }
+    await page.waitForLoadState("networkidle", { timeout: 2500 }).catch(() => {}); // logos and pictures
     const picture = await wholePagePicture(page, hidePrice).catch((e) => {
       console.warn(`[${logTag}] Manage Booking picture failed: ${e}`);
       return null;
     });
-    return { found, picture };
+    return { found: true, picture };
   } catch (err) {
     // A verification-mechanism failure (network hiccup, page structure
     // change) must never silently report a fabricated success — only an
