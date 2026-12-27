@@ -4,6 +4,7 @@ import { findAirlineNames } from "@/flights/lib/airlines";
 import { parseFlightQuery } from "@/modules/travel-assistant/parser/parseFlightQuery";
 import { tooFarAhead, travelDate } from "../travel-assistant/parser/travelDate";
 import { EMAIL_SEARCH_RE, findPhoneInText, normalizePhone } from "@/modules/travel-assistant/contactFields";
+import { ageMarks, birthDateFor, nameWithoutKind, withoutAges } from "./childAge";
 import { splitStuckTitles } from "./passengerCheck";
 import { caseAsWritten, splitPassengerName } from "./passengerName";
 import { DESK_AIRLINES, STAFF_LOGIN_AIRLINE_NAMES, toDeskAirline, type DeskAirline } from "@/modules/staff/airlineLogins";
@@ -19,7 +20,8 @@ export interface BookingPassenger {
   firstName: string;
   lastName: string;
   // Children and infants only: worked out from the date of birth written after
-  // the name (age on the travel date: under 2 = infant, 2 to 11 = child).
+  // the name, or from "child", "infant" or an age beside it (childAge.ts)
+  // (age on the travel date: under 2 = infant, 2 to 11 = child).
   type?: "CHILD" | "INFANT";
   dateOfBirth?: string; // YYYY-MM-DD
   dateOfBirthIssue?: string; // a date of birth that can't be right (in the future)
@@ -189,11 +191,12 @@ Rules:
   fullName: EVERY name of the passenger, in the order written, each word spelled and capitalised EXACTLY as
   written (keep a word in CAPITALS in capitals, keep a comma as in "OKAFOR, John"). Never drop, merge or reorder a
   name — three names stay three, four stay four. Leave the title (Mr/Mrs/Ms/Miss/Master/Dr) out; keep honorifics such
-  as Chief, Alhaji, Honourable, Professor in it ("Chief Emeka Obi" -> "Chief Emeka Obi").
+  as Chief, Alhaji, Honourable, Professor in it ("Chief Emeka Obi" -> "Chief Emeka Obi"). Leave out "child", "infant" and an
+  age written beside the name ("Child Amina Bello 10years" -> "Amina Bello").
   femaleNames: the words of fullName that are widely known as female given names (e.g. "Esther", "Ngozi", "Aisha",
   "Ogechi"); [] when none.
   dateOfBirth: a date written after a passenger's name, or marked DOB / date of birth for them, at any age (e.g. "Amina Bello 12/03/2024", "John Okafor DOB 4 May 1985"), or null.
-  Dates are day first: 12/03/2024 and 12-03-24 mean 12 March 2024. Never use the travel date as a date of birth.
+  Dates are day first: 12/03/2024 and 12-03-24 mean 12 March 2024. Never use the travel date as a date of birth, and never work one out from an age: "10 years" is null.
 - phone/email: the contact details, as written, or null.
 Never invent anything that isn't in the message.`;
 
@@ -211,25 +214,27 @@ export async function readBookingRequest(written: string): Promise<BookingReques
     console.warn("[booking-desk] AI read failed, using the plain parser only:", err);
   }
 
-  const plain = parseFlightQuery(text);
+  const undated = withoutAges(text); // "10 years" is no day of the month
+  const plain = parseFlightQuery(undated);
   const airlineText = typeof ai.airline === "string" && ai.airline.trim() ? ai.airline.trim() : null;
   const airline = toDeskAirline(airlineText) ?? airlineFromText(airlineText ?? "") ?? airlineFromText(text);
   const aiPassengers = withoutAirlineNames(Array.isArray(ai.passengers) && ai.passengers.length > 0 ? ai.passengers : titledLines(text), text);
   if (!(Array.isArray(ai.passengers) && ai.passengers.length > 0) && aiPassengers.length > 0) console.warn(`[booking-desk] AI gave no passengers; read ${aiPassengers.length} from titled lines`);
   const passengers = aiPassengers
-    .map((p) => p as Record<string, unknown>)
+    .map((p) => (typeof p.fullName === "string" ? { ...p, fullName: nameWithoutKind(cleanName(p.fullName)) } : p) as Record<string, unknown>)
     .map((p) => ({
       ...honorificIntoName({ title: titleBeforeName(p, text) ?? normalizeTitle(p.title) ?? titleFromGender(p.gender), rawTitle: p.title, ...nameBoxes(p, airline, text) }),
       gender: p.gender,
+      written: cleanName(p.fullName) || [cleanName(p.firstName), cleanName(p.lastName)].filter(Boolean).join(" "),
       dob: typeof p.dateOfBirth === "string" && /^\d{4}-\d{2}-\d{2}$/.test(p.dateOfBirth) ? p.dateOfBirth : null,
     }))
     .filter((p) => p.firstName || p.lastName);
   const code = (v: unknown) => (typeof v === "string" && /^[A-Za-z]{3}$/.test(v.trim()) ? v.trim().toUpperCase() : null);
-  const date = travelDate(typeof ai.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(ai.date) ? ai.date : plain.date, text, today);
+  const date = travelDate(typeof ai.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(ai.date) ? ai.date : plain.date, undated, today);
   const timeParsed = parseClockTime(typeof ai.time === "string" ? ai.time : null);
   const returnDate = travelDate(
     typeof ai.returnDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(ai.returnDate) ? ai.returnDate : plain.isRoundTrip ? plain.returnDate : null,
-    text,
+    undated,
     today,
     date ?? today
   );
@@ -248,6 +253,14 @@ export async function readBookingRequest(written: string): Promise<BookingReques
   const { origin, destination } = airports;
   // "Enugu" alone, when the route doesn't go to or from Enugu: Enugu Air.
   const enuguAir = !airline && /\benugu\b/i.test(text) && origin !== "ENU" && destination !== "ENU" ? ("ENUGU" as const) : null;
+  // "child", "infant" or an age beside the name, where no date of birth fits it.
+  const marks = ageMarks(text, passengers.map((p) => ({ name: p.written, title: p.title })));
+  passengers.forEach((p, i) => {
+    const mark = marks[i];
+    if (!mark) return;
+    if (p.dob && (mark.months === null || Math.abs(ageOn(p.dob, today) - Math.floor(mark.months / 12)) <= 1)) return;
+    p.dob = birthDateFor(mark, p.written, today);
+  });
   return applyFutureFare({
     airline: airline ?? enuguAir,
     airlineText: airline ?? enuguAir ? null : airlineText,
@@ -258,7 +271,7 @@ export async function readBookingRequest(written: string): Promise<BookingReques
     returnDate,
     returnTime: returnTimeParsed ? toHHMM(returnTimeParsed) : null,
     ...legCabins(cabinFrom(ai.cabin, text), text, returnDate),
-    passengers: adultsFirst(sharedSurname(passengers.map((p) => fixRepeatedSurname(p))).map(({ gender, dob, ...p }) => withAge(p, gender, dob, date ?? today))),
+    passengers: adultsFirst(sharedSurname(passengers.map((p) => fixRepeatedSurname(p))).map(({ gender, dob, written: _written, ...p }) => withAge(p, gender, dob, date ?? today))),
     phone: phoneRaw ? (normalizePhone(phoneRaw) ?? phoneRaw.trim()) : null,
     email: emailRaw ? cleanEmail(emailRaw) : null,
   }, text, today);
@@ -307,9 +320,10 @@ export function withoutAirlineNames(passengers: unknown[], text: string): Record
 export function titledLines(text: string): Record<string, unknown>[] {
   const out: Record<string, unknown>[] = [];
   for (const line of text.split(/\r?\n/)) {
-    const m = /^\s*(mr|mrs|ms|miss|master|mstr|dr|doctor)\.?\s+(.+?)\s*$/i.exec(line);
+    // "Child: Miss Amina Bello", "Miss Amina Bello (10 years)": the name alone.
+    const m = /^\s*(mr|mrs|ms|miss|master|mstr|dr|doctor)\.?\s+(.+?)\s*$/i.exec(withoutAges(line).replace(/^\s*(?:child|infant|baby)\b[\s:.-]*(?=(?:mr|mrs|ms|miss|master|mstr|dr)\b)/i, ""));
     if (!m) continue;
-    let rest = m[2].replace(/[.,;]+$/, "");
+    let rest = nameWithoutKind(m[2].replace(/[\s.,;()-]+$/, ""));
     let dateOfBirth: string | null = null;
     const d = /\s+(\d{1,2})[/.-](\d{1,2})[/.-](\d{2}|\d{4})$/.exec(rest);
     if (d) {

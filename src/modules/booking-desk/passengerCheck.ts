@@ -1,4 +1,5 @@
 import { AIRPORT_ALIASES } from "@/modules/travel-assistant/parser/aliases";
+import { withoutAges } from "./childAge";
 
 // Was everyone in the message read? (TDIS, 2026-12-25: a request for five was
 // held for three, and nothing was said.) The names written in the message, and
@@ -78,6 +79,7 @@ function plainNames(line: string): string[][] {
     .replace(/^\s*b\s+/i, "")
     .replace(/^[\s\d.):*•_-]+/, "")
     .replace(/^(?:names?|pax|passengers?)\s*[:-]\s*/i, "")
+    .replace(/^(?:child|infant)\s*[:-]?\s+/i, "")
     .replace(/[\s([-]*(?:adult|child|infant|male|female|m|f)?[\s)\].*_-]*$/i, "")
     .replace(/[\s(,-]*(?:dob\s*[:.-]?\s*)?\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}[\s)]*$/i, "");
   if (!text || /[\d@:?]/.test(text)) return [];
@@ -112,7 +114,7 @@ export function saidCount(text: string): number | null {
 
 /** What to ask when the passengers read aren't everyone in the message; null when they are. */
 export function passengerGap(written: string, passengers: Person[]): string | null {
-  const text = splitStuckTitles(written);
+  const text = splitStuckTitles(withoutAges(written));
   const people = passengers.map((p) => wordsOf(`${p.firstName} ${p.lastName}`)).filter((p) => p.length > 0);
   const count = passengers.length;
   if (count === 0) return null; // the names are asked for already
