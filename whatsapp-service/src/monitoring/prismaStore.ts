@@ -166,7 +166,7 @@ export class PrismaMonitoringStore implements MonitoringStore, OutboxStore {
     if (!next) return null;
     const claimed = await this.db.waOutbox.updateMany({ where: { id: next.id, status: "HELD" }, data: { status: "SENDING", decidedAt: now } });
     if (claimed.count !== 1) return null; // someone else took it
-    const payload = next.payload as { kind?: string; text?: string; imageBase64?: string };
+    const payload = next.payload as { kind?: string; text?: string; imageBase64?: string; pdfBase64?: string; fileName?: string };
     return {
       id: next.id,
       chatJid: next.chatJid,
@@ -174,6 +174,7 @@ export class PrismaMonitoringStore implements MonitoringStore, OutboxStore {
       inReplyToId: next.inReplyToId,
       text: payload.text ?? "",
       ...(payload.kind === "partner_news" ? { partnerNews: true } : {}),
+      ...(payload.pdfBase64 ? { pdf: { buffer: Buffer.from(payload.pdfBase64, "base64"), fileName: payload.fileName ?? "TDIS.pdf" } } : {}),
       ...(payload.imageBase64 ? { image: Buffer.from(payload.imageBase64, "base64") } : {}),
       expiresAt: next.expiresAt,
     };

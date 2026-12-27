@@ -275,7 +275,9 @@ export async function connectWhatsApp(): Promise<void> {
         ? await sock.sendMessage(jid, { text: payload.text })
         : payload.kind === "sticker"
           ? await sock.sendMessage(jid, { sticker: payload.buffer }, payload.replyTo ? { quoted: quotedSlip(jid, payload.replyTo) } : undefined)
-          : await sock.sendMessage(jid, { image: payload.buffer, caption: payload.caption });
+          : payload.kind === "pdf"
+            ? await sock.sendMessage(jid, { document: payload.buffer, mimetype: "application/pdf", fileName: payload.fileName, caption: payload.caption })
+            : await sock.sendMessage(jid, { image: payload.buffer, caption: payload.caption });
     return sent?.key?.id ?? null;
   });
 

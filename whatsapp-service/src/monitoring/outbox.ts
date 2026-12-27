@@ -15,6 +15,7 @@ export interface OutboxItem {
   inReplyToId: string | null;
   text: string;
   image?: Buffer; // a staff update with a picture: the text is its caption
+  pdf?: { buffer: Buffer; fileName: string }; // a staff guide: the text is its caption
   partnerNews?: boolean; // a write-up for the partner groups: staff are asked first (partnerNews.ts)
   expiresAt: Date | null;
 }
@@ -70,7 +71,7 @@ export class OutboxReleaser {
         if (item.partnerNews) {
           if (!this.onPartnerNews) throw new Error("this number doesn't handle partner news");
           await this.onPartnerNews(item.chatJid, item.text);
-        } else await this.gateway.deliver(item.chatJid, item.image ? { kind: "image", buffer: item.image, caption: item.text } : { kind: "text", text: item.text }, { workflow: item.workflow, inReplyToId: item.inReplyToId });
+        } else await this.gateway.deliver(item.chatJid, item.pdf ? { kind: "pdf", ...item.pdf, caption: item.text } : item.image ? { kind: "image", buffer: item.image, caption: item.text } : { kind: "text", text: item.text }, { workflow: item.workflow, inReplyToId: item.inReplyToId });
         await this.store.finishOutbox(item.id, "SENT", null);
       } catch (err) {
         await this.store.finishOutbox(item.id, "FAILED", err instanceof Error ? err.message.slice(0, 300) : String(err));

@@ -14,7 +14,7 @@ import type { SlipRef } from "../slipRef";
 // in the backend send path, not in the dashboard: hiding a button would
 // not stop a queued poll or a cron job from sending.
 
-export type OutboundPayload = { kind: "text"; text: string } | { kind: "image"; buffer: Buffer; caption?: string } | { kind: "album"; images: Buffer[]; caption?: string } | { kind: "sticker"; buffer: Buffer; replyTo?: SlipRef };
+export type OutboundPayload = { kind: "text"; text: string } | { kind: "image"; buffer: Buffer; caption?: string } | { kind: "album"; images: Buffer[]; caption?: string } | { kind: "sticker"; buffer: Buffer; replyTo?: SlipRef } | { kind: "pdf"; buffer: Buffer; fileName: string; caption?: string };
 
 // Provider adapter: send and return the provider's message ID (if any).
 export type RawSend = (chatJid: string, payload: OutboundPayload) => Promise<string | null>;
@@ -110,7 +110,7 @@ export class WaGateway {
       conversationKind: conversationKindOf(chatJid),
       participantJid: null,
       direction: "OUT" as const,
-      contentType: payload.kind === "text" ? ("TEXT" as const) : payload.kind === "sticker" ? ("STICKER" as const) : ("IMAGE" as const),
+      contentType: payload.kind === "text" ? ("TEXT" as const) : payload.kind === "sticker" ? ("STICKER" as const) : payload.kind === "pdf" ? ("DOCUMENT" as const) : ("IMAGE" as const),
       workflow: ctx.workflow,
       inReplyToId: ctx.inReplyToId ?? null,
       isAutomated: true,
@@ -162,7 +162,7 @@ export class WaGateway {
     const holdRule = HOLDABLE[ctx.workflow];
     // A booking confirmation screenshot is sent as an image whose caption
     // carries the PNR; images aren't stored, so the caption is held as text.
-    const text = payload.kind === "text" ? payload.text : payload.kind === "image" || payload.kind === "album" ? payload.caption ?? "" : "";
+    const text = payload.kind === "text" ? payload.text : payload.kind === "image" || payload.kind === "album" || payload.kind === "pdf" ? payload.caption ?? "" : "";
     let held = false;
     if (holdRule && text.trim() && this.policy) {
       try {
