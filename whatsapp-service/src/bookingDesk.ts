@@ -122,6 +122,9 @@ export function looksLikeDetails(text: string): boolean {
 }
 
 // The line under a hold picture with its ticket time limit (TDIS, 2026-12-25).
+/** TDIS TICKETERS, the staff group where tickets are worked on. */
+export const TICKETERS_GROUP = "120363411036125264@g.us";
+
 const TIME_LIMIT = "Ticket time limit";
 // ValueJet can sell a held seat before its time limit (TDIS, 2026-12-26).
 const VALUEJET_NOTE = "Note: ValueJet seat may still be taken if not issued in time. We will reconfirm ticket validity once you give a go-ahead.";
@@ -906,9 +909,10 @@ export class BookingDesk {
         return true;
       }
     }
-    // "bot intro" / "bot how" (TDIS, 2026-12-19): the staff guides, in this group only.
-    const guide = msg.chatId === pool.group() ? /^\s*bot\s+(intro|how)\s*[.!?]*\s*$/i.exec(msg.text) : null;
-    if (guide) {
+    // "bot intro" / "bot how" (TDIS, 2026-12-19): the staff guides, in this
+    // group; "bot how" in TDIS TICKETERS too (2026-12-27).
+    const guide = /^\s*bot\s+(intro|how)\s*[.!?]*\s*$/i.exec(msg.text);
+    if (guide && (msg.chatId === pool.group() || (msg.chatId === TICKETERS_GROUP && guide[1].toLowerCase() === "how"))) {
       await this.io.sendText(msg.chatId, say(guide[1].toLowerCase() === "intro" ? "desk.bot_intro" : "desk.bot_how"));
       return true;
     }

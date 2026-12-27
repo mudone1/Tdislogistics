@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { BookingDesk, takeSeats, mostPerBooking, airlineInText, isOpenTicketTrigger, isUsfQuote, isResetCommand, isChatter, pnrIn, isBareTrigger, isBookingTrigger, stripTrigger, REMINDER_MS, type DeskApi, type DeskMessage, type ReadResult } from "./bookingDesk";
+import { BookingDesk, TICKETERS_GROUP, takeSeats, mostPerBooking, airlineInText, isOpenTicketTrigger, isUsfQuote, isResetCommand, isChatter, pnrIn, isBareTrigger, isBookingTrigger, stripTrigger, REMINDER_MS, type DeskApi, type DeskMessage, type ReadResult } from "./bookingDesk";
 
 const GROUP = "dons@g.us";
 const ROOM = "room@g.us";
@@ -822,6 +822,14 @@ describe("login pool: sign out frees logins (TDIS, 2026-12-17)", () => {
     expect(await say("bot how")).toBe(false); // a customer group
     expect(await staffSays("bot how do I book", ["x@lid"])).toBe(false);
     expect(sent.length).toBe(2);
+  });
+
+  it('"bot how" works in TDIS TICKETERS too, "bot intro" does not (TDIS, 2026-12-27)', async () => {
+    const { sent, say } = poolSetup([]);
+    expect(await say("Bot how", { chatId: TICKETERS_GROUP })).toBe(true);
+    expect(sent).toEqual([{ chatId: TICKETERS_GROUP, text: expect.stringContaining("*TDIS BOT COMMANDS*") }]);
+    expect(await say("bot intro", { chatId: TICKETERS_GROUP })).toBe(false);
+    expect(sent.length).toBe(1);
   });
 
   it("an unknown number signs out: the control room is asked who, and the number picked books", async () => {

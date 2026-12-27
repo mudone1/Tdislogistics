@@ -29,7 +29,7 @@ let liveSendText: ((chatId: string, text: string) => Promise<void>) | null = nul
 let liveGroupName: ((chatId: string) => Promise<string>) | null = null;
 // Group description lookup (partner groups' default phone/email for B requests).
 let liveGroupDescription: ((chatId: string) => Promise<string>) | null = null;
-import { BookingDesk, bookingDeskEnabled, setDeskWording, fileControlRoomStore, filePickStore, isBareTrigger, isBookingTrigger, isCancelCommand, isOpenTicketTrigger, isRebookTrigger, isRescheduleTrigger, withoutTimeLimit } from "./bookingDesk";
+import { BookingDesk, TICKETERS_GROUP, bookingDeskEnabled, setDeskWording, fileControlRoomStore, filePickStore, isBareTrigger, isBookingTrigger, isCancelCommand, isOpenTicketTrigger, isRebookTrigger, isRescheduleTrigger, withoutTimeLimit } from "./bookingDesk";
 import { bookingDeskApi } from "./bookingDeskApi";
 import { DEPOSIT_GROUP, isBalanceUpdateRequest } from "./dailyReport";
 import { alertNumber } from "./opsAlerts";
@@ -147,7 +147,6 @@ outboxReleaser.onPartnerNews = (chatId, text) => partnerNews.propose(chatId, tex
 
 // Where "draft ..." writes airline mails, besides the control room: the mail
 // group, and TDIS TICKETERS, where staff first asked for one (2026-12-23).
-const TICKETERS_GROUP = "120363411036125264@g.us";
 const mailGroup = fileMailGroupStore(alertNumber);
 
 // "2348012345678:12@s.whatsapp.net" / "123456789@lid" -> "2348012345678" / "123456789"
