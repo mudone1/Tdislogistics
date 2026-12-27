@@ -44,6 +44,9 @@ function cheapestByBucket(option: FlightOption): Map<string, { fare: number; nam
 // Air Peace, Aero, Ibom, Arik: Premium, Biz and Business are all business class (TDIS, 2026-12-22).
 const PREMIUM_IS_BUSINESS = new Set(["UNITED", "UNITED_USF", "ENUGU", "AIRPEACE", "AERO", "IBOM", "ARIK"]);
 
+// The portals that list every class: Future Fare takes only its own there.
+const ONE_CLASS_PORTALS = new Set(["AIRPEACE", "AERO", "IBOM", "ARIK"]);
+
 /**
  * price: the cheapest fare in the asked cabin, or null when it has no seats.
  * offer (only then): the next cabin up that has seats, else the nearest one
@@ -60,6 +63,9 @@ export function fareForCabin(
   if (onlyClass) {
     const own = option.fareClasses.find((c) => c.name.endsWith(" " + onlyClass));
     if (own) return own.soldOut || own.fare == null ? { price: null, offer: null, seatsLeft: 0 } : { price: naira(own.fare), offer: null, seatsLeft: own.seatsLeft ?? null };
+    // The portal's classes were read and that one isn't on this flight: no
+    // seats, never another class's fare (2026-12-27).
+    if (airline && ONE_CLASS_PORTALS.has(airline) && option.fareClasses.some((c) => c.seatsLeft != null)) return { price: null, offer: null, seatsLeft: 0 };
   }
   const byBucket = cheapestByBucket(option);
   // Fares listed, none bookable: the flight is sold out (no fares at all is

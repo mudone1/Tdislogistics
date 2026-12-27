@@ -57,6 +57,8 @@ export interface DeskRequestDetails {
   email: string | null;
   // Multi-city on one PNR: every journey and the flight picked (origin/destination/date are the first one's).
   legs?: { origin: string; destination: string; date: string; time: string | null }[];
+  /** Future Fare: date is the 10th day, or the first after it with seats (2026-12-27). */
+  futureFare?: boolean;
 }
 
 export type ReadResult =
@@ -64,7 +66,7 @@ export type ReadResult =
   | { status: "split"; requests: DeskRequestDetails[] }
   | { status: "choose"; request: DeskRequestDetails; flights: DeskFlight[]; askedTime: string | null; leg?: "outbound" | "return"; flight?: DeskFlight; soldOut?: string | null }
   | { status: "ready"; request: DeskRequestDetails; flight: DeskFlight; returnFlight?: DeskFlight }
-  | { status: "none"; request: DeskRequestDetails; leg?: "outbound" | "return"; soldOut?: boolean }
+  | { status: "none"; request: DeskRequestDetails; leg?: "outbound" | "return"; soldOut?: boolean; lastDate?: string }
   | { status: "error"; message: string; request: DeskRequestDetails };
 
 export interface DeskFlight {
@@ -1073,7 +1075,8 @@ export class BookingDesk {
       reminders: 0,
       offer: undefined,
       ...(req.partly ? { part: req.details! } : {}), // never the ones already held
-      soldOutTimes: [...(req.soldOutTimes ?? []), req.flight!.departureTime],
+      // Future Fare looks at several days: that day's flight only, not the same time on the next.
+      soldOutTimes: [...(req.soldOutTimes ?? []), req.details?.futureFare ? `${req.details.date} ${req.flight!.departureTime}` : req.flight!.departureTime],
     };
     const current = this.byChat.get(convOf(req));
     if (req.part && current && current !== req && IN_CONVERSATION.has(current.stage)) {
@@ -1820,7 +1823,9 @@ export class BookingDesk {
       const r = result.request;
       await this.tell(
         req,
-        result.soldOut
+        result.lastDate
+          ? say("desk.no_future_fare", { airline, route: `${r.origin} → ${r.destination}`, from: formatDate(r.date), to: formatDate(result.lastDate) })
+          : result.soldOut
           ? say("desk.all_sold_out", {
               airline,
               route: back ? `${r.destination} → ${r.origin}` : `${r.origin} → ${r.destination}`,
@@ -1853,7 +1858,7 @@ export class BookingDesk {
           : `${airline} ${which}times:`;
       await this.tell(
         req,
-        `${head}\n\n${result.flights.map((f, i) => `${i + 1}. ${flightChoiceLine(f, req.chooseLeg === "return" ? (result.request.returnCabin ?? result.request.cabin) : result.request.cabin)}`).join("\n")}\n\n${say("desk.r_times_footer")}`
+        `${result.request.futureFare ? `Future Fare, ${formatDate(result.request.date)}\n\n` : ""}${head}\n\n${result.flights.map((f, i) => `${i + 1}. ${flightChoiceLine(f, req.chooseLeg === "return" ? (result.request.returnCabin ?? result.request.cabin) : result.request.cabin)}`).join("\n")}\n\n${say("desk.r_times_footer")}`
       );
       this.closeUnanswered(req);
       return;

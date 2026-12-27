@@ -5,6 +5,7 @@ import { readLegRequests } from "@/modules/booking-desk/legSplit";
 import { passengerGap } from "@/modules/booking-desk/passengerCheck";
 import { bookingDeskAuthorized, unauthorized } from "@/modules/booking-desk/internalAuth";
 import { OVERLAND_AIRPORTS } from "@/modules/travel-assistant/search/overland/overlandSite";
+import { firstFutureDay } from "@/modules/booking-desk/futureFareDays";
 import { fareForCabin, type DeskCabin, type CabinOffer } from "@/modules/booking-desk/cabinFare";
 
 // Air Peace, Aero, Ibom and Arik search their agent portals for a booking
@@ -31,15 +32,19 @@ const bookable = (flights: Flight[]) => flights.filter((f) => !f.soldOut);
 // portals, both cabins (quotes stay on FlyBro; TDIS, 2026-12-22).
 const PORTAL_BOOKING = new Set(["AIRPEACE", "AERO", "IBOM", "ARIK"]);
 
-async function flightsOn(airline: string, from: string, to: string, date: string, cabin: DeskCabin, onlyClass?: "Y" | "J" | null, watch = false): Promise<{ flights: Flight[]; error?: string }> {
+async function flightsOn(airline: string, from: string, to: string, date: string, cabin: DeskCabin, onlyClass?: "Y" | "J" | null, watch = false, limitMs = Infinity): Promise<{ flights: Flight[]; error?: string }> {
   const portal = PORTAL_BOOKING.has(airline);
   // MB (watch): the portal only, never FlyBro's guess at seats (TDIS, 2026-12-22).
   // A booking isn't a quick quote: the other airlines get 90s and, when the
   // airline's site was slow or failed, one more try (TDIS, 2026-12-23: United
   // timed out twice at 45s while its site was slow; minutes later it was fine).
-  const search = (ms: number) => callSearch(airline as never, from, to, date, ms, portal ? ["Economy", "Business"] : undefined, undefined, watch ? "watch" : "booking");
+  // Future Fare: its own cabin only, and the portal only too: FlyBro can't see
+  // class Y or J, and kept a request waiting 3 minutes on a day with no flight (2026-12-27).
+  const cabins = !portal ? undefined : onlyClass ? [cabin === "ECONOMY" ? ("Economy" as const) : ("Business" as const)] : ["Economy" as const, "Business" as const];
+  const began = Date.now();
+  const search = (ms: number) => callSearch(airline as never, from, to, date, Math.min(ms, Math.max(5_000, limitMs - (Date.now() - began))), cabins, undefined, watch || (portal && onlyClass) ? "watch" : "booking");
   let result = await search(portal ? 150_000 : Math.max(90_000, AIRLINE_TIMEOUT_MS[airline] ?? 45000));
-  if (!portal && result.error && !(result.options ?? []).length && /time ?out|timed out|HTTP 5|gateway|ECONN|net::|navigat/i.test(result.error)) {
+  if (!portal && limitMs - (Date.now() - began) > 20_000 && result.error && !(result.options ?? []).length && /time ?out|timed out|HTTP 5|gateway|ECONN|net::|navigat/i.test(result.error)) {
     console.warn(`[booking-desk] ${airline} search failed (${result.error}), trying once more`);
     result = await search(75_000);
   }
@@ -150,6 +155,18 @@ async function readRequest(req: Request): Promise<Response> {
   let flight: Flight | null = null;
   if (departureTime) {
     flight = { departureTime, label: to12h(departureTime) };
+  } else if (request.futureFare && !again && !watch) {
+    // The 10th day, or the first day after it with seats (TDIS, 2026-12-27).
+    const seats = request.passengers.filter((p) => p.type !== "INFANT").length;
+    const day = await firstFutureDay(request.date!, seats, async (date, limitMs) => {
+      const out = await flightsOn(airline, request.origin!, request.destination!, date, request.cabin, futureFareClass(request), false, limitMs);
+      return { ...out, flights: out.flights.filter((f) => !gone.has(`${date} ${f.departureTime}`)) };
+    });
+    if (day.kind === "error") return Response.json({ status: "error", message: `Couldn't search ${airline} on ${day.date}: ${day.error}`, request });
+    if (day.kind === "none") return Response.json({ status: "none", request, lastDate: day.to });
+    request.date = day.date;
+    flight = request.time ? matchFlightTime(request.time, day.flights) : day.flights.length === 1 ? day.flights[0] : null;
+    if (!flight) return Response.json({ status: "choose", leg: "outbound", request, flights: day.flights, askedTime: request.time ? to12h(request.time) : null, soldOut: null });
   } else {
     const out = await flightsOn(airline, request.origin!, request.destination!, request.date!, request.cabin, futureFareClass(request), watch);
     if (out.error) return Response.json({ status: "error", message: `Couldn't search ${airline}: ${out.error}`, request });

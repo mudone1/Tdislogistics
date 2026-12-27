@@ -972,6 +972,44 @@ describe("ValueJet seat gone while saving (TDIS, 2026-12-17)", () => {
   });
 });
 
+describe("Future Fare on a later day (TDIS, 2026-12-27)", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+  const ff = { ...details, airline: "AIRPEACE", date: "2027-01-08", futureFare: true };
+
+  it("the day found is said with the times, and is the day booked", async () => {
+    const { sent, say, api } = setup([
+      { status: "choose", request: ff, askedTime: null, flights: [{ departureTime: "07:10", label: "07:10 AM", price: "₦252,200" }, { departureTime: "11:10", label: "11:10 AM", price: "₦252,200" }] } as ReadResult,
+    ]);
+    api.logins = vi.fn(async () => [{ userId: "u-mohammed", name: "Mohammed" }]);
+    await say("B Air Peace future fare economy ABV-LOS, Mr John Okafor");
+    await vi.advanceTimersByTimeAsync(10);
+    expect(sent.find((s) => s.chatId === GROUP && /times:/.test(s.text))!.text).toMatch(/^Future Fare, Fri,? 8 Jan\n\nAir Peace times:/);
+    await say("2");
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(api.book).toHaveBeenLastCalledWith(expect.objectContaining({ departureTime: "11:10", request: expect.objectContaining({ date: "2027-01-08" }) }));
+  });
+
+  it("no seats on any day: both ends of the search are said", async () => {
+    const { sent, say } = setup([{ status: "none", request: { ...ff, date: "2027-01-06" }, lastDate: "2027-01-15" } as ReadResult]);
+    await say("B Air Peace future fare economy ABV-LOS, Mr John Okafor");
+    await vi.advanceTimersByTimeAsync(10);
+    expect(sent.at(-1)!.text).toMatch(/^No Air Peace Future Fare seats ABV → LOS from Wed,? 6 Jan to Fri,? 15 Jan\.$/);
+  });
+
+  it("a seat gone while saving marks that day's flight only", async () => {
+    const { say, api } = setup([
+      { status: "ready", request: ff, flight: { departureTime: "07:10", label: "07:10 AM" } },
+      { status: "none", request: ff, lastDate: "2027-01-15" } as ReadResult,
+    ]);
+    api.logins = vi.fn(async () => [{ userId: "u-mohammed", name: "Mohammed" }]);
+    api.job = vi.fn(async () => ({ status: "FAILED", error: { message: "SEAT_GONE: gone" } })) as never;
+    await say("B Air Peace future fare economy ABV-LOS, Mr John Okafor");
+    await vi.advanceTimersByTimeAsync(6000);
+    expect((api.read as ReturnType<typeof vi.fn>).mock.calls[1][4]).toEqual(["2027-01-08 07:10"]);
+  });
+});
+
 describe("Q USF: United USF fares, control room only (TDIS, 2026-12-17)", () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
