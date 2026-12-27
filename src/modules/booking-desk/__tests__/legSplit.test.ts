@@ -3,8 +3,8 @@ import { missingDetails, type BookingRequest } from "../bookingRequest";
 import { splitLegs } from "../legSections";
 import { readLegRequests } from "../legSplit";
 
-// The customer's message of 2026-12-21, word for word.
-const MESSAGE = "B\n\nMr Shokare Daisy\nWarri - Lagos Dec 26th 12:35pm\nLagos - Abuja Jan 2nd 10:50am\nEnugu Air\n07068886283\nDonbryanlogisticsltd@gmail.com";
+// The customer's message of 2026-12-21, with made-up details.
+const MESSAGE = "B\n\nMr Okafor Ada\nWarri - Lagos Dec 26th 12:35pm\nLagos - Abuja Jan 2nd 10:50am\nEnugu Air\n08031234567\nada@example.com";
 
 // Stands in for the AI reader: finds only what is written in the text it is given.
 const read = async (text: string): Promise<BookingRequest> => ({
@@ -18,16 +18,16 @@ const read = async (text: string): Promise<BookingRequest> => ({
   returnDate: /Jan 2/i.test(text) && /Dec 26/i.test(text) ? "2027-01-02" : null,
   returnTime: null,
   cabin: "ECONOMY",
-  passengers: /Shokare/.test(text) ? [{ title: /Mr /.test(text) ? "Mr" : null, firstName: "Daisy", lastName: "Shokare" }] : [],
-  phone: /07068886283/.test(text) ? "07068886283" : null,
-  email: /gmail/i.test(text) ? "donbryanlogisticsltd@gmail.com" : null,
+  passengers: /Okafor/.test(text) ? [{ title: /Mr /.test(text) ? "Mr" : null, firstName: "Ada", lastName: "Okafor" }] : [],
+  phone: /08031234567/.test(text) ? "08031234567" : null,
+  email: /example/i.test(text) ? "ada@example.com" : null,
 });
 
 describe("multi-city requests (TDIS, 2026-12-21)", () => {
   it("the customer's message is two journeys", () => {
     const cut = splitLegs(MESSAGE)!;
     expect(cut.legs.map((l) => `${l.origin}-${l.destination}`)).toEqual(["QRW-LOS", "LOS-ABV"]);
-    expect(cut.shared).toContain("Shokare");
+    expect(cut.shared).toContain("Okafor");
     expect(cut.shared).toContain("Enugu Air");
   });
 
@@ -44,8 +44,8 @@ describe("multi-city requests (TDIS, 2026-12-21)", () => {
       ["ENUGU", "LOS", "ABV", "2027-01-02", "10:50", null],
     ]);
     for (const l of legs) {
-      expect(l.passengers).toEqual([{ title: "Mr", firstName: "Daisy", lastName: "Shokare" }]);
-      expect(missingDetails(l)).toEqual([]);
+      expect(l.passengers).toEqual([{ title: "Mr", firstName: "Ada", lastName: "Okafor" }]);
+      expect(missingDetails(l, "2026-12-21")).toEqual([]);
     }
   });
 
@@ -63,8 +63,8 @@ describe("multi-city requests (TDIS, 2026-12-21)", () => {
     };
     const legs = (await readLegRequests({ text: MESSAGE }, flip))!;
     expect(legs.map((l) => l.passengers)).toEqual([
-      [{ title: "Mr", firstName: "Daisy", lastName: "Shokare" }],
-      [{ title: "Mr", firstName: "Daisy", lastName: "Shokare" }],
+      [{ title: "Mr", firstName: "Ada", lastName: "Okafor" }],
+      [{ title: "Mr", firstName: "Ada", lastName: "Okafor" }],
     ]);
   });
 });

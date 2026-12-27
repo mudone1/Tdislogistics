@@ -32,7 +32,7 @@ export async function readLegRequests(input: { text: string; answers?: string; c
   const first = <K extends "phone" | "email">(k: K) => legs.find((g) => g[k])?.[k] ?? null;
   const airline = legs.find((g) => g.airline || g.airlineText);
   // The passengers are read once: each journey's own read may split a name
-  // differently (TDIS, 2026-12-21: "Daisy Shokare" on one, "Shokare Daisy" on the other).
+  // differently (TDIS, 2026-12-21: "Ada Okafor" on one, "Okafor Ada" on the other).
   const people = legs.reduce((most, g) => (g.passengers.length > most.length ? g.passengers : most), legs[0].passengers);
   return legs.map((g) => ({
     ...g,

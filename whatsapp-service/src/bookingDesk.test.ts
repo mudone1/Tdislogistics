@@ -1451,8 +1451,8 @@ describe("multi-city: a one-way booking per journey (TDIS, 2026-12-21)", () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
 
-  const text = "B\n\nMr Shokare Daisy\nWarri - Lagos Dec 26th 12:35pm\nLagos - Abuja Jan 2nd 10:50am\nEnugu Air\n07068886283\nx@gmail.com";
-  const who = [{ title: "Mr", firstName: "Daisy", lastName: "Shokare" }];
+  const text = "B\n\nMr Okafor Ada\nWarri - Lagos Dec 26th 12:35pm\nLagos - Abuja Jan 2nd 10:50am\nEnugu Air\n08031234567\nx@gmail.com";
+  const who = [{ title: "Mr", firstName: "Ada", lastName: "Okafor" }];
   const first = { ...details, airline: "ENUGU", origin: "QRW", destination: "LOS", date: "2026-12-26", time: "12:35", returnDate: null, passengers: who };
   const second = { ...details, airline: "ENUGU", origin: "LOS", destination: "ABV", date: "2027-01-02", time: "10:50", returnDate: null, passengers: who };
 
@@ -1466,7 +1466,7 @@ describe("multi-city: a one-way booking per journey (TDIS, 2026-12-21)", () => {
     await s.say(text);
     expect((s.api.read as ReturnType<typeof vi.fn>).mock.calls[0][5]).toEqual({ text: text.slice(3) });
     const asked = s.sent.filter((m) => m.chatId === GROUP).at(-1)!.text;
-    expect(asked).toContain("*LOS to ABV, 2 Jan 2027 — Mr Daisy Shokare*");
+    expect(asked).toContain("*LOS to ABV, 2 Jan 2027 — Mr Ada Okafor*");
     expect(asked).not.toMatch(/return/i);
   });
 
@@ -1502,7 +1502,7 @@ describe("multi-city: a one-way booking per journey (TDIS, 2026-12-21)", () => {
   });
 
   it("Enugu Air: still one booking when a journey has the names the other way round", async () => {
-    const s = setup([{ status: "split", requests: [first, { ...second, passengers: [{ title: "Mr", firstName: "Shokare", lastName: "Daisy" }] }] } as ReadResult]);
+    const s = setup([{ status: "split", requests: [first, { ...second, passengers: [{ title: "Mr", firstName: "Okafor", lastName: "Ada" }] }] } as ReadResult]);
     s.api.check = vi.fn(async (r: { origin: string | null }) =>
       ({ status: "ready", request: r.origin === "QRW" ? first : second, flight: { departureTime: r.origin === "QRW" ? "12:35" : "10:50", label: "x", price: "₦1" } }) as ReadResult
     );

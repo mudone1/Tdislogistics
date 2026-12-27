@@ -3,7 +3,7 @@ import { parseFlightQuery } from "../travel-assistant/parser/parseFlightQuery";
 // A multi-city booking message (TDIS, 2026-12-21):
 //
 //   B
-//   Mr Shokare Daisy
+//   Mr Okafor Ada
 //   Warri - Lagos Dec 26th 12:35pm
 //   Lagos - Abuja Jan 2nd 10:50am
 //   Enugu Air

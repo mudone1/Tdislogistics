@@ -48,7 +48,7 @@ describe("nothing is asked when everyone was read", () => {
     ["John Okafor\nLos abv 3 Jan\nMr John Okafor", [p("John", "Okafor")]],
     ["Faith Omosogie\nABV LOS\nMiss Faith Ada Omosogie", [p("Faith Ada", "Omosogie")]],
     ["Business class: Elijah Friday\nEconomy\nAKINBO Oluwatosin Osamudiame\nIreoluwa Abimbola Giwa-Osagie\nAbv los 12pm 20th Dec", [p("Elijah", "Friday"), p("Oluwatosin Osamudiame", "AKINBO"), p("Ireoluwa Abimbola", "Giwa-Osagie")]],
-    ["Mr Shokare Daisy\nWarri - Lagos Dec 26th 12:35pm\nLagos - Abuja Jan 2nd 10:50am\nEnugu Air", [p("Shokare", "Daisy")]],
+    ["Mr Okafor Ada\nWarri - Lagos Dec 26th 12:35pm\nLagos - Abuja Jan 2nd 10:50am\nEnugu Air", [p("Okafor", "Ada")]],
     ["Mr Nicholas Achikasim\nAbuja to Benin 2pm 13/12/26.\n2 adults", [p("Nicholas", "Achikassim"), p("Ada", "Obi")]],
     ["Lead: Dr Samson Oyebode Oyetunde\nAdult male\nDOB 12/03/1985", [p("Dr Samson Oyebode", "Oyetunde")]],
   ])("%s", (text, passengers) => {
