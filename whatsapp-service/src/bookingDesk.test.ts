@@ -818,6 +818,7 @@ describe("login pool: sign out frees logins (TDIS, 2026-12-17)", () => {
     expect(await staffSays("bot how?", ["x@lid"])).toBe(true);
     expect(sent.at(-1)).toMatchObject({ chatId: POOLGROUP, text: expect.stringContaining("*TDIS BOT COMMANDS*") });
     expect(sent.at(-1)!.text).toContain("X = GET THE NAME AND PNR");
+    expect(sent.at(-1)!.text).toContain("DRAFT = AIRLINE EMAIL");
     expect(sent.length).toBe(2);
     expect(await say("bot how")).toBe(false); // a customer group
     expect(await staffSays("bot how do I book", ["x@lid"])).toBe(false);
