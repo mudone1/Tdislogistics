@@ -187,7 +187,6 @@ export interface DeskJob {
     /** Overland: the passengers, on a picture of their own. */
     screenshot2Url?: string | null;
     /** ValueJet: the flight leaves within the hour, so it was held with plain 8X (about 10 minutes). */
-    shortHold?: boolean;
     /** The ticket time limit, Lagos time: "Sat 26 Dec, 4:14 PM". */
     timeLimit?: string | null;
   };
@@ -2903,15 +2902,6 @@ export class BookingDesk {
             await this.io.sendImage(req.chatId, await this.api.screenshot(job.result.screenshot2Url), "");
           } catch (err) {
             console.error(`[booking-desk] second picture failed for job ${jobId}:`, err);
-          }
-        }
-        // Time limit very close (any airline): the warning on its own, straight
-        // after the screenshot (TDIS, 2026-12-21).
-        if (job.result.shortHold) {
-          try {
-            await this.io.sendText(req.chatId, say("desk.expires_10_min"));
-          } catch (err) {
-            console.error(`[booking-desk] time limit warning failed for job ${jobId}:`, err);
           }
         }
         if (job.result.pnr) {

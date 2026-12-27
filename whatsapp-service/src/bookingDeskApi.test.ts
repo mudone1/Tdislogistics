@@ -10,14 +10,14 @@ describe("a finished booking, as the website sends it", () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ jobId: "j", status: "SUCCESS", result }), { status: 200 })));
   const booked = { pnr: "1M411D", holdExpiresAt: "2026-12-26T07:09:00.000Z", totalPayable: 107100, currency: "NGN", hasScreenshot: true, screenshotUrl: "/s", screenshot2Url: "/s2" };
 
-  it("everything the desk shows gets through, the time limit and the short-hold warning too", async () => {
-    answer({ ...booked, shortHold: true, timeLimit: "Sat 26 Dec, 8:09 AM" });
+  it("everything the desk shows gets through, the time limit too", async () => {
+    answer({ ...booked, timeLimit: "Sat 26 Dec, 8:09 AM" });
     const { holdExpiresAt: _unused, ...shown } = booked;
-    expect((await bookingDeskApi.job("j")).result).toEqual({ ...shown, shortHold: true, timeLimit: "Sat 26 Dec, 8:09 AM" });
+    expect((await bookingDeskApi.job("j")).result).toEqual({ ...shown, timeLimit: "Sat 26 Dec, 8:09 AM" });
   });
 
-  it("no time limit: none shown, no warning", async () => {
+  it("no time limit: none shown", async () => {
     answer(booked);
-    expect((await bookingDeskApi.job("j")).result).toMatchObject({ shortHold: false, timeLimit: null });
+    expect((await bookingDeskApi.job("j")).result).toMatchObject({ timeLimit: null });
   });
 });

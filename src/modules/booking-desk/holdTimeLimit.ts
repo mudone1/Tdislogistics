@@ -1,13 +1,10 @@
 /**
- * Whether a hold's ticket time limit is very close, so staff get the
- * "will time out soon" warning (TDIS, 2026-12-21).
+ * A hold's ticket time limit, as stored and as the group reads it.
  *
  * ValueJet holds close to departure with plain 8X (about 10 minutes) and
  * stores an ISO time; its other holds store "25DEC26 23:00". VARS airlines (United, Enugu Air...) store the portal's
  * own "21Dec26 10:53", in Lagos time.
  */
-export const CLOSE_TIME_LIMIT_MINUTES = 30;
-
 const MONTHS = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
 
 export function timeLimitAt(holdExpiresAt: string | null | undefined): Date | null {
@@ -36,9 +33,4 @@ export function timeLimitLabel(holdExpiresAt: string | null | undefined): string
   const month = MONTHS[d.getUTCMonth()]!;
   const hour = d.getUTCHours();
   return `${["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][d.getUTCDay()]} ${d.getUTCDate()} ${month[0]}${month.slice(1).toLowerCase()}, ${hour % 12 || 12}:${String(d.getUTCMinutes()).padStart(2, "0")} ${hour < 12 ? "AM" : "PM"}`;
-}
-
-export function timeLimitIsClose(holdExpiresAt: string | null | undefined, now: Date = new Date()): boolean {
-  const at = timeLimitAt(holdExpiresAt);
-  return at != null && at.getTime() - now.getTime() <= CLOSE_TIME_LIMIT_MINUTES * 60_000;
 }

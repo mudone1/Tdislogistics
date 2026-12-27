@@ -658,20 +658,20 @@ describe("booking desk: prices, sold-out class, instant payment, short hold (TDI
     expect(room).toContain("Only instant payment available, kindly book manually.");
   });
 
-  it("time limit very close: the screenshot, then the warning on its own, then the PNR", async () => {
+  it("time limit very close: the limit is under the screenshot, then only the PNR", async () => {
     const { sent, say, roomSay, api } = setup([{ status: "ready", request: { ...details, airline: "VALUEJET" }, flight: { departureTime: "13:45", label: "1:45 PM", price: "₦98,000" } }]);
     (api.job as ReturnType<typeof vi.fn>).mockResolvedValue({
       status: "SUCCESS",
-      result: { pnr: "MIIBMR", totalPayable: 98000, currency: "NGN", hasScreenshot: true, screenshotUrl: "/s", shortHold: true },
+      result: { pnr: "MIIBMR", totalPayable: 98000, currency: "NGN", hasScreenshot: true, screenshotUrl: "/s", timeLimit: "Mon 5 Jan, 1:40 PM" },
     });
     await say("B ValueJet ABV LOS today 1:45pm Mr John Okafor 08031234567 john@example.com");
     await roomSay("1");
     await vi.advanceTimersByTimeAsync(6000);
     const done = sent.find((s) => s.image)!;
     expect(done.chatId).toBe(GROUP);
-    expect(done.text).toBe("98,000\n*Kindly confirm the itinerary before advising issuance*\n*Note: ValueJet seat may still be taken if not issued in time. We will reconfirm ticket validity once you give a go-ahead.*");
+    expect(done.text).toBe("98,000\n*Kindly confirm the itinerary before advising issuance*\n*Ticket time limit: Mon 5 Jan, 1:40 PM*\n*Note: ValueJet seat may still be taken if not issued in time. We will reconfirm ticket validity once you give a go-ahead.*");
     const after = sent.slice(sent.indexOf(done) + 1).filter((s) => s.chatId === GROUP).map((s) => s.text);
-    expect(after.slice(0, 2)).toEqual(["*Kindly confirm availability and advise issuance. This ticket will time out soon if not issued.*", "MIIBMR"]);
+    expect(after).toEqual(["MIIBMR"]);
     expect(sent.filter((s) => s.chatId === ROOM).some((s) => /10 minutes/.test(s.text))).toBe(false);
   });
 });

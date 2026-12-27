@@ -6,7 +6,7 @@ import { HELPER_LOST_MS, helperSilentFor, lostHelperReason, readJobState } from 
 import { OVERLAND_STATUS, overlandStatus } from "@/modules/travel-assistant/booking/overland/overlandStatus";
 import { openOf, readVerifications, type VerificationRequest } from "@/modules/travel-assistant/booking/overland/overlandVerification";
 import { prisma } from "@/lib/prisma";
-import { timeLimitIsClose, timeLimitLabel } from "@/modules/booking-desk/holdTimeLimit";
+import { timeLimitLabel } from "@/modules/booking-desk/holdTimeLimit";
 
 // Rough, single-passenger average — used only to give a queued user a
 // ballpark wait, not a precise ETA. Matches the confirmation-page timeout
@@ -74,10 +74,6 @@ async function handleGET(_req: Request, { params }: { params: Promise<{ id: stri
       result: {
         pnr: job.pnr,
         holdExpiresAt: job.holdExpiresAt,
-        // The ticket time limit is very close (ValueJet's plain 8X, or any
-        // airline's within 30 minutes): the desk sends a warning after the
-        // screenshot (TDIS, 2026-12-21).
-        shortHold: timeLimitIsClose(job.holdExpiresAt),
         // For the group, with the hold picture (TDIS, 2026-12-25).
         timeLimit: timeLimitLabel(job.holdExpiresAt),
         totalPayable: job.totalPayable != null ? Number(job.totalPayable) : null,

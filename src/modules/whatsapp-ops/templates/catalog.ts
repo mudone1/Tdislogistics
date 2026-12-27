@@ -1392,15 +1392,6 @@ export const TEMPLATES: TemplateDef[] = [
     "defaultText": "{summary}\nLogin: {login}\n\n⚠️ Only instant payment available, kindly book manually."
   },
   {
-    "key": "desk.expires_10_min",
-    "group": "Booking desk (B, R, open tkt)",
-    "audience": "Customers & staff",
-    "label": "Ticket times out soon",
-    "description": "Sent on its own straight after the ticket screenshot when the ticket time limit is very close: ValueJet held with plain 8X, or any airline's time limit within 30 minutes.",
-    "placeholders": [],
-    "defaultText": "*Kindly confirm availability and advise issuance. This ticket will time out soon if not issued.*"
-  },
-  {
     "key": "desk.several_bookings",
     "group": "Booking desk (B, R, open tkt)",
     "audience": "Customers & staff",
