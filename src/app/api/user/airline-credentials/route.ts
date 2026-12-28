@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { UserCredentialRepository } from "@/modules/airline-connectors/storage/UserCredentialRepository";
-import { encryptSecret } from "@/modules/airline-connectors/services/CredentialService";
+import { toStaffLoginAirline } from "@/modules/staff/airlineLogins";
+import { saveStaffLogin } from "@/modules/staff/saveLogin";
 import type { AirlineKey } from "@prisma/client";
 import { requireStaff } from "@/modules/staff/staffAuth";
 
@@ -40,15 +41,11 @@ export async function POST(req: Request) {
     );
   }
 
-  const airline = body.airline.toUpperCase() as AirlineKey;
+  const airline = toStaffLoginAirline(body.airline);
+  if (!airline) return NextResponse.json({ error: "Unknown airline" }, { status: 400 });
 
   try {
-    const encrypted = {
-      encryptedUsername: encryptSecret(body.username),
-      encryptedPassword: encryptSecret(body.password),
-    };
-
-    await UserCredentialRepository.upsert(userId, airline, encrypted);
+    await saveStaffLogin(userId, airline, body.username.trim(), body.password);
 
     return NextResponse.json(
       {

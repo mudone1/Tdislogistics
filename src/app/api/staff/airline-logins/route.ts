@@ -1,10 +1,9 @@
 import { prisma } from "@/lib/prisma";
-import { decryptSecret, encryptSecret } from "@/modules/airline-connectors/services/CredentialService";
-import { UserCredentialRepository } from "@/modules/airline-connectors/storage/UserCredentialRepository";
+import { decryptSecret } from "@/modules/airline-connectors/services/CredentialService";
+import { shownStatus } from "@/modules/airline-connectors/services/loginCheck";
 import { STAFF_LOGIN_AIRLINES, STAFF_LOGIN_AIRLINE_NAMES, toStaffLoginAirline } from "@/modules/staff/airlineLogins";
 import { requireStaff, staffErrorResponse } from "@/modules/staff/staffAuth";
-import { isCraneAirline } from "@/modules/travel-assistant/booking/crane/cranePortals";
-import { clearRefusedLogin, clearSignInAlert, forgetSignIn } from "@/modules/travel-assistant/booking/airpeace/sessionStore";
+import { saveStaffLogin } from "@/modules/staff/saveLogin";
 
 export const dynamic = "force-dynamic";
 
@@ -25,13 +24,14 @@ export async function GET(req: Request) {
           username = "(saved)";
         }
       }
+      const shown = row ? shownStatus(row, STAFF_LOGIN_AIRLINE_NAMES[airline]) : null;
       return {
         airline,
         airlineName: STAFF_LOGIN_AIRLINE_NAMES[airline],
         saved: !!row,
         username,
-        status: row?.connectionStatus ?? null,
-        lastError: row?.lastTestError ?? null,
+        status: shown?.status ?? null,
+        lastError: shown?.note ?? null,
         updatedAt: row?.updatedAt ?? null,
       };
     });
@@ -51,19 +51,9 @@ export async function POST(req: Request) {
     const password = typeof body.password === "string" ? body.password : "";
     if (!airline) return Response.json({ error: `Choose one of: ${Object.values(STAFF_LOGIN_AIRLINE_NAMES).join(", ")}` }, { status: 400 });
     if (!username || !password) return Response.json({ error: "Username and password are both required" }, { status: 400 });
-    await UserCredentialRepository.upsert(staff.id, airline, {
-      encryptedUsername: encryptSecret(username),
-      encryptedPassword: encryptSecret(password),
-    });
-    await UserCredentialRepository.setConnectionStatus(staff.id, airline, "CONFIGURED");
-    // Air Peace, Aero, Ibom, Arik: the bot signs in afresh with this login on the next quote.
-    if (isCraneAirline(airline)) {
-      await forgetSignIn(airline);
-      await clearSignInAlert(airline);
-      await clearRefusedLogin(airline, username); // a new password: the bot may use this login again
-    }
+    const { checking } = await saveStaffLogin(staff.id, airline, username, password);
     console.log(`[staff] ${staff.email} saved a ${airline} login`);
-    return Response.json({ ok: true });
+    return Response.json({ ok: true, checking });
   } catch (err) {
     return staffErrorResponse(err);
   }

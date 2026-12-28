@@ -112,6 +112,42 @@
   background: #fff;
 }
 
+.ac-password {
+  position: relative;
+}
+
+.ac-password input {
+  width: 100%;
+  padding-right: 64px;
+}
+
+.ac-show {
+  position: absolute;
+  right: 6px;
+  top: 5px;
+  height: 32px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: #002a90;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.ac-show:hover {
+  background: #eef2fb;
+}
+
+.ac-note {
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: #fff6e0;
+  color: #7a5a10;
+  font-size: 13px;
+}
+
 .ac-saved {
   display: flex;
   flex-direction: column;

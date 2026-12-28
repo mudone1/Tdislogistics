@@ -32,6 +32,10 @@ export const connectorServiceClient = {
   // 202 immediately; the outcome is written back to the row and polled from there.
   bookHold: (jobId: string) =>
     call(`/internal/travel-assistant/book-hold`, { method: "POST", body: JSON.stringify({ jobId }) }),
+  // A login was just saved: tried once with the airline. Answers at once; the
+  // result is written to the saved login.
+  checkLogin: (userId: string, airline: string) =>
+    call(`/internal/logins/check`, { method: "POST", body: JSON.stringify({ userId, airline }), signal: AbortSignal.timeout(8000) }),
   // Configured account labels (never usernames/passwords) for one airline's
   // worker pool — connector-service is the only process that can read the
   // Railway-only <AIRLINE>_BOOKING_ACCOUNTS env vars, so the /settings

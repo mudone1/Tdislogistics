@@ -51,7 +51,10 @@ import { UserAirlineAccountPreferenceRepository } from "../../src/modules/travel
 import { createHoldGate } from "../../src/modules/travel-assistant/booking/holdGate";
 import { BookingCancelledError } from "../../src/modules/travel-assistant/booking/BookingCancelledError";
 import type { FlightSearchQuery, FlightSearchResult } from "../../src/modules/travel-assistant/core/types";
-import { AirlineWorkerPool, loadAccountsFromEnv } from "./AirlineWorkerPool";
+import { AirlineWorkerPool, loadAccountsFromEnv, type AirlineAccount } from "./AirlineWorkerPool";
+import { defaultFirst, defaultLoginUser, forQuotes } from "../../src/modules/travel-assistant/booking/airpeace/defaultLogin";
+import { canCheckLogin, checkSavedLogin } from "./checkSavedLogin";
+import { toStaffLoginAirline } from "../../src/modules/staff/airlineNames";
 import { AirlineWorkerSlotRepository } from "../../src/modules/travel-assistant/storage/AirlineWorkerSlotRepository";
 import type { BookingJob } from "@prisma/client";
 import { randomUUID } from "node:crypto";
@@ -63,10 +66,10 @@ import { browserQueueStats, containerMemory } from "../../src/modules/travel-ass
 
 // A staff member's saved login for a Crane airline (airline connector page):
 // the most recently saved one whose password the portal hasn't refused
-// (TDIS, 2026-12-22). Never logged.
+// (TDIS, 2026-12-22); the airline's default login before any (defaultLogin.ts). Never logged.
 async function craneLogin(airline: CraneAirline): Promise<{ username: string; password: string } | null> {
   const creds = (await UserCredentialRepository.listByAirline(airline)).filter((c) => c.encryptedUsername && c.encryptedPassword);
-  for (const c of creds.sort((a, b) => +b.updatedAt - +a.updatedAt)) {
+  for (const c of defaultFirst(creds.sort((a, b) => +b.updatedAt - +a.updatedAt), await defaultLoginUser(airline))) {
     const login = { username: decryptSecret(c.encryptedUsername), password: decryptSecret(c.encryptedPassword) };
     if (!(await refusedLogin(airline, login.username).catch(() => null))) return login;
   }
@@ -75,7 +78,7 @@ async function craneLogin(airline: CraneAirline): Promise<{ username: string; pa
 
 /** Quotes FlyBro has no price for: the logins nobody is using, those of staff who signed out first. */
 const freeCraneLogins = async (airline: CraneAirline) =>
-  (await loginsInOrder(airline)).filter((l) => l.free).map((l) => ({ ...l.login, off: l.off }));
+  forQuotes(await loginsInOrder(airline), await defaultLoginUser(airline)).map((l) => ({ ...l.login, off: l.off }));
 
 const TRAVEL_ASSISTANT_SEARCHERS: Record<string, (query: FlightSearchQuery) => Promise<FlightSearchResult>> = {
   ENUGU: searchEnuguAirFlights,
@@ -526,25 +529,20 @@ async function executeBookingAutomation(
 // bookable airline, not just Enugu.
 const airlinePoolPromises = new Map<string, Promise<AirlineWorkerPool>>();
 
+/** The office's backup login as saved now: the pool lives until a restart, and once kept a changed password's old value. */
+async function officeLogin(airline: AirlineKey): Promise<AirlineAccount> {
+  const settings = await AirlineWalletRepository.getSettings(airline);
+  if (!settings?.encryptedUsername || !settings.encryptedPassword) throw new Error(`No credentials configured for ${airline}`);
+  return { label: "admin", username: decryptSecret(settings.encryptedUsername), password: decryptSecret(settings.encryptedPassword) };
+}
+
 function getAirlinePool(airline: AirlineKey, handler: typeof bookEnuguAirOnHold, fareClassPreference: [string, string]): Promise<AirlineWorkerPool> {
   const logTag = `${airline.toLowerCase()}-pool`;
   let poolPromise = airlinePoolPromises.get(airline);
   if (!poolPromise) {
     poolPromise = (async () => {
-      let accounts = loadAccountsFromEnv(airline);
-      if (!accounts) {
-        const settings = await AirlineWalletRepository.getSettings(airline);
-        if (!settings?.encryptedUsername || !settings.encryptedPassword) {
-          throw new Error(`No credentials configured for ${airline}`);
-        }
-        accounts = [
-          {
-            label: "admin",
-            username: decryptSecret(settings.encryptedUsername),
-            password: decryptSecret(settings.encryptedPassword),
-          },
-        ];
-      }
+      const listed = loadAccountsFromEnv(airline);
+      const accounts = listed ?? [await officeLogin(airline)];
       console.log(`[${logTag}] initialized with ${accounts.length} account(s): ${accounts.map((a) => a.label).join(", ")}`);
       // Creates the Postgres claim row for each account if it doesn't
       // already exist — idempotent, and never touches an already-claimed
@@ -552,11 +550,11 @@ function getAirlinePool(airline: AirlineKey, handler: typeof bookEnuguAirOnHold,
       // to run on every process start, including mid-deploy overlap with
       // an old process that's still legitimately holding a claim.
       await AirlineWorkerSlotRepository.ensureSlots(airline, accounts.map((a) => a.label));
-      return new AirlineWorkerPool(airline, accounts, (job, account) =>
+      return new AirlineWorkerPool(airline, accounts, async (job, account) =>
         executeBookingAutomation(
           job,
           handler,
-          account,
+          listed ? account : await officeLogin(airline).catch(() => account),
           fareClassPreference,
           // Every pool-managed booking gets a brand-new login — never a
           // cached/reused session — per explicit product direction after a
@@ -965,6 +963,7 @@ async function readAndSaveBalance(airline: string): Promise<number> {
  * refused ones left out.
  */
 interface OrderedLogin {
+  userId: string;
   login: { username: string; password: string };
   free: boolean;
   off: boolean; // its owner signed out
@@ -981,10 +980,11 @@ async function loginsInOrder(airline: string): Promise<OrderedLogin[]> {
     const login = { username: decryptSecret(c.encryptedUsername!), password: decryptSecret(c.encryptedPassword!) };
     if (isCraneAirline(airline) && (await refusedLogin(airline, login.username).catch(() => null))) continue;
     const free = !isCraneAirline(airline) || (!isLoginBusy(airline, login.username) && login.username.trim().toUpperCase() !== sessionUser);
-    out.push({ login, free, off: signedOut.has(c.userId) });
+    out.push({ userId: c.userId, login, free, off: signedOut.has(c.userId) });
   }
   const rank = (l: OrderedLogin) => (l.free ? 0 : 2) + (l.off ? 0 : 1);
-  return out.sort((a, b) => rank(a) - rank(b)); // the sort keeps newest first within each
+  out.sort((a, b) => rank(a) - rank(b)); // the sort keeps newest first within each
+  return isCraneAirline(airline) ? defaultFirst(out, await defaultLoginUser(airline)) : out;
 }
 
 function balanceUpdateText(): Promise<string> {
@@ -1168,6 +1168,20 @@ app.post("/internal/logins/off-shift", async (req, res) => {
   } catch (err) {
     res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
   }
+});
+
+// POST { userId, airline } — this login was just saved on the Airline Connector
+// page (TDIS, 2026-12-28): tried once with the airline, see checkSavedLogin.ts.
+// Answers at once; the page reads the result from the saved login.
+app.post("/internal/logins/check", (req, res) => {
+  const { userId, airline: raw } = (req.body ?? {}) as { userId?: string; airline?: string };
+  const airline = toStaffLoginAirline(raw);
+  if (!userId || !airline || !canCheckLogin(airline)) {
+    res.status(400).json({ error: "userId and an airline whose login can be checked are required" });
+    return;
+  }
+  res.status(202).json({ checking: true });
+  void checkSavedLogin(userId, airline, personalLoginQueues);
 });
 
 // POST { userId, airline } — "reset" in the control room: this staff

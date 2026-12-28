@@ -1,5 +1,6 @@
 import { prisma } from "./prismaClient";
 import type { AirlineKey } from "@prisma/client";
+import type { LoginStatus } from "../services/loginCheck";
 
 export const UserCredentialRepository = {
   async findByUserAndAirline(userId: string, airline: AirlineKey) {
@@ -51,7 +52,7 @@ export const UserCredentialRepository = {
     });
   },
 
-  async setConnectionStatus(userId: string, airline: AirlineKey, status: "CONFIGURED" | "ERROR", errorMessage?: string) {
+  async setConnectionStatus(userId: string, airline: AirlineKey, status: LoginStatus, errorMessage?: string) {
     return prisma.userAirlineCredential.update({
       where: {
         userId_airline: { userId, airline },

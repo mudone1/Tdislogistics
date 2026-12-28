@@ -2,6 +2,7 @@ import type { BrowserContext, Dialog, Page } from "playwright";
 import { loginKey, releaseLogin, type Borrower } from "../heldChange";
 import { PasswordRefused, StaffSignInNeeded, readPortalPage } from "../airpeace/savedSession";
 import { markRefusedLogin, refusedLogin } from "../airpeace/sessionStore";
+import { passwordStillSaved } from "../../../airline-connectors/services/savedLogins";
 import { CRANE_PORTALS, portalUrl, type CraneAirline } from "./cranePortals";
 
 export interface CraneLogin {
@@ -134,7 +135,11 @@ async function submitSignIn(context: BrowserContext, airline: CraneAirline, page
   const text = page.isClosed() ? "" : await page.locator("body").innerText().catch(() => "");
   const words = said.filter((m) => m.trim()).slice(-1)[0]?.replace(/^\*+/, "").trim() ?? signInMessage(text);
   if (words && isPasswordRefusal(words)) {
-    await markRefusedLogin(airline, login.username, words).catch((err) => console.warn(`[crane-signin] couldn't save the refused login: ${err}`));
+    // An old password, changed on the Airline Connector page while this signed
+    // in, doesn't block the new one (TDIS, 2026-12-28).
+    if (await passwordStillSaved(airline, login).catch(() => true)) {
+      await markRefusedLogin(airline, login.username, words).catch((err) => console.warn(`[crane-signin] couldn't save the refused login: ${err}`));
+    }
     throw new PasswordRefused(`${refusedText(name)} The page says: "${words}"`);
   }
   throw new StaffSignInNeeded("sign-in", `${name} didn't accept the saved login${words ? `. The page says: "${words}"` : ""}.`);

@@ -25,10 +25,19 @@ const LOGOS: Record<string, string> = {
   VALUEJET: "/airline-logos/vj_logo.svg",
 };
 
+function statusText(row: LoginRow, owner: string): string {
+  if (!row.saved) return "Not set";
+  if (row.status === "CHECKING") return `Checking with ${row.airlineName}…`;
+  if (row.status === "ACCEPTED") return `Accepted by ${row.airlineName}`;
+  if (row.status === "ERROR") return `Refused by ${row.airlineName}`;
+  return `Saved as ${owner}`;
+}
+
 function AirlineCard({ row, owner, onSaved }: { row: LoginRow; owner: string; onSaved: () => void }) {
   const [editing, setEditing] = useState(!row.saved);
   const [username, setUsername] = useState(row.username ?? "");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [logoOk, setLogoOk] = useState(true);
@@ -47,6 +56,7 @@ function AirlineCard({ row, owner, onSaved }: { row: LoginRow; owner: string; on
       return;
     }
     setPassword("");
+    setShowPassword(false);
     setEditing(false);
     onSaved();
   }
@@ -71,18 +81,23 @@ function AirlineCard({ row, owner, onSaved }: { row: LoginRow; owner: string; on
         )}
         <div className="ac-card-title">
           <div className="ac-airline">{row.airlineName}</div>
-          <div className={`ac-status ${row.status === "ERROR" ? "err" : row.saved ? "ok" : ""}`}>
-            {row.status === "ERROR" ? "Login failed last time" : row.saved ? `Saved as ${owner}` : "Not set"}
+          <div className={`ac-status ${row.status === "ERROR" ? "err" : row.saved ? "ok" : ""}`} role="status">
+            {statusText(row, owner)}
           </div>
         </div>
       </div>
 
-      {row.status === "ERROR" && row.lastError && <div className="ac-error">{row.lastError}</div>}
+      {row.lastError && row.status !== "CHECKING" && <div className={row.status === "ERROR" ? "ac-error" : "ac-note"}>{row.lastError}</div>}
 
       {editing ? (
         <form className="ac-form" onSubmit={save}>
           <input placeholder="Portal username" required autoComplete="off" value={username} onChange={(e) => setUsername(e.target.value)} />
-          <input type="password" placeholder="Portal password" required autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} />
+          <div className="ac-password">
+            <input type={showPassword ? "text" : "password"} placeholder="Portal password" aria-label="Portal password" required autoComplete="new-password" autoCapitalize="none" spellCheck={false} value={password} onChange={(e) => setPassword(e.target.value)} />
+            <button type="button" className="ac-show" onClick={() => setShowPassword((s) => !s)} aria-pressed={showPassword} aria-label={showPassword ? "Hide password" : "Show password"}>
+              {showPassword ? "Hide" : "Show"}
+            </button>
+          </div>
           {error && <div className="ac-error">{error}</div>}
           <div className="ac-actions">
             {row.saved && (
@@ -134,6 +149,14 @@ export default function AirlineConnectorSection() {
   useEffect(() => {
     load();
   }, [load]);
+
+  // A login just saved is tried with the airline: show the answer when it comes.
+  const checking = !!rows?.some((r) => r.status === "CHECKING");
+  useEffect(() => {
+    if (!checking) return;
+    const timer = setInterval(() => void load().catch(() => {}), 4000);
+    return () => clearInterval(timer);
+  }, [checking, load]);
 
   return (
     <div className="ac-page">
