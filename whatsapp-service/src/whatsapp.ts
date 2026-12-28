@@ -106,7 +106,7 @@ import { answerDraft, fetchDraft, fileMailGroupStore, isDraftRequest, isSetMailG
 import { handleSearchOnlyMessage } from "./searchOnly";
 import { checkIssuedTicket } from "./issuedTickets";
 import { messageDeleted } from "./voidedTickets";
-import { decodeReply, isDecodeCommand } from "./decodeItinerary";
+import { decodePicture, decodeReply, fetchPictureLines, hasFlightLines, isDecodeCommand } from "./decodeItinerary";
 import { isVersionCommand, versionReply } from "./version";
 import { PartnerNews, filePartnerNewsStore } from "./partnerNews";
 import { AviationNews, fetchNews, fileNewsStore, isNewsCommand, newsNumber } from "./aviationNews";
@@ -692,18 +692,48 @@ export async function connectWhatsApp(): Promise<void> {
       // way a passenger understands (TDIS, 2026-12-28). The desk's number only.
       if (deskOn()) {
         const said = normalizeMessageContent(m.message);
-        const text = said?.conversation || said?.extendedTextMessage?.text || "";
+        const text = said?.conversation || said?.extendedTextMessage?.text || said?.imageMessage?.caption || said?.documentMessage?.caption || "";
         if (isDecodeCommand(text)) {
           if (isPaused("GENERAL")) {
             markInbound(inboundId, "DEFERRED", "paused_general");
             continue;
           }
-          const quoted = normalizeMessageContent(said?.extendedTextMessage?.contextInfo?.quotedMessage ?? undefined);
+          const info = (said?.extendedTextMessage ?? said?.imageMessage ?? said?.documentMessage)?.contextInfo;
+          const quoted = normalizeMessageContent(info?.quotedMessage ?? undefined);
           const lines = quoted?.conversation || quoted?.extendedTextMessage?.text || quoted?.imageMessage?.caption || quoted?.documentMessage?.caption || "";
           markInbound(inboundId, "ANSWERED", "decode");
-          void gateway
-            .send(chatId, { kind: "text", text: decodeReply(text, lines) }, { workflow: "GENERAL", inReplyToId: inboundId })
-            .catch((err) => console.error("[decode] reply failed:", err));
+          // The picture with the command as its caption, else the one it replies
+          // to, else (no reply) the last one sent in this chat.
+          const own = said?.imageMessage || said?.documentMessage ? said : null;
+          const from = own ?? (quoted?.imageMessage || quoted?.documentMessage ? quoted : null);
+          const last = !from && !quoted ? getLastImage(chatId) : null;
+          const answer = async (): Promise<string> => {
+            if ((!from && !last) || hasFlightLines(text, lines)) return decodeReply(text, lines);
+            await sender.setTyping(chatId);
+            let image = last?.buffer ?? null;
+            let mime = last?.mimeType || "image/jpeg";
+            if (from) {
+              const media = from.imageMessage ?? from.documentMessage;
+              const key = own ? m.key : { remoteJid: chatId, id: info?.stanzaId ?? undefined, participant: info?.participant ?? undefined };
+              const file = (await downloadMediaMessage({ key, message: from } as never, "buffer", {})) as Buffer;
+              const pdf = /pdf/i.test(media?.mimetype ?? "");
+              image = pdf ? (await pdfToPngPages(file, 1))[0] ?? null : file;
+              mime = pdf ? "image/png" : media?.mimetype || "image/jpeg";
+            }
+            if (!image) throw new Error("the picture couldn't be opened");
+            const read = await fetchPictureLines(MAIN_APP_URL, `data:${mime};base64,${image.toString("base64")}`);
+            console.log(`[decode] picture in ${chatId}: ${read.flights.length} of ${read.flightRows} flight(s), ${read.prices.length} price(s)`);
+            return decodePicture(read, text, lines);
+          };
+          // Not awaited: reading a picture takes a while, and other chats shouldn't wait.
+          // A picture that can't be read is told to the control room, not the group.
+          void answer()
+            .then((reply) => gateway.send(chatId, { kind: "text", text: reply }, { workflow: "GENERAL", inReplyToId: inboundId }))
+            .catch(async (err) => {
+              console.error("[decode] failed:", err);
+              markInbound(inboundId, "FAILED", "decode_failed");
+              await sender.reportReadFailure("picture", m.pushName ?? null, err instanceof Error ? err.message : String(err));
+            });
           continue;
         }
       }

@@ -162,15 +162,21 @@ function flight(s: Segment): string {
   return lines.join("\n");
 }
 
-/** The passenger's version, or null when there is no flight line in the text. */
-export function decodeItinerary(text: string, now = Date.now()): string | null {
+const cleanLine = (line: string) => line.replace(/[\u00a0\u2000-\u200f\u202a-\u202f\u2066-\u2069]/g, " ").replace(/^[\s*_~>]+|[\s*_~]+$/g, "");
+const pricesIn = (text: string) => text.split(/\r?\n/).map((line) => price(cleanLine(line))).filter((p): p is string => !!p);
+
+/**
+ * The passenger's version, or null when there is no flight line in the text.
+ * typedPrices: written with the command; they replace the ones in the text.
+ */
+export function decodeItinerary(text: string, now = Date.now(), typedPrices: string[] = []): string | null {
   const lagos = now + 60 * 60_000;
   const today = lagos - (lagos % DAY);
   const flights: Segment[] = [];
   const prices: string[] = [];
   const others: string[] = [];
   for (const line of text.split(/\r?\n/)) {
-    const clean = line.replace(/[\u00a0\u2000-\u200f\u202a-\u202f\u2066-\u2069]/g, " ").replace(/^[\s*_~>]+|[\s*_~]+$/g, "");
+    const clean = cleanLine(line);
     if (!clean) continue;
     const s = segment(clean, today);
     const cost = s ? null : price(clean);
@@ -179,6 +185,7 @@ export function decodeItinerary(text: string, now = Date.now()): string | null {
     else others.push(clean);
   }
   if (!flights.length) return null;
+  if (typedPrices.length) prices.splice(0, prices.length, ...typedPrices);
 
   // Flights that connect within a day are one journey.
   const journeys: Segment[][] = [];
@@ -220,8 +227,45 @@ export function decodeItinerary(text: string, now = Date.now()): string | null {
 export function decodeReply(text: string, quoted: string, now = Date.now()): string {
   const own = text.replace(COMMAND, "");
   return (
-    decodeItinerary(quoted, now) ??
+    decodeItinerary(quoted, now, pricesIn(own)) ??
     decodeItinerary(own, now) ??
-    "I couldn't find flight lines there.\n\nReply *x decode* to the message with the flight lines typed out, for example:\n\n1. AT 586 S 29DEC ABVCMN HS1 0650 1045\n\nI can't decode a picture yet."
+    "I couldn't find flight lines there.\n\nReply *x decode* to the message with the flight lines typed out, for example:\n\n1. AT 586 S 29DEC ABVCMN HS1 0650 1045\n\nYou can also reply to a picture of the flight lines."
   );
+}
+
+/** Flight lines copied off a picture by the site. */
+export interface PictureLines { flightRows: number; flights: string[]; prices: string[] }
+
+/** Whether the words alone hold the flight lines, so a picture needn't be read. */
+export const hasFlightLines = (...texts: string[]) => texts.some((t) => decodeItinerary(t.replace(COMMAND, "")) !== null);
+
+/**
+ * The answer to "x decode" on a picture. The price comes from the command,
+ * else from the picture's caption, else from the picture. Nothing is sent when
+ * even one flight on it wasn't read: a missing flight is worse than no answer.
+ */
+export function decodePicture(read: PictureLines, text: string, caption: string, now = Date.now()): string {
+  if (!read.flights.length && !read.flightRows) {
+    return "I couldn't find flight lines in that picture.\n\nIt must show lines like this:\n\n1. AT 586 S 29DEC ABVCMN HS1 0650 1045";
+  }
+  const today = now + 60 * 60_000 - ((now + 60 * 60_000) % DAY);
+  const all = read.flights.every((line) => segment(cleanLine(line), today)) && read.flights.length === read.flightRows;
+  const typed = [text.replace(COMMAND, ""), caption.replace(COMMAND, "")].map(pricesIn).find((p) => p.length);
+  const decoded = all ? decodeItinerary(read.flights.join("\n"), now, typed ?? pricesIn(read.prices.join("\n"))) : null;
+  if (!decoded) return "I couldn't read every flight in that picture clearly.\n\nPlease send a clearer picture, or type the flight lines and reply *x decode* to them.";
+  return `${decoded}\n\nRead from a picture. Please check the dates, times and price.`;
+}
+
+export async function fetchPictureLines(baseUrl: string, image: string): Promise<PictureLines> {
+  const key = process.env.CONNECTOR_SERVICE_API_KEY;
+  if (!key) throw new Error("CONNECTOR_SERVICE_API_KEY is not set on this service");
+  const res = await fetch(`${baseUrl}/api/assistant/booking-desk/flight-lines`, {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-internal-api-key": key },
+    body: JSON.stringify({ image }),
+    signal: AbortSignal.timeout(65_000),
+  });
+  const body = (await res.json().catch(() => null)) as (PictureLines & { error?: string }) | null;
+  if (!res.ok || !Array.isArray(body?.flights)) throw new Error(`Flight lines: ${body?.error || `HTTP ${res.status}`}`);
+  return body;
 }

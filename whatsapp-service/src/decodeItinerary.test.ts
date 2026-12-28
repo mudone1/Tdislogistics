@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { decodeItinerary, decodeReply, isDecodeCommand } from "./decodeItinerary";
+import { decodeItinerary, decodePicture, decodeReply, hasFlightLines, isDecodeCommand } from "./decodeItinerary";
 
 const NOW = Date.parse("2026-12-28T07:22:00Z");
 const SENT = `1 . AT  586 S  29DEC ABVCMN HS1  0650   1045  O         E TU
@@ -84,6 +84,50 @@ All times are local time in each city.`);
     expect(price("price $1,250 30kg")).toBe("$1,250 with 30kg checked baggage");
     expect(price("call 08031234567")).toBeUndefined();
     expect(price("payable 1,095,875 adult, 900,000 child")).toBeUndefined();
+  });
+
+  it("shows the price typed with the command instead of the one in the message", () => {
+    const t = decodeReply("x decode payable 1,200,000 1pc", SENT, NOW);
+    expect(t).toContain("*PRICE*\n₦1,200,000 with 1 checked bag");
+    expect(t).not.toContain("1,095,875");
+    expect(decodeReply("x decode please", SENT, NOW)).not.toContain("please");
+  });
+
+  describe("on a picture", () => {
+    const flights = ["1 . AT 586 S 29DEC ABVCMN HS1 0650 1045 O E TU", "2 . AT 216 S 29DEC CMNDOH HS1 1300 2310 O E TU"];
+    const read = { flightRows: 2, flights, prices: ["payable 1,095,875 1pc"] };
+
+    it("decodes it exactly as typed lines, and asks for a check", () => {
+      const typed = decodeItinerary([...flights, ...read.prices].join("\n"), NOW);
+      expect(decodePicture(read, "x decode", "", NOW)).toBe(`${typed}\n\nRead from a picture. Please check the dates, times and price.`);
+    });
+
+    it("takes the price from the command, then the caption, then the picture", () => {
+      expect(decodePicture(read, "x decode payable 1,300,000", "payable 1,200,000", NOW)).toContain("*PRICE*\n₦1,300,000");
+      const caption = decodePicture(read, "x decode", "payable 1,200,000", NOW);
+      expect(caption).toContain("₦1,200,000");
+      expect(caption).not.toContain("1,095,875");
+    });
+
+    it("sends no flights when one of them wasn't read", () => {
+      const bad = [
+        { ...read, flightRows: 3 },
+        { ...read, flights: [flights[0], "2 . AT 2?6 S 29DEC CMNDOH HS1 1300 2310"] },
+        { ...read, flights: [] },
+      ];
+      for (const r of bad) {
+        const t = decodePicture(r, "x decode", "", NOW);
+        expect(t).toContain("couldn't read every flight");
+        expect(t).not.toContain("Casablanca");
+      }
+      expect(decodePicture({ flightRows: 0, flights: [], prices: [] }, "x decode", "", NOW)).toContain("couldn't find flight lines in that picture");
+    });
+
+    it("isn't read when the flight lines are typed anyway", () => {
+      expect(hasFlightLines("x decode", SENT)).toBe(true);
+      expect(hasFlightLines(`x decode\n${SENT}`, "")).toBe(true);
+      expect(hasFlightLines("x decode", "payable 1,200,000")).toBe(false);
+    });
   });
 
   it("uses the tagged message, or lines typed after the command, or says what to do", () => {
