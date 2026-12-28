@@ -99,14 +99,21 @@ export class AviationNews {
     return numbers.length ? numbers.includes(number) : this.store.load().chatId === chatId;
   }
 
+  /** Who "news" answers: the boss in private, and anyone in the staff group. Customer groups never. */
+  answers(chatId: string, senderIds: (string | null | undefined)[]): boolean {
+    if (chatId.endsWith("@g.us")) return chatId === this.io.group && !!this.io.number();
+    return this.isBoss(chatId, senderIds);
+  }
+
   /** "news" from the boss: keeps the chat and sends the latest now. */
   async asked(chatId: string): Promise<void> {
-    this.store.save({ ...this.store.load(), chatId });
+    const privately = chatId !== this.io.group;
+    if (privately) this.store.save({ ...this.store.load(), chatId });
     if (this.busy) return;
     this.busy = true;
     try {
       await this.io.send(chatId, "Checking the latest Nigerian aviation news. One moment.");
-      if (!(await this.deliver(chatId, true))) await this.io.send(chatId, "There is no new aviation news since the last one I sent you.");
+      if (!(await this.deliver(chatId, privately))) await this.io.send(chatId, "There is no new aviation news since the last one I sent.");
     } catch (err) {
       console.error("[aviation-news] asked for, failed:", err);
       await this.io.send(chatId, "I couldn't get the aviation news just now. Please send news again in a few minutes.").catch(() => {});

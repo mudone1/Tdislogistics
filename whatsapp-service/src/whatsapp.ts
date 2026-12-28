@@ -601,10 +601,11 @@ export async function connectWhatsApp(): Promise<void> {
             continue;
           }
         }
-        // "news" from the boss, in private: the latest aviation news now.
-        if (!isGroup && isNewsCommand(said?.conversation || said?.extendedTextMessage?.text || "")) {
+        // "news" from the boss in private, or from staff in Innovations: the latest
+        // aviation news now. Any other group: ordinary chat (TDIS, 2026-12-28).
+        if (isNewsCommand(said?.conversation || said?.extendedTextMessage?.text || "")) {
           const key = m.key as typeof m.key & { senderPn?: string; remoteJidAlt?: string };
-          if (aviationNews.isBoss(chatId, [m.key.remoteJid, key.senderPn, key.remoteJidAlt])) {
+          if (aviationNews.answers(chatId, [m.key.remoteJid, key.senderPn, key.remoteJidAlt])) {
             markInbound(inboundId, "ANSWERED", "aviation_news");
             void aviationNews.asked(chatId).catch((err) => console.error("[aviation-news] reply failed:", err));
             continue;

@@ -65,6 +65,16 @@ describe("aviation news", () => {
     expect(s.news.isBoss("x@lid", ["x@lid", "2348000000002@s.whatsapp.net"])).toBe(false);
     expect(setup({ chatId: null }).news.isBoss("x@lid", ["x@lid"])).toBe(false);
   });
+  it("answers staff in the staff group, never in another group", async () => {
+    const s = setup();
+    const anyone = ["x@lid", "2348000000002@s.whatsapp.net"];
+    expect(s.news.answers("staff@g.us", anyone)).toBe(true);
+    expect(s.news.answers("customers@g.us", [`${BOSS}@s.whatsapp.net`])).toBe(false);
+    expect(s.news.answers("x@lid", anyone)).toBe(false);
+    await s.news.asked("staff@g.us");
+    expect(s.to).toEqual(["staff@g.us", "staff@g.us"]);
+    expect(s.state()).toMatchObject({ chatId: "boss@lid", seen: ["A"] }); // not repeated at 8 AM
+  });
   it("answers when asked and keeps the chat", async () => {
     const s = setup({ chatId: null });
     await s.news.asked("new@lid");
