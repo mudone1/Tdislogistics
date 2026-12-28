@@ -75,9 +75,9 @@ const letters = (s: string, upper: number, lower: number, digit: number) =>
     : c >= "0" && c <= "9" ? String.fromCodePoint(digit + Number(c))
     : c
   ).join("");
-const heading = (s: string) => letters(s, 0x1d5d4, 0x1d5ee, 0x1d7ec);
+export const heading = (s: string) => letters(s, 0x1d5d4, 0x1d5ee, 0x1d7ec);
 // Slanted, not handwriting: that was unreadable on phones (TDIS, 2026-12-26).
-const slanted = (s: string) => letters(s, 0x1d608, 0x1d622, 0x1d7e2);
+export const slanted = (s: string) => letters(s, 0x1d608, 0x1d622, 0x1d7e2);
 /** Handwriting letters (an older write-up copied back) as ordinary ones. */
 const unhandwritten = (s: string) =>
   Array.from(s, (c) => {

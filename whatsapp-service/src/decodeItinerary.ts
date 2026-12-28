@@ -1,4 +1,5 @@
 import { airport } from "../../src/flights/lib/airports";
+import { heading, slanted } from "./partnerNews";
 
 // "x decode" (TDIS, 2026-12-28): replying to flight lines copied from the
 // booking system (Galileo, Amadeus or Sabre), the bot writes them the way a
@@ -124,64 +125,154 @@ function segment(line: string, today: number): Segment | null {
 }
 
 const clock = (min: number) => `${Math.floor(min / 60) % 12 || 12}:${String(min % 60).padStart(2, "0")} ${min < 720 ? "AM" : "PM"}`;
-const longDate = (at: number) => new Date(at).toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: "UTC" }).replace(",", "");
+const MONTH_NAMES = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+const ordinal = (n: number) => `${n}${n > 10 && n < 14 ? "th" : ({ 1: "st", 2: "nd", 3: "rd" } as Record<number, string>)[n % 10] ?? "th"}`;
+const dayMonth = (at: number) => `${ordinal(new Date(at).getUTCDate())} ${MONTH_NAMES[new Date(at).getUTCMonth()]}`;
+/** "12th – 13th January 2027", with the month and year said once when they are shared. */
+function dateRange(from: number, to: number): string {
+  const [a, b] = [new Date(from), new Date(to)];
+  const end = `${dayMonth(to)} ${b.getUTCFullYear()}`;
+  if (from === to) return end;
+  if (a.getUTCFullYear() !== b.getUTCFullYear()) return `${dayMonth(from)} ${a.getUTCFullYear()} – ${end}`;
+  return `${a.getUTCMonth() === b.getUTCMonth() ? ordinal(a.getUTCDate()) : dayMonth(from)} – ${end}`;
+}
 const count = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 /** Minutes between landing and the next take-off; both are that airport's own time. */
 const waitOf = (a: Segment, b: Segment) => (b.date - a.arriveDate) / 60_000 + b.leave - a.arrive;
 
-const PRICE_WORDS = /\b(?:total|payable|price|fare|amount|cost|with|for|plus|and|baggage|luggage|bags?|is|per|pax|passenger|person)\b/gi;
-/** "payable 1,095,875..........1pc" as a price; null when the line says anything else too. */
-function price(line: string): string | null {
-  const bare = line.replace(/[*_~]/g, " ");
+type Pax = "ADT" | "CHD" | "INF";
+interface Price { pax: Pax | null; people: number; each: boolean; total: boolean; whole: boolean; sign: string; amount: number; bag: string | null }
+
+const PRICE_WORDS = /\b(?:grand|total|payable|price|fare|amount|cost|with|for|plus|and|baggage|luggage|bags?|is|per|each|pax|passenger|person)\b/gi;
+const PAX = "(?:adults?|adt|child(?:ren)?|chd|cnn|infants?|inf)";
+const PAX_WORD = new RegExp(`\\b${PAX}\\b`, "gi");
+const paxOf = (word: string): Pax => (/^a/i.test(word) ? "ADT" : /^c/i.test(word) ? "CHD" : "INF");
+
+/** "payable 1,095,875..........1pc" or "Adult (ADT) 2PC 2,933,688"; null when the line says anything else too. */
+function price(line: string): Price | null {
+  const bare = line.replace(/[*_~|]/g, " ");
   const amount = bare.match(/(₦|\$|£|€|\b(?:NGN|USD|GBP|EUR|N)\s?)?\s*(\d{1,3}(?:,\d{3})+|\d{4,9})(\.\d{2})?(?![\d,])/i);
   if (!amount) return null;
   const rest = bare.replace(amount[0], " ");
-  const bag = rest.match(/(\d{1,2})\s*(?:pcs?|pieces?)\b/i);
-  const kilos = rest.match(/(\d{2})\s*kgs?\b/i);
-  const left = rest.replace(bag?.[0] ?? "", " ").replace(kilos?.[0] ?? "", " ").replace(PRICE_WORDS, " ").replace(/\b(?:naira|NGN)\b/gi, " ");
+  const types = new Set((rest.match(PAX_WORD) ?? []).map(paxOf));
+  if (types.size > 1) return null;
+  const pax = [...types][0] ?? null;
+  const people = pax ? rest.match(new RegExp(`\\b(\\d{1,2})\\s*x?\\s*${PAX}\\b|\\b${PAX}\\b[)\\s]*x\\s*(\\d{1,2})\\b`, "i")) : null;
+  const named = rest.replace(people?.[0] ?? "", " ").replace(PAX_WORD, " ");
+  const bag = named.match(/(\d{1,2})\s*(?:pcs?|pieces?)\b/i);
+  const kilos = named.match(/(\d{2})\s*kgs?\b/i);
+  const left = named.replace(bag?.[0] ?? "", " ").replace(kilos?.[0] ?? "", " ").replace(PRICE_WORDS, " ").replace(/\b(?:naira|NGN)\b/gi, " ");
   if (/[a-z\d]/i.test(left)) return null;
-  if (!amount[1] && !bag && !kilos && !/\b(?:total|payable|price|fare|amount|cost|naira|NGN)\b/i.test(rest)) return null;
+  if (!amount[1] && !pax && !bag && !kilos && !/\b(?:total|payable|price|fare|amount|cost|naira|NGN)\b/i.test(rest)) return null;
   const sign = (amount[1] ?? "").trim().toUpperCase();
-  const money = `${{ USD: "$", GBP: "£", EUR: "€", $: "$", "£": "£", "€": "€" }[sign] ?? "₦"}${Number(amount[2].replace(/,/g, "")).toLocaleString("en-US")}${amount[3] ?? ""}`;
-  // "1pc 23kg" is one bag of 23kg; "30kg" alone is the whole allowance.
-  const luggage = bag ? `${count(Number(bag[1]), "checked bag")}${kilos ? ` (${kilos[1]}kg)` : ""}` : kilos ? `${kilos[1]}kg checked baggage` : null;
-  return luggage ? `${money} with ${luggage}` : money;
+  return {
+    pax,
+    people: Number(people?.[1] ?? people?.[2] ?? 1),
+    each: /\b(?:each|per)\b/i.test(rest),
+    total: !pax && /\b(?:total|payable)\b/i.test(rest),
+    whole: /\btotal\b/i.test(rest),
+    sign: ({ USD: "$", GBP: "£", EUR: "€", $: "$", "£": "£", "€": "€" } as Record<string, string>)[sign] ?? "₦",
+    amount: Number(amount[2].replace(/,/g, "") + (amount[3] ?? "")),
+    // "1pc 23kg" is one bag of 23kg; "30kg" alone is the whole allowance.
+    bag: bag ? `${Number(bag[1])}PC${kilos ? ` (${kilos[1]}kg)` : ""}` : kilos ? `${kilos[1]}kg` : null,
+  };
 }
 
-function flight(s: Segment): string {
+/** Every price on a line: one, or "adult 900,000 2pc, child 700,000 2pc". Empty unless all of it was read. */
+function pricesOn(line: string): Price[] {
+  const one = price(line);
+  if (one) return [one];
+  const parts = line
+    .split(new RegExp(`[;&+]|,(?!\\d{3}(?!\\d))|\\band\\b|(?=\\b(?:\\d{1,2}\\s*x?\\s*)?${PAX}\\b)|(?=\\btotal\\b)`, "i"))
+    .filter((part) => /[a-z\d]/i.test(part));
+  const read = parts.map(price);
+  return read.length > 1 && read.every((p) => p?.pax || p?.total) ? (read as Price[]) : [];
+}
+
+const money = (sign: string, amount: number) =>
+  `${sign}${amount.toLocaleString("en-US", { minimumFractionDigits: Number.isInteger(amount) ? 0 : 2, maximumFractionDigits: 2 })}`;
+const PAX_NAMES: Record<Pax, [string, string]> = { ADT: ["Adult", "Adults"], CHD: ["Child", "Children"], INF: ["Infant", "Infants"] };
+
+/**
+ * The payment part, and the grand total when it is certain: written by staff,
+ * or added up when it is clear how many people each amount covers.
+ */
+function payment(prices: Price[], seats: number): { block: string; total: string | null; warning: string | null } {
+  const typed = prices.filter((p) => p.pax);
+  const totals = prices.filter((p) => p.total);
+  const written = typed.length && totals.length === 1 ? totals[0] : null;
+  const rows = prices.filter((p) => p !== written);
+  const show = (cells: (string | null)[]) => cells.filter(Boolean).join(" | ");
+
+  if (!typed.length) {
+    const only = rows.length === 1 ? rows[0] : null;
+    if (!only) return { block: `*PAYMENT OPTIONS*\n\n${rows.map((p, i) => show([`Option ${i + 1}`, p.bag, money(p.sign, p.amount)])).join("\n")}`, total: null, warning: null };
+    // For several people a bare amount may be for one of them.
+    const total = !only.each && (seats === 1 || only.whole) ? money(only.sign, only.amount) : null;
+    return { block: `*PAYMENT BREAKDOWN*\n\n${only.bag ? `Baggage: ${only.bag}\n` : ""}Amount: ${money(only.sign, only.amount)}${only.each ? " each" : ""}`, total, warning: null };
+  }
+
+  const seated = typed.filter((p) => p.pax !== "INF").reduce((n, p) => n + p.people, 0);
+  const clear =
+    rows.length === typed.length &&
+    new Set(typed.map((p) => p.pax)).size === typed.length &&
+    new Set(typed.map((p) => p.sign)).size === 1 &&
+    seats <= seated &&
+    typed.every((p) => p.people === 1 || p.each);
+  const sum = clear ? Math.round(typed.reduce((n, p) => n + p.amount * p.people, 0) * 100) / 100 : null;
+  const total = written ? money(written.sign, written.amount) : sum !== null ? money(typed[0].sign, sum) : null;
+  const lines = rows.map((p) =>
+    show([p.pax ? `${p.people > 1 ? `${p.people} ` : ""}${PAX_NAMES[p.pax][p.people > 1 ? 1 : 0]} (${p.pax})` : "Other", p.bag, `${money(p.sign, p.amount)}${p.each ? " each" : ""}`])
+  );
+  if (total) lines.push(`*TOTAL | ${total}*`);
+  const differs = written && sum !== null && (written.sign !== typed[0].sign || Math.abs(written.amount - sum) >= 0.01);
+  return {
+    block: `*PASSENGER & PAYMENT BREAKDOWN*\n\n${lines.join("\n")}`,
+    total,
+    warning: differs ? `Please check the total: the amounts above add up to ${money(typed[0].sign, sum!)}.` : null,
+  };
+}
+
+/** The partner posts' lettering: *headings* in bold letters, the rest slanted. */
+const styled = (block: string) => block.replace(/\*([^*\n]+)\*|[^*]+/g, (part, title?: string) => (title ? heading(title) : slanted(part)));
+
+const place = (code: string) => (city(code) === code ? code : `${city(code)} (${code})`);
+
+/** firstDay: the journey's own date, so a time on any other day shows its date. */
+function flight(s: Segment, n: number, firstDay: number, mixed: boolean): string {
+  const on = (at: number) => (at === firstDay ? "" : ` (${dayMonth(at)})`);
   const lines = [
-    `*${city(s.from)} to ${city(s.to)}*`,
-    `${AIRLINES[s.airline] ?? s.airline}, flight ${s.airline} ${s.number}`,
-    `Date: ${longDate(s.date)}`,
-    `Departs ${city(s.from)}: ${clock(s.leave)}`,
-    `Arrives ${city(s.to)}: ${clock(s.arrive)}${s.arriveDate === s.date ? "" : ` on ${longDate(s.arriveDate)}`}`,
+    `*Flight ${n}: ${s.airline}${s.number}${mixed ? ` (${AIRLINES[s.airline] ?? s.airline})` : ""}*`,
+    `- ${place(s.from)} – ${place(s.to)}`,
+    `- Departure: ${clock(s.leave)}${on(s.date)}`,
+    `- Arrival: ${clock(s.arrive)}${on(s.arriveDate)}`,
   ];
-  if (s.cabin) lines.push(s.cabin);
-  if (["HL", "LL", "PB", "PC"].includes(s.status)) lines.push("Status: on the waiting list");
-  else if (["UN", "UC", "NO", "HX", "US", "UU"].includes(s.status)) lines.push("Status: not confirmed by the airline");
+  if (s.cabin) lines.push(`- Class: ${s.cabin.replace(" Class", "")}`);
+  if (["HL", "LL", "PB", "PC"].includes(s.status)) lines.push("- Status: on the waiting list");
+  else if (["UN", "UC", "NO", "HX", "US", "UU"].includes(s.status)) lines.push("- Status: not confirmed by the airline");
   return lines.join("\n");
 }
 
 const cleanLine = (line: string) => line.replace(/[\u00a0\u2000-\u200f\u202a-\u202f\u2066-\u2069]/g, " ").replace(/^[\s*_~>]+|[\s*_~]+$/g, "");
-const pricesIn = (text: string) => text.split(/\r?\n/).map((line) => price(cleanLine(line))).filter((p): p is string => !!p);
+const pricesIn = (text: string) => text.split(/\r?\n/).flatMap((line) => pricesOn(cleanLine(line)));
 
 /**
  * The passenger's version, or null when there is no flight line in the text.
  * typedPrices: written with the command; they replace the ones in the text.
  */
-export function decodeItinerary(text: string, now = Date.now(), typedPrices: string[] = []): string | null {
+export function decodeItinerary(text: string, now = Date.now(), typedPrices: Price[] = []): string | null {
   const lagos = now + 60 * 60_000;
   const today = lagos - (lagos % DAY);
   const flights: Segment[] = [];
-  const prices: string[] = [];
+  const prices: Price[] = [];
   const others: string[] = [];
   for (const line of text.split(/\r?\n/)) {
     const clean = cleanLine(line);
     if (!clean) continue;
     const s = segment(clean, today);
-    const cost = s ? null : price(clean);
+    const cost = s ? [] : pricesOn(clean);
     if (s) flights.push(s);
-    else if (cost) prices.push(cost);
+    else if (cost.length) prices.push(...cost);
     else others.push(clean);
   }
   if (!flights.length) return null;
@@ -198,36 +289,53 @@ export function decodeItinerary(text: string, now = Date.now(), typedPrices: str
   const ends = (j: Segment[]) => [j[0].from, j[j.length - 1].to];
   const isReturn = journeys.length === 2 && ends(journeys[0])[0] === ends(journeys[1])[1] && ends(journeys[0])[1] === ends(journeys[1])[0];
 
-  const blocks = ["*YOUR FLIGHT DETAILS*"];
+  const airlines = [...new Set(flights.map((s) => s.airline))];
+  const name = airlines.map((code) => (AIRLINES[code] ?? code).toUpperCase()).join(" & ");
+  const upper = (code: string) => place(code).toUpperCase();
+  const route = journeys.reduce((path, j, n) => {
+    const [from, to] = ends(j);
+    if (n && ends(journeys[n - 1])[1] === from) return `${path} – ${upper(to)}`;
+    return `${path}${n ? " / " : ""}${upper(from)} – ${upper(to)}`;
+  }, "");
+  const seats = Math.max(...flights.map((s) => s.seats));
+  const pay = prices.length ? payment(prices, seats) : null;
+
+  const blocks = [`*${name} – ${pay ? "FLIGHT QUOTATION" : "FLIGHT DETAILS"}*`, `*ROUTE:* ${route}`];
+  if (seats > 1 && !prices.some((p) => p.pax)) blocks.push(`*PASSENGERS:* ${seats}`);
+  if (pay) blocks.push(pay.block);
   journeys.forEach((j, n) => {
     const [from, to] = ends(j);
-    const stops = j.length === 1 ? "Direct flight" : `${count(j.length - 1, "stop")}: ${j.slice(1).map((s) => city(s.from)).join(", ")}`;
-    const title = journeys.length === 1 ? "" : isReturn ? (n ? "RETURN: " : "GOING: ") : `TRIP ${n + 1}: `;
-    blocks.push(`*${title}${city(from)} to ${city(to)}*\n${stops}`);
+    const title = journeys.length === 1 ? "FLIGHT" : isReturn ? (n ? "RETURN FLIGHT" : "OUTBOUND FLIGHT") : `TRIP ${n + 1}: ${city(from).toUpperCase()} – ${city(to).toUpperCase()}`;
+    blocks.push(`*${title}*\n*${dateRange(j[0].date, Math.max(j[0].date, j[j.length - 1].arriveDate))}*`);
     j.forEach((s, i) => {
       if (i) {
         const wait = waitOf(j[i - 1], s);
         const parts = [wait >= 60 ? count(Math.floor(wait / 60), "hour") : "", wait % 60 ? count(wait % 60, "minute") : ""].filter(Boolean);
-        blocks.push(`Waiting time in ${city(s.from)}: ${parts.join(" ") || "none"}`);
+        blocks.push(`*${city(s.from).toUpperCase()} LAYOVER: ${(parts.join(" ") || "0 minutes").toUpperCase()}*`);
       }
-      // The only flight of a journey already has its route in the title.
-      blocks.push(j.length === 1 ? flight(s).split("\n").slice(1).join("\n") : `${i + 1}. ${flight(s)}`);
+      blocks.push(flight(s, i + 1, j[0].date, airlines.length > 1));
     });
   });
-  const seats = Math.max(...flights.map((s) => s.seats));
-  if (seats > 1) blocks.push(`Passengers: ${seats}`);
-  if (prices.length === 1) blocks.push(`*PRICE*\n${prices[0]}`);
-  else if (prices.length) blocks.push(`*PRICE OPTIONS*\n${prices.map((p, i) => `${i + 1}. ${p}`).join("\n")}`);
-  if (others.length) blocks.push(others.join("\n"));
-  blocks.push("All times are local time in each city.");
-  return blocks.join("\n\n");
+  const out = blocks.map(styled);
+  // Staff's own words keep their letters: they may hold a link or a number to copy.
+  if (others.length) out.push(others.join("\n"));
+  if (pay?.total) out.push(styled(`*GRAND TOTAL PAYABLE: ${pay.total}*`));
+  if (pay?.warning) out.push(pay.warning);
+  return out.join("\n\n");
 }
+
+/** An amount typed with the command that couldn't be read: the price in the message must not go out in its place. */
+const PRICE_HELP = "I couldn't read the price you typed.\n\nPlease write it like this:\n\nx decode payable 1,200,000 1pc\n\nOr for each passenger:\n\nx decode adult 2,933,688 2pc, child 2,716,875 2pc, infant 574,403 1pc";
+const unreadPrice = (own: string) =>
+  own.split(/\r?\n/).map(cleanLine).some((line) => /\d{1,3}(?:,\d{3})+|\d{5,}|\d\s*[km]\b/i.test(line) && !pricesOn(line).length);
 
 /** The answer to "x decode", from the message it replies to or the lines after it. */
 export function decodeReply(text: string, quoted: string, now = Date.now()): string {
   const own = text.replace(COMMAND, "");
+  const tagged = decodeItinerary(quoted, now, pricesIn(own));
+  if (tagged && unreadPrice(own)) return PRICE_HELP;
   return (
-    decodeItinerary(quoted, now, pricesIn(own)) ??
+    tagged ??
     decodeItinerary(own, now) ??
     "I couldn't find flight lines there.\n\nReply *x decode* to the message with the flight lines typed out, for example:\n\n1. AT 586 S 29DEC ABVCMN HS1 0650 1045\n\nYou can also reply to a picture of the flight lines."
   );
@@ -250,6 +358,7 @@ export function decodePicture(read: PictureLines, text: string, caption: string,
   }
   const today = now + 60 * 60_000 - ((now + 60 * 60_000) % DAY);
   const all = read.flights.every((line) => segment(cleanLine(line), today)) && read.flights.length === read.flightRows;
+  if (unreadPrice(text.replace(COMMAND, ""))) return PRICE_HELP;
   const typed = [text.replace(COMMAND, ""), caption.replace(COMMAND, "")].map(pricesIn).find((p) => p.length);
   const decoded = all ? decodeItinerary(read.flights.join("\n"), now, typed ?? pricesIn(read.prices.join("\n"))) : null;
   if (!decoded) return "I couldn't read every flight in that picture clearly.\n\nPlease send a clearer picture, or type the flight lines and reply *x decode* to them.";
