@@ -106,6 +106,7 @@ import { answerDraft, fetchDraft, fileMailGroupStore, isDraftRequest, isSetMailG
 import { handleSearchOnlyMessage } from "./searchOnly";
 import { checkIssuedTicket } from "./issuedTickets";
 import { messageDeleted } from "./voidedTickets";
+import { decodeReply, isDecodeCommand } from "./decodeItinerary";
 import { isVersionCommand, versionReply } from "./version";
 import { PartnerNews, filePartnerNewsStore } from "./partnerNews";
 import { AviationNews, fetchNews, fileNewsStore, isNewsCommand, newsNumber } from "./aviationNews";
@@ -682,6 +683,26 @@ export async function connectWhatsApp(): Promise<void> {
             { sendText, tellControlRoom: (note) => sendText(controlRoom.get() ?? CONTROL_ROOM_GROUP, note) },
             (input) => fetchDraft(MAIN_APP_URL, input)
           );
+          continue;
+        }
+      }
+
+      // "x decode" replying to flight lines from the booking system: written the
+      // way a passenger understands (TDIS, 2026-12-28). The desk's number only.
+      if (deskOn()) {
+        const said = normalizeMessageContent(m.message);
+        const text = said?.conversation || said?.extendedTextMessage?.text || "";
+        if (isDecodeCommand(text)) {
+          if (isPaused("GENERAL")) {
+            markInbound(inboundId, "DEFERRED", "paused_general");
+            continue;
+          }
+          const quoted = normalizeMessageContent(said?.extendedTextMessage?.contextInfo?.quotedMessage ?? undefined);
+          const lines = quoted?.conversation || quoted?.extendedTextMessage?.text || quoted?.imageMessage?.caption || quoted?.documentMessage?.caption || "";
+          markInbound(inboundId, "ANSWERED", "decode");
+          void gateway
+            .send(chatId, { kind: "text", text: decodeReply(text, lines) }, { workflow: "GENERAL", inReplyToId: inboundId })
+            .catch((err) => console.error("[decode] reply failed:", err));
           continue;
         }
       }
