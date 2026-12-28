@@ -140,13 +140,13 @@ const lagosDay = (iso: string) => new Date(iso).toLocaleDateString("en-GB", { da
 export function newsMessage(picks: PickedStory[], now = new Date()): string {
   return [
     bold("TDIS AVIATION NEWS CHECK"),
-    `${lagosDay(now.toISOString())}. Sent only to you, not to any group.`,
+    `${lagosDay(now.toISOString())}.`,
     ...picks.flatMap((p, i) => [
       `${bold(`${i + 1}.`)} *${noEmoji(p.title).replace(/\*/g, "")}*`,
       ...(p.meaning ? [`${bold("What it means:")} ${p.meaning}`] : []),
       `${p.source}, ${lagosDay(p.publishedAt)}\n${p.url}`,
     ]),
-    "Please open the links and check each story before it is shared with the groups.",
+    "Please open the links and check a story before sharing it with customers.",
   ].join("\n\n");
 }
 

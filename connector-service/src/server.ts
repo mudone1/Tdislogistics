@@ -49,6 +49,7 @@ import { decryptSecret } from "../../src/modules/airline-connectors/services/Cre
 import { UserCredentialRepository } from "../../src/modules/airline-connectors/storage/UserCredentialRepository";
 import { UserAirlineAccountPreferenceRepository } from "../../src/modules/travel-assistant/storage/UserAirlineAccountPreferenceRepository";
 import { createHoldGate } from "../../src/modules/travel-assistant/booking/holdGate";
+import { PAY_NOW_AIRLINES, payFailure, payNowOf } from "../../src/modules/travel-assistant/booking/vars-platform/payNow";
 import { BookingCancelledError } from "../../src/modules/travel-assistant/booking/BookingCancelledError";
 import type { FlightSearchQuery, FlightSearchResult } from "../../src/modules/travel-assistant/core/types";
 import { AirlineWorkerPool, loadAccountsFromEnv, type AirlineAccount } from "./AirlineWorkerPool";
@@ -404,6 +405,8 @@ async function executeBookingAutomation(
     return;
   }
   const startedAt = Date.now();
+  // Approved in the control room: bought, not held (see payNow.ts).
+  const payNow = PAY_NOW_AIRLINES.has(job.airline) ? payNowOf(job.legs) : null;
 
   // Best-effort CANCEL/RESET/ABORT/STOP support — a live status re-check,
   // not a locally-cached flag, since the cancel could come from a
@@ -447,7 +450,8 @@ async function executeBookingAutomation(
         additionalPassengers: Array.isArray(job.additionalPassengers)
           ? (job.additionalPassengers as { type?: "ADULT" | "CHILD" | "INFANT"; title: string; firstName: string; lastName: string; dateOfBirth?: string }[])
           : undefined,
-        splitForPrice: job.createdBy?.startsWith("booking-desk:") ?? false,
+        ...(payNow ? { payNow } : {}),
+        splitForPrice: !payNow && (job.createdBy?.startsWith("booking-desk:") ?? false),
         receivedFrom: job.createdBy?.startsWith("booking-desk:") ? job.createdBy.slice("booking-desk:".length) : undefined,
       },
       gate.onStage,
@@ -510,7 +514,8 @@ async function executeBookingAutomation(
       console.log(`[book-hold] job=${jobId} stopped after ${durationMs}ms: ${err.message}`);
       return;
     }
-    const message = err instanceof Error ? err.message : String(err);
+    const said = err instanceof Error ? err.message : String(err);
+    const message = payNow ? payFailure(said, payNow) : said;
     console.error(`[book-hold] job=${jobId} FAILED after ${durationMs}ms:`, message);
     await BookingJobRepository.markFailed(jobId, categorizeBookingError(message), message, durationMs).catch((e) => {
       console.error(`[book-hold] job=${jobId} could not record failure:`, e);

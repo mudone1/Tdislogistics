@@ -5,19 +5,21 @@ const BOSS = "2348000000001";
 function setup(over: { fetch?: () => Promise<{ message: string | null; titles: string[] }>; chatId?: string | null; ready?: boolean; sends?: boolean } = {}) {
   let state: NewsState = { chatId: over.chatId === undefined ? "boss@lid" : over.chatId, lastDay: null, seen: [] };
   const sent: string[] = [];
+  const to: string[] = [];
   let calls = 0;
   let now = new Date("2026-12-27T07:05:00Z"); // 8:05 AM Lagos
   const news = new AviationNews(
     {
       number: () => BOSS,
+      group: "staff@g.us",
       ready: () => over.ready ?? true,
-      send: async (_c, t) => (over.sends === false ? false : (sent.push(t), true)),
+      send: async (c, t) => (over.sends === false ? false : (sent.push(t), to.push(c), true)),
       fetch: async () => (calls++, over.fetch ? over.fetch() : { message: "NEWS", titles: ["A"] }),
       now: () => now,
     },
     { load: () => state, save: (s) => void (state = s) }
   );
-  return { news, sent, calls: () => calls, state: () => state, at: (iso: string) => void (now = new Date(iso)) };
+  return { news, sent, to, calls: () => calls, state: () => state, at: (iso: string) => void (now = new Date(iso)) };
 }
 
 describe("aviation news", () => {
@@ -34,6 +36,7 @@ describe("aviation news", () => {
     await s.news.tick();
     await s.news.tick();
     expect(s.sent).toEqual(["NEWS"]);
+    expect(s.to).toEqual(["staff@g.us"]);
     expect(s.state()).toMatchObject({ lastDay: "2026-12-27", seen: ["A"] });
     s.at("2026-12-28T07:10:00Z");
     await s.news.tick();
@@ -67,5 +70,7 @@ describe("aviation news", () => {
     await s.news.asked("new@lid");
     expect(s.state().chatId).toBe("new@lid");
     expect(s.sent.at(-1)).toBe("NEWS");
+    expect(s.to.at(-1)).toBe("new@lid");
+    expect(s.state()).toMatchObject({ seen: [], asked: ["A"] }); // the group still gets it
   });
 });

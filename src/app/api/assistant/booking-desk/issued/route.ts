@@ -1,5 +1,7 @@
 import { bookingDeskAuthorized, unauthorized } from "@/modules/booking-desk/internalAuth";
 import { airlineOfPnr, deskHasOpenBookings, readIssuedTicket, recordIssuedTicket } from "@/modules/booking-desk/issuedTicket";
+import { prisma } from "@/lib/prisma";
+import { payNowOf } from "@/modules/travel-assistant/booking/vars-platform/payNow";
 import { keepTicketPicture, refreshAirlineBalance } from "@/modules/booking-desk/voidedTicket";
 
 export const maxDuration = 60;
@@ -24,7 +26,16 @@ export async function GET(req: Request) {
 export async function POST(req: Request) {
   if (!bookingDeskAuthorized(req)) return unauthorized();
   // readOnly: just the PNR on the ticket ("open tkt" replying to a ticket picture); nothing recorded.
-  const body = (await req.json().catch(() => ({}))) as { image?: string; readOnly?: boolean; messageId?: string; chatId?: string };
+  const body = (await req.json().catch(() => ({}))) as { image?: string; readOnly?: boolean; messageId?: string; chatId?: string; paidJobId?: string };
+  // A ticket the bot bought itself (instant payment): recorded from its own job, no picture read.
+  if (body.paidJobId) {
+    const job = await prisma.bookingJob.findUnique({ where: { id: body.paidJobId } });
+    if (!job?.pnr || job.status !== "SUCCESS" || !payNowOf(job.legs)) return Response.json({ status: "no_match" });
+    const others = Array.isArray(job.additionalPassengers) ? (job.additionalPassengers as { firstName: string; lastName: string }[]) : [];
+    const recorded = await recordIssuedTicket({ pnr: job.pnr, passengers: [job, ...others].map((p) => `${p.firstName} ${p.lastName}`), amount: job.totalPayable == null ? null : Number(job.totalPayable), currency: job.currency });
+    if (recorded.status === "recorded") await refreshAirlineBalance(job.airline);
+    return Response.json(recorded);
+  }
   if (!body.image?.startsWith("data:image/")) return Response.json({ error: "image (data URL) is required" }, { status: 400 });
   try {
     const ticket = await readIssuedTicket(body.image, { anyStatus: body.readOnly === true });

@@ -4,6 +4,7 @@ import { startBookOnHold } from "@/modules/travel-assistant/booking/startBookOnH
 import { bookingLoginsFor, toDeskAirline } from "@/modules/staff/airlineLogins";
 import { bookingDeskAuthorized, unauthorized } from "@/modules/booking-desk/internalAuth";
 import { futureFareClass, type BookingRequest } from "@/modules/booking-desk/bookingRequest";
+import { PAY_NOW_AIRLINES, withPayNow } from "@/modules/travel-assistant/booking/vars-platform/payNow";
 import { findRebook } from "@/modules/booking-desk/rebookLookup";
 
 export const maxDuration = 60;
@@ -22,6 +23,7 @@ export async function POST(req: Request) {
     createdBy?: string;
     groupName?: string;
     rebook?: { pnr: string; samePnr: boolean; more?: boolean; byHand?: boolean }; // more: the rest of a party split over two bookings; byHand: staff booked it, the PNR was read
+    payNow?: { total: number }; // approved in the control room: bought by invoice at this total
   };
   const r = body.request;
   const airline = toDeskAirline(r?.airline);
@@ -35,6 +37,15 @@ export async function POST(req: Request) {
   }
   const login = (await bookingLoginsFor(airline)).find((l) => l.userId === body.userId);
   if (!login) return Response.json({ error: "That staff member has no saved login for this airline" }, { status: 400 });
+
+  const payNow = body.payNow ? Number(body.payNow.total) : null;
+  if (payNow != null) {
+    if (!PAY_NOW_AIRLINES.has(airline) || !(payNow >= 1000)) return Response.json({ error: "This airline can't be paid by the bot" }, { status: 400 });
+    const last = await prisma.airlineBalanceHistory.findFirst({ where: { airline, syncStatus: "SUCCESS" }, orderBy: { retrievedAt: "desc" }, select: { balance: true } });
+    if (last && Number(last.balance) < payNow) {
+      return Response.json({ jobId: "", status: "FAILED", lowBalance: Number(last.balance), error: "The airline balance is too low" }, { status: 409 });
+    }
+  }
 
   // Overland asks every passenger's date of birth: an adult without one gets a
   // date from 1980 to 1990, as on Air Peace (TDIS, 2026-12-24).
@@ -52,6 +63,7 @@ export async function POST(req: Request) {
   }
   const [lead, ...others] = r.passengers;
   if (overland && r.passengers.some((p) => !p.dateOfBirth)) return Response.json({ error: "Overland needs every passenger's date of birth" }, { status: 400 });
+  const plainLegs = rebook ? withRebook(multiCity, r, rebook) : multiCity ?? (overland ? [{ origin: r.origin, destination: r.destination, date: r.date, time: null, leadDateOfBirth: lead.dateOfBirth }] : futureFareClass(r) ? [{ origin: r.origin, destination: r.destination, date: r.date, time: null, fareClass: futureFareClass(r)! }] : null);
   const result = await startBookOnHold({
     airline,
     userId: login.userId,
@@ -63,7 +75,7 @@ export async function POST(req: Request) {
     returnCabinClass: r.returnDate && r.returnCabin && r.returnCabin !== r.cabin ? r.returnCabin : null,
     // Future Fare: its class rides on the job's one journey entry (no new column).
     // A rebook's old PNR rides there too, on the first journey.
-    legs: rebook ? withRebook(multiCity, r, rebook) : multiCity ?? (overland ? [{ origin: r.origin, destination: r.destination, date: r.date, time: null, leadDateOfBirth: lead.dateOfBirth }] : futureFareClass(r) ? [{ origin: r.origin, destination: r.destination, date: r.date, time: null, fareClass: futureFareClass(r)! }] : null),
+    legs: payNow != null ? withPayNow(plainLegs ?? [{ origin: r.origin, destination: r.destination, date: r.date, time: null }], payNow) : plainLegs,
     returnDate: r.returnDate ?? null,
     preferredReturnTime: r.returnDate ? (body.returnTime ?? null) : null,
     title: lead.title ?? undefined,

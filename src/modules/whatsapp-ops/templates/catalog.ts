@@ -1404,6 +1404,22 @@ export const TEMPLATES: TemplateDef[] = [
     "defaultText": "Only instant payment is available for this flight."
   },
   {
+    "key": "desk.instant_payment_amount",
+    "group": "Booking desk (B, R, open tkt)",
+    "audience": "Customers & staff",
+    "label": "Instant payment only, with the amount (group)",
+    "description": "The airline only sells this flight; the group sees the amount while the control room decides whether the bot buys it.",
+    "placeholders": [
+      {
+        "name": "amount",
+        "required": true,
+        "sample": "₦160,000",
+        "description": "what the airline asks"
+      }
+    ],
+    "defaultText": "Only instant payment is available for this ticket.\nAmount: {amount}"
+  },
+  {
     "key": "desk.instant_payment_room",
     "group": "Booking desk (B, R, open tkt)",
     "audience": "Staff",

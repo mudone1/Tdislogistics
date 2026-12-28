@@ -71,8 +71,15 @@ export const bookingDeskApi: DeskApi = {
       body: JSON.stringify(input),
       signal: AbortSignal.timeout(60_000),
     });
-    const body = (await res.json().catch(() => null)) as { jobId?: string; status?: string; error?: string } | null;
-    return { jobId: body?.jobId ?? "", status: body?.status ?? (res.ok ? "PENDING" : "FAILED"), error: body?.error ?? (res.ok ? undefined : `HTTP ${res.status}`) };
+    const body = (await res.json().catch(() => null)) as { jobId?: string; status?: string; error?: string; lowBalance?: number } | null;
+    return {
+      refused: res.status === 400 || res.status === 409,
+      ...(typeof body?.lowBalance === "number" ? { lowBalance: body.lowBalance } : {}),
+      jobId: body?.jobId ?? "", status: body?.status ?? (res.ok ? "PENDING" : "FAILED"), error: body?.error ?? (res.ok ? undefined : `HTTP ${res.status}`) };
+  },
+  async paid(jobId) {
+    const res = await fetch(`${MAIN_APP_URL}/api/assistant/booking-desk/issued`, { method: "POST", headers: headers(), body: JSON.stringify({ paidJobId: jobId }), signal: AbortSignal.timeout(30_000) });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
   },
   async rebookOf(pnr) {
     const res = await fetch(`${MAIN_APP_URL}/api/assistant/booking-desk/rebook?pnr=${encodeURIComponent(pnr)}`, { headers: headers(), signal: AbortSignal.timeout(30_000) });

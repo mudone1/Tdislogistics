@@ -2,8 +2,8 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { internalKey } from "./internalKey";
 
-// The daily Nigerian aviation news (TDIS, 2026-12-26), sent privately to the
-// boss to check before anything goes to the groups. Off unless
+// The daily Nigerian aviation news (TDIS, 2026-12-26), sent to the Innovations
+// group for all staff (since 2026-12-28; privately to the boss before). Off unless
 // AVIATION_NEWS_NUMBER (digits, 2348012345678) is set on the service: the
 // number is never in the code. WhatsApp refuses a first message to a bare
 // number, so the boss sends "news" to the bot once; that chat is kept, and
@@ -12,7 +12,8 @@ import { internalKey } from "./internalKey";
 export interface NewsState {
   chatId: string | null;
   lastDay: string | null; // Lagos day already handled
-  seen: string[]; // headlines already sent
+  seen: string[]; // headlines already sent to the group
+  asked?: string[]; // headlines the boss got privately: the group still gets them
 }
 export interface NewsStore {
   load(): NewsState;
@@ -38,7 +39,7 @@ export function fileNewsStore(file = join(process.env.AUTH_DIR || "auth_info", "
     load() {
       try {
         const s = JSON.parse(readFileSync(file, "utf8")) as Partial<NewsState>;
-        return { chatId: s.chatId ?? null, lastDay: s.lastDay ?? null, seen: Array.isArray(s.seen) ? s.seen : [] };
+        return { chatId: s.chatId ?? null, lastDay: s.lastDay ?? null, seen: Array.isArray(s.seen) ? s.seen : [], asked: Array.isArray(s.asked) ? s.asked : [] };
       } catch {
         return { chatId: null, lastDay: null, seen: [] };
       }
@@ -72,6 +73,8 @@ export class AviationNews {
   constructor(
     private readonly io: {
       number: () => string | null;
+      /** Where the daily news goes. */
+      group: string;
       ready: () => boolean; // connected, and not paused
       /** false when the message didn't go out. */
       send: (chatId: string, text: string) => Promise<boolean>;
@@ -103,7 +106,7 @@ export class AviationNews {
     this.busy = true;
     try {
       await this.io.send(chatId, "Checking the latest Nigerian aviation news. One moment.");
-      if (!(await this.deliver(chatId))) await this.io.send(chatId, "There is no new aviation news since the last one I sent you.");
+      if (!(await this.deliver(chatId, true))) await this.io.send(chatId, "There is no new aviation news since the last one I sent you.");
     } catch (err) {
       console.error("[aviation-news] asked for, failed:", err);
       await this.io.send(chatId, "I couldn't get the aviation news just now. Please send news again in a few minutes.").catch(() => {});
@@ -123,7 +126,7 @@ export class AviationNews {
     this.tries.n++;
     this.busy = true;
     try {
-      const sent = await this.deliver(chatId);
+      const sent = await this.deliver(this.io.group);
       this.store.save({ ...this.store.load(), lastDay: day });
       console.log(`[aviation-news] ${day}: ${sent ? "sent" : "nothing new"}`);
     } catch (err) {
@@ -133,12 +136,14 @@ export class AviationNews {
     }
   }
 
-  private async deliver(chatId: string): Promise<boolean> {
-    const { message, titles } = await this.io.fetch(this.store.load().seen);
+  private async deliver(chatId: string, privately = false): Promise<boolean> {
+    const before = this.store.load();
+    const { message, titles } = await this.io.fetch(privately ? [...before.seen, ...(before.asked ?? [])].slice(-KEEP_SEEN) : before.seen);
     if (!message) return false;
     if (!(await this.io.send(chatId, message))) throw new Error("the message was not sent");
     const s = this.store.load();
-    this.store.save({ ...s, seen: [...s.seen, ...titles].slice(-KEEP_SEEN) });
+    const list = privately ? "asked" : "seen";
+    this.store.save({ ...s, [list]: [...(s[list] ?? []), ...titles].slice(-KEEP_SEEN) });
     return true;
   }
 }

@@ -658,6 +658,112 @@ describe("booking desk: prices, sold-out class, instant payment, short hold (TDI
     expect(room).toContain("Only instant payment available, kindly book manually.");
   });
 
+  describe("instant payment with the amount (TDIS, 2026-12-28)", () => {
+    const instant = { status: "FAILED", error: { message: "Booking failed", detail: "INSTANT_PAYMENT_ONLY: only immediate payment (NoPaymentRequered, Invoice). [total=160000]" } };
+    const bought = { status: "SUCCESS", result: { pnr: "PAID12", totalPayable: 160000, currency: "NGN", hasScreenshot: true, screenshotUrl: "/s" } };
+    async function asked() {
+      const s = setup([{ status: "ready", request: details, flight: { departureTime: "07:10", label: "07:10 AM", price: "₦160,000" } }]);
+      const job = s.api.job as ReturnType<typeof vi.fn>;
+      const book = s.api.book as ReturnType<typeof vi.fn>;
+      s.api.paid = vi.fn(async () => {});
+      job.mockResolvedValue(instant);
+      await s.say("B United ABV LOS 2 Jan 7am Mr John Okafor 08031234567 john@example.com", { messageId: "b-pay" });
+      await s.roomSay("1");
+      await vi.advanceTimersByTimeAsync(6000);
+      const room = () => s.sent.filter((m) => m.chatId === ROOM).at(-1)!.text;
+      const group = () => s.sent.filter((m) => m.chatId === GROUP);
+      const code = () => /replying \*(\d{4})\*/.exec(room())![1]!;
+      return { ...s, job, book, room, group, code };
+    }
+
+    it("the group sees the amount; only Y and the number in the control room buy it", async () => {
+      const s = await asked();
+      expect(s.group().at(-1)!.text).toBe("Only instant payment is available for this ticket.\nAmount: ₦160,000");
+      expect(s.room()).toContain("*Total: ₦160,000*\n\nReply *Y* to buy it now or *N* to cancel.");
+      expect(s.book).toHaveBeenCalledTimes(1);
+      expect(s.book.mock.calls[0]![0].payNow).toBeUndefined();
+      await s.say("Y");
+      await s.say("yes");
+      expect(s.book).toHaveBeenCalledTimes(1);
+
+      await s.roomSay("Y");
+      expect(s.book).toHaveBeenCalledTimes(1); // Y alone buys nothing
+      const code = s.code();
+      await s.say(code); // the number in the group: nothing
+      await s.roomSay(code === "9999" ? "9998" : "9999");
+      expect(s.room()).toBe("That number doesn't match. Nothing was bought.");
+      expect(s.book).toHaveBeenCalledTimes(1);
+
+      s.job.mockResolvedValue(bought);
+      await s.roomSay(code);
+      await s.roomSay(code); // twice: bought once
+      await vi.advanceTimersByTimeAsync(6000);
+      expect(s.book).toHaveBeenCalledTimes(2);
+      expect(s.book.mock.calls[1]![0].payNow).toEqual({ total: 160000 });
+      const last = s.group().at(-1)!;
+      expect(last).toMatchObject({ image: true, text: "" }); // the ticket alone, no caption
+      expect(s.room()).toContain("✅ Ticket bought for Don's group: PAID12, ₦160,000");
+      expect(s.api.paid).toHaveBeenCalledWith("job1");
+    });
+
+    it("N, a late number, and a cancel from the group buy nothing", async () => {
+      const a = await asked();
+      await a.roomSay("N");
+      expect(a.room()).toContain("cancelled. Nothing was bought.");
+      expect(await a.roomSay("Y")).toBe(false);
+
+      const b = await asked();
+      await b.roomSay("Y");
+      const code = b.code();
+      await vi.advanceTimersByTimeAsync(5 * 60_000 + 1000);
+      await b.roomSay(code);
+      expect(b.book).toHaveBeenCalledTimes(1);
+
+      const c = await asked();
+      await c.say("C", { quoted: { messageId: "b-pay", text: "B United ABV LOS" } });
+      expect(c.room()).toContain("was cancelled by the group. Nothing was bought.");
+      await c.roomSay("Y");
+      expect(c.book).toHaveBeenCalledTimes(1);
+    });
+
+    it("another price: asked again, never paid at the new one", async () => {
+      const s = await asked();
+      await s.roomSay("Y");
+      s.job.mockResolvedValue({ status: "FAILED", error: { detail: "PAY_PRICE_CHANGED: 160000 was approved, the airline now asks 175000. [total=175000]" } });
+      await s.roomSay(s.code());
+      await vi.advanceTimersByTimeAsync(6000);
+      expect(s.room()).toContain("changed from ₦160,000 before paying, so nothing was bought.\n*Total: ₦175,000*");
+      expect(s.book).toHaveBeenCalledTimes(2);
+    });
+
+    it("says whether nothing was bought, or that nobody can tell; never tries again", async () => {
+      for (const [detail, text] of [
+        ["PAY_NOT_DONE: SEAT_GONE", "❌ Nothing was bought."],
+        ["PAY_UNCLEAR: no booking reference was shown", "I can't tell whether this ticket was bought.* Please check Florence's portal BEFORE paying by hand."],
+        ["connection lost", "I can't tell whether this ticket was bought."],
+      ]) {
+        const s = await asked();
+        await s.roomSay("Y");
+        s.job.mockResolvedValue({ status: "FAILED", error: { detail } });
+        await s.roomSay(s.code());
+        await vi.advanceTimersByTimeAsync(6000);
+        expect(s.room()).toContain(text);
+        await s.roomSay("reset");
+        await vi.advanceTimersByTimeAsync(6000);
+        expect(s.book).toHaveBeenCalledTimes(2);
+      }
+    });
+
+    it("a low balance stops it", async () => {
+      const s = await asked();
+      await s.roomSay("Y");
+      s.book.mockResolvedValue({ jobId: "", status: "FAILED", error: "low", refused: true, lowBalance: 50000 });
+      await s.roomSay(s.code());
+      await vi.advanceTimersByTimeAsync(10);
+      expect(s.room()).toContain("Nothing was bought: the last United balance read is ₦50,000, less than ₦160,000.");
+    });
+  });
+
   it("time limit very close: the limit is under the screenshot, then only the PNR", async () => {
     const { sent, say, roomSay, api } = setup([{ status: "ready", request: { ...details, airline: "VALUEJET" }, flight: { departureTime: "13:45", label: "1:45 PM", price: "₦98,000" } }]);
     (api.job as ReturnType<typeof vi.fn>).mockResolvedValue({

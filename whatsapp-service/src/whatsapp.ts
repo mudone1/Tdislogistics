@@ -109,6 +109,7 @@ import { messageDeleted } from "./voidedTickets";
 import { isVersionCommand, versionReply } from "./version";
 import { PartnerNews, filePartnerNewsStore } from "./partnerNews";
 import { AviationNews, fetchNews, fileNewsStore, isNewsCommand, newsNumber } from "./aviationNews";
+const INNOVATIONS_GROUP = "120363397133559141@g.us";
 import { correctBotMessage, correctedAmount, editSentMessage, isMember } from "./correctCommand";
 import { deleteBotMessage, isDeleteCommand } from "./deleteCommand";
 import { outboxReleaser, bindSocketSend, featureOn, gateway, isPaused, recordExtraction, recordInbound, markInbound, replyText, noteFeedback, noteGroupTitle, opsEvent, seenInboundBefore, setConnectionState, sentAt, sentByBot, setGroupTitle, type ExtractionReport, type Workflow } from "./monitoring";
@@ -121,10 +122,12 @@ const deskOn = () => featureOn("BOOKING_DESK", bookingDeskEnabled());
 setDeskWording(replyText);
 bookingDesk.startWatching();
 
-// The day's Nigerian aviation news, privately to the boss (TDIS, 2026-12-26).
+// The day's Nigerian aviation news, to Innovations; "news" in private still
+// answers the boss (TDIS, 2026-12-28).
 const aviationNews = new AviationNews(
   {
     number: newsNumber,
+    group: INNOVATIONS_GROUP,
     ready: () => connectionStatus === "open" && !isPaused(),
     send: async (chatId, text) => (await gateway.send(chatId, { kind: "text", text }, { workflow: "GENERAL" })) !== null,
     fetch: fetchNews(MAIN_APP_URL),

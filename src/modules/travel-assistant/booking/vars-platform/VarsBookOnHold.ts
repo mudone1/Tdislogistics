@@ -1,4 +1,5 @@
 import { loginKey, releaseLogin } from "../heldChange";
+import { readTotalPayable, shownAsPaid, totalMark, type PayNow } from "./payNow";
 import { chromium } from "playwright";
 import { combinePlans, seatPlan, SeatsShortError, type CabinName } from "../SeatsShortError";
 import { airportInList } from "./varsAirport";
@@ -190,6 +191,8 @@ export interface BookOnHoldRequest {
   rebookPnr?: string;
   // First name of the staff whose login is used (ValueJet terminal RF line).
   receivedFrom?: string;
+  // Bought by invoice at this total instead of held (see payNow.ts). Only from an approved request.
+  payNow?: PayNow;
 }
 
 export interface BookOnHoldResult {
@@ -875,6 +878,18 @@ export async function bookVarsPlatformOnHold(
     // construction, and it can never resolve to "Invoice" or any other
     // option since we're searching for this exact literal value, not
     // "whichever panel looks right".
+    if (request.payNow) {
+      return await payByInvoice({
+        page,
+        credentials,
+        pay: request.payNow,
+        config,
+        totalPassengers,
+        reportStage,
+        signInAgain: async () => (await establishSession(browser, loginUrl, requirementsUrl, credentials, logTag, true)).page,
+      });
+    }
+
     const holdRadioSelector = 'input[name="optpaymentformofpayment"][value="BuyNowPayLater"]';
     const holdRadioCount = await page.locator(holdRadioSelector).count();
     if (holdRadioCount === 0) {
@@ -897,13 +912,14 @@ export async function bookVarsPlatformOnHold(
         ).filter(Boolean).slice(0, 20),
         bodyText: document.body.innerText.replace(/\s+/g, " ").trim().slice(0, 1200),
       }));
+      const payable = readTotalPayable(await page.evaluate(() => document.body?.innerText ?? "").catch(() => ""));
       console.error(`[${logTag}] "BuyNowPayLater" payment option missing. DIAGNOSTIC: ${JSON.stringify(diagnostic)}`);
       // Other payment options but no hold (United, Enugu, XeJet, Rano do
       // this for a flight close to departure: "Invoice" only, live
       // 2026-12-15): the booking desk tells the group "only instant
       // payment" and asks the control room to book it by hand.
       if (diagnostic.paymentRadios.length > 0) {
-        throw new Error(`INSTANT_PAYMENT_ONLY: the airline offers no book-on-hold for this flight, only immediate payment (${diagnostic.paymentRadios.map((r) => r.value).join(", ")}).`);
+        throw new Error(`INSTANT_PAYMENT_ONLY: the airline offers no book-on-hold for this flight, only immediate payment (${diagnostic.paymentRadios.map((r) => r.value).join(", ")}).${totalMark(diagnostic.paymentRadios.some((r) => r.value === "Invoice") ? payable : null)}`);
       }
       throw new Error(
         `No "BuyNowPayLater" payment option found on this page — refusing to guess at a different one. Page state: ${JSON.stringify(diagnostic).slice(0, 1200)}`
@@ -1179,6 +1195,151 @@ export async function bookVarsPlatformOnHold(
   } finally {
     await browser.close().catch(() => {});
   }
+}
+
+/**
+ * Buys the ticket: "pay by invoice" and Next, pressed once and never again
+ * (TDIS, 2026-12-28). Everything is checked before the press; after it, only
+ * the portal showing the invoice on the booking counts as bought.
+ */
+export async function payByInvoice(input: {
+  page: import("playwright").Page;
+  credentials: BookOnHoldCredentials;
+  pay: PayNow;
+  config: VarsAirlineBookingConfig;
+  totalPassengers: number;
+  reportStage: (stage: BookingStageName) => Promise<void>;
+  /** A new signed-in page: the portal drops a session it has opened a booking in. */
+  signInAgain: () => Promise<import("playwright").Page>;
+}): Promise<BookOnHoldResult> {
+  const { page, credentials, pay, config, totalPassengers, reportStage, signInAgain } = input;
+  const { logTag, airlineLabel } = config;
+  const invoice = 'input[name="optpaymentformofpayment"][value="Invoice"]';
+  if ((await page.locator(invoice).count()) !== 1) throw new Error(`${airlineLabel} shows no "pay by invoice" for this flight`);
+
+  // Its panel is opened only when closed: the heading closes an open one.
+  await page.evaluate((selector) => {
+    const panel = document.querySelector(selector)?.closest(".panel");
+    if (panel && !panel.querySelector(".panel-collapse.in")) panel.querySelector<HTMLElement>(".panel-heading")?.click();
+  }, invoice);
+  await page.waitForTimeout(700);
+  await page.locator(invoice).evaluate((radio: HTMLInputElement) => {
+    radio.checked = true;
+    radio.dispatchEvent(new Event("click", { bubbles: true }));
+    radio.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  const password = page.locator("#txtAgentPassword");
+  if (await password.count()) await password.fill(credentials.password);
+  await page.evaluate(() => {
+    const tnc = document.getElementById("chkAgreeTermsAndConditions") as HTMLInputElement | null;
+    if (tnc && !tnc.checked) tnc.click();
+  });
+  await page.waitForLoadState("load", { timeout: 3000 }).catch(() => {});
+  await page.locator("#spinnerModal.in").waitFor({ state: "hidden", timeout: 10000 }).catch(() => {});
+
+  // Read last, as it stands when Next is pressed.
+  const now = await page.evaluate(() => ({
+    chosen: document.querySelector<HTMLInputElement>('input[name="optpaymentformofpayment"]:checked')?.value ?? null,
+    text: document.body?.innerText ?? "",
+  }));
+  if (now.chosen !== "Invoice") throw new Error(`"pay by invoice" couldn't be chosen (${now.chosen ?? "nothing"} is)`);
+  const total = readTotalPayable(now.text);
+  if (total == null) throw new Error("the total to pay couldn't be read on the payment page");
+  if (Math.abs(total - pay.total) >= 1) throw new Error(`PAY_PRICE_CHANGED: ${pay.total} was approved, the airline now asks ${total}.${totalMark(total)}`);
+
+  await reportStage("CREATING_HOLD"); // a cancel from the group is refused from here on
+  let refused: string | null = null;
+  page.on("response", async (res) => {
+    if (!/ValidateBooking/i.test(res.url())) return;
+    try {
+      const data = JSON.parse(await res.text());
+      const p = data.d ?? data;
+      if (p?.Result && p.Result !== "OK") refused = p.ErrorMsg || p.PassengerDetailsErrorMsg || p.PaymentDetailsErrorMsg || "no reason given";
+    } catch {
+      /* the page itself is read below */
+    }
+  });
+  console.log(`[${logTag}] paying ${total} by invoice, Next pressed once`);
+  pay.submitted = true;
+  const pressed = await page
+    .evaluate(() => {
+      const next = Array.from(document.querySelectorAll<HTMLButtonElement>('[id^="PageNavButton"][id$="PassengerPaymentDetailsNext"]')).filter((b) => b.offsetParent !== null && !b.disabled).pop();
+      if (!next) return false;
+      next.click();
+      return true;
+    })
+    .catch(() => true); // the page left while answering: it was pressed
+  if (!pressed) {
+    pay.submitted = false;
+    throw new Error("the Next button wasn't on the payment page");
+  }
+
+  const until = Date.now() + Math.min(60000 + (totalPassengers - 1) * 20000, 150000);
+  let shown = false;
+  while (!refused && !shown && Date.now() < until) {
+    await page.waitForTimeout(500);
+    shown = await showsReference(page);
+  }
+  if (refused) throw new Error(`${airlineLabel} refused it: ${String(refused).replace(/<[^>]+>/g, " ").slice(0, 300)}`);
+  const raw = await page.locator("body").innerText().catch(() => "");
+  const result = parseConfirmation(raw, null);
+  if (!result.pnr || !/^[A-Z0-9]{6}$/.test(result.pnr)) {
+    throw new Error(`no booking reference was shown. The page (${page.url().split("?")[0]}) says: ${raw.replace(/\s+/g, " ").slice(0, 400)}`);
+  }
+  // The page it lands on, when it shows the invoice; else the booking is opened
+  // again on a new sign-in (looking only: Next is never pressed again).
+  const pnr = result.pnr;
+  let picture = await paidPicture(page, pnr).catch(() => null);
+  let why = "";
+  for (let i = 0; i < 2 && !picture; i++) {
+    try {
+      const again = await signInAgain();
+      try {
+        picture = await paidTicketPicture(again, pnr, logTag);
+      } finally {
+        await again.context().close().catch(() => {});
+      }
+    } catch (err) {
+      why = err instanceof Error ? err.message.slice(0, 200) : String(err);
+    }
+  }
+  if (!picture) throw new Error(`the portal doesn't show ${result.pnr} as paid yet${why ? ` (${why})` : ""}`);
+  console.log(`[${logTag}] bought by invoice`);
+  return { ...result, holdExpiresAt: null, totalPayable: total, currency: "NGN", screenshot: picture };
+}
+
+/**
+ * The booking on the agent's own Manage Booking page, whose Payment Summary has
+ * the invoice amount (the public page never shows it): null when it isn't paid.
+ * The picture is that page without the agent's strip ("Void Booking") on top.
+ */
+export async function paidTicketPicture(page: import("playwright").Page, pnr: string, logTag: string): Promise<Buffer | null> {
+  const { openBooking } = await import("./VarsReschedule"); // it imports this file too
+  await openBooking(page, pnr, logTag);
+  return paidPicture(page, pnr);
+}
+
+async function paidPicture(page: import("playwright").Page, pnr: string): Promise<Buffer | null> {
+  let paid = false;
+  for (let i = 0; i < 16 && !paid; i++) {
+    paid = shownAsPaid(await page.locator("body").innerText({ timeout: 3000 }).catch(() => ""));
+    if (!paid) await page.waitForTimeout(500);
+  }
+  if (!paid) return null;
+  await page.waitForLoadState("networkidle", { timeout: 2500 }).catch(() => {});
+  await page.evaluate((ref) => {
+    const leaves = Array.from(document.querySelectorAll<HTMLElement>("body *")).filter((el) => el.offsetParent !== null && Array.from(el.childNodes).some((n) => n.nodeType === 3 && (n.textContent ?? "").trim()));
+    const start = leaves.find((el) => /^manage my booking$/i.test((el.textContent ?? "").trim()));
+    if (!start) return;
+    for (const el of leaves) {
+      const text = (el.textContent ?? "").trim();
+      if ((text !== ref && !/^void booking$/i.test(text)) || !(el.compareDocumentPosition(start) & Node.DOCUMENT_POSITION_FOLLOWING)) continue;
+      let part = el;
+      while (part.parentElement && part.parentElement !== document.body && !part.parentElement.contains(start)) part = part.parentElement;
+      part.style.display = "none";
+    }
+  }, pnr);
+  return wholePagePicture(page);
 }
 
 /** What the Manage My Booking lookup shows: the booking, "not found", or still its login box. */

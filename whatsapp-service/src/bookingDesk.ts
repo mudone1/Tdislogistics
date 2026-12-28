@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { isSignIn, isSignOut, parseStaffList, senderNumbers, type LoginPool } from "./loginPool";
+import { PAY_HEAD, PayApprovals } from "./payApprovals";
 import { findAirlineNames } from "../../src/flights/lib/airlines";
 import { shiftEnd, lagosTime } from "./shifts";
 import { isOnlyTime, pickListed } from "./timePick";
@@ -222,7 +223,9 @@ export interface DeskApi {
   /** Overland: who handles its security check, and the day's bookings (TDIS, 2026-12-24). */
   verification?(input: { action: "claim" | "release" | "status"; code?: string; staff?: { id: string; name: string } }): Promise<OverlandDesk>;
   logins(airline: string): Promise<DeskLogin[]>;
-  book(input: { request: DeskRequestDetails; departureTime: string; returnTime?: string; userId: string; sessionKey: string; createdBy: string; groupName?: string; rebook?: { pnr: string; samePnr: boolean; more?: boolean; byHand?: boolean } }): Promise<{ jobId: string; status: string; error?: string }>;
+  book(input: { request: DeskRequestDetails; departureTime: string; returnTime?: string; userId: string; sessionKey: string; createdBy: string; groupName?: string; rebook?: { pnr: string; samePnr: boolean; more?: boolean; byHand?: boolean }; payNow?: { total: number } }): Promise<{ jobId: string; status: string; error?: string; /** Certainly not started. */ refused?: boolean; lowBalance?: number }>;
+  /** A ticket the bot bought: recorded as issued on the site. */
+  paid?(jobId: string): Promise<void>;
   /** "rebook": what the bot saved for this PNR. */
   rebookOf?(pnr: string): Promise<RebookLookup>;
   /** "rebook" on a ticket staff booked by hand: who is on the PNR, contacts and flights, read on the airline's site. */
@@ -336,6 +339,7 @@ interface DeskRequest {
   conv?: string; // "copy": its own key, so several can be asked about at once
   gate?: boolean; // "copy", first read: dropped in silence unless it has a name, a date and a route
   order?: DeskOrder; // kept by every copy of the request
+  pay?: { total: number }; // approved in the control room: bought at this total, not held
   kind: "book" | "open" | "reschedule"; // open: "open tkt" on a ValueJet ticket; reschedule: "R ..." on the others
   monitor?: boolean; // "MB ...": watch the flight, and book when a seat opens (TDIS, 2026-12-19)
   exact?: { out: string | null; back: string | null }; // MB: the exact flights to watch, when listed
@@ -818,6 +822,8 @@ export class BookingDesk {
   // "change login United": that airline has its own picks for the rest of the shift.
   private airlinePicks = new Map<string, { picks: ShiftPick[]; until: number }>();
   // Free reschedules waiting for the control room's Y (go ahead) or N (cancel), newest last.
+  // Instant payments waiting for the control room's Y and 4-digit number.
+  private payments = new PayApprovals<PayWhat>();
   private freeChanges: { req: DeskRequest; login: DeskLogin; at: number }[] = [];
   // Reschedules waiting for the group to pick a flight time, by chat.
   private timeChoices = new Map<string, { req: DeskRequest; login: DeskLogin; times: string[]; at: number }>();
@@ -1353,6 +1359,7 @@ export class BookingDesk {
     if (isCopyCommand(msg.text) && msg.quoted) return this.startCopy(msg);
     if (await this.answerCopy(msg)) return true;
     const room = this.controlRoom.get();
+    if (room && msg.chatId === room && (await this.answerPayment(msg))) return true;
 
     // "reset" in the control room (TDIS, 2026-12-17): the failed booking is
     // started again from the beginning, with a fresh airline login.
@@ -1589,6 +1596,7 @@ export class BookingDesk {
     const stopped = await Promise.all(jobs);
     console.log(`[booking-desk] C in ${from}: ${stopped.length ? `${stopped.filter(Boolean).length} of ${stopped.length} running booking(s) stopped` : "nothing was running at the airline"}`);
     // The control room was asked for a login: its next number is for another request.
+    for (const p of this.payments.remove((w) => mine(w.req))) await this.toControlRoom(`${PAY_HEAD} ${p.ref} was cancelled by the group. Nothing was bought.`);
     for (const req of asked) await this.toControlRoom(`Cancelled by the group, no login needed:\n${this.requestSummary(req)}`);
   }
 
@@ -2272,6 +2280,11 @@ export class BookingDesk {
         continue;
       }
       if (outcome === "cancelled") return;
+      if (typeof outcome === "object" && outcome.kind === "pay") {
+        if (req.watch) this.watcher?.remove(req.watch.id);
+        await this.askPayment({ req: { ...req, watch: undefined, details: { ...req.details!, passengers: group } }, login, left, split }, outcome.total);
+        return;
+      }
       if (outcome === "failed") {
         // Failed for another reason: the control room has it, nothing is tried again by itself.
         if (rest.length < everyone) await this.toControlRoom(`${req.group}: the other passengers are held. Not booked yet: ${names()}.`);
@@ -2762,17 +2775,91 @@ export class BookingDesk {
     }
   }
 
+  /** The airline only sells it: the group sees the amount, the control room decides (TDIS, 2026-12-28). */
+  private async askPayment(what: PayWhat, total: number, was?: number): Promise<void> {
+    const { req, login } = what;
+    if (req.order?.cancelled) return;
+    const ask = this.payments.add(what, total);
+    if (was == null) await this.tell(req, say("desk.instant_payment_amount", { amount: naira(total) }));
+    await this.toControlRoom(
+      [
+        `💳 *${PAY_HEAD} ${ask.ref}*`,
+        "",
+        this.requestSummary(req),
+        `Login: ${login.name}`,
+        "",
+        ...(was == null ? ["Only instant payment is available."] : [`The price changed from ${naira(was)} before paying, so nothing was bought.`]),
+        `*Total: ${naira(total)}*`,
+        "",
+        "Reply *Y* to buy it now or *N* to cancel.",
+      ].join("\n")
+    );
+  }
+
+  /** Y, N or the 4-digit number, in the control room only. */
+  private async answerPayment(msg: DeskMessage): Promise<boolean> {
+    const got = this.payments.answer(msg.text, msg.quoted?.text ?? "", this.freeChanges.filter((f) => Date.now() - f.at < FREE_CHANGE_TTL_MS).length);
+    if (!got) return false;
+    if (got.kind === "gone") await this.toControlRoom("That payment request is no longer waiting. Nothing was bought. Please send the booking request again.");
+    else if (got.kind === "wrong_code") await this.toControlRoom("That number doesn't match. Nothing was bought.");
+    else if (got.kind === "which") await this.toControlRoom(`Which one? Please reply (swipe) on the message you are answering:\n${got.asks.map((a) => `• ${PAY_HEAD} ${a.ref}, ${naira(a.total)}`).join("\n")}`);
+    else {
+      const { ask } = got;
+      const { req, login } = ask.what;
+      if (got.kind === "no") await this.toControlRoom(`${PAY_HEAD} ${ask.ref} cancelled. Nothing was bought.`);
+      else if (got.kind === "code") {
+        await this.toControlRoom(`${PAY_HEAD} ${ask.ref}\n\n${this.requestSummary(req)}\n\nKindly confirm by replying *${ask.code}* to buy it for *${naira(ask.total)}*.`);
+      } else {
+        console.log(`[booking-desk] #${req.id} payment ${ask.ref} (${ask.total}) confirmed by ${msg.senderId}`);
+        await this.toControlRoom(`Confirmed${msg.senderName ? ` by ${msg.senderName}` : ""}. Buying the ticket now with ${login.name}'s login.`);
+        void this.buy(ask.what, ask.total).catch(async (err) => {
+          console.error(`[booking-desk] payment ${ask.ref} failed:`, err);
+          await this.toControlRoom(payUnclear(req, login, errorText(err)));
+        });
+      }
+    }
+    return true;
+  }
+
+  private async buy(what: PayWhat, total: number): Promise<void> {
+    const { login, left, split } = what;
+    const req: DeskRequest = { ...what.req, pay: { total } };
+    const busyKey = `${login.userId}:${req.details!.airline}`;
+    this.busyLogins.set(busyKey, (this.busyLogins.get(busyKey) ?? 0) + 1);
+    let outcome: BookOutcome;
+    try {
+      outcome = await this.bookGroup(req, login, req.details!.passengers, split);
+    } finally {
+      this.release(busyKey);
+    }
+    if (typeof outcome === "object" && outcome.kind === "pay") await this.askPayment(what, outcome.total, total);
+    else if (outcome === "cancelled") await this.toControlRoom(`${req.group} cancelled it in time. Nothing was bought.`);
+    else if (outcome === "done" && left.length > 0 && !req.order?.cancelled) {
+      // The rest of a party split over two bookings: held, or asked about again.
+      await this.bookAll({ ...what.req, details: { ...what.req.details!, passengers: left }, partly: true }, login);
+    }
+  }
+
+  /** Buying didn't end well: only a purchase that surely wasn't made is called that. */
+  private async payFailed(req: DeskRequest, login: DeskLogin, reason: string): Promise<BookOutcome> {
+    const changed = /PAY_PRICE_CHANGED.*\[total=([\d.]+)\]/s.exec(reason);
+    if (changed) return { kind: "pay", total: Number(changed[1]) };
+    const no = /PAY_NOT_DONE:\s*([\s\S]*)/.exec(reason);
+    await this.toControlRoom(no ? `❌ Nothing was bought.\n\n${this.requestSummary(req)}\nLogin: ${login.name}\n\n${payReason(no[1]!)}\n\nKindly book manually, or send the request again.` : payUnclear(req, login, reason, this.requestSummary(req)));
+    return "failed";
+  }
+
   /** One booking (one PNR) for these passengers. */
   private async bookGroup(
     req: DeskRequest,
     login: DeskLogin,
     passengers: DeskRequestDetails["passengers"],
     split = false
-  ): Promise<"done" | "failed" | "gone" | "cancelled" | SeatsShort> {
+  ): Promise<BookOutcome> {
     const order = req.order;
     if (order?.cancelled) return "cancelled";
     const airline = AIRLINE_NAMES[req.details!.airline!] ?? req.details!.airline;
-    let started: { jobId: string; status: string; error?: string };
+    let started: { jobId: string; status: string; error?: string; refused?: boolean; lowBalance?: number };
     try {
       started = await this.api.book({
         request: { ...req.details!, passengers, ...(req.usf ? { airline: "UNITED_USF" } : {}) },
@@ -2783,11 +2870,19 @@ export class BookingDesk {
         createdBy: `booking-desk:${login.name}`,
         groupName: req.chatId.endsWith("@g.us") ? req.group : undefined,
         ...(req.rebook ? { rebook: { pnr: req.rebook.pnr, samePnr: req.rebook.samePnr, ...(req.rebook.byHand ? { byHand: true } : {}), ...(req.partly ? { more: true } : {}) } } : {}),
+        ...(req.pay ? { payNow: req.pay } : {}),
       });
     } catch (err) {
       started = { jobId: "", status: "FAILED", error: errorText(err) };
     }
     if (started.status === "FAILED" || !started.jobId) {
+      if (req.pay) {
+        if (started.lowBalance != null) {
+          await this.toControlRoom(`❌ Nothing was bought: the last ${airline} balance read is ${naira(started.lowBalance)}, less than ${naira(req.pay.total)}.\n\nIf it has been funded, send "bal update", then send the booking request again.`);
+          return "failed";
+        }
+        return this.payFailed(req, login, started.refused ? `PAY_NOT_DONE: ${started.error ?? "it couldn't be started"}` : (started.error ?? "no answer from the site"));
+      }
       if (order?.cancelled) return "cancelled";
       this.rememberFailure(req, login);
       await this.toControlRoom(say("desk.booking_not_started", { airline, group: req.group, error: started.error ?? "unknown error" }));
@@ -2810,7 +2905,7 @@ export class BookingDesk {
     passengers: DeskRequestDetails["passengers"],
     split: boolean,
     jobId: string
-  ): Promise<"done" | "failed" | "gone" | "cancelled" | SeatsShort> {
+  ): Promise<BookOutcome> {
     const airline = AIRLINE_NAMES[req.details!.airline!] ?? req.details!.airline;
     const order = req.order;
     const startedAt = Date.now();
@@ -2852,6 +2947,10 @@ export class BookingDesk {
       }
       if (job.status === "SUCCESS" && job.result) {
         if (order) order.booked = true;
+        if (req.pay) {
+          await this.sendBought(req, login, jobId, job.result);
+          return "done";
+        }
         // Screenshot caption: the price alone ("153,000"), then the
         // reminder in bold. The PNR follows alone in its own message, easy to
         // copy (TDIS, 2026-12-19).
@@ -2928,6 +3027,7 @@ export class BookingDesk {
       }
       if (job.status === "FAILED" || job.status === "CANCELLED") {
         const reason = job.error?.detail || job.error?.message || job.status.toLowerCase();
+        if (req.pay && !(job.status === "CANCELLED" && order?.stopped.has(jobId))) return this.payFailed(req, login, reason);
         if (order?.cancelled) {
           // Too late to stop, and it didn't go through either: nothing to the
           // group. Unless the seat was gone, the hold may exist: staff look.
@@ -2954,6 +3054,8 @@ export class BookingDesk {
           return "failed";
         }
         if (isInstantPaymentOnly(`${job.error?.message ?? ""} ${job.error?.detail ?? ""}`)) {
+          const total = instantPaymentTotal(reason);
+          if (total && !req.usf && PAY_BY_BOT.has(req.details!.airline!)) return { kind: "pay", total };
           await this.tell(req, say("desk.instant_payment"));
           await this.toControlRoom(say("desk.instant_payment_room", { summary: this.requestSummary(req), login: login.name }));
           return "failed";
@@ -2967,9 +3069,26 @@ export class BookingDesk {
         return "failed";
       }
     }
+    if (req.pay) return this.payFailed(req, login, "it is taking too long");
     this.rememberFailure(req, login);
     await this.toControlRoom(say("desk.booking_slow", { airline, group: req.group, job: jobId }));
     return "failed";
+  }
+
+  /** The bought ticket: its picture alone, the amount in its Payment Summary (TDIS, 2026-12-28). */
+  private async sendBought(req: DeskRequest, login: DeskLogin, jobId: string, result: NonNullable<DeskJob["result"]>): Promise<void> {
+    let sent = false;
+    for (let i = 0; i < 2 && !sent && result.hasScreenshot && result.screenshotUrl; i++) {
+      try {
+        await this.io.sendImage(req.chatId, await this.api.screenshot(result.screenshotUrl), "");
+        sent = true;
+      } catch (err) {
+        console.error(`[booking-desk] ticket picture failed for job ${jobId}:`, err);
+      }
+    }
+    const amount = result.totalPayable != null ? naira(result.totalPayable) : "";
+    await this.toControlRoom(`✅ Ticket bought for ${req.group}: ${[result.pnr, amount].filter(Boolean).join(", ")} (${login.name}'s login).${sent ? "" : "\n\n⚠️ Its picture couldn't be sent to the group. Please send the ticket by hand."}`);
+    await this.api.paid?.(jobId).catch((err) => console.error(`[booking-desk] bought ticket ${jobId} not recorded as issued:`, err));
   }
 
   /** "MB list", "MB stop", "MB ..." and "MB" replying to a request. */
@@ -3218,6 +3337,30 @@ export class BookingDesk {
 }
 
 const CRANE_ALERT_EVERY_MS = 3 * 60_000;
+
+interface PayWhat {
+  req: DeskRequest;
+  login: DeskLogin;
+  left: DeskRequestDetails["passengers"]; // not in this booking
+  split: boolean;
+}
+type BookOutcome = "done" | "failed" | "gone" | "cancelled" | SeatsShort | { kind: "pay"; total: number };
+
+/** The airlines whose instant payment the bot makes (payNow.ts in the site). */
+const PAY_BY_BOT = new Set(["UNITED", "ENUGU", "XEJET", "RANO"]);
+const naira = (n: number) => `₦${n.toLocaleString("en-US", { maximumFractionDigits: 2 })}`;
+
+/** What the airline asks for a flight it won't hold; null when the page didn't say. */
+export function instantPaymentTotal(message: string): number | null {
+  const m = /INSTANT_PAYMENT_ONLY[\s\S]*\[total=([\d.]+)\]/.exec(message);
+  return m ? Number(m[1]) : null;
+}
+
+const payReason = (reason: string) => (/SEAT_GONE|SEATS_SHORT/.test(reason) ? "There are no longer enough seats on this flight." : reason.slice(0, 500));
+
+function payUnclear(req: { group: string }, login: DeskLogin, reason: string, summary = ""): string {
+  return `⚠️ *I can't tell whether this ticket was bought.* Please check ${login.name}'s portal BEFORE paying by hand. I won't try again.\n\n${summary || req.group}\n\n${reason.replace(/^PAY_UNCLEAR:\s*/, "").slice(0, 500)}`;
+}
 
 type SeatsShort = { kind: "split" | "cabin"; count: number; cabin: "ECONOMY" | "PREMIUM" | "BUSINESS" };
 
