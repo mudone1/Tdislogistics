@@ -1,4 +1,5 @@
 import { PrismaClient } from "@prisma/client";
+import { pooledDatasource } from "./databaseUrl";
 
 // Deliberately standalone (no "@/lib/*" alias) so this module can be
 // imported both from the Next.js app (src/app/api/connectors/...) and from
@@ -22,7 +23,7 @@ const RETRY_DELAY_MS = 2000;
 // all, which is exactly what this class of error means.
 function isTransientConnectionError(err: unknown): boolean {
   const message = err instanceof Error ? err.message : String(err);
-  return /can't reach database server|econnrefused|connection.*(closed|reset|refused)/i.test(message);
+  return /can't reach database server|econnrefused|connection.*(closed|reset|refused)|max clients reached/i.test(message);
 }
 
 function withRetry(client: PrismaClient): PrismaClient {
@@ -51,6 +52,6 @@ function withRetry(client: PrismaClient): PrismaClient {
 
 const globalForPrisma = globalThis as unknown as { __connectorPrisma?: PrismaClient };
 
-export const prisma = globalForPrisma.__connectorPrisma ?? withRetry(new PrismaClient());
+export const prisma = globalForPrisma.__connectorPrisma ?? withRetry(new PrismaClient(pooledDatasource()));
 
 if (process.env.NODE_ENV !== "production") globalForPrisma.__connectorPrisma = prisma;

@@ -212,6 +212,12 @@ export async function botSessionFor(browser: Browser, airline: CraneAirline, use
   }
 }
 
+/** Save was pressed and the next page never came. With no reason given the hold may still exist: booking again could make two (TDIS, 2026-12-28). */
+export function unsavedMessage(name: string, reasons: string[]): string {
+  const why = reasons.filter(Boolean).join(" ");
+  return why ? `${name} didn't save the booking: ${why}` : `${name} gave no answer after Save, so the booking may have been saved. Please check the portal before booking again.`;
+}
+
 async function bookInTurn(
   airline: CraneAirline,
   credentials: BookOnHoldCredentials,
@@ -245,8 +251,7 @@ async function bookInTurn(
     await page.locator("#btnSave").click();
     const saved = await page.waitForURL(/TicketPreview/, { timeout: 60_000 }).then(() => true, () => false);
     if (!saved) {
-      const why = await pageErrors(page);
-      throw new Error(`${NAME} didn't save the booking${why || dialogs.length ? `: ${[...dialogs, why].filter(Boolean).join(" ")}` : "."}`);
+      throw new Error(unsavedMessage(NAME, [...dialogs, await pageErrors(page)]));
     }
     await page.waitForLoadState("networkidle", { timeout: 20_000 }).catch(() => {});
     await page.getByText(/Ticket Time Limit/i).first().waitFor({ state: "visible", timeout: 20_000 }).catch(() => {});

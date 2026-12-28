@@ -9,6 +9,7 @@ import { OutboxReleaser, type OutboxStore } from "./outbox";
 import { conversationKindOf, encryptPii, maskPhone, phoneFrom } from "./identity";
 import { AUTO_PROTECT_SCOPE, RiskMonitor } from "./risk";
 import { feedbackIn } from "../../../src/modules/whatsapp-ops/risk/detectors";
+import { pooledDatasource } from "../../../src/modules/airline-connectors/storage/databaseUrl";
 import { extractionRow, type ExtractionReport, type ExtractionRow } from "./extraction";
 import type { ContentType, MonitoringStore, OpsEventSeverity, Outcome, Workflow } from "./types";
 
@@ -83,7 +84,7 @@ function createStore(): FullStore {
     const { PrismaClient } = require("@prisma/client") as typeof import("@prisma/client");
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const { PrismaMonitoringStore } = require("./prismaStore") as typeof import("./prismaStore");
-    const db = new PrismaClient({ log: ["error"] });
+    const db = new PrismaClient({ ...pooledDatasource(), log: ["error"] });
     riskDb = db;
     return new PrismaMonitoringStore(db);
   } catch (err) {
