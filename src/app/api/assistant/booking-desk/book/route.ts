@@ -5,6 +5,7 @@ import { bookingLoginsFor, toDeskAirline } from "@/modules/staff/airlineLogins";
 import { bookingDeskAuthorized, unauthorized } from "@/modules/booking-desk/internalAuth";
 import { futureFareClass, type BookingRequest } from "@/modules/booking-desk/bookingRequest";
 import { PAY_NOW_AIRLINES, withPayNow } from "@/modules/travel-assistant/booking/vars-platform/payNow";
+import { CHILD_ALONE_AIRLINES, withLeadChild } from "@/modules/travel-assistant/booking/leadChild";
 import { findRebook } from "@/modules/booking-desk/rebookLookup";
 
 export const maxDuration = 60;
@@ -62,8 +63,20 @@ export async function POST(req: Request) {
     }
   }
   const [lead, ...others] = r.passengers;
+  // No adult on it: a child goes as a child where the airline allows it, never
+  // as an adult (a 4-year-old was held as one, TDIS, 2026-12-28). Infants never go alone.
+  if (lead.type) {
+    const name = `${lead.firstName} ${lead.lastName}`;
+    const why =
+      r.passengers.some((p) => p.type === "INFANT") ? "An infant can't be booked without an adult."
+      : !CHILD_ALONE_AIRLINES.has(airline) ? "This airline's site doesn't take a child without an adult."
+      : !lead.dateOfBirth ? `The date of birth for ${name} is missing.`
+      : null;
+    if (why) return Response.json({ jobId: "", status: "FAILED", error: why }, { status: 409 });
+  }
   if (overland && r.passengers.some((p) => !p.dateOfBirth)) return Response.json({ error: "Overland needs every passenger's date of birth" }, { status: 400 });
   const plainLegs = rebook ? withRebook(multiCity, r, rebook) : multiCity ?? (overland ? [{ origin: r.origin, destination: r.destination, date: r.date, time: null, leadDateOfBirth: lead.dateOfBirth }] : futureFareClass(r) ? [{ origin: r.origin, destination: r.destination, date: r.date, time: null, fareClass: futureFareClass(r)! }] : null);
+  const jobLegs = lead.type ? withLeadChild(plainLegs ?? [{ origin: r.origin, destination: r.destination, date: r.date, time: null }], lead.dateOfBirth!) : plainLegs;
   const result = await startBookOnHold({
     airline,
     userId: login.userId,
@@ -75,10 +88,10 @@ export async function POST(req: Request) {
     returnCabinClass: r.returnDate && r.returnCabin && r.returnCabin !== r.cabin ? r.returnCabin : null,
     // Future Fare: its class rides on the job's one journey entry (no new column).
     // A rebook's old PNR rides there too, on the first journey.
-    legs: payNow != null ? withPayNow(plainLegs ?? [{ origin: r.origin, destination: r.destination, date: r.date, time: null }], payNow) : plainLegs,
+    legs: payNow != null ? withPayNow(jobLegs ?? [{ origin: r.origin, destination: r.destination, date: r.date, time: null }], payNow) : jobLegs,
     returnDate: r.returnDate ?? null,
     preferredReturnTime: r.returnDate ? (body.returnTime ?? null) : null,
-    title: lead.title ?? undefined,
+    title: lead.type ? portalTitle(lead.title, lead.type) : (lead.title ?? undefined),
     firstName: lead.firstName,
     lastName: lead.lastName,
     phone: r.phone,

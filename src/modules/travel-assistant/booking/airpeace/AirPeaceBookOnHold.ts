@@ -15,7 +15,7 @@ import { CRANE_PORTALS, craneBrowserChannel, portalUrl, type CraneAirline } from
 import { StaffSignInNeeded, readPortalPage, waitForSearchForm } from "./savedSession";
 import { storedSignIn } from "./sessionStore";
 import { inTurn } from "../../search/airpeace/AirPeaceAgentSearch";
-import { searchAirPeace, type AirPeaceFlight } from "./AirPeaceSearch";
+import { searchAirPeace, type AirPeaceFlight, type AirPeaceQuery } from "./AirPeaceSearch";
 import { SeatsShortError, combinePlans, seatPlan } from "../SeatsShortError";
 import { isAbroad } from "../../core/nigerianAirports";
 import { businessLetters, cabinFares, parseClassRow, type ClassRow } from "../crane/craneFares";
@@ -281,8 +281,9 @@ export type AirPeacePlan = ReturnType<typeof planPassengers>;
 /** Checks the request and splits the passengers; throws before any browser opens. */
 export function planPassengers(request: BookOnHoldRequest, NAME = "Air Peace") {
   const others = request.additionalPassengers ?? [];
-  const adults = [request.passenger, ...others.filter((p) => p.type !== "CHILD" && p.type !== "INFANT")];
-  const children = others.filter((p) => p.type === "CHILD");
+  const lead = request.passenger;
+  const adults = [...(lead.type === "CHILD" ? [] : [lead]), ...others.filter((p) => p.type !== "CHILD" && p.type !== "INFANT")];
+  const children = [...(lead.type === "CHILD" ? [lead] : []), ...others.filter((p) => p.type === "CHILD")];
   const infants = others.filter((p) => p.type === "INFANT");
   if (infants.length > adults.length) throw new Error("Each infant needs an adult: there are more infants than adults on this booking.");
   for (const p of [...children, ...infants]) {
@@ -320,7 +321,7 @@ export async function prepareAirPeaceHold(
   const NAME = CRANE_PORTALS[airline].name;
   const LOG = logTag(airline);
   const { adults, children, infants, cabin, seats, fareClass } = plan;
-  const found = await searchAirPeace(page, {
+  const query: AirPeaceQuery = {
     from: request.origin,
     to: request.destination,
     dateISO: request.departureDate,
@@ -329,7 +330,8 @@ export async function prepareAirPeaceHold(
     children: children.length,
     infants: infants.length,
     cabin,
-  }, airline).catch((err) => { throw plainMessage(err); });
+  };
+  const found = await searchAirPeace(page, query, airline).catch((err) => { throw plainMessage(err); });
 
   // One leg, or out and back: each in its own results list on the page.
   const legs = [
@@ -360,7 +362,7 @@ export async function prepareAirPeaceHold(
     // rest are booked next on the next fare (the desk splits the booking).
     // Business: 25 kg first, then the cheapest 30 kg (TDIS, 2026-12-22).
     const fares = cabinFares(rows, cabin, airline, fareClass, isAbroad(leg.from, leg.to));
-    const fit = seatPlan(fares, seats);
+    const fit = seatPlan(fares, seats, query.childAlone === false ? adults.length : undefined);
     plans.push(fit);
     console.log(`[${LOG}] ${flight.flightNo} order: ${fares.map((r) => `${r.cls}${r.seats}/${r.baggageKg ?? "?"}kg=${r.price}`).join(" ")} -> ${fit.kind}${fit.kind === "ok" ? " " + fares[fit.index]!.cls : " " + fit.count}`);
     if (fit.kind !== "ok") continue; // nothing picked; said below, before anything is saved

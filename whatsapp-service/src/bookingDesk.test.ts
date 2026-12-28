@@ -228,6 +228,24 @@ describe("booking desk", () => {
     expect(left.map((x) => x.name)).toEqual(["A2", "C2"]);
   });
 
+  it("one adult and two children: the children go on their own ticket, as children, where the airline allows it (TDIS, 2026-12-28)", async () => {
+    const p = [{ name: "A1" }, { name: "C1", type: "CHILD" as const }, { name: "C2", type: "CHILD" as const }, { name: "I1", type: "INFANT" as const }];
+    expect(takeSeats(p, 1).group.map((x) => x.name)).toEqual(["A1", "I1"]); // the infant stays with the adult
+    expect(takeSeats(p, 1, false)).toEqual({ group: p, left: [] });
+    const family = (airline: string) => {
+      const f = party("ABC", { airline });
+      f.passengers.slice(1).forEach((c) => Object.assign(c, { type: "CHILD", dateOfBirth: "2022-07-23" }));
+      return f;
+    };
+    const arik = await bookParty(family("ARIK"), [short(1)]);
+    expect(arik.booked()).toEqual(["ABC", "A", "BC"]);
+    expect((arik.api.book as ReturnType<typeof vi.fn>).mock.calls[2][0].request.passengers.map((x: { type?: string }) => x.type)).toEqual(["CHILD", "CHILD"]);
+    // United's site needs an adult on every ticket. Told to split all the same: staff are asked, not round and round.
+    const united = await bookParty(family("UNITED"), [short(1)]);
+    expect(united.booked()).toEqual(["ABC"]);
+    expect(united.sent.filter((s) => s.chatId === GROUP).map((s) => s.text)).toEqual(["Copy"]);
+  });
+
   it("not enough seats in the cabin: books nothing and asks to readjust", async () => {
     const three = { ...details, passengers: ["A", "B", "C"].map((n) => ({ title: "Mr", firstName: n, lastName: "Okafor" })) };
     const { sent, say, roomSay, api } = setup([{ status: "ready", request: three, flight: { departureTime: "07:10", label: "07:10 AM" } }]);

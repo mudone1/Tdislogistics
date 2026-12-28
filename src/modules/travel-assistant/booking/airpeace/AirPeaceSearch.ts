@@ -19,6 +19,7 @@ export interface AirPeaceQuery {
   adults?: number;
   children?: number;
   infants?: number;
+  childAlone?: boolean; // set by the search: whether this portal's list has 0 adults
   cabin?: "ECONOMY" | "BUSINESS" | "FIRST";
 }
 
@@ -109,10 +110,15 @@ export async function searchAirPeace(page: Page, q: AirPeaceQuery, airline: Cran
         if (r) { r.setStartDate(back); r.setEndDate(back); }
         $("#returnDate").val(back).trigger("change");
       }
-      return { from: $("#depPort").val(), to: $("#arrPort").val(), date: $("#departureDate").val(), back: back ? $("#returnDate").val() : null };
+      const adults = document.querySelector<HTMLSelectElement>("#adult");
+      const noAdult = adults ? Array.from(adults.options).some((o) => o.value === "0") : null;
+      return { noAdult, adults: String($("#adult").val() ?? ""), from: $("#depPort").val(), to: $("#arrPort").val(), date: $("#departureDate").val(), back: back ? $("#returnDate").val() : null };
     },
     { q, froms: airlineCodes(q.from), tos: airlineCodes(q.to), date: `${d}/${m}/${y}`, back: q.returnISO ? dmy(q.returnISO) : null }
   );
+  if (set.noAdult !== null) q.childAlone = set.noAdult;
+  // A child on their own is never searched, or booked, as an adult.
+  if (q.adults === 0 && set.adults !== "0") throw new Error(`${name}'s search page doesn't take a booking without an adult, so I stopped. Please book the child by hand.`);
   if (q.returnISO && set.back !== dmy(q.returnISO)) throw new Error(`${name}'s search page didn't take the return date, so I stopped.`);
   if (!sameAirport(q.from, String(set.from ?? "")) || !sameAirport(q.to, String(set.to ?? ""))) {
     throw new Error(`${name} doesn't offer ${q.from} to ${q.to} in its search list.`);

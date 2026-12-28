@@ -1,3 +1,4 @@
+import { leadChildOf } from "@/modules/travel-assistant/booking/leadChild";
 import { timeLimitAt } from "./holdTimeLimit";
 import type { BookingRequest } from "./bookingRequest";
 
@@ -76,7 +77,7 @@ export function rebookAnswer(job: RebookJob, now = new Date()): RebookAnswer {
       cabin,
       returnCabin: job.returnCabinClass as BookingRequest["returnCabin"],
       passengers: [
-        { title: title(job.title), firstName: job.firstName, lastName: job.lastName },
+        { title: title(job.title), firstName: job.firstName, lastName: job.lastName, ...leadChildOf(job.legs) },
         ...others.map((p) => ({
           title: title(p.title),
           firstName: p.firstName,

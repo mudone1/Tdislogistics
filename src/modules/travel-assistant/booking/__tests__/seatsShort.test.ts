@@ -21,6 +21,15 @@ describe("seat rules", () => {
     expect(() => combinePlans([{ kind: "split", count: 3 }, { kind: "split", count: 2 }], "ECONOMY")).toThrow(/SEATS_SHORT:split:2:ECONOMY/);
     expect(() => combinePlans([{ kind: "ok", index: 0 }], "ECONOMY")).not.toThrow();
   });
+
+  it("one adult with children: never split, all on the cheapest fare that takes them (TDIS, 2026-12-28)", () => {
+    const arik = [{ seats: 0 }, { seats: 1 }, { seats: 9 }]; // S1, Y9 on W3-761
+    expect(seatPlan(arik, 3, 1)).toEqual({ kind: "ok", index: 2 });
+    expect(seatPlan(arik, 1, 1)).toEqual({ kind: "ok", index: 1 });
+    expect(seatPlan(arik, 3, 2)).toEqual({ kind: "split", count: 1 }); // two adults: as before
+    // No single fare has a seat for all three: nothing is booked.
+    expect(seatPlan([{ seats: 1 }, { seats: 2 }], 3, 1)).toEqual({ kind: "cabin", count: 2 });
+  });
   it("the marker survives the trip through the job's error message", () => {
     const msg = `Booking failed: ${new SeatsShortError("split", 2, "PREMIUM").message}`;
     expect(readSeatsShort(msg)).toEqual({ kind: "split", count: 2, cabin: "PREMIUM" });

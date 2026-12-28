@@ -758,12 +758,15 @@ function formatDate(iso: string | null): string {
 /**
  * The first `seats` passengers who need a seat, plus the infants that can go
  * on their adults' laps (one per adult). Infants never take a seat. With two
- * adults or more, an adult is kept for the ones left (a child can't be booked alone).
+ * adults or more, an adult is kept for the ones left. With one adult the
+ * children go on a ticket of their own; where the airline's site needs an adult
+ * on every ticket (childAlone false), nobody is parted (TDIS, 2026-12-28).
  */
-export function takeSeats<P extends { type?: "CHILD" | "INFANT" }>(passengers: P[], seats: number): { group: P[]; left: P[] } {
+export function takeSeats<P extends { type?: "CHILD" | "INFANT" }>(passengers: P[], seats: number, childAlone = true): { group: P[]; left: P[] } {
   const seated = passengers.filter((p) => p.type !== "INFANT");
   const infants = passengers.filter((p) => p.type === "INFANT");
   const grown = seated.filter((p) => !p.type);
+  if (!childAlone && seats > 0 && grown.length <= 1) return { group: passengers, left: [] };
   let takenSeated = seated.slice(0, Math.max(0, seats));
   if (seats > 0 && seats < seated.length && grown.length > 1) {
     const withThem = grown.slice(0, Math.min(seats, grown.length - 1));
@@ -774,6 +777,9 @@ export function takeSeats<P extends { type?: "CHILD" | "INFANT" }>(passengers: P
   const taken = new Set<P>([...takenSeated, ...takenInfants]);
   return { group: passengers.filter((p) => taken.has(p)), left: passengers.filter((p) => !taken.has(p)) };
 }
+
+/** The airlines whose sites take a ticket with no adult (as CHILD_ALONE_AIRLINES in the site's leadChild.ts). */
+const CHILD_ALONE = new Set(["AIRPEACE", "ARIK", "AERO", "IBOM", "VALUEJET"]);
 
 /**
  * The most passengers on one booking: two on United's premium and business,
@@ -2259,12 +2265,13 @@ export class BookingDesk {
   private async bookAll(req: DeskRequest, login: DeskLogin): Promise<void> {
     const everyone = req.details!.passengers.length;
     const most = mostPerBooking(req.details!);
+    const childAlone = CHILD_ALONE.has(req.details!.airline ?? "");
     let rest = req.details!.passengers;
     let seats = most; // how many the next booking takes
     let split = false; // once split, every screenshot says how many it holds (TDIS, 2026-12-22)
     const names = () => rest.map((p) => `${p.firstName} ${p.lastName}`).join(", ");
     while (rest.length > 0) {
-      const { group, left } = takeSeats(rest, seats);
+      const { group, left } = takeSeats(rest, seats, childAlone);
       if (left.length > 0) split = true;
       const outcome = await this.bookGroup(req, login, group, split);
       if (outcome === "done") {
@@ -2312,7 +2319,8 @@ export class BookingDesk {
       // Always fewer than were just tried, so it can't go round and round.
       const tried = group.filter((p) => p.type !== "INFANT").length;
       seats = Math.min(outcome.count, tried - 1);
-      if (seats < 1) {
+      const fewer = takeSeats(rest, seats, childAlone).group.filter((p) => p.type !== "INFANT").length < tried;
+      if (seats < 1 || !fewer) {
         await this.toControlRoom(say("desk.seats_changed", { group: req.group }));
         return;
       }

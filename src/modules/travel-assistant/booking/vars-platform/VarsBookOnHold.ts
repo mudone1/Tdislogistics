@@ -110,6 +110,9 @@ export interface BookOnHoldCredentials {
 export const ENUGU_SUPPORTED_TITLES = ["Mr", "Mrs", "Ms", "Dr", "Miss", "Mstr", "Prof", "Rev"] as const;
 
 export interface BookOnHoldPassenger {
+  // A child on a ticket with no adult (see leadChild.ts); an adult when omitted.
+  type?: "CHILD";
+  dateOfBirth?: string;
   title: string; // one of ENUGU_SUPPORTED_TITLES above
   firstName: string;
   lastName: string;
@@ -602,6 +605,9 @@ export async function searchTrip(page: import("playwright").Page, request: BookO
 }
 
 /** The cabin to book each way for this many seats, with its fares and seat plans; nothing is picked yet. */
+/** The lead passenger is always an adult. */
+const adultsOn = (request: BookOnHoldRequest) => 1 + (request.additionalPassengers ?? []).filter((p) => !p.type || p.type === "ADULT").length;
+
 export async function tripFares(page: import("playwright").Page, request: BookOnHoldRequest, config: Pick<VarsAirlineBookingConfig, "logTag" | "premiumFirst" | "businessBeforeFirst">, seatsNeeded: number) {
   const { logTag } = config;
   const multiCity = multiCityOf(request);
@@ -622,7 +628,7 @@ export async function tripFares(page: import("playwright").Page, request: BookOn
     const plansFor = async (c: CabinName, b = band) => {
       found = [];
       for (const leg of legs) {
-        const { amount, seats, plan } = await selectCheapestFare(page, leg, c, timeFor(leg), logTag, seatsNeeded, true, b);
+        const { amount, seats, plan } = await selectCheapestFare(page, leg, c, timeFor(leg), logTag, seatsNeeded, true, b, adultsOn(request));
         found.push({ amount, seats, plan });
       }
       return found.map((f) => f.plan);
@@ -773,7 +779,7 @@ export async function bookVarsPlatformOnHold(
       // picked straight after, the portal kept only the first (TDIS, 2026-12-21).
       // One journey or a return: a short wait, since Next is now pressed sooner.
       const added = page.waitForResponse((r) => /AddFlightToBasket/i.test(r.url()), { timeout: multiCity ? 20000 : 3000 }).catch(() => null);
-      const selectedFare = await selectCheapestFare(page, leg, cabin, timeFor(leg), logTag, seatsNeeded, false, band);
+      const selectedFare = await selectCheapestFare(page, leg, cabin, timeFor(leg), logTag, seatsNeeded, false, band, adultsOn(request));
       await added;
       fareAmountFallback += selectedFare.amount;
     }
@@ -1543,7 +1549,8 @@ export async function selectCheapestFare(
   logTag: string,
   seatsNeeded: number,
   checkOnly = false,
-  band?: FareBand
+  band?: FareBand,
+  adults = Infinity
 ): Promise<{ band: string; amount: number; seats: number | null; plan: ReturnType<typeof seatPlan> }> {
   const panels = page.locator(".tab-pane.active .flt-panel");
   const panelCount = await panels.count();
@@ -1612,7 +1619,7 @@ export async function selectCheapestFare(
     throw new SeatsShortError("cabin", 0, cabin);
   }
   const available = matching.filter((c) => c.amount != null).sort((x, y) => (x.amount as number) - (y.amount as number));
-  const plan = seatPlan(available, seatsNeeded);
+  const plan = seatPlan(available, seatsNeeded, adults);
   console.log(
     `[${logTag}] leg ${legIndex} ${cabin.toLowerCase()} fares: ${matching
       .map((c) => `${c.name} ${c.amount ?? "sold out"} seats=${c.seats ?? "?"}`)

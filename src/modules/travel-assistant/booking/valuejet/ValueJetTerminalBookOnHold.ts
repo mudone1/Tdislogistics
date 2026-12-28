@@ -75,8 +75,9 @@ async function bookOnce(
   forceShortHold: boolean
 ): Promise<BookOnHoldResult> {
   const others = request.additionalPassengers ?? [];
-  const adults = [request.passenger, ...others.filter((p) => p.type !== "CHILD" && p.type !== "INFANT")];
-  const children = others.filter((p) => p.type === "CHILD");
+  const lead = request.passenger;
+  const adults = [...(lead.type === "CHILD" ? [] : [lead]), ...others.filter((p) => p.type !== "CHILD" && p.type !== "INFANT")];
+  const children = [...(lead.type === "CHILD" ? [lead] : []), ...others.filter((p) => p.type === "CHILD")];
   const infants = others.filter((p) => p.type === "INFANT");
   if (infants.length > adults.length) throw new Error("Each infant needs an adult: there are more infants than adults on this booking.");
 

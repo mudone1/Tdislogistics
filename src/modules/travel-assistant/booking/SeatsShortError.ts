@@ -35,12 +35,19 @@ export function readSeatsShort(message: string | null | undefined): { kind: Seat
 /**
  * The decision for one flight, from its fares in the asked cabin.
  * `fares`: cheapest first, each with the seats left (null = not shown, taken as enough).
+ * `adults`: given by a site that can't book a child without an adult. With only
+ * one adult the party isn't split there (TDIS, 2026-12-28): everyone goes on the
+ * cheapest fare with a seat for all of them.
  */
-export function seatPlan(fares: { seats: number | null }[], needed: number): { kind: "ok"; index: number } | { kind: "split"; count: number } | { kind: "cabin"; count: number } {
+export function seatPlan(fares: { seats: number | null }[], needed: number, adults = Infinity): { kind: "ok"; index: number } | { kind: "split"; count: number } | { kind: "cabin"; count: number } {
   const open = fares.map((f, index) => ({ ...f, index })).filter((f) => f.seats == null || f.seats > 0);
   if (open.length === 0) return { kind: "cabin", count: 0 };
   const cheapest = open[0];
   if (cheapest.seats == null || cheapest.seats >= needed) return { kind: "ok", index: cheapest.index };
+  if (adults <= 1) {
+    const together = open.find((f) => f.seats == null || f.seats >= needed);
+    return together ? { kind: "ok", index: together.index } : { kind: "cabin", count: Math.max(...open.map((f) => f.seats ?? 0)) };
+  }
   const total = open.reduce((n, f) => n + (f.seats ?? Infinity), 0);
   if (total >= needed) return { kind: "split", count: cheapest.seats };
   return { kind: "cabin", count: total };

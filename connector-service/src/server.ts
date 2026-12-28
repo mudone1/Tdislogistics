@@ -50,6 +50,7 @@ import { UserCredentialRepository } from "../../src/modules/airline-connectors/s
 import { UserAirlineAccountPreferenceRepository } from "../../src/modules/travel-assistant/storage/UserAirlineAccountPreferenceRepository";
 import { createHoldGate } from "../../src/modules/travel-assistant/booking/holdGate";
 import { PAY_NOW_AIRLINES, payFailure, payNowOf } from "../../src/modules/travel-assistant/booking/vars-platform/payNow";
+import { leadChildOf } from "../../src/modules/travel-assistant/booking/leadChild";
 import { BookingCancelledError } from "../../src/modules/travel-assistant/booking/BookingCancelledError";
 import type { FlightSearchQuery, FlightSearchResult } from "../../src/modules/travel-assistant/core/types";
 import { AirlineWorkerPool, loadAccountsFromEnv, type AirlineAccount } from "./AirlineWorkerPool";
@@ -446,6 +447,7 @@ async function executeBookingAutomation(
           lastName: job.lastName,
           mobileNumber: job.phone ?? "",
           email: job.email ?? "",
+          ...leadChildOf(job.legs),
         },
         additionalPassengers: Array.isArray(job.additionalPassengers)
           ? (job.additionalPassengers as { type?: "ADULT" | "CHILD" | "INFANT"; title: string; firstName: string; lastName: string; dateOfBirth?: string }[])
