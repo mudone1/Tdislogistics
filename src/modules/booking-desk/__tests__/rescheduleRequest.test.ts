@@ -40,6 +40,23 @@ describe("R: reading the change", () => {
     expect(tomorrow.date).toMatch(/^\d{4}-\d{2}-\d{2}$/);
     expect(() => parseRescheduleText("R next week sometime")).toThrow(/No new date/);
   });
+  it("a route is never dropped or turned round (TDIS, 2026-12-28)", () => {
+    const los = { origin: "LOS", destination: "ABV", time: "06:50" };
+    for (const t of ["R Lagos to Abuja 20 Dec 6:50am", "R LOSABV 20 Dec 6:50am", "R LOS_ABV 20 Dec 6:50am", "R Lagos (LOS) to Abuja (ABV) 20 Dec 6:50am", "R to Abuja from Lagos 20 Dec 6:50am", "R Ibom Air Lagos Abuja 20 Dec 6:50am", "R\nLOS → ABV\n20 Dec\n6:50am"]) {
+      expect(parseRescheduleText(t)).toMatchObject(los);
+    }
+    // Not sure: asked, instead of keeping the ticket's route.
+    for (const t of ["R Lagos to Abj 20 Dec 6:50am", "R Lag to Abj 20 Dec 6:50am", "R lago-abuja 20 Dec"]) expect(() => parseRescheduleText(t)).toThrow(/couldn't read the new route/);
+    expect(() => parseRescheduleText("R change from Abuja-Lagos to Lagos-Abuja 20 Dec 6:50am")).toThrow(/more than one route/);
+    // No route written: the ticket's own.
+    for (const t of ["R 20 Dec", "R change to Monday 7am", "R move the flight to 20 Dec", "R reschedule to tomorrow morning 7am", "R from Friday to Monday", "R 20-Dec 7am", "R 20 Dec - morning 7am", "R same route, 20 Dec, same time", "R date change to 22/12 10am", "R return 22nd Dec 7am"]) {
+      expect(parseRescheduleText(t)).toMatchObject({ origin: null, destination: null });
+    }
+    // A correction to an earlier "R ...".
+    const first = parseRescheduleText("R Abuja to Lagos 20 Dec 6:50am");
+    expect(parseRescheduleText("Lagos to Abuja", first)).toMatchObject(los);
+    expect(parseRescheduleText("R 3pm", first)).toMatchObject({ origin: "ABV", destination: "LOS", time: "15:00" });
+  });
   it("which flight of the ticket", () => {
     const one = [{ route: "ABV - LOS" }];
     const two = [{ route: "ABV - LOS" }, { route: "LOS - ABV" }];

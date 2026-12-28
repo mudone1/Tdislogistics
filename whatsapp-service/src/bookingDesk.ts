@@ -2636,6 +2636,7 @@ export class BookingDesk {
       await this.io.sendText(msg.chatId, errorText(err));
       return;
     }
+    console.log(`[booking-desk] R in ${msg.chatId}: ${pnr} to ${ask.origin && ask.destination ? `${ask.origin}-${ask.destination}` : "the ticket's own route (none written)"} ${ask.date} ${ask.time ?? ""}`);
     if (msg.messageId) {
       this.rescheduleBySource.set(msg.messageId, { pnr, airline, surnames, flights, ask });
       if (this.rescheduleBySource.size > 500) this.rescheduleBySource.delete(this.rescheduleBySource.keys().next().value!);

@@ -1,5 +1,7 @@
 import { sameAirport } from "../travel-assistant/core/airportCodes";
 import { lagosDateString } from "../travel-assistant/deposits/lagosDate";
+import { AIRPORT_ALIASES, AIRPORT_NAMES_BY_LENGTH } from "../travel-assistant/parser/aliases";
+import { spellOutAnambra } from "../travel-assistant/parser/anambra";
 import { parseFlightQuery } from "../travel-assistant/parser/parseFlightQuery";
 import { tooFarAhead, travelDate } from "../travel-assistant/parser/travelDate";
 
@@ -58,6 +60,44 @@ export function writtenTime(text: string): { time: string; words: string; at: nu
   return { time: `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`, words: m[0], at: m.index };
 }
 
+const AIRPORT = new RegExp(`\\b(?:${AIRPORT_NAMES_BY_LENGTH.map((n) => n.replace(/[-/\\^$*+?.()|[\]{}]/g, "\\$&")).join("|")})\\b`, "g");
+// "Lag to Abj", "LOSS-ABJ": two words with "to" or a dash between them, that aren't "change to Monday" or "20 to 22".
+const TWO_PLACES = /\b([a-z]{3,})(?:\s+to\s+|\s*[-/>→–—]+\s*)([a-z]{3,})\b/g;
+const NOT_A_PLACE = new RegExp(
+  `^(?:${MONTH}|(?:sun|mon|tue|wed|thu|fri|sat)[a-z]*|today|tonight|tomm?orr?ow|tmrw?|next|this|that|the|same|new|another|any|earlier|later|early|late|first|last|morning|afternoon|evening|night|noon|midday|` +
+    `change|changed|move|moved|reschedule[d]?|rescheduling|shift|shifted|switch|push|postpone|bring|date|time|day|week|flight|ticket|route|economy|business|premium|class|pls|please|kindly|want|wants|need|needs|like|able|have|her|him|them|his|for|and|from|pax|passenger|return|one|way)$`
+);
+
+/**
+ * The new route written after "R", or null when none was. A route that can't
+ * be read for sure is asked about: left out, the ticket's old route was kept
+ * and only the date and time changed (TDIS, Arik, 2026-12-28).
+ */
+export function writtenRoute(raw: string): { origin: string; destination: string } | null {
+  const text = spellOutAnambra(raw)
+    .toLowerCase()
+    .replace(/_/g, "-")
+    .replace(/\b(?:ibom|enugu)\s+air\b/g, " ") // the airline, not the town
+    .replace(/\b([a-z]{3})([a-z]{3})\b/g, (word, a: string, b: string) => (!AIRPORT_ALIASES[word] && AIRPORT_ALIASES[a] && AIRPORT_ALIASES[b] ? `${a}-${b}` : word)) // LOSABV
+    .replace(/\s+/g, " ");
+  const all = Array.from(text.matchAll(AIRPORT), (m) => ({ code: AIRPORT_ALIASES[m[0]]!, at: m.index! }));
+  // "Lagos (LOS) to Abuja (ABV)": the same place twice in a row is one.
+  const places = all.filter((p, i) => i === 0 || p.code !== all[i - 1]!.code);
+  if (places.length === 2) {
+    const [a, b] = places as [(typeof places)[0], (typeof places)[0]];
+    // "to Abuja from Lagos"
+    const backwards = /\bfrom\s+$/.test(text.slice(0, b.at));
+    return backwards ? { origin: b.code, destination: a.code } : { origin: a.code, destination: b.code };
+  }
+  const unread = places.length === 0 && Array.from(text.matchAll(TWO_PLACES)).some((m) => !NOT_A_PLACE.test(m[1]!) && !NOT_A_PLACE.test(m[2]!));
+  if (places.length === 0 && !unread) return null;
+  throw new Error(
+    places.length > 2
+      ? `"${raw.replace(/\s+/g, " ").trim()}" has more than one route. Reply to the ticket again with only the new one, like "R LOS-ABV 20 Dec 7am".`
+      : `I couldn't read the new route in "${raw.replace(/\s+/g, " ").trim()}". Reply to the ticket again with both cities, like "R LOS-ABV 20 Dec 7am".`
+  );
+}
+
 /** Reads the text after "R". Throws with a message for the control room when there's no date. */
 export function parseRescheduleText(raw: string, earlier?: RescheduleRequest | null): RescheduleRequest {
   const text = stripRescheduleTrigger(raw).trim();
@@ -67,6 +107,7 @@ export function parseRescheduleText(raw: string, earlier?: RescheduleRequest | n
   // The leg words too, so "return 22 Dec" isn't read as a round trip.
   const dateText = (written ? text.slice(0, written.at) + " " + text.slice(written.at + written.words.length) : text).replace(/\b(return|returning|back|coming back|outbound|going|departure|(?:1st|2nd|first|second) leg)\b/gi, " ");
   const plain = parseFlightQuery(dateText);
+  const route = writtenRoute(dateText);
   const today = lagosDateString();
   plain.date = travelDate(plain.date, dateText, today);
   if (plain.date && plain.date < today) throw new Error(`The date in "${text}" has passed. Send the new date, like "R 20 Dec".`);
@@ -79,12 +120,11 @@ export function parseRescheduleText(raw: string, earlier?: RescheduleRequest | n
       : /\b(outbound|going|departure|1st leg|first leg)\b/i.test(text)
         ? "outbound"
         : null;
-    const route = plain.origin && plain.destination;
     const sameTime = !time && /\bsame\s+time\b/i.test(text);
     return {
       sameTime: sameTime || (!time && !!earlier.sameTime),
-      origin: route ? plain.origin! : earlier.origin,
-      destination: route ? plain.destination! : earlier.destination,
+      origin: route ? route.origin : earlier.origin,
+      destination: route ? route.destination : earlier.destination,
       date: plain.date ?? earlier.date,
       time: time ?? (sameTime ? null : earlier.time),
       leg: leg0 ?? earlier.leg,
@@ -98,8 +138,8 @@ export function parseRescheduleText(raw: string, earlier?: RescheduleRequest | n
       : null;
   return {
     sameTime: !time && /\bsame\s+time\b/i.test(text),
-    origin: plain.origin && plain.destination ? plain.origin : null,
-    destination: plain.origin && plain.destination ? plain.destination : null,
+    origin: route?.origin ?? null,
+    destination: route?.destination ?? null,
     date: plain.date,
     time,
     leg,
