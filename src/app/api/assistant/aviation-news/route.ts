@@ -1,5 +1,6 @@
 import { bookingDeskAuthorized, unauthorized } from "@/modules/booking-desk/internalAuth";
 import { fetchStories, freshStories, newsMessage, newsPrompt, readPicks } from "@/modules/aviation-news/aviationNews";
+import { clearOldLinks, shortLink } from "@/modules/aviation-news/shortLinks";
 import { jsonCompletion } from "@/modules/travel-assistant/ai/llmClient";
 
 export const maxDuration = 60;
@@ -15,7 +16,9 @@ export async function POST(req: Request) {
   try {
     const stories = freshStories(await fetchStories(), seen);
     const picks = stories.length ? readPicks(await jsonCompletion([{ role: "user", content: newsPrompt(stories, seen) }]), stories) : [];
-    return Response.json({ message: picks.length ? newsMessage(picks) : null, titles: picks.map((p) => p.title) });
+    const short = await Promise.all(picks.map(async (p) => ({ ...p, url: await shortLink(p.url) })));
+    if (picks.length) await clearOldLinks();
+    return Response.json({ message: picks.length ? newsMessage(short) : null, titles: picks.map((p) => p.title) });
   } catch (err) {
     console.error("[aviation-news] failed:", err);
     return Response.json({ error: err instanceof Error ? err.message : String(err) }, { status: 502 });
