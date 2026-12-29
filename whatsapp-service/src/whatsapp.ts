@@ -109,6 +109,7 @@ import { messageDeleted } from "./voidedTickets";
 import { decodePicture, decodeReply, fetchPictureLines, hasFlightLines, isDecodeCommand } from "./decodeItinerary";
 import { isVersionCommand, versionReply } from "./version";
 import { PartnerNews, filePartnerNewsStore } from "./partnerNews";
+import { isOutOfCredit } from "./readFailure";
 import { AviationNews, fetchNews, fileNewsStore, isNewsCommand, newsNumber } from "./aviationNews";
 const INNOVATIONS_GROUP = "120363397133559141@g.us";
 import { correctBotMessage, correctedAmount, editSentMessage, isMember } from "./correctCommand";
@@ -487,6 +488,7 @@ export async function connectWhatsApp(): Promise<void> {
           markInbound(inboundId, outcome, reason, errorDetail ?? null),
         recordExtraction: (report: ExtractionReport, commanded: boolean) => recordExtraction(report, { chatJid: chatId, waMessageId: inboundId, commanded }),
         reportReadFailure: async (what: "picture" | "PDF", from: string | null, reason: string) => {
+          if (isOutOfCredit(reason)) return console.warn(`[whatsapp] unread ${what} in ${chatId}: the AI is out of credit, control room not told`);
           try {
             const group = isGroup ? (await liveGroupName?.(chatId).catch(() => "")) || "a group" : "a private chat";
             const text = replyText("doc.read_failed", { what, group, sender: from ?? "someone", reason: reason.slice(0, 700) });
