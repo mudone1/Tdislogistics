@@ -19,13 +19,17 @@ export interface NewsStore {
   load(): NewsState;
   save(s: NewsState): void;
 }
-export type FetchNews = (seen: string[]) => Promise<{ message: string | null; titles: string[] }>;
+export type FetchNews = (seen: string[], urgent?: boolean) => Promise<{ message: string | null; titles: string[] }>;
 
 const FROM_HOUR = 8; // 8 AM Lagos; after a restart it still goes out until the evening
 const TO_HOUR = 20;
 const CHECK_EVERY_MS = 10 * 60_000;
 const TRIES_A_DAY = 3;
 const KEEP_SEEN = 60;
+// Important news doesn't wait for 8 AM (TDIS, 2026-12-29): looked for day and
+// night, on every second check.
+const ALERT_EVERY_MS = 19 * 60_000;
+const ALERTS_A_DAY = 8;
 
 export const isNewsCommand = (text: string) => /^\s*(?:aviation\s+)?news\s*(?:please|pls|now)?\s*[.!?]*\s*$/i.test(text);
 
@@ -52,15 +56,17 @@ export function fileNewsStore(file = join(process.env.AUTH_DIR || "auth_info", "
 }
 
 export function fetchNews(baseUrl: string): FetchNews {
-  return async (seen) => {
+  return async (seen, urgent = false) => {
     const res = await fetch(`${baseUrl}/api/assistant/aviation-news`, {
       method: "POST",
       headers: { "content-type": "application/json", ...internalKey() },
-      body: JSON.stringify({ seen }),
+      body: JSON.stringify({ seen, urgent }),
       signal: AbortSignal.timeout(65_000),
     });
-    const body = (await res.json().catch(() => null)) as { message?: string | null; titles?: string[]; error?: string } | null;
+    const body = (await res.json().catch(() => null)) as { message?: string | null; titles?: string[]; urgent?: boolean; error?: string } | null;
     if (!res.ok || !body) throw new Error(body?.error || `HTTP ${res.status}`);
+    // A website older than the alerts answers with the whole daily news.
+    if (urgent && body.urgent !== true) return { message: null, titles: [] };
     return { message: body.message ?? null, titles: body.titles ?? [] };
   };
 }
@@ -68,6 +74,7 @@ export function fetchNews(baseUrl: string): FetchNews {
 export class AviationNews {
   private busy = false;
   private tries = { day: "", n: 0 };
+  private alerts = { day: "", n: 0, checkedAt: 0 };
   private timer: ReturnType<typeof setInterval> | null = null;
 
   constructor(
@@ -122,7 +129,33 @@ export class AviationNews {
     }
   }
 
+  /** Every check: the daily news when it is due, otherwise anything too important to wait. */
   async tick(): Promise<void> {
+    await this.daily();
+    await this.alert();
+  }
+
+  private async alert(): Promise<void> {
+    const now = (this.io.now?.() ?? new Date()).getTime();
+    const day = new Date(now + 60 * 60_000).toISOString().slice(0, 10);
+    if (this.alerts.day !== day) this.alerts = { ...this.alerts, day, n: 0 };
+    if (this.busy || !this.io.number() || !this.store.load().chatId || !this.io.ready()) return;
+    if (this.alerts.n >= ALERTS_A_DAY || now - this.alerts.checkedAt < ALERT_EVERY_MS) return;
+    this.alerts.checkedAt = now;
+    this.busy = true;
+    try {
+      if (await this.deliver(this.io.group, false, true)) {
+        this.alerts.n++;
+        console.log("[aviation-news] important news sent");
+      }
+    } catch (err) {
+      console.error("[aviation-news] check for important news failed:", err);
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  private async daily(): Promise<void> {
     const lagos = new Date((this.io.now?.() ?? new Date()).getTime() + 60 * 60_000); // UTC+1, no summer time
     const day = lagos.toISOString().slice(0, 10);
     const hour = lagos.getUTCHours();
@@ -143,9 +176,9 @@ export class AviationNews {
     }
   }
 
-  private async deliver(chatId: string, privately = false): Promise<boolean> {
+  private async deliver(chatId: string, privately = false, urgent = false): Promise<boolean> {
     const before = this.store.load();
-    const { message, titles } = await this.io.fetch(privately ? [...before.seen, ...(before.asked ?? [])].slice(-KEEP_SEEN) : before.seen);
+    const { message, titles } = await this.io.fetch(privately ? [...before.seen, ...(before.asked ?? [])].slice(-KEEP_SEEN) : before.seen, urgent);
     if (!message) return false;
     if (!(await this.io.send(chatId, message))) throw new Error("the message was not sent");
     const s = this.store.load();

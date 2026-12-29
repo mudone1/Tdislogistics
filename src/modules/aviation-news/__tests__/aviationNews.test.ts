@@ -1,4 +1,4 @@
-import { freshStories, newsMessage, parseFeed, readPicks, type NewsStory } from "../aviationNews";
+import { freshStories, isAccident, newsMessage, parseFeed, readPicks, urgentStories, withAccidents, type NewsStory } from "../aviationNews";
 
 const NOW = Date.parse("2026-12-26T12:00:00Z");
 const bing = `<rss><item><title>Airline A plans Kano &amp; Jeddah</title><link>http://www.bing.com/news/apiclick.aspx?ref=x&amp;url=https%3a%2f%2fpaper.example%2fkano&amp;c=1</link><description>Three weekly flights &lt;b&gt;planned&lt;/b&gt;</description><pubDate>Fri, 25 Dec 2026 11:00:00 GMT</pubDate><News:Source>The Paper</News:Source></item></rss>`;
@@ -27,5 +27,39 @@ describe("aviation news", () => {
     expect(text).not.toMatch(/\p{Extended_Pictographic}/u);
     expect(() => readPicks("sorry", stories)).toThrow();
     expect(readPicks('{"picks":[]}', stories)).toEqual([]);
+  });
+  const story = (title: string): NewsStory => ({ title, url: "https://paper.example/x", source: "P", publishedAt: "2026-12-26T09:00:00.000Z", summary: "" });
+  it("knows an accident from other news", () => {
+    for (const t of ["Owerri plane crash: XEJet refuses to name victims", "Four Killed As XEJet-Operated Aircraft Crashes Near Owerri Airport", "Air Peace plane skids off runway in Port Harcourt", "4 confirmed dead on air crash near Owerri Airport"]) expect(isAccident(t)).toBe(true);
+    for (const t of ["Air Peace begins Kano flights", "Flight fares crash after Christmas", "Sosoliso plane crash: 21 years after, families mourn", "NCAA denies plane crash in Kano", "Enugu Air Begins Flight To London"]) expect(isAccident(t)).toBe(false);
+  });
+  it("adds an accident the AI left out, once, and first", () => {
+    const route = story("Air Peace gets Manchester approval");
+    const both = story("XEJet aircraft crashes near Owerri airport");
+    const owerri = story("Owerri plane crash: FAAN gives figures");
+    const all = [owerri, both, route];
+    const picked = [{ ...route, meaning: "m" }];
+    expect(withAccidents(picked, all, []).map((p) => p.title)).toEqual([owerri.title, route.title]);
+    expect(withAccidents([...picked, { ...both, meaning: "ai" }], all, []).map((p) => p.meaning)).toEqual(["ai", "m"]);
+    // Sent yesterday under the airline's name: Owerri is the same accident.
+    expect(withAccidents(picked, all, ["XEJet plane crash kills four"])).toEqual(picked);
+    expect(withAccidents([], [story("Plane crashes in Kano")], ["XEJet plane crash kills four"])).toHaveLength(1);
+    const five = Array.from({ length: 5 }, (_, i) => ({ ...story(`News ${i}`), meaning: "m" }));
+    expect(withAccidents(five, all, [])).toHaveLength(5);
+  });
+  it("leaves room for other news after a big crash", () => {
+    const many = Array.from({ length: 70 }, (_, i) => story(`Plane crash in Kano, report ${i}`));
+    const list = freshStories([...many, story("Air Peace gets Manchester approval")], [], NOW);
+    expect(list).toHaveLength(21);
+    expect(list.at(-1)!.title).toBe("Air Peace gets Manchester approval");
+  });
+  it("keeps only what may be urgent, without follow-ups of an accident already sent", () => {
+    const crash = story("XEJet aircraft crashes near Owerri airport");
+    const follow = story("Owerri crash: victims named");
+    const strike = story("Aviation unions begin strike at Lagos airport");
+    const all = [crash, follow, strike, story("Air Peace gets Manchester approval")];
+    expect(urgentStories(all, [], NOW)).toEqual([crash, follow, strike]);
+    expect(urgentStories(all, ["XEJet plane crash kills four"], NOW)).toEqual([strike]);
+    expect(urgentStories(all, [], NOW + 2 * 86_400_000)).toEqual([]);
   });
 });

@@ -7,6 +7,8 @@ function setup(over: { fetch?: () => Promise<{ message: string | null; titles: s
   const sent: string[] = [];
   const to: string[] = [];
   let calls = 0;
+  let urgentNews: { message: string | null; titles: string[] } = { message: null, titles: [] };
+  let checks = 0;
   let now = new Date("2026-12-27T07:05:00Z"); // 8:05 AM Lagos
   const news = new AviationNews(
     {
@@ -14,12 +16,12 @@ function setup(over: { fetch?: () => Promise<{ message: string | null; titles: s
       group: "staff@g.us",
       ready: () => over.ready ?? true,
       send: async (c, t) => (over.sends === false ? false : (sent.push(t), to.push(c), true)),
-      fetch: async () => (calls++, over.fetch ? over.fetch() : { message: "NEWS", titles: ["A"] }),
+      fetch: async (_seen, urgent) => urgent ? (checks++, urgentNews) : (calls++, over.fetch ? over.fetch() : { message: "NEWS", titles: ["A"] }),
       now: () => now,
     },
     { load: () => state, save: (s) => void (state = s) }
   );
-  return { news, sent, to, calls: () => calls, state: () => state, at: (iso: string) => void (now = new Date(iso)) };
+  return { news, sent, to, calls: () => calls, checks: () => checks, breaking: (t: string | null) => void (urgentNews = { message: t, titles: t ? [t] : [] }), state: () => state, at: (iso: string) => void (now = new Date(iso)) };
 }
 
 describe("aviation news", () => {
@@ -51,6 +53,25 @@ describe("aviation news", () => {
       await s.news.tick();
       expect(s.calls()).toBe(0);
     }
+  });
+  it("sends important news at any hour, once, and still sends the daily news", async () => {
+    const s = setup();
+    s.at("2026-12-26T23:00:00Z"); // midnight Lagos
+    s.breaking("CRASH");
+    await s.news.tick();
+    expect(s.sent).toEqual(["CRASH"]);
+    expect(s.to).toEqual(["staff@g.us"]);
+    expect(s.state()).toMatchObject({ lastDay: null, seen: ["CRASH"] });
+    s.breaking(null);
+    s.at("2026-12-26T23:10:00Z");
+    await s.news.tick();
+    expect(s.checks()).toBe(1); // every 20 minutes, not 10
+    s.at("2026-12-26T23:20:00Z");
+    await s.news.tick();
+    expect(s.checks()).toBe(2);
+    s.at("2026-12-27T07:00:00Z");
+    await s.news.tick();
+    expect(s.sent).toEqual(["CRASH", "NEWS"]);
   });
   it("tries three times when it fails, and doesn't count an unsent story as seen", async () => {
     const s = setup({ sends: false });
