@@ -14,13 +14,14 @@ import makeWASocket, {
 import P from "pino";
 import { providers } from "./ai";
 import { draftReplies } from "./drafter";
-import { ChatHelper } from "./helper";
+import { ChatHelper, isSendWord } from "./helper";
 import { idPair, isOwnChat, ownChatId } from "./ids";
 import { Store } from "./store";
 import { todaysHeadlines } from "./trends";
 
 // Links to the owner's personal WhatsApp as one more linked device. It reads
-// private chats, never groups, and writes only to the owner's own chat.
+// private chats, never groups, and writes only to the owner's own chat, except
+// for a draft the owner answers with "send".
 
 const DATA_DIR = process.env.DATA_DIR || "data";
 const LOGIN_DIR = join(DATA_DIR, "login");
@@ -46,25 +47,40 @@ function remember(id: string, message: proto.IMessage): void {
 const isPrivate = (jid: string) => /@(s\.whatsapp\.net|lid)$/.test(jid);
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-/** The only send in this service. It takes no recipient: it is always the owner. */
-async function toOwner(text: string, label?: string): Promise<void> {
+async function connected(): Promise<Socket> {
   for (let tries = 0; status !== "open" || !live?.user; tries++) {
     if (tries >= 60) throw new Error("WhatsApp is not connected");
     await sleep(2_000);
   }
-  const me = ownChatId(live.user);
+  return live;
+}
+
+/** Takes no recipient: it is always the owner. */
+async function toOwner(text: string, label?: string): Promise<string | null> {
+  const sock = await connected();
+  const me = ownChatId(sock.user!);
   // The label is shown as the quoted line above the draft, so copying the
   // message copies only the draft.
   const quoted = label
     ? ({ key: { remoteJid: me, fromMe: true, id: `3EB0${randomBytes(9).toString("hex").toUpperCase()}` }, message: { conversation: label } } as WAMessage)
     : undefined;
-  const result = await live.sendMessage(me, { text, linkPreview: null }, quoted ? { quoted } : undefined);
+  const result = await sock.sendMessage(me, { text, linkPreview: null }, quoted ? { quoted } : undefined);
   if (result?.key.id && result.message) remember(result.key.id, result.message);
   await sleep(SEND_GAP_MS);
+  return result?.key.id ?? null;
+}
+
+/** For ChatHelper.sendDraft only. Never waits to reconnect: a late message could surprise the owner. */
+async function toPerson(chat: string, text: string): Promise<string | null> {
+  if (!isPrivate(chat)) throw new Error("not a private chat");
+  if (status !== "open" || !live) throw new Error("WhatsApp is not connected");
+  const result = await live.sendMessage(chat, { text, linkPreview: null });
+  if (result?.key.id && result.message) remember(result.key.id, result.message);
+  return result?.key.id ?? null;
 }
 
 const ai = providers();
-export const helper = new ChatHelper(store, { toOwner, draft: (r) => draftReplies(ai, r), headlines: () => todaysHeadlines() });
+export const helper = new ChatHelper(store, { toOwner, toPerson, draft: (r) => draftReplies(ai, r), headlines: () => todaysHeadlines() });
 
 export function textOf(message: proto.IMessage | null | undefined): string {
   const c = normalizeMessageContent(message ?? undefined);
@@ -86,9 +102,12 @@ function onMessage(sock: Socket, m: WAMessage): void {
 
   const alt = m.key.remoteJidAlt;
   if (isOwnChat(sock.user ?? {}, OWNER, jid, m.key.fromMe ? null : alt)) {
-    const answer = m.key.fromMe && text && Date.now() - timeOf(m) < 10 * 60_000 ? helper.command(text) : null;
+    if (!m.key.fromMe || !text || Date.now() - timeOf(m) > 10 * 60_000) return;
+    const repliedTo = normalizeMessageContent(m.message)?.extendedTextMessage?.contextInfo?.stanzaId ?? null;
+    const answer = isSendWord(text) ? helper.sendDraft(repliedTo) : helper.command(text);
     if (answer) {
-      toOwner(answer)
+      Promise.resolve(answer)
+        .then((a) => toOwner(a))
         .then(() => console.log("[own chat] command answered"))
         .catch((err) => console.error("[own chat] command answer failed:", err instanceof Error ? err.message : err));
     }

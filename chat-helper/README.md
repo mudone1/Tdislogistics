@@ -1,8 +1,8 @@
 # Personal chat helper
 
-Reads private messages on the owner's personal WhatsApp and puts a drafted reply for each one in their own "Message yourself" chat. Copy, edit and send it yourself. It is separate from the two TDIS bot numbers and shares nothing with them.
+Reads private messages on the owner's personal WhatsApp and puts a drafted reply for each one in their own "Message yourself" chat. Copy, edit and send it yourself, or reply `send` to it. It is separate from the two TDIS bot numbers and shares nothing with them.
 
-- `toOwner` in `src/whatsapp.ts` is the only send, and it takes no recipient.
+- It writes only to the owner's own chat, with one exception: reply to a draft with `send` and that draft goes, once, to the person it was written for. A draft with a gap such as `[time]` is not sent.
 - Groups, statuses and channels are ignored. Chats stay unread and the phone keeps ringing.
 - It waits 8 seconds for the person to stop typing, then drafts one reply per message. If you answer first, no draft is made.
 - Voice notes, and pictures without a caption, get no draft.

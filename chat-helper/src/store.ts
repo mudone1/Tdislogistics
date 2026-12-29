@@ -10,6 +10,13 @@ export interface Line {
   text: string;
   at: number;
 }
+/** A draft in the owner's chat, by the id of the message it is in. */
+export interface Draft {
+  chat: string;
+  text: string;
+  at: number;
+  sent?: boolean;
+}
 interface Chat {
   name: string | null;
   lines: Line[];
@@ -21,11 +28,13 @@ interface Saved {
   paused: boolean;
   skipped: string[];
   slang: string[];
+  drafts: Record<string, Draft>;
 }
 
 const MAX_LINES = 30;
 const MAX_AGE_MS = 14 * 24 * 60 * 60_000;
 const MAX_TEXT = 1500;
+const MAX_DRAFTS = 300;
 
 // Login codes and passwords are never stored and never shown to the AI.
 export function isSecret(text: string): boolean {
@@ -39,7 +48,7 @@ export function isSecret(text: string): boolean {
 }
 
 export class Store {
-  private data: Saved = { chats: {}, aliases: {}, paused: false, skipped: [], slang: [] };
+  private data: Saved = { chats: {}, aliases: {}, paused: false, skipped: [], slang: [], drafts: {} };
   private timer: NodeJS.Timeout | null = null;
 
   constructor(private readonly file: string | null) {
@@ -112,6 +121,22 @@ export class Store {
     return all.filter((c) => c.name.toLowerCase().includes(q) || (digits.length >= 7 && c.jid.split("@")[0].endsWith(digits)));
   }
 
+  addDraft(messageId: string, draft: Draft): void {
+    this.data.drafts[messageId] = draft;
+    const ids = Object.keys(this.data.drafts);
+    for (const id of ids.slice(0, Math.max(0, ids.length - MAX_DRAFTS))) delete this.data.drafts[id];
+    this.save();
+  }
+  draft(messageId: string): Draft | null {
+    return this.data.drafts[messageId] ?? null;
+  }
+  markDraft(messageId: string, sent: boolean): void {
+    const draft = this.data.drafts[messageId];
+    if (!draft) return;
+    draft.sent = sent;
+    this.save();
+  }
+
   get paused(): boolean {
     return this.data.paused;
   }
@@ -143,6 +168,7 @@ export class Store {
   forgetChats(): void {
     this.data.chats = {};
     this.data.aliases = {};
+    this.data.drafts = {};
     this.save();
   }
 
@@ -156,6 +182,7 @@ export class Store {
     this.timer = null;
     if (!this.file) return;
     for (const chat of Object.values(this.data.chats)) chat.lines = chat.lines.filter((l) => now - l.at <= MAX_AGE_MS);
+    for (const [id, d] of Object.entries(this.data.drafts)) if (now - d.at > MAX_AGE_MS) delete this.data.drafts[id];
     try {
       mkdirSync(dirname(this.file), { recursive: true });
       writeFileSync(`${this.file}.tmp`, JSON.stringify(this.data), { mode: 0o600 });

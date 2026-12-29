@@ -18,8 +18,10 @@ export interface Incoming {
 }
 
 export interface Deps {
-  /** To the owner's own chat. There is no way from here to message anyone else. */
-  toOwner(text: string, label?: string): Promise<void>;
+  /** To the owner's own chat. Gives the message's id. */
+  toOwner(text: string, label?: string): Promise<string | null>;
+  /** To somebody else: only ever called by sendDraft, on the owner's word. Gives the message's id. */
+  toPerson(chat: string, text: string): Promise<string | null>;
   draft(r: DraftRequest): Promise<string[]>;
   headlines(): Promise<string[]>;
 }
@@ -36,6 +38,8 @@ export function label(name: string, text: string): string {
   const chars = [...line];
   return `${name}: ${chars.length > 60 ? `${chars.slice(0, 60).join("").trimEnd()}…` : line}`;
 }
+
+export const isSendWord = (text: string) => /^send(\s+(it|this))?\s*[.!]*$/i.test(text.trim());
 
 export class ChatHelper {
   private readonly waiting = new Map<string, Waiting>();
@@ -103,8 +107,36 @@ export class ChatHelper {
         await this.deps.toOwner(`I couldn't draft a reply for ${name} just now. Please answer them yourself.`, label(name, part[part.length - 1].text));
         continue;
       }
-      for (const [n, m] of part.entries()) await this.deps.toOwner(replies[n], label(name, m.text));
+      for (const [n, m] of part.entries()) {
+        const id = await this.deps.toOwner(replies[n], label(name, m.text));
+        if (id) this.store.addDraft(id, { chat: m.chat, text: replies[n], at: Date.now() });
+      }
       console.log(`[helper] ${part.length} draft(s) sent to the owner`);
+    }
+  }
+
+  /**
+   * "send" typed by the owner as a reply to a draft: that draft, word for word,
+   * goes to the person it was written for, once. Gives the answer for the owner.
+   */
+  async sendDraft(repliedTo: string | null): Promise<string> {
+    if (!repliedTo) return "Reply to the draft you want sent, and type: send";
+    const draft = this.store.draft(repliedTo);
+    if (!draft) return "That isn't a draft I can send. Please copy it and send it yourself.";
+    const name = this.store.nameOf(draft.chat);
+    if (draft.sent) return `That one was already sent to ${name}.`;
+    const gap = /\[[^\]\n]{1,60}\]/.exec(draft.text)?.[0];
+    if (gap) return `Not sent: the draft for ${name} still has ${gap} to fill in. Copy it, fill that in and send it yourself.`;
+    this.store.markDraft(repliedTo, true); // before sending, so a second "send" can't send it twice
+    try {
+      const id = await this.deps.toPerson(draft.chat, draft.text);
+      this.ownerWrote({ chat: draft.chat, id: id ?? repliedTo, text: draft.text, at: Date.now() });
+      console.log("[helper] a draft was sent on the owner's word");
+      return `Sent to ${name}.`;
+    } catch (err) {
+      this.store.markDraft(repliedTo, false);
+      console.error("[helper] sending a draft failed:", err instanceof Error ? err.message : err);
+      return `I couldn't send that to ${name}. Check their chat before you try again.`;
     }
   }
 
@@ -143,6 +175,7 @@ export class ChatHelper {
         return [
           `Drafts are ${this.store.paused ? "paused" : "on"}.${skipped.length ? ` Skipping: ${skipped.join(", ")}.` : ""}`,
           "",
+          "Reply to a draft with: send",
           "helper pause",
           "helper resume",
           "helper skip Paul",

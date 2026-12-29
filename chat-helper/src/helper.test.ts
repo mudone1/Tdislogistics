@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { firstGoodAnswer } from "./ai";
 import { buildPrompt, readReplies, type DraftRequest } from "./drafter";
-import { ChatHelper, label } from "./helper";
+import { ChatHelper, isSendWord, label } from "./helper";
 import { Store, isSecret } from "./store";
 import { readHeadlines } from "./trends";
 
@@ -16,10 +16,16 @@ function setup(draft?: (r: DraftRequest) => Promise<string[]>) {
   const store = new Store(null);
   const out: { text: string; label?: string }[] = [];
   const asked: DraftRequest[] = [];
+  const sentTo: { chat: string; text: string }[] = [];
+  const fail = { on: false };
   const helper = new ChatHelper(
     store,
     {
-      toOwner: async (text, l) => void out.push({ text, label: l }),
+      toOwner: async (text, l) => `d${out.push({ text, label: l })}`,
+      toPerson: async (chat, text) => {
+        if (fail.on) throw new Error("bad-request");
+        return `p${sentTo.push({ chat, text })}`;
+      },
       headlines: async () => [],
       draft: draft ?? (async (r) => (asked.push(r), r.fresh.map((t) => `re ${t}`))),
     },
@@ -28,7 +34,7 @@ function setup(draft?: (r: DraftRequest) => Promise<string[]>) {
   store.name(PAUL, "Paul");
   let n = 0;
   const says = (text: string, at = Date.now(), chat = PAUL) => helper.received({ chat, id: `m${n++}`, text, at });
-  return { store, out, asked, helper, says };
+  return { store, out, asked, helper, says, sentTo, fail };
 }
 
 test("each message gets its own labelled draft, from one request", async () => {
@@ -147,4 +153,43 @@ test("labels, headlines and the prompt", () => {
   assert.deepEqual(readHeadlines("<title>Feed</title><item><title>A &amp; B</title></item>"), ["A & B"]);
   const p = buildPrompt({ name: "Paul", earlier: [{ id: "1", me: true, text: "yo", at: 1 }], fresh: ["hi"], slang: [], headlines: [] });
   assert.match(p.user, /ME: yo/);
+});
+
+test('"send" on a draft sends that draft, once, to the person it is for', async () => {
+  const t = setup();
+  const ANN = "55@lid";
+  t.store.name(ANN, "Ann");
+  t.says("hello");
+  t.says("hi", Date.now(), ANN);
+  await wait(80);
+  const id = `d${t.out.findIndex((o) => o.label === "Ann: hi") + 1}`;
+  const both = await Promise.all([t.helper.sendDraft(id), t.helper.sendDraft(id)]);
+  assert.deepEqual(both, ["Sent to Ann.", "That one was already sent to Ann."]);
+  assert.deepEqual(t.sentTo, [{ chat: ANN, text: "re hi" }]);
+  assert.ok(t.store.lines(ANN).some((l) => l.me && l.text === "re hi"));
+});
+
+test('"send" on nothing, on another message, or on a draft with a gap sends nothing', async () => {
+  const t = setup(async () => ["See you at [time]!"]);
+  t.says("when?");
+  await wait(80);
+  assert.match(await t.helper.sendDraft(null), /Reply to the draft/);
+  assert.match(await t.helper.sendDraft("other"), /isn't a draft/);
+  assert.match(await t.helper.sendDraft("d1"), /still has \[time\]/);
+  assert.equal(t.sentTo.length, 0);
+});
+
+test("a draft that failed to go can be tried again", async () => {
+  const t = setup();
+  t.says("hello");
+  await wait(80);
+  t.fail.on = true;
+  assert.match(await t.helper.sendDraft("d1"), /couldn't send/);
+  t.fail.on = false;
+  assert.equal(await t.helper.sendDraft("d1"), "Sent to Paul.");
+});
+
+test("only the word send counts", () => {
+  for (const s of ["send", "Send", "send it", "SEND!"]) assert.ok(isSendWord(s), s);
+  for (const s of ["send money to Paul", "don't send", "sender", "resend"]) assert.ok(!isSendWord(s), s);
 });
