@@ -159,6 +159,9 @@ const sameFlight = (time: string | null | undefined): DeskFlight => ({ departure
 /** "3 pax", "only 3 passengers": answers the bot's question about how many are travelling. */
 const isPaxCount = (text: string) => /^\D{0,20}\d{1,2}\s*(?:pax|passengers?|persons?|people)\b/i.test(text.trim());
 
+/** "all adults": answers the bot's question about whose the ages are (TDIS, 2026-12-29). */
+const isAllAdults = (text: string) => /^[\s"'*]*(?:they(?:'re| are)?\s+)?all\s+(?:are\s+)?adults?[\s"'*.!]*$/i.test(text);
+
 /** The bot asked for the count and got the number alone: "6" is "6 pax" (TDIS, 2026-12-26). */
 const bareCount = (text: string) => /^[\s"'*]*(\d{1,2})[\s"'*.!]*$/.exec(text)?.[1] ?? null;
 
@@ -1487,6 +1490,7 @@ export class BookingDesk {
   /** A message while this request waits for its details, flight or class. replied: it answers the question for sure. */
   private async answerOpen(msg: DeskMessage, open: DeskRequest, replied = false): Promise<boolean> {
     const asksCount = open.stage === "details" && !!open.missing?.some((m) => /\bpax"/.test(m));
+    const asksAges = open.stage === "details" && !!open.missing?.some((m) => /"all adults"/.test(m));
     const alone = asksCount ? bareCount(msg.text) : null;
     const said = alone ? `${Number(alone)} pax` : msg.text.trim();
     if (
@@ -1494,7 +1498,7 @@ export class BookingDesk {
       (!!open.by || msg.senderId === open.senderId || (!!open.customerId && msg.senderId === open.customerId)) &&
       msg.text.trim() &&
       !isChatter(msg.text) &&
-      (replied || looksLikeDetails(msg.text) || (asksCount && isPaxCount(said)))
+      (replied || looksLikeDetails(msg.text) || (asksCount && isPaxCount(said)) || (asksAges && isAllAdults(said)))
     ) {
       // Only a message that fills in something counts: the rest of the chat
       // (staff asking the customer, "copy", times) is left alone, with no

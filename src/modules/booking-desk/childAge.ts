@@ -10,13 +10,14 @@ export interface AgeMark {
 }
 
 const KIND = "child(?:ren)?|chd|chld|kids?|infants?|inf|bab(?:y|ies)|new\\s?-?born";
-const YEARS = "(?:years?|yrs?|y\\s?\\/?\\s?o|y)\\.?";
+// The usual slips too: "8yeas", "8 yers", "8ys" (TDIS, 2026-12-29).
+const YEARS = "(?:years?|yrs?|yeas|yeras?|yaers?|yers?|yesrs?|yeards?|ys|y\\s?\\/?\\s?o|y)\\.?";
 const MONTHS = "(?:months?|mnths?|mths?|mos?)\\.?";
 const AGE = `(?:aged?\\s*[:-]?\\s*)?\\d{1,2}\\s*(?:${YEARS}(?![a-z])(?:\\s*(?:and|&|,)?\\s*\\d{1,2}\\s*${MONTHS}(?![a-z]))?|${MONTHS}(?![a-z]))(?:\\s*-?\\s*old(?![a-z]))?|aged?\\s*[:-]?\\s*\\d{1,2}(?![\\d/.-])`;
 const MARK = `(?:${AGE}|(?:${KIND})(?![a-z]))`;
 const TITLE = "(?:mr|mrs|ms|miss|master|mstr|dr|doctor)(?![a-z])[.*_:]*";
 
-const AFTER = new RegExp(`^((?:[\\s*_.]*${TITLE})?[\\s,;(\\[:*_.–-]*)(${MARK}(?:[\\s,;()\\[:*_–-]*${MARK})*)`, "i");
+const AFTER = new RegExp(`^((?:[\\s*_.]*${TITLE})?[\\s,;(\\[{:*_./|=~–—-]*)(${MARK}(?:[\\s,;()\\[:*_–-]*${MARK})*)`, "i");
 const BEFORE = new RegExp(`(?:^|[^a-z0-9])(${MARK}(?:[\\s,;()\\[:*_–-]*${MARK})*)([\\s)\\]:*_.–-]*(?:${TITLE}\\s*)?[*_\\s]*)$`, "i");
 const BARE_LINE = new RegExp(`^[\\s(*_•.-]*(?:\\d{1,2}[.)]?\\s+)?(${MARK}(?:[\\s,;()\\[:*_–-]*${MARK})*)[\\s):*_.-]*$`, "i");
 
@@ -36,7 +37,8 @@ export const withoutAges = (text: string): string => text.replace(new RegExp(`(^
 /** A name without an age, or "child" or "infant" at either end, where a first and last name are left. */
 export function nameWithoutKind(name: string): string {
   const bare = withoutAges(name).replace(/[\s(,)-]+$/, "").replace(new RegExp(`^(?:${KIND})[\\s:.-]+`, "i"), "").replace(new RegExp(`[\\s(,-]+(?:${KIND})\\)?$`, "i"), "").trim();
-  return bare.split(/\s+/).length >= 2 ? bare : name;
+  if (bare.split(/\s+/).length >= 2) return bare;
+  return withoutAges(name).replace(/[\s(,)-]+$/, "").trim() || name; // "Precious 8yrs" is Precious
 }
 
 /** Where a name stands in the message: as written, else a line with all its words. */
@@ -61,10 +63,27 @@ function findName(text: string, name: string, used: [number, number][]): [number
   return null;
 }
 
+/** The first word of a name nobody else has: "Precious", where only the parent's line has the surname. */
+function findOwnWord(text: string, i: number, people: { name: string }[], used: [number, number][]): [number, number] | null {
+  const wordsOf = (name: string) => name.split(/[^\p{L}'-]+/u).filter((w) => w.length > 2);
+  const others = new Set(people.flatMap((p, k) => (k === i ? [] : wordsOf(p.name).map((w) => w.toLowerCase()))));
+  for (const w of wordsOf(people[i]!.name)) {
+    if (others.has(w.toLowerCase())) continue;
+    for (const m of text.matchAll(new RegExp(`(^|[^\\p{L}\\d@._-])(${w})(?![\\p{L}@_])`, "giu"))) {
+      const at = m.index! + m[1]!.length;
+      if (used.every(([x, y]) => at + w.length <= x || at >= y)) return [at, at + w.length];
+    }
+  }
+  return null;
+}
+
 /** What is written beside each name, in the order given; null for a name with nothing. */
 export function ageMarks(text: string, people: { name: string; title: string | null }[]): (AgeMark | null)[] {
   const spans: ([number, number] | null)[] = [];
   for (const p of people) spans.push(findName(text, p.name, spans.filter((s): s is [number, number] => !!s)));
+  spans.forEach((s, i) => {
+    if (!s) spans[i] = findOwnWord(text, i, people, spans.filter((x): x is [number, number] => !!x));
+  });
   const said: string[][] = people.map(() => []);
   // A married woman or a doctor is never the child: the word belongs to the other name.
   const grown = (i: number) => /^(?:mrs|dr)$/i.test(people[i]!.title ?? "");
@@ -78,8 +97,13 @@ export function ageMarks(text: string, people: { name: string; title: string | n
       // "A Obi, child Master B Obi": beside B, with a comma between it and A.
       const rest = text.slice(s[1] + after[0].length, next?.s[0] ?? s[1]);
       const sameLine = !!next && next.s[0] <= eol;
-      const nearerNext = sameLine && !/[,;/|&+]|\band\b/i.test(rest) && (/[,;]/.test(after[1]!) || grown(i));
+      const nearerNext = sameLine && !/[,;/|&+]|\band\b/i.test(rest) && (/[,;/|]/.test(after[1]!) || grown(i));
       if (!nearerNext) said[i]!.push(after[2]!);
+    } else if (!grown(i)) {
+      // "Miss Ada Obi (8)", "Master Sani Obi 6": a number alone, ending the line.
+      const bare = /^[\s,;(\[{:*_./|=~–—-]+(\d{1,2})[\s)\]}*_.,-]*$/.exec(text.slice(s[1], Math.min(eol, next?.s[0] ?? eol)));
+      const young = /^(?:miss|master|mstr)$/i.test(people[i]!.title ?? "") || /[([{]\s*\d/.test(bare?.[0] ?? "");
+      if (bare && young && Number(bare[1]) >= 1 && Number(bare[1]) <= 11) said[i]!.push(`${bare[1]} years`);
     }
     const prev = order[k - 1];
     const bol = text.lastIndexOf("\n", s[0] - 1) + 1;
@@ -109,16 +133,37 @@ export function ageMarks(text: string, people: { name: string; title: string | n
       if (heading) for (const i of l.people) if (!grown(i)) said[i]!.push(heading);
       above = l.people;
     } else if (l.mark && isKindLine(l) && headings) heading = l.mark;
-    else if (l.mark && above.length === 1) said[above[0]!]!.push(l.mark);
+    else if (l.mark && above.length === 1 && [...l.mark.matchAll(new RegExp(`\\d\\s*${YEARS}(?![a-z])`, "gi"))].length < 2) said[above[0]!]!.push(l.mark);
     else if (!l.blank && !l.mark) heading = null;
     if (l.adults) heading = null;
   }
 
-  return said.map((s, i) => {
+  const marks = said.map((s, i) => {
     if (!s.length) return null;
     const m = readMark(s.join(" "));
     return grown(i) && m.months === null ? null : m;
   });
+  // The names sent again, now with the ages: the later list is read for whoever has none yet.
+  const end = Math.max(0, ...spans.map((s) => s?.[1] ?? 0));
+  const left = people.map((_, i) => i).filter((i) => !marks[i]);
+  if (!end || !left.length || !left.some((i) => findName(text.slice(end), people[i]!.name, []))) return marks;
+  const later = ageMarks(text.slice(end), people);
+  return marks.map((m, i) => m ?? later[i]!);
+}
+
+/**
+ * Ages of children written in the message that no passenger got (TDIS,
+ * 2026-12-29: 8, 6 and 6 years, and all four were held as adults): asked about
+ * before anything is booked. null when every one has its child or infant.
+ */
+export function ageGap(text: string, passengers: { firstName: string; lastName: string; type?: string }[]): string | null {
+  if (!passengers.length || /\ball\s+(?:are\s+)?adults?\b/i.test(text)) return null;
+  const ages = [...text.matchAll(new RegExp(`(?:^|[^a-z0-9/.:-])(${AGE})`, "gi"))].map((m) => m[1]!.trim()).filter((a) => (readMark(a).months ?? 999) < 144);
+  const young = passengers.filter((p) => p.type === "CHILD" || p.type === "INFANT").length;
+  // Names sent again with their ages: each age is in the message twice.
+  const again = passengers.some((p) => /\p{L}/u.test(p.firstName[0] ?? "") && [...text.matchAll(new RegExp(`(?<![\\p{L}\\d@._-])${p.firstName.split(/[^\p{L}]+/u)[0]}(?![\\p{L}\\d@._])`, "giu"))].length > 1);
+  if ((again ? Math.ceil(ages.length / 2) : ages.length) <= young) return null;
+  return `whose ages these are (${ages.join(", ")}): I read ${passengers.length} passengers (${passengers.map((p) => `${p.firstName} ${p.lastName}`.trim()).join(", ")}) and ${young ? `only ${young} as a child or infant` : "all as adults"}. Send all the names again, one on each line with the age after the name, or reply "all adults"`;
 }
 
 const iso = (d: Date) => d.toISOString().slice(0, 10);

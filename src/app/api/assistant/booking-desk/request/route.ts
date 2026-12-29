@@ -2,6 +2,7 @@ import { callSearch, AIRLINE_TIMEOUT_MS } from "@/modules/travel-assistant/searc
 import { fillContactDefaults, fillLoneBirthDate, futureFareClass, matchFlightTime, mergeBookingRequest, missingDetails, readBookingRequest, to12h, type BookingRequest } from "@/modules/booking-desk/bookingRequest";
 import { readCabinRequests } from "@/modules/booking-desk/cabinSplit";
 import { readLegRequests } from "@/modules/booking-desk/legSplit";
+import { ageGap } from "@/modules/booking-desk/childAge";
 import { passengerGap } from "@/modules/booking-desk/passengerCheck";
 import { bookingDeskAuthorized, unauthorized } from "@/modules/booking-desk/internalAuth";
 import { OVERLAND_AIRPORTS } from "@/modules/travel-assistant/search/overland/overlandSite";
@@ -114,7 +115,8 @@ async function readRequest(req: Request): Promise<Response> {
       const missing = [...new Set(requests.flatMap((r) => missingDetails(r)))];
       // Each person once: a journey's passengers are on every journey.
       const everyone = [...new Map(requests.flatMap((r) => r.passengers).map((p) => [`${p.firstName} ${p.lastName}`.toLowerCase(), p])).values()];
-      const gap = passengerGap([split.text, split.changes, split.answers].filter(Boolean).join("\n"), everyone);
+      const words = [split.text, split.changes, split.answers].filter(Boolean).join("\n");
+      const gap = passengerGap(words, everyone) ?? ageGap(words, everyone);
       if (gap) missing.push(gap);
       if (missing.length > 0) return Response.json({ status: "missing", missing, request: { ...requests[0], passengers: requests.flatMap((r) => r.passengers) } });
       return Response.json({ status: "split", requests });
@@ -137,7 +139,7 @@ async function readRequest(req: Request): Promise<Response> {
   const request = fillLoneBirthDate(fillContactDefaults(read, typeof contactDefaults === "string" ? contactDefaults : null), `${text ?? ""}\n${changes ?? ""}`);
   const missing = missingDetails(request);
   // Someone in the message who wasn't read: asked about, never booked without them (TDIS, 2026-12-25).
-  const gap = namesFrom === null ? null : passengerGap(namesFrom, request.passengers);
+  const gap = namesFrom === null ? null : (passengerGap(namesFrom, request.passengers) ?? ageGap(namesFrom, request.passengers));
   if (gap) missing.push(gap);
   if (missing.length > 0) return Response.json({ status: "missing", missing, request });
   const airline = request.airline!;

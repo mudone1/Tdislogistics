@@ -41,6 +41,18 @@ describe("fewer passengers read than the message has (TDIS, 2026-12-25)", () => 
     expect(s.api.book).toHaveBeenCalledTimes(1);
   });
 
+  it('ages nobody got: "all adults" answers it, and only then', async () => {
+    const s = setup([missing('whose ages these are (8yrs): I read 3 passengers and all as adults. Send all the names again, or reply "all adults"'), ready]);
+    await s.say("B United BNI ABV 3 Jan 12pm Mr A B");
+    expect(s.api.book).not.toHaveBeenCalled();
+    expect(await s.say("All adults")).toBe(true);
+    expect(s.api.read.mock.calls[1]![0]).toMatch(/\nAll adults$/);
+    expect(s.api.book).toHaveBeenCalledTimes(1);
+    const other = setup([missing("phone number")]);
+    await other.say("B United BNI ABV 3 Jan 12pm Mr A B");
+    expect(await other.say("all adults")).toBe(false);
+  });
+
   it('the number alone answers it too, tagged or not', async () => {
     for (const text of ["3", "*3*"]) {
       const s = setup([missing(GAP), ready]);

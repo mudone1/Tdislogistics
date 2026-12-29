@@ -5,7 +5,7 @@ jest.mock("@/lib/prisma", () => ({ prisma: {} }));
 
 import { jsonCompletion } from "@/modules/travel-assistant/ai/llmClient";
 import { ageOn, readBookingRequest } from "../bookingRequest";
-import { ageMarks, birthDateFor, nameWithoutKind, withoutAges } from "../childAge";
+import { ageGap, ageMarks, birthDateFor, nameWithoutKind, withoutAges } from "../childAge";
 import { passengerGap } from "../passengerCheck";
 
 const ai = jsonCompletion as unknown as jest.Mock<(...args: unknown[]) => Promise<string>>;
@@ -123,5 +123,30 @@ describe("a whole request with a child", () => {
     ai.mockRejectedValueOnce(new Error("down"));
     const r = await readBookingRequest("United ABV-LOS 20/06/27\nMrs Aisha Bello\nMiss Amina Bello child\nMaster Sani Bello 8 months\n08031234567 a@b.com");
     expect(r.passengers.map((p) => [p.firstName, p.lastName, p.type])).toEqual([["Aisha", "Bello", undefined], ["Amina", "Bello", "CHILD"], ["Sani", "Bello", "INFANT"]]);
+  });
+});
+
+describe("ages missed on a family of four (TDIS, 2026-12-29)", () => {
+  const names = ["Mrs Ada Obi", "Miss Amina Obi", "Mr Sani Obi"];
+  it.each(["/ 8 years", "= 8yrs", "— 8 years", "{8yrs}", "8yeas", "8 yers", "8ys", "(8)"])("reads %s", (age) => {
+    expect(marks(`B Air Peace ABV-PHC 11 Jan 10:10am\nMrs Ada Obi\nMiss Amina Obi ${age}\nMr Sani Obi ${age}\n08031234567`, names)).toEqual(["-", 96, 96]);
+  });
+  it("a number alone is an age only for Miss or Master", () => {
+    expect(marks("Mrs Ada Obi\nMiss Amina Obi 8\nMr Sani Obi 2", names)).toEqual(["-", 96, "-"]);
+  });
+  it("the surname is only on the parent's line", () => {
+    expect(marks("Mrs Ada Obi\nMiss Amina 8yrs\nMaster Sani 6yrs", names)).toEqual(["-", 96, 72]);
+    expect(nameWithoutKind("Amina 8yrs")).toBe("Amina");
+  });
+  it("asks when an age belongs to nobody, and only then", () => {
+    const p = (firstName: string, type?: string) => ({ firstName, lastName: "Obi", type });
+    const text = "Mrs Ada Obi\nAmina Obi\nSani Obi\n8yrs 6yrs";
+    expect(ageGap(text, [p("Ada"), p("Amina"), p("Sani")])).toContain("8yrs, 6yrs");
+    expect(ageGap(text, [p("Ada"), p("Amina", "CHILD"), p("Sani", "CHILD")])).toBeNull();
+    const again = `${text}\nMrs Ada Obi\nMiss Amina Obi 8yrs\nMaster Sani Obi 6yrs`;
+    expect(marks(again, ["Mrs Ada Obi", "Miss Amina Obi", "Master Sani Obi"])).toEqual(["-", 96, 72]);
+    expect(ageGap(again, [p("Ada"), p("Amina", "CHILD"), p("Sani", "CHILD")])).toBeNull();
+    expect(ageGap(`${text}\nall adults`, [p("Ada"), p("Amina"), p("Sani")])).toBeNull();
+    expect(ageGap("Ada Obi 35 years, ABV-LOS 2 Jan 7:30am, 08031234567", [p("Ada")])).toBeNull();
   });
 });
