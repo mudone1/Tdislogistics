@@ -43,7 +43,7 @@ describe("aviation news", () => {
     expect(withAccidents([...picked, { ...both, meaning: "ai" }], all, []).map((p) => p.meaning)).toEqual(["ai", "m"]);
     // Sent yesterday under the airline's name: Owerri is the same accident.
     expect(withAccidents(picked, all, ["XEJet plane crash kills four"])).toEqual(picked);
-    expect(withAccidents([], [story("Plane crashes in Kano")], ["XEJet plane crash kills four"])).toHaveLength(1);
+    expect(withAccidents([], [story("Plane crashes in Kano"), { ...story("Four hurt as aircraft crashes in Kano"), source: "Q" }], ["XEJet plane crash kills four"])).toHaveLength(1);
     const five = Array.from({ length: 5 }, (_, i) => ({ ...story(`News ${i}`), meaning: "m" }));
     expect(withAccidents(five, all, [])).toHaveLength(5);
   });
@@ -61,5 +61,17 @@ describe("aviation news", () => {
     expect(urgentStories(all, [], NOW)).toEqual([crash, follow, strike]);
     expect(urgentStories(all, ["XEJet plane crash kills four"], NOW)).toEqual([strike]);
     expect(urgentStories(all, [], NOW + 2 * 86_400_000)).toEqual([]);
+  });
+  it("one paper with the wrong place is not a second crash; two papers are", () => {
+    const by = (source: string, title: string): NewsStory => ({ ...story(title), source, url: "https://" + source + ".example/x" });
+    const wrong = by("a", "Four crew members killed in a plane crash near Lagos Nigeria");
+    const owerri = [by("b", "XEJet plane crashes near Owerri airport"), by("c", "Owerri plane crash: FAAN gives figures")];
+    const told = ["FAAN discloses number of people killed in Owerri plane crash"];
+    expect(urgentStories([wrong, ...owerri], told, NOW)).toEqual([]);
+    expect(withAccidents([{ ...wrong, meaning: "ai" }], [wrong, ...owerri], told)).toEqual([]);
+    expect(withAccidents([], [wrong, ...owerri], []).map((p) => p.source)).toEqual(["b"]);
+    const lagos = [wrong, by("d", "Aircraft crashes in Lagos")];
+    expect(urgentStories([...lagos, ...owerri], told, NOW)).toEqual(lagos);
+    expect(urgentStories([wrong], [], NOW)).toEqual([wrong]); // the first report of any crash goes out at once
   });
 });

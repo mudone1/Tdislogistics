@@ -124,8 +124,29 @@ function toldNames(told: string[], stories: NewsStory[]): Set<string> {
   return known;
 }
 
+/**
+ * One paper alone placing a crash somewhere else is that paper's mistake, not
+ * a second crash (TDIS, 2026-12-29: the Owerri crash went out again because
+ * one headline said "near Lagos"). A real second one is soon in two papers.
+ */
+function withoutStrays(stories: NewsStory[], seen: string[]): NewsStory[] {
+  const accidents = stories.filter((s) => isAccident(s.title)).map((s) => ({ s, names: namesIn(s.title) }));
+  const known = toldNames(seen, stories);
+  const told = seen.some(isAccident);
+  const papers = (names: string[]) => new Set(accidents.filter((a) => a.names.some((n) => names.includes(n))).map((a) => a.s.source)).size;
+  const strays = new Set(
+    accidents
+      .filter(({ names }) => names.length > 0 && !names.some((n) => known.has(n)) && papers(names) < 2)
+      .filter(({ names }) => told || accidents.some((o) => !o.names.some((n) => names.includes(n)) && papers(o.names) >= 2))
+      .map((a) => a.s)
+  );
+  return stories.filter((s) => !strays.has(s));
+}
+
 /** Accidents first; one the AI left out is added, unless it was already sent. */
-export function withAccidents(picks: PickedStory[], stories: NewsStory[], seen: string[]): PickedStory[] {
+export function withAccidents(chosen: PickedStory[], all: NewsStory[], seen: string[]): PickedStory[] {
+  const stories = withoutStrays(all, seen);
+  const picks = chosen.filter((p) => !isAccident(p.title) || stories.some((s) => s.url === p.url));
   const added: PickedStory[] = [];
   // The paper's own link before Google's; the list is newest first already.
   for (const a of stories.filter((s) => isAccident(s.title)).sort((x, y) => Number(isGoogle(x)) - Number(isGoogle(y)))) {
@@ -146,7 +167,7 @@ const ALERT_AGE_MS = 24 * 60 * 60_000;
 export function urgentStories(stories: NewsStory[], seen: string[], now = Date.now()): NewsStory[] {
   const known = toldNames(seen, stories);
   const accidentTold = seen.some(isAccident);
-  return stories.filter((s) => {
+  return withoutStrays(stories, seen).filter((s) => {
     if (now - Date.parse(s.publishedAt) > ALERT_AGE_MS || !MAY_BE_URGENT.test(s.title)) return false;
     if (!isAccident(s.title) && !/crash|victim|survivor/i.test(s.title)) return true;
     const names = namesIn(s.title);
