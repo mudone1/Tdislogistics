@@ -35,7 +35,29 @@ export class LoginInUse extends Error {
   }
 }
 
+/**
+ * The portal neither opened nor refused the sign-in in the time given. Not
+ * the password: another login can work seconds later (Air Peace, TDIS,
+ * 2026-12-29).
+ */
+export class SignInUnanswered extends StaffSignInNeeded {
+  constructor(name: string, waitedMs: number) {
+    super("sign-in", `${name}'s site didn't answer the sign-in within ${Math.round(waitedMs / 1000)} seconds.`);
+    this.name = "SignInUnanswered";
+  }
+}
+
+const UNANSWERED_MS = 30 * 60_000;
+const unanswered = new Map<string, number>();
+
+/** This login's sign-in got no answer in the last half hour: another is tried before it. */
+export function recentlyUnanswered(airline: CraneAirline, username: string, now = Date.now()): boolean {
+  return now - (unanswered.get(loginKey(airline, username)) ?? -Infinity) < UNANSWERED_MS;
+}
+
 export interface SignInOptions {
+  /** How long to wait for the signed-in pages; 60 seconds when left out. */
+  waitMs?: number;
   /** A quote on a login of someone who may be at work: Cancel to "an active session exists" (LoginInUse). */
   leaveOthers?: boolean;
   borrower?: Borrower;
@@ -86,7 +108,7 @@ export async function craneSignIn(context: BrowserContext, airline: CraneAirline
   };
   context.on("page", onPage);
   try {
-    return await submitSignIn(context, airline, page, name, login, said, () => inUse);
+    return await submitSignIn(context, airline, page, name, login, said, () => inUse, options.waitMs);
   } finally {
     // Off every window, the signed-in one too: left on, it pressed Cancel on the
     // reschedule's "Are you sure You want to change selected flight ?" (2026-12-22).
@@ -111,7 +133,18 @@ export function windowsToWatch<P extends { isClosed(): boolean }>(all: P[], sign
   return [...all.filter((p) => p !== signInPage).reverse(), signInPage].filter((p) => !p.isClosed());
 }
 
-async function submitSignIn(context: BrowserContext, airline: CraneAirline, page: Page, name: string, login: CraneLogin, said: string[], inUse: () => boolean): Promise<Page> {
+/** What the windows showed when the sign-in got no answer, without the login or the address's session. */
+async function logWindows(context: BrowserContext, airline: CraneAirline, login: CraneLogin): Promise<void> {
+  for (const p of context.pages()) {
+    const url = p.url().replace(/[?;#].*$/, "");
+    const title = await p.title().catch(() => "");
+    const text = await p.locator("body").innerText({ timeout: 2000 }).catch(() => "(page not read)");
+    const shown = text.replace(/\s+/g, " ").slice(0, 200).split(login.password).join("***").replace(new RegExp(login.username.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi"), "***");
+    console.warn(`[${CRANE_PORTALS[airline].configModule}-signin] no answer; window ${url} "${title}": ${shown}`);
+  }
+}
+
+async function submitSignIn(context: BrowserContext, airline: CraneAirline, page: Page, name: string, login: CraneLogin, said: string[], inUse: () => boolean, waitMs = SIGN_IN_WAIT_MS): Promise<Page> {
   await page.locator("#USERNAME").fill(login.username);
   await page.locator("#PASSWORD").fill(login.password);
   await page.locator(".login_button, button:has-text('Login'), input[type=submit][value='Login']").first().click();
@@ -121,13 +154,16 @@ async function submitSignIn(context: BrowserContext, airline: CraneAirline, page
   // opened within 15s was watched, for 30s. Now every window of the sign-in
   // is checked on each pass, a late one included, for up to 60s; a password
   // refusal in a pop-up ends the wait at once.
-  const deadline = Date.now() + SIGN_IN_WAIT_MS;
+  const deadline = Date.now() + waitMs;
   while (Date.now() < deadline) {
     if (inUse()) throw new LoginInUse(name);
     if (said.some((m) => isPasswordRefusal(m))) break;
     for (const p of windowsToWatch(context.pages(), page)) {
       const kind = await readPortalPage(p);
-      if (kind === "signed-in") return p;
+      if (kind === "signed-in") {
+        unanswered.delete(loginKey(airline, login.username));
+        return p;
+      }
       if (kind === "security-check") throw new StaffSignInNeeded("security-check", `${name} showed a security check after the sign-in, so I stopped.`);
     }
     await new Promise((r) => setTimeout(r, 1_000)); // the sign-in page may have closed
@@ -141,6 +177,11 @@ async function submitSignIn(context: BrowserContext, airline: CraneAirline, page
       await markRefusedLogin(airline, login.username, words).catch((err) => console.warn(`[crane-signin] couldn't save the refused login: ${err}`));
     }
     throw new PasswordRefused(`${refusedText(name)} The page says: "${words}"`);
+  }
+  if (!words) {
+    unanswered.set(loginKey(airline, login.username), Date.now());
+    await logWindows(context, airline, login);
+    throw new SignInUnanswered(name, waitMs);
   }
   throw new StaffSignInNeeded("sign-in", `${name} didn't accept the saved login${words ? `. The page says: "${words}"` : ""}.`);
 }

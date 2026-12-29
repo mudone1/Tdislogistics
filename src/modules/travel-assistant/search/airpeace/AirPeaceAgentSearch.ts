@@ -6,7 +6,7 @@ import { StaffSignInNeeded } from "../../booking/airpeace/savedSession";
 import { clearSignInAlert, raiseSignInAlert, refreshSignIn, signInAlert, storeSignIn, storedSignIn, type SignInAlert } from "../../booking/airpeace/sessionStore";
 import { CRANE_PORTALS, craneBrowserChannel, type CraneAirline } from "../../booking/crane/cranePortals";
 import { firstOpenFare, type ClassRow } from "../../booking/crane/craneFares";
-import { craneSignIn, LoginInUse, type CraneLogin } from "../../booking/crane/craneSignIn";
+import { craneSignIn, LoginInUse, recentlyUnanswered, type CraneLogin } from "../../booking/crane/craneSignIn";
 import { isLoginBusy, whileBusy } from "../../booking/airpeace/busyLogins";
 import { withBrowserSlot } from "../browserSlots";
 import { oneBrowser, warm } from "../sharedBrowser";
@@ -199,7 +199,8 @@ async function searchPortal(
   query: FlightSearchQuery,
   cabins: Cabin[],
   finalFare: (fare: number) => number,
-  loginFor: LoginSource
+  loginFor: LoginSource,
+  freeLogins?: FreeLoginSource
 ): Promise<FlightSearchResult> {
   const savedSignIn = () => storedSignIn(airline).catch((err) => {
     if (err instanceof StaffSignInNeeded) return null;
@@ -213,7 +214,8 @@ async function searchPortal(
         const saved = await savedSignIn();
         // This search shares the saved session: a free change waiting on it is let go.
         if (saved) await releaseLogin(loginKey(airline, saved.username ?? ""));
-        const context: BrowserContext = await (await browser()).newContext({ ...(saved ? { storageState: saved.state } : {}), viewport: { width: 1400, height: 1000 } });
+        const open = async (state?: SavedState) => (await browser()).newContext({ ...(state ? { storageState: state } : {}), viewport: { width: 1400, height: 1000 } });
+        let context: BrowserContext = await open(saved?.state);
         try {
           let byCabin: { cabin: Cabin; flights: AirPeaceFlight[] }[];
           try {
@@ -224,10 +226,14 @@ async function searchPortal(
             if (!(err instanceof StaffSignInNeeded) || err.reason === "security-check") throw err;
             const login = await loginFor(airline);
             if (!login) throw err;
-            console.log(`[${tag}] signing in with a saved login (${err.reason})`);
-            const page = await craneSignIn(context, airline, login);
+            const { page, username } = await signInWithAny(airline, login, freeLogins, async (next, options) => {
+              console.log(`[${tag}] signing in with a saved login (${err.reason})`);
+              await context.close().catch(() => {}); // each login starts clean
+              context = await open();
+              return craneSignIn(context, airline, next, options);
+            });
             byCabin = await searchCabins(page, airline, query, cabins);
-            await storeSignIn(await context.storageState(), airline, login.username);
+            await storeSignIn(await context.storageState(), airline, username);
             lastRefresh.set(airline, Date.now());
           }
           if (Date.now() - (lastRefresh.get(airline) ?? 0) > REFRESH_MS) {
@@ -340,11 +346,52 @@ function searchOnLogin(airline: CraneAirline, query: FlightSearchQuery, cabins: 
   );
 }
 
+// ---- A booking's search when a login doesn't work (TDIS, 2026-12-29) ----
+
+const NEXT_LOGIN_WAIT_MS = 25_000; // a working login is in within 10 seconds
+const LAST_LOGIN_WAIT_MS = 45_000;
+
+/**
+ * Signs in with `first`, and with up to two free logins after it when the
+ * portal gives no answer or refuses the password. Only one login was tried:
+ * when Air Peace left it hanging, every booking failed while others worked.
+ * One that got no answer lately goes last. Someone at work isn't signed out
+ * for this (leaveOthers), nor a login in use by a booking.
+ */
+export async function signInWithAny<P>(
+  airline: CraneAirline,
+  first: CraneLogin,
+  freeLogins: FreeLoginSource | undefined,
+  signIn: (login: CraneLogin, options: { waitMs?: number; leaveOthers?: boolean }) => Promise<P>
+): Promise<{ page: P; username: string }> {
+  const tag = `${CRANE_PORTALS[airline].configModule}-agent`;
+  const same = (a: string, b: string) => a.trim().toUpperCase() === b.trim().toUpperCase();
+  const free = freeLogins ? await freeLogins(airline).catch(() => []) : [];
+  const others = free.filter((l) => !same(l.username, first.username) && !isLoginBusy(airline, l.username)).map((l) => ({ login: l as CraneLogin, leaveOthers: !l.off }));
+  const all = [{ login: first, leaveOthers: false }, ...others];
+  const late = (l: CraneLogin) => Number(recentlyUnanswered(airline, l.username));
+  const line = all.sort((a, b) => late(a.login) - late(b.login)).slice(0, MAX_LOGIN_TRIES);
+  let problem: unknown;
+  for (const [i, { login, leaveOthers }] of line.entries()) {
+    const last = i === line.length - 1;
+    try {
+      return { page: await signIn(login, { ...(line.length > 1 ? { waitMs: last ? LAST_LOGIN_WAIT_MS : NEXT_LOGIN_WAIT_MS } : {}), leaveOthers }), username: login.username };
+    } catch (err) {
+      const inUse = err instanceof LoginInUse;
+      if (!inUse && !(err instanceof StaffSignInNeeded && err.reason !== "security-check")) throw err;
+      if (!inUse || !problem) problem = err;
+      if (!last) console.log(`[${tag}] a login couldn't be used (${(err as Error).name}), trying the next`);
+    }
+  }
+  throw problem;
+}
+
 const BOOKING_SEARCH_WAIT_MS = 100_000;
 
-type Portal = (airline: CraneAirline, query: FlightSearchQuery, cabins: Cabin[], finalFare: (fare: number) => number, loginFor: LoginSource) => Promise<FlightSearchResult>;
+type Portal = (airline: CraneAirline, query: FlightSearchQuery, cabins: Cabin[], finalFare: (fare: number) => number, loginFor: LoginSource, freeLogins?: FreeLoginSource) => Promise<FlightSearchResult>;
 
 export const ALERT_RETRY_MS = 15 * 60_000;
+export const UNANSWERED_RETRY_MS = 3 * 60_000; // the site didn't answer: it may the next minute
 const lastAlertTry = new Map<CraneAirline, number>();
 
 /**
@@ -359,7 +406,7 @@ export function alertStillBlocks(alert: SignInAlert, now: number, lastTry?: numb
   if (/security check/i.test(alert.reason)) return true;
   const since = Date.parse(alert.since);
   if (Number.isNaN(since)) return true;
-  return now - Math.max(since, lastTry ?? 0) < ALERT_RETRY_MS;
+  return now - Math.max(since, lastTry ?? 0) < (/didn't answer the sign-in/i.test(alert.reason) ? UNANSWERED_RETRY_MS : ALERT_RETRY_MS);
 }
 
 /** The airline's agent portal first; FlyBro when the portal can't be used or finds nothing. */
@@ -369,7 +416,7 @@ export function craneAgentFirst(
   finalFare: (portalFare: number, query: FlightSearchQuery) => number,
   loginFor: LoginSource = async () => null,
   portal: Portal = searchPortal,
-  freeLogins?: FreeLoginSource // purpose "portal" only
+  freeLogins?: FreeLoginSource // for "portal", and for a booking when the usual login doesn't work
 ): (query: FlightSearchQuery) => Promise<FlightSearchResult> {
   const tag = `${CRANE_PORTALS[airline].configModule}-agent`;
   return async (query) => {
@@ -403,7 +450,7 @@ export function craneAgentFirst(
     let portalProblem: string | null = null; // why the portal couldn't be searched
     try {
       const fare = (f: number) => finalFare(f, query);
-      const inLine = () => portal(airline, query, cabins, fare, loginFor);
+      const inLine = () => portal(airline, query, cabins, fare, loginFor, freeLogins);
       const result = query.purpose === "portal" && freeLogins
         ? await onFreeLogin(airline, await freeLogins(airline), (login) => searchOnLogin(airline, query, cabins, fare, login), inLine)
         : await inLine();
