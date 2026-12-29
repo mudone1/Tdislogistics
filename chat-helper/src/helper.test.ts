@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { firstGoodAnswer } from "./ai";
-import { buildPrompt, readReplies, type DraftRequest } from "./drafter";
+import { ago, buildPrompt, readReplies, type DraftRequest } from "./drafter";
 import { ChatHelper, isSendWord, label } from "./helper";
 import { Store, isSecret } from "./store";
 import { readHeadlines } from "./trends";
@@ -152,7 +152,7 @@ test("labels, headlines and the prompt", () => {
   assert.ok(label("Paul", "x".repeat(200)).length < 70);
   assert.deepEqual(readHeadlines("<title>Feed</title><item><title>A &amp; B</title></item>"), ["A & B"]);
   const p = buildPrompt({ name: "Paul", earlier: [{ id: "1", me: true, text: "yo", at: 1 }], fresh: ["hi"], slang: [], headlines: [] });
-  assert.match(p.user, /ME: yo/);
+  assert.match(p.user, /ME \(\d+ days ago\): yo/);
 });
 
 test('"send" on a draft sends that draft, once, to the person it is for', async () => {
@@ -192,4 +192,17 @@ test("a draft that failed to go can be tried again", async () => {
 test("only the word send counts", () => {
   for (const s of ["send", "Send", "send it", "SEND!"]) assert.ok(isSendWord(s), s);
   for (const s of ["send money to Paul", "don't send", "sender", "resend"]) assert.ok(!isSendWord(s), s);
+});
+
+test("a greeting is drafted without news or slang beside it; a real message has them", () => {
+  const ask = (fresh: string[]) => buildPrompt({ name: "Paul", earlier: [], fresh, slang: ["sapa = being broke"], headlines: ["Big match tonight"] }).user;
+  assert.doesNotMatch(ask(["how far"]), /sapa|Big match/);
+  assert.match(ask(["did you watch that big match yesterday night?"]), /sapa[\s\S]*Big match/);
+});
+
+test("the AI is told how old each line is", () => {
+  const now = Date.now();
+  assert.equal(ago(now - 5 * 60_000, now), "5 min ago");
+  assert.equal(ago(now - 3 * 3600_000, now), "3 h ago");
+  assert.equal(ago(now - 5 * 86400_000, now), "5 days ago");
 });

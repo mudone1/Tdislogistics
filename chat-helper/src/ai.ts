@@ -7,7 +7,7 @@ export interface Prompt {
 export type Ask = (prompt: Prompt) => Promise<string>;
 
 const TIMEOUT_MS = 25_000;
-const TEMPERATURE = 0.8;
+const TEMPERATURE = 0.6;
 
 async function post(url: string, headers: Record<string, string>, body: unknown): Promise<unknown> {
   const res = await fetch(url, {
