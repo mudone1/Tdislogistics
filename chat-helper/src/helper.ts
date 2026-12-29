@@ -104,6 +104,7 @@ export class ChatHelper {
         continue;
       }
       for (const [n, m] of part.entries()) await this.deps.toOwner(replies[n], label(name, m.text));
+      console.log(`[helper] ${part.length} draft(s) sent to the owner`);
     }
   }
 

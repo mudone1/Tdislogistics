@@ -45,6 +45,9 @@ for (const signal of ["SIGTERM", "SIGINT"] as const) {
   });
 }
 
+// The WhatsApp library makes requests nothing waits on; one refused must not stop the service.
+process.on("unhandledRejection", (err) => console.error("[chat-helper] unhandled:", err instanceof Error ? err.message : "unknown error"));
+
 connect().catch((err) => {
   console.error("[chat-helper] could not start WhatsApp:", err instanceof Error ? err.message : err);
   process.exit(1);

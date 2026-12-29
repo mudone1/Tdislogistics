@@ -10,7 +10,7 @@
     "test": "node --import tsx --test src/*.test.ts"
   },
   "dependencies": {
-    "@whiskeysockets/baileys": "6.7.23",
+    "@whiskeysockets/baileys": "7.3.1",
     "dotenv": "^16.4.7",
     "express": "^4.21.2",
     "pino": "^9.5.0",

@@ -8,7 +8,6 @@ import makeWASocket, {
   jidNormalizedUser,
   normalizeMessageContent,
   useMultiFileAuthState,
-  type CacheStore,
   type WAMessage,
   type proto,
 } from "@whiskeysockets/baileys";
@@ -16,6 +15,7 @@ import P from "pino";
 import { providers } from "./ai";
 import { draftReplies } from "./drafter";
 import { ChatHelper } from "./helper";
+import { idPair, isOwnChat, ownChatId } from "./ids";
 import { Store } from "./store";
 import { todaysHeadlines } from "./trends";
 
@@ -46,18 +46,13 @@ function remember(id: string, message: proto.IMessage): void {
 const isPrivate = (jid: string) => /@(s\.whatsapp\.net|lid)$/.test(jid);
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-function isOwnChat(sock: Socket, jid: string): boolean {
-  const own = [sock.user?.id, sock.user?.lid].filter((j): j is string => !!j).map((j) => jidNormalizedUser(j));
-  return own.includes(jidNormalizedUser(jid));
-}
-
 /** The only send in this service. It takes no recipient: it is always the owner. */
 async function toOwner(text: string, label?: string): Promise<void> {
   for (let tries = 0; status !== "open" || !live?.user; tries++) {
     if (tries >= 60) throw new Error("WhatsApp is not connected");
     await sleep(2_000);
   }
-  const me = jidNormalizedUser(live.user.id);
+  const me = ownChatId(live.user);
   // The label is shown as the quoted line above the draft, so copying the
   // message copies only the draft.
   const quoted = label
@@ -81,19 +76,28 @@ const timeOf = (m: WAMessage) => Number(m.messageTimestamp ?? 0) * 1000 || Date.
 function onMessage(sock: Socket, m: WAMessage): void {
   const jid = m.key.remoteJid;
   const id = m.key.id;
-  if (!jid || !id || !m.message || !isPrivate(jid) || sent.has(id)) return;
+  if (!jid || !id || !isPrivate(jid) || sent.has(id)) return;
+  if (!m.message) {
+    console.warn("[whatsapp] a private message could not be opened; WhatsApp was asked to send it again");
+    return;
+  }
   const chat = jidNormalizedUser(jid);
   const text = textOf(m.message);
 
-  if (isOwnChat(sock, jid)) {
+  const alt = m.key.remoteJidAlt;
+  if (isOwnChat(sock.user ?? {}, OWNER, jid, m.key.fromMe ? null : alt)) {
     const answer = m.key.fromMe && text && Date.now() - timeOf(m) < 10 * 60_000 ? helper.command(text) : null;
-    if (answer) toOwner(answer).catch((err) => console.error("[whatsapp] command answer failed:", err instanceof Error ? err.message : err));
+    if (answer) {
+      toOwner(answer)
+        .then(() => console.log("[own chat] command answered"))
+        .catch((err) => console.error("[own chat] command answer failed:", err instanceof Error ? err.message : err));
+    }
     return;
   }
 
   if (!m.key.fromMe) {
-    const phone = (m.key as { senderPn?: string }).senderPn;
-    if (phone && chat.endsWith("@lid")) store.link(chat, jidNormalizedUser(phone));
+    const pair = idPair(jid, alt);
+    if (pair) store.link(pair.lid, pair.phone);
     if (m.pushName) store.name(chat, m.pushName, true);
   }
   // A voice note or picture sent by the owner is still an answer.
@@ -107,21 +111,16 @@ function onMessage(sock: Socket, m: WAMessage): void {
   if (text) helper.received({ chat, id, text, at: timeOf(m) });
 }
 
-function nameContacts(contacts: { id?: string; name?: string; notify?: string; lid?: string; jid?: string }[]): void {
+function nameContacts(contacts: { id?: string; name?: string; notify?: string; lid?: string; phoneNumber?: string }[]): void {
   for (const c of contacts) {
     if (!c.id || !isPrivate(c.id)) continue;
     const id = jidNormalizedUser(c.id);
-    const lid = c.lid ? jidNormalizedUser(c.lid) : id.endsWith("@lid") ? id : null;
-    const phone = c.jid ? jidNormalizedUser(c.jid) : id.endsWith("@s.whatsapp.net") ? id : null;
-    if (lid && phone) store.link(lid, phone);
+    const pair = idPair(id, c.lid) ?? idPair(id, c.phoneNumber) ?? idPair(c.lid, c.phoneNumber);
+    if (pair) store.link(pair.lid, pair.phone);
     if (c.name) store.name(id, c.name);
     else if (c.notify) store.name(id, c.notify, true);
   }
 }
-
-// See whatsapp-service/src/missedMessages.ts: go straight to the sender when a
-// message can't be opened.
-const skipAskingOwnPhone: CacheStore = { get: <T>() => true as T, set: () => {}, del: () => {}, flushAll: () => {} };
 
 async function webVersion(): Promise<[number, number, number]> {
   const web = await fetchLatestWaWebVersion({});
@@ -152,29 +151,23 @@ export async function connect(): Promise<void> {
     markOnlineOnConnect: false,
     syncFullHistory: false,
     shouldIgnoreJid: (jid) => !!jid && /@(g\.us|broadcast|newsletter)$/.test(jid),
-    placeholderResendCache: skipAskingOwnPhone,
     getMessage: async (key) => (key.id ? sent.get(key.id) : undefined),
   });
   live = sock;
 
-  // See whatsapp-service/src/statusAck.ts: unconfirmed Status posts get the
-  // connection closed every 50 minutes.
-  sock.ws.on("CB:status", (node: unknown) => {
-    sock.sendMessageAck(node as never).catch(() => {});
-  });
-
   sock.ev.on("creds.update", saveCreds);
   sock.ev.on("contacts.upsert", nameContacts);
   sock.ev.on("contacts.update", nameContacts);
-  sock.ev.on("chats.phoneNumberShare", ({ lid, jid }) => store.link(jidNormalizedUser(lid), jidNormalizedUser(jid)));
+  sock.ev.on("lid-mapping.update", ({ lid, pn }) => store.link(jidNormalizedUser(lid), jidNormalizedUser(pn)));
 
   // Recent chats, given once when the phone is linked: background only.
-  sock.ev.on("messaging-history.set", ({ contacts, messages }) => {
+  sock.ev.on("messaging-history.set", ({ contacts, messages, lidPnMappings }) => {
+    for (const { lid, pn } of lidPnMappings ?? []) store.link(jidNormalizedUser(lid), jidNormalizedUser(pn));
     nameContacts(contacts);
     for (const m of messages) {
       const jid = m.key?.remoteJid;
       const text = textOf(m.message);
-      if (!jid || !m.key.id || !text || !isPrivate(jid) || isOwnChat(sock, jid)) continue;
+      if (!jid || !m.key.id || !text || !isPrivate(jid) || isOwnChat(sock.user ?? {}, OWNER, jid)) continue;
       store.add(jidNormalizedUser(jid), { id: m.key.id, me: !!m.key.fromMe, text, at: timeOf(m) });
     }
   });
