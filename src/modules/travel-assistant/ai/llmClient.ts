@@ -209,6 +209,10 @@ const GEMINI_DEFAULT_MODEL = "gemini-flash-latest";
 // sometimes still answers. Unknown names just 404 and are skipped.
 const GEMINI_FALLBACK_MODELS = ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-flash-lite-latest"];
 
+// The free plan: the quick model first, each with its own turn. The first live
+// try spent all its time waiting for gemini-flash-latest (TDIS, 2026-12-30).
+const GEMINI_FREE_MODELS = ["gemini-flash-lite-latest", "gemini-3.5-flash-lite", "gemini-3.8-flash"];
+
 function geminiModels(kind: Kind): string[] {
   const primary =
     kind === "vision"
@@ -273,7 +277,7 @@ async function callGemini(
   return tryModels(
     free ? "Google free" : "Gemini",
     kind,
-    geminiModels(kind),
+    free ? GEMINI_FREE_MODELS : geminiModels(kind),
     deadline,
     (model, signal) =>
       fetch(`${GEMINI_BASE}/${encodeURIComponent(model)}:generateContent`, {
@@ -360,7 +364,7 @@ export async function jsonCompletion(messages: ChatMessage[], free: ChatMessage[
       enabled: !!process.env.GEMINI_FREE_API_KEY && !!free,
       run: (deadline) => {
         const { system, contents } = toGeminiConversation(free!);
-        return callGemini("text", system, contents, 0.4, deadline, false, "text", true);
+        return callGemini("text", system, contents, 0.4, deadline, true, "text", true);
       },
     },
     {
@@ -378,7 +382,7 @@ export async function jsonCompletion(messages: ChatMessage[], free: ChatMessage[
 export async function freeGoogleLine(): Promise<string> {
   if (!process.env.GEMINI_FREE_API_KEY) return "Free Google key: not set in Vercel";
   try {
-    await callGemini("text", null, [{ role: "user", parts: [{ text: 'Answer with the JSON {"ok": true}' }] }], 0, new Deadline(12_000), false, "text", true);
+    await callGemini("text", null, [{ role: "user", parts: [{ text: 'Answer with the JSON {"ok": true}' }] }], 0, new Deadline(17_000), true, "text", true);
     return "Free Google key: working";
   } catch (err) {
     return `Free Google key: not answering (${describe(err).slice(0, 250)})`;

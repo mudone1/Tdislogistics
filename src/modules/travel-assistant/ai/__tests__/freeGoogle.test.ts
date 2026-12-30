@@ -96,6 +96,21 @@ describe("the free Google key", () => {
     expect(await freeGoogleLine()).toContain("not set");
     expect(counted).not.toHaveBeenCalled();
   });
+  it("a slow model leaves a turn for the next one", async () => {
+    let now = 1_000_000;
+    jest.spyOn(Date, "now").mockImplementation(() => now);
+    let wait = 0;
+    jest.spyOn(AbortSignal, "timeout").mockImplementation((ms) => ((wait = ms), new AbortController().signal));
+    const asked: string[] = [];
+    global.fetch = jest.fn(async (url: unknown) => {
+      asked.push(/models\/([^:]+)/.exec(String(url))![1]!);
+      if (asked.length > 1) return Response.json({ candidates: [{ content: { parts: [{ text: "{}" }] } }] });
+      now += wait;
+      throw new DOMException("slow", "TimeoutError");
+    }) as unknown as typeof fetch;
+    expect(await freeGoogleLine()).toBe("Free Google key: working");
+    expect(asked).toEqual(["gemini-flash-lite-latest", "gemini-3.5-flash-lite"]);
+  });
   it("without the key, everything is as before", async () => {
     delete process.env.GEMINI_FREE_API_KEY;
     answer(["paid"]);
