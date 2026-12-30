@@ -35,26 +35,22 @@ export function toSurnameCase(raw: string): string {
 // A word typed/spoken back in ALL CAPS (e.g. "ABDULWAHAB Muhammad") is
 // treated as an explicit surname marker — mirrors how the airline's own ID
 // documents print the surname, and lets a user flag the surname regardless
-// of where it falls in the name. Only fires when exactly one such word
-// exists; two or more is ambiguous, so it falls back to the default rule.
-function findCapsSurnameHint(words: string[]): number | null {
-  const capsIndexes = words
-    .map((w, i) => (/^[A-Z]+$/.test(w) && w.length > 1 ? i : -1))
-    .filter((i) => i !== -1);
-  return capsIndexes.length === 1 ? capsIndexes[0] : null;
-}
+// of where it falls in the name. Two or more such words are all the surname
+// (TDIS, 2026-12-30). A name wholly in capitals says nothing: the default rule.
+const inCapitals = (w: string) => /^[A-ZÀ-Þ'’-]{2,}$/.test(w) && w !== w.toLowerCase();
 
 export function splitPassengerName(fullName: string): { firstName: string; lastName: string } {
   const words = fullName.trim().split(/\s+/).filter(Boolean);
   if (words.length === 0) return { firstName: "", lastName: "" };
   if (words.length === 1) return { firstName: toTitleCase(words[0]), lastName: "" };
 
-  const capsIndex = findCapsSurnameHint(words);
-  const lastName = capsIndex != null ? words[capsIndex] : words[words.length - 1];
-  const firstWords = capsIndex != null ? words.filter((_, i) => i !== capsIndex) : words.slice(0, -1);
+  const caps = words.filter(inCapitals);
+  const marked = caps.length > 0 && caps.length < words.length;
+  const lastWords = marked ? caps : words.slice(-1);
+  const firstWords = marked ? words.filter((w) => !inCapitals(w)) : words.slice(0, -1);
   return {
     firstName: toTitleCase(firstWords.join(" ")),
-    lastName: toSurnameCase(lastName),
+    lastName: toSurnameCase(lastWords.join(" ")),
   };
 }
 

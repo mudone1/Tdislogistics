@@ -22,6 +22,7 @@ import {
   extractLeadingTitle,
   guessGenderFromFirstName,
 } from "../nameFormat";
+import { caseAsWritten } from "../../booking-desk/passengerName"; // the AI may lose the capitals that mark the surname
 import { EMAIL_RE, EMAIL_SEARCH_RE, findPhoneInText, normalizePhone } from "../contactFields";
 import { parseFlightQuery } from "../parser/parseFlightQuery";
 import { correctAirportsFromText } from "../parser/airportCheck";
@@ -1272,7 +1273,7 @@ function mergeEntitiesIntoSlots(slots: ConversationSlots, turn: AssistantTurn, r
       // gap, not re-deriving the whole name from a single word.
       slots.passengerLastName = words[0];
     } else {
-      const { firstName, lastName } = splitPassengerName(effectiveFullName);
+      const { firstName, lastName } = splitPassengerName(caseAsWritten(effectiveFullName, rawMessage));
       slots.passengerFirstName = firstName;
       slots.passengerLastName = lastName;
     }
@@ -1304,7 +1305,7 @@ function mergeEntitiesIntoSlots(slots: ConversationSlots, turn: AssistantTurn, r
         const extracted = extractLeadingTitle(p.fullName);
         const effectiveFullName = extracted.title ? extracted.rest : p.fullName;
         if (!rawTitle && extracted.title) rawTitle = extracted.title;
-        const { firstName, lastName } = splitPassengerName(effectiveFullName);
+        const { firstName, lastName } = splitPassengerName(caseAsWritten(effectiveFullName, rawMessage));
 
         const queueDobIfNeeded = (name: { firstName: string; lastName: string }) => {
           if (type !== "ADULT" && !dateOfBirth) dobPending.push({ index, ...name });

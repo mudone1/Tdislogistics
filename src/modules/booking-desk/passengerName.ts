@@ -2,8 +2,10 @@
 // last-name boxes (agreed with the user 2026-12-14). Done in code, not by the
 // AI, so no name is ever dropped: every word the customer wrote lands in one
 // of the two boxes. Applied in this order:
-//   1. A name written in CAPITALS (among normal-case names) is the surname;
-//      everything else is the first name. "SURNAME, First" works the same.
+//   1. The name or names written in CAPITALS (among normal-case names) are the
+//      surname, on every airline and wherever they stand; everything else is
+//      the first name. Nothing later may change it (TDIS, 2026-12-30).
+//      "Surname, First" without capitals works the same.
 //   2. A woman (Mrs / Miss / Ms, or a name known as female): her female
 //      name(s) go in the first name, the other (male) name(s) in the last name.
 //   3. Otherwise by position:
@@ -38,12 +40,27 @@ export interface NameSplitInput {
   femaleNames?: readonly string[];
 }
 
-const isCaps = (w: string) => w.length > 1 && /[A-Z]/.test(w) && w === w.toUpperCase();
+export const isCaps = (w: string): boolean => w.length > 1 && w === w.toUpperCase() && w !== w.toLowerCase();
+
+/** The surname was chosen by its capitals: every word of it has them, and no given name does. */
+export function surnameInCapitals(p: { firstName: string; lastName: string }): boolean {
+  const { rest } = takeHonorifics(words(p.firstName));
+  const last = words(p.lastName);
+  return last.length > 0 && last.every(isCaps) && rest.length > 0 && !rest.some(isCaps);
+}
 
 export function splitPassengerName(input: NameSplitInput): { firstName: string; lastName: string } {
   const raw = input.fullName.replace(/[^A-Za-zÀ-ɏ' ,-]/g, " ").replace(/\s+/g, " ").trim();
 
-  // "SURNAME, First Middle": the part before the comma is the surname.
+  const all = dedupe(words(raw.replace(/,/g, " ")));
+  const { honorifics, rest: names } = takeHonorifics(all);
+  const join = (first: string[], last: string[]) => ({ firstName: [...honorifics, ...first].join(" "), lastName: last.join(" ") });
+
+  // 1. Capitals mark the surname (only when not every name is in capitals).
+  const caps = names.filter(isCaps);
+  if (caps.length > 0 && caps.length < names.length) return join(names.filter((w) => !isCaps(w)), caps);
+
+  // "Surname, First Middle": the part before the comma is the surname.
   const comma = raw.indexOf(",");
   if (comma > 0) {
     const before = words(raw.slice(0, comma));
@@ -54,15 +71,8 @@ export function splitPassengerName(input: NameSplitInput): { firstName: string; 
     }
   }
 
-  const all = dedupe(words(raw));
-  const { honorifics, rest: names } = takeHonorifics(all);
-  const join = (first: string[], last: string[]) => ({ firstName: [...honorifics, ...first].join(" "), lastName: last.join(" ") });
   if (names.length === 0) return join([], []);
   if (names.length === 1) return join(names, []); // a surname is still needed: the customer is asked
-
-  // 1. Capitals mark the surname (only when not every name is in capitals).
-  const caps = names.filter(isCaps);
-  if (caps.length > 0 && caps.length < names.length) return join(names.filter((w) => !isCaps(w)), caps);
 
   // 2. A woman: her female name(s) first, the male name(s) last.
   const woman = FEMALE_TITLES.test(input.title ?? "") || input.gender === "female";
@@ -85,9 +95,11 @@ function words(s: string): string[] {
     .filter((w) => /[A-Za-zÀ-ɏ]/.test(w));
 }
 
-/** The same name written twice ("Theresa AFE Theresa") is kept once. */
+/** The same name written twice ("Theresa AFE Theresa") is kept once, the one in capitals when only one is. */
 function dedupe(ws: string[]): string[] {
   const seen = new Set<string>();
+  const inCaps = new Set(ws.filter(isCaps).map((w) => w.toLowerCase()));
+  ws = ws.filter((w) => isCaps(w) || !inCaps.has(w.toLowerCase()));
   return ws.filter((w) => {
     const k = w.toLowerCase();
     if (seen.has(k)) return false;
@@ -121,6 +133,10 @@ export function caseAsWritten(fullName: string, message: string): string {
       return fullName.replace(/[A-Za-zÀ-ɏ'-]+/g, () => cased[i++]);
     }
   }
+  // In another order: from the line that has every word of it.
+  const has = (line: string) => ws.every((w) => new RegExp(`(?<![A-Za-z])${esc(w)}(?![A-Za-z])`, "i").test(line));
+  const line = message.split(/\r?\n/).find(has);
+  if (line !== undefined && line !== message) return caseAsWritten(fullName, line);
   return fullName.replace(/[A-Za-zÀ-ɏ'-]+/g, (w) => {
     if (new RegExp(`(?<![A-Za-z])${esc(w)}(?![A-Za-z])`).test(message)) return w; // written exactly so somewhere
     const m = new RegExp(`(?<![A-Za-z])${esc(w)}(?![A-Za-z])`, "i").exec(message);

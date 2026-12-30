@@ -7,7 +7,7 @@ import { tooFarAhead, travelDate } from "../travel-assistant/parser/travelDate";
 import { EMAIL_SEARCH_RE, findPhoneInText, normalizePhone } from "@/modules/travel-assistant/contactFields";
 import { ageMarks, birthDateFor, nameWithoutKind, withoutAges } from "./childAge";
 import { splitStuckTitles } from "./passengerCheck";
-import { caseAsWritten, splitPassengerName } from "./passengerName";
+import { caseAsWritten, isCaps, splitPassengerName, surnameInCapitals } from "./passengerName";
 import { DESK_AIRLINES, STAFF_LOGIN_AIRLINE_NAMES, toDeskAirline, type DeskAirline } from "@/modules/staff/airlineLogins";
 
 // Reads a WhatsApp booking request ("B United Abuja to Lagos tomorrow 7am,
@@ -489,6 +489,8 @@ export function cabinFrom(ai: unknown, text: string): BookingRequest["cabin"] {
  * A name two or more passengers on the booking share is their surname (TDIS,
  * 2026-12-22): "Ibrahim Keshinro, Keshinro Gafar" → both KESHINRO. The name
  * most passengers share wins; on a tie, one already read as a surname.
+ * Never over a surname written in capitals: "HAKEEM BELLO Zainab" and her
+ * sister both keep the two (TDIS, 2026-12-30).
  */
 export function sharedSurname<T extends { firstName: string; lastName: string }>(passengers: T[]): T[] {
   if (passengers.length < 2) return passengers;
@@ -501,6 +503,7 @@ export function sharedSurname<T extends { firstName: string; lastName: string }>
     .sort((a, b) => b[1] - a[1] || Number(isSurname(b[0])) - Number(isSurname(a[0])))[0]?.[0];
   if (!best) return passengers;
   return passengers.map((p) => {
+    if (surnameInCapitals(p)) return p;
     const all = words(p);
     const shared = all.find((w) => w.toLowerCase() === best);
     if (!shared || p.lastName.toLowerCase() === best) return p;
@@ -516,9 +519,9 @@ export function fixRepeatedSurname<T extends { firstName: string; lastName: stri
   if (words.length < 2 || !p.lastName) return p;
   const last = p.lastName.toLowerCase();
   if (words[words.length - 1].toLowerCase() !== last && words[0].toLowerCase() !== last) return p;
-  // Which word is the real surname: one written in capitals wins.
-  const caps = words.find((w) => w.length > 1 && w === w.toUpperCase() && /[A-Z]/.test(w));
-  if (caps) return { ...p, lastName: caps, firstName: words.filter((w) => w !== caps).join(" ") };
+  // Which word is the real surname: those written in capitals win.
+  const caps = words.filter(isCaps);
+  if (caps.length > 0 && caps.length < words.length) return { ...p, lastName: caps.join(" "), firstName: words.filter((w) => !isCaps(w)).join(" ") };
   return { ...p, firstName: words.filter((w) => w.toLowerCase() !== last).join(" ") };
 }
 
