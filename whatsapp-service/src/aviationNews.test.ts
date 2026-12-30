@@ -73,6 +73,19 @@ describe("aviation news", () => {
     await s.news.tick();
     expect(s.sent).toEqual(["CRASH", "NEWS"]);
   });
+  it("remembers a crash after many other headlines", async () => {
+    let n = 0;
+    const s = setup({ fetch: async () => ({ message: "NEWS", titles: Array.from({ length: 40 }, () => `T${n++}`) }) });
+    s.breaking("CRASH | 2026-12-27 | A | B | C");
+    await s.news.tick();
+    s.breaking(null);
+    for (const d of ["28", "29", "30"]) {
+      s.at(`2026-12-${d}T07:05:00Z`);
+      await s.news.tick();
+    }
+    expect(s.state().seen).toHaveLength(61);
+    expect(s.state().seen[0]).toBe("CRASH | 2026-12-27 | A | B | C");
+  });
   it("tries three times when it fails, and doesn't count an unsent story as seen", async () => {
     const s = setup({ sends: false });
     for (let i = 0; i < 5; i++) await s.news.tick();

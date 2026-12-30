@@ -12,24 +12,31 @@ import { internalKey } from "./internalKey";
 export interface NewsState {
   chatId: string | null;
   lastDay: string | null; // Lagos day already handled
-  seen: string[]; // headlines already sent to the group
+  seen: string[]; // headlines already sent to the group, and a "CRASH | ..." record for each crash
   asked?: string[]; // headlines the boss got privately: the group still gets them
 }
 export interface NewsStore {
   load(): NewsState;
   save(s: NewsState): void;
 }
-export type FetchNews = (seen: string[], urgent?: boolean) => Promise<{ message: string | null; titles: string[] }>;
+export type FetchNews = (seen: string[], urgent?: boolean, looked?: string[]) => Promise<{ message: string | null; titles: string[]; looked?: string[] }>;
 
 const FROM_HOUR = 8; // 8 AM Lagos; after a restart it still goes out until the evening
 const TO_HOUR = 20;
 const CHECK_EVERY_MS = 10 * 60_000;
 const TRIES_A_DAY = 3;
 const KEEP_SEEN = 60;
-// Important news doesn't wait for 8 AM (TDIS, 2026-12-29): looked for day and
-// night, on every second check.
+const KEEP_LOOKED = 400;
+// Only a plane crash doesn't wait for 8 AM (the boss, 2026-12-30), and each
+// crash is sent once: looked for day and night, on every second check.
 const ALERT_EVERY_MS = 19 * 60_000;
 const ALERTS_A_DAY = 8;
+
+/** The last headlines, and the last crash records however many headlines came after them. */
+const kept = (list: string[]): string[] => {
+  const crash = (t: string) => t.startsWith("CRASH |");
+  return [...list.filter(crash).slice(-KEEP_SEEN), ...list.filter((t) => !crash(t)).slice(-KEEP_SEEN)];
+};
 
 export const isNewsCommand = (text: string) => /^\s*(?:aviation\s+)?news\s*(?:please|pls|now)?\s*[.!?]*\s*$/i.test(text);
 
@@ -56,18 +63,18 @@ export function fileNewsStore(file = join(process.env.AUTH_DIR || "auth_info", "
 }
 
 export function fetchNews(baseUrl: string): FetchNews {
-  return async (seen, urgent = false) => {
+  return async (seen, urgent = false, looked = []) => {
     const res = await fetch(`${baseUrl}/api/assistant/aviation-news`, {
       method: "POST",
       headers: { "content-type": "application/json", ...internalKey() },
-      body: JSON.stringify({ seen, urgent }),
+      body: JSON.stringify({ seen, urgent, looked }),
       signal: AbortSignal.timeout(65_000),
     });
-    const body = (await res.json().catch(() => null)) as { message?: string | null; titles?: string[]; urgent?: boolean; error?: string } | null;
+    const body = (await res.json().catch(() => null)) as { message?: string | null; titles?: string[]; looked?: string[]; urgent?: boolean; error?: string } | null;
     if (!res.ok || !body) throw new Error(body?.error || `HTTP ${res.status}`);
     // A website older than the alerts answers with the whole daily news.
     if (urgent && body.urgent !== true) return { message: null, titles: [] };
-    return { message: body.message ?? null, titles: body.titles ?? [] };
+    return { message: body.message ?? null, titles: body.titles ?? [], looked: body.looked ?? [] };
   };
 }
 
@@ -75,6 +82,7 @@ export class AviationNews {
   private busy = false;
   private tries = { day: "", n: 0 };
   private alerts = { day: "", n: 0, checkedAt: 0 };
+  private looked: string[] = []; // crash headlines already judged since the start
   private timer: ReturnType<typeof setInterval> | null = null;
 
   constructor(
@@ -129,7 +137,7 @@ export class AviationNews {
     }
   }
 
-  /** Every check: the daily news when it is due, otherwise anything too important to wait. */
+  /** Every check: the daily news when it is due, and any new plane crash. */
   async tick(): Promise<void> {
     await this.daily();
     await this.alert();
@@ -146,10 +154,11 @@ export class AviationNews {
     try {
       if (await this.deliver(this.io.group, false, true)) {
         this.alerts.n++;
-        console.log("[aviation-news] important news sent");
+        console.log("[aviation-news] plane crash sent");
       }
     } catch (err) {
-      console.error("[aviation-news] check for important news failed:", err);
+      this.alerts.checkedAt = 0; // again on the next check, in 10 minutes
+      console.error("[aviation-news] check for a plane crash failed:", err);
     } finally {
       this.busy = false;
     }
@@ -178,12 +187,17 @@ export class AviationNews {
 
   private async deliver(chatId: string, privately = false, urgent = false): Promise<boolean> {
     const before = this.store.load();
-    const { message, titles } = await this.io.fetch(privately ? [...before.seen, ...(before.asked ?? [])].slice(-KEEP_SEEN) : before.seen, urgent);
-    if (!message) return false;
+    const { message, titles, looked = [] } = await this.io.fetch(kept(privately ? [...before.seen, ...(before.asked ?? [])] : before.seen), urgent, urgent ? this.looked : []);
+    const judged = () => void (this.looked = [...this.looked, ...looked].slice(-KEEP_LOOKED));
+    if (!message) {
+      judged();
+      return false;
+    }
     if (!(await this.io.send(chatId, message))) throw new Error("the message was not sent");
+    judged();
     const s = this.store.load();
     const list = privately ? "asked" : "seen";
-    this.store.save({ ...s, [list]: [...(s[list] ?? []), ...titles].slice(-KEEP_SEEN) });
+    this.store.save({ ...s, [list]: kept([...(s[list] ?? []), ...titles]) });
     return true;
   }
 }
