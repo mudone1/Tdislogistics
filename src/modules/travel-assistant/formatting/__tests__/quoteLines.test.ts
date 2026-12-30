@@ -42,7 +42,7 @@ describe("quote lines", () => {
   });
 
   it("business is named", () => {
-    expect(lines(leg([flight("08:30", "10:00", [fare("Business", 280000)])]))).toEqual(["Business | 08:30 AM @280,000"]);
+    expect(lines(leg([flight("08:30", "10:00", [fare("Business", 280000)])]))).toEqual(["𝐁𝐔𝐒𝐈𝐍𝐄𝐒𝐒 | 08:30 AM @280,000"]);
   });
 
   it("arrival time is never shown", () => {

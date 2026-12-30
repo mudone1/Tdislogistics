@@ -17,9 +17,24 @@ const CABIN = "(?:economy|premium|business|first\\s*class)(?:\\s+(?:economy|clas
 const cabinOf = (word: string): Cabin => (/^first/i.test(word) ? "FIRST" : /^business/i.test(word) ? "BUSINESS" : /^premium/i.test(word) ? "PREMIUM" : "ECONOMY");
 const RETURN_WORD = /\b(?:return(?:ing)?|round\s*trip|com(?:e|ing)\s+back|outbound|inbound)\b/i;
 
+const PRICE_LINE = /^\s*(?:(?:economy|premium economy|business)\s*\|\s*)?\d{1,2}:\d{2}\s*[AP]M\b.*@\s?[\d,]+/i;
+
+/**
+ * The bot's quote names economy beside business since 2026-12-30 ("Economy |
+ * 07:00 AM @98,000"). In a list of prices that is a choice on offer, not
+ * passengers in economy, so the word is taken out, as it was before. A price
+ * line on its own, with names under it, keeps its cabin.
+ */
+export function withoutQuotedEconomy(text: string): string {
+  const lines = text.split(/\r?\n/);
+  return lines
+    .map((l, i) => (PRICE_LINE.test(l) && (PRICE_LINE.test(lines[i - 1] ?? "") || PRICE_LINE.test(lines[i + 1] ?? "")) ? l.replace(/^\s*economy\s*\|\s*/i, "") : l))
+    .join("\n");
+}
+
 /** Every cabin the text names, once each. */
 export function cabinsIn(text: string): Cabin[] {
-  return [...new Set([...text.matchAll(new RegExp(`\\b${CABIN}\\b`, "gi"))].map((m) => cabinOf(m[0])))];
+  return [...new Set([...withoutQuotedEconomy(text).matchAll(new RegExp(`\\b${CABIN}\\b`, "gi"))].map((m) => cabinOf(m[0])))];
 }
 
 export interface CabinSection {
@@ -37,7 +52,7 @@ const CLOCK = /\b\d{1,2}(?:[:.]\d{2})?\s*(?:am|pm|hrs?|hours?)\b|\b\d{1,2}:\d{2}
 export function splitCabins(text: string): { shared: string; sections: CabinSection[] } | null {
   if (cabinsIn(text).length < 2) return null;
   const lines: string[] = [];
-  for (const line of text.replace(/[*_~]/g, "").split(/\r?\n/)) {
+  for (const line of withoutQuotedEconomy(text).replace(/[*_~]/g, "").split(/\r?\n/)) {
     if (cabinsIn(line).length < 2) {
       lines.push(line);
       continue;

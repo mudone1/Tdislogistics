@@ -32,7 +32,7 @@ describe("quotes when the asked cabin is sold out on an airline", () => {
 
   it('says "No economy" and lists the other classes with prices', () => {
     const text = formatLeg(filterResultByCabinsWithFallback(result, ["Economy"]), { boldAirlineNames: true });
-    expect(text).toContain("*UNITED*\n\nNo economy. Other classes available:\nPremium Economy | 08:00 AM @140,000\nBusiness | 08:00 AM @210,000");
+    expect(text).toContain("*UNITED*\n\nNo economy. Other classes available:\n𝙋𝙧𝙚𝙢𝙞𝙪𝙢 𝙀𝙘𝙤𝙣𝙤𝙢𝙮 | 08:00 AM @140,000\n𝐁𝐔𝐒𝐈𝐍𝐄𝐒𝐒 | 08:00 AM @210,000");
     expect(text).toContain("*VALUEJET*\n\n07:10 AM @98,000");
     expect(text).not.toContain("XEJET");
   });

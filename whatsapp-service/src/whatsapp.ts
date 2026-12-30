@@ -1,3 +1,4 @@
+import { plainLetters } from "../../src/modules/travel-assistant/formatting/cabinFonts";
 import makeWASocket, {
   DisconnectReason,
   useMultiFileAuthState,
@@ -778,14 +779,16 @@ export async function connectWhatsApp(): Promise<void> {
         // "R ..." written as the ticket picture's own caption (TDIS, 2026-12-23): that picture.
         const caption = content?.imageMessage?.caption || content?.documentMessage?.caption || "";
         const captioned = isRescheduleTrigger(caption) ? content : null;
-        const deskText = content?.conversation || content?.extendedTextMessage?.text || (captioned ? caption : "");
+        // A quote's cabin names are in special fonts: plain again when tagged or copied back (2026-12-30).
+        const deskText = plainLetters(content?.conversation || content?.extendedTextMessage?.text || (captioned ? caption : ""));
         const contextInfo = content?.extendedTextMessage?.contextInfo;
-        const quotedText =
+        const quotedText = plainLetters(
           contextInfo?.quotedMessage?.conversation ||
-          contextInfo?.quotedMessage?.extendedTextMessage?.text ||
-          contextInfo?.quotedMessage?.imageMessage?.caption ||
-          contextInfo?.quotedMessage?.documentMessage?.caption ||
-          "";
+            contextInfo?.quotedMessage?.extendedTextMessage?.text ||
+            contextInfo?.quotedMessage?.imageMessage?.caption ||
+            contextInfo?.quotedMessage?.documentMessage?.caption ||
+            ""
+        );
         // "R ..." sent on its own right after a ticket picture (not as a reply):
         // it means that picture (TDIS, 2026-12-13).
         const lastTicket = isRescheduleTrigger(deskText) && !contextInfo?.quotedMessage && !captioned ? getLastImage(chatId) : null;
@@ -869,7 +872,7 @@ export async function connectWhatsApp(): Promise<void> {
         // group with disappearing messages on, the text sits inside
         // ephemeralMessage.message and was being missed.
         const content = normalizeMessageContent(m.message);
-        const raw = content?.conversation || content?.extendedTextMessage?.text || content?.imageMessage?.caption || content?.documentMessage?.caption || "";
+        const raw = plainLetters(content?.conversation || content?.extendedTextMessage?.text || content?.imageMessage?.caption || content?.documentMessage?.caption || "");
         console.log(
           `[search-only] ${isGroup ? "group" : "private"} message (${content ? Object.keys(content).join(",") : "empty"}) len=${raw.length}`
         );
@@ -1045,7 +1048,7 @@ export async function connectWhatsApp(): Promise<void> {
           ? normalizeNativeBotMention(raw, content?.extendedTextMessage?.contextInfo?.mentionedJid, sock.user)
           : raw;
         const replyTo = content?.extendedTextMessage?.contextInfo?.quotedMessage;
-        const quotedText = replyTo?.conversation || replyTo?.extendedTextMessage?.text || replyTo?.imageMessage?.caption || "";
+        const quotedText = plainLetters(replyTo?.conversation || replyTo?.extendedTextMessage?.text || replyTo?.imageMessage?.caption || "");
         await handleSearchOnlyMessage(
           { chatId, isGroup, senderName: m.pushName ?? null, text: searchText, quotedText, senderId: (isGroup ? m.key.participant : chatId) ?? chatId },
           sender
@@ -1080,7 +1083,7 @@ export async function connectWhatsApp(): Promise<void> {
         continue;
       }
 
-      const rawText = m.message.conversation || m.message.extendedTextMessage?.text || "";
+      const rawText = plainLetters(m.message.conversation || m.message.extendedTextMessage?.text || "");
       if (!rawText.trim()) {
         // non-text, non-image message (audio, PDFs, etc.) — not handled yet
         markInbound(inboundId, "IGNORED", "unsupported_type");

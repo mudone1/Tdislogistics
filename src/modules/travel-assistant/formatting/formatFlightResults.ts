@@ -1,4 +1,5 @@
 import type { FlightOption, FareClassOption, FlightSearchResult } from "../core/types";
+import { cabinLabel } from "./cabinFonts";
 
 const NAIRA = "₦";
 const SEPARATOR = "-----------------------";
@@ -15,6 +16,9 @@ export interface FormatLegOptions {
   // Given the airport-to-city lookup: the connector service loads this file
   // too and doesn't have the website's airport list, so it isn't imported here.
   stopCity?: (code: string) => string;
+  // The cabins asked for ("Q all": every one). With more than one, economy is
+  // named too, so the customer sees which price is which (TDIS, 2026-12-30).
+  cabins?: CabinBucket[];
 }
 
 // Connecting cities the flight search's own airport list doesn't have.
@@ -38,6 +42,14 @@ export function formatLeg(result: FlightSearchResult, options: FormatLegOptions 
     return `No flights found ${result.query.origin} → ${result.query.destination} on ${result.query.date}.`;
   }
 
+  // Not told what was asked: one flight with economy and another cabin says it.
+  const nameEconomy = options.cabins
+    ? options.cabins.length > 1
+    : result.options.some((o) => {
+        const buckets = cabinBucketsForFlight(o).map((b) => b.bucket);
+        return buckets.length > 1 && buckets.includes("Economy");
+      });
+
   const byAirline = new Map<string, FlightOption[]>();
   for (const o of result.options) {
     if (!byAirline.has(o.airline)) byAirline.set(o.airline, []);
@@ -56,7 +68,7 @@ export function formatLeg(result: FlightSearchResult, options: FormatLegOptions 
       // A departure with every fare class sold out contributes no line at
       // all (see formatCabinLines) — if that leaves the whole airline with
       // nothing to show, say so explicitly instead of an empty section.
-      const lines = [...new Set(sorted.flatMap((o) => formatCabinLines(o, isLongerSameTime(o, sorted), options.stopCity)))]; // same time and price twice (airline lists the flight twice): once
+      const lines = [...new Set(sorted.flatMap((o) => formatCabinLines(o, isLongerSameTime(o, sorted), options.stopCity, nameEconomy)))]; // same time and price twice (airline lists the flight twice): once
       const body = lines.length > 0 ? lines.join("\n") : "No flights available for this route.";
       // The asked cabin has no seats on this airline: say so, then its other cabins.
       const fallback = opts.every((o) => o.cabinFallback) ? opts[0].cabinFallback : undefined;
@@ -195,7 +207,7 @@ function arrivalMinutes(o: FlightOption): number | null {
 // Aero, Ibom, Arik (2026-12-22), then United, Enugu, XeJet, ValueJet and Rano.
 const ALWAYS_SEATS = /air\s*peace|aero|ibom|arik|united|enugu|xejet|valuejet|rano/i;
 
-function formatCabinLines(option: FlightOption, longer = false, stopCity?: (code: string) => string): string[] {
+function formatCabinLines(option: FlightOption, longer = false, stopCity?: (code: string) => string, nameEconomy = false): string[] {
   const stops = stopCity ? stopsLabel(option.seatStatus, stopCity) : null;
   const time = formatTime12h(option.departureTime);
   const buckets = cabinBucketsForFlight(option);
@@ -205,11 +217,11 @@ function formatCabinLines(option: FlightOption, longer = false, stopCity?: (code
     return [];
   }
   // "01:05 PM @146,000" (departure time only, no ₦ sign), plus "| 3 seats left" only
-  // when the airline reports fewer than 5 (never guessed). Economy is the
-  // default and isn't named; other cabins lead the line ("Business | ...").
+  // when the airline reports fewer than 5 (never guessed). Another cabin
+  // leads the line ("Business | ..."), and economy too when the quote has several.
   return buckets.map(({ bucket, fareClass }) => {
     let line = `${padHour(time)}${longer && !stops ? " +1" : ""} @${Math.round(fareClass.fare as number).toLocaleString("en-US")}`;
-    if (bucket !== "Economy") line = `${bucket === "Premium Eco" ? "Premium Economy" : bucket} | ${line}`;
+    if (bucket !== "Economy" || nameEconomy) line = `${cabinLabel(bucket)} | ${line}`;
     if (stops) line += ` | ${stops}`;
     // The airlines above: the seats left always, when known (TDIS, 2026-12-22).
     const always = ALWAYS_SEATS.test(option.airline ?? "");

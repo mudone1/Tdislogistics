@@ -1,6 +1,7 @@
 import { jsonCompletion } from "@/modules/travel-assistant/ai/llmClient";
 import { correctAirportsFromText } from "@/modules/travel-assistant/parser/airportCheck";
 import { findAirlineNames } from "@/flights/lib/airlines";
+import { withoutQuotedEconomy } from "./cabinSections";
 import { parseFlightQuery } from "@/modules/travel-assistant/parser/parseFlightQuery";
 import { tooFarAhead, travelDate } from "../travel-assistant/parser/travelDate";
 import { EMAIL_SEARCH_RE, findPhoneInText, normalizePhone } from "@/modules/travel-assistant/contactFields";
@@ -422,10 +423,11 @@ const cabinOfWord = (w: string): BookingRequest["cabin"] =>
  */
 export function legCabins(
   cabin: BookingRequest["cabin"],
-  text: string,
+  message: string,
   returnDate: string | null
 ): { cabin: BookingRequest["cabin"]; returnCabin: BookingRequest["cabin"] | null } {
   if (!returnDate) return { cabin, returnCabin: null };
+  const text = withoutQuotedEconomy(message);
   const m = /\b(return(?:ing)?|coming back|back)\b/i.exec(text);
   if (!m) return { cabin, returnCabin: null };
   const before = [...text.slice(0, m.index).matchAll(CABIN_WORD)].map((x) => cabinOfWord(x[1]!));

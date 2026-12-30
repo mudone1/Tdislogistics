@@ -552,7 +552,7 @@ async function runFlightQuote(
     const status: string[] = [];
     const nothingFound = chosen.length === 0 && all.options.length === 0;
     if (chosen.length > 0) parts.push(`Showing only: ${joinNames(chosenNames)}`);
-    if (leg.options.length > 0) parts.push(formatLeg(leg, { boldAirlineNames: true, stopCity: looksInternational(from, to) ? cityOf : undefined }));
+    if (leg.options.length > 0) parts.push(formatLeg(leg, { boldAirlineNames: true, cabins, stopCity: looksInternational(from, to) ? cityOf : undefined }));
     // A chosen airline with no fare is named (Arik / Overland never have live
     // fares: their booking link below says it).
     for (const id of chosenWithoutFares({ ...leg, options: all.options }, chosen)) {
