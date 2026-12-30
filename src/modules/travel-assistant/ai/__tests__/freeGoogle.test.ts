@@ -88,7 +88,7 @@ describe("the free Google key", () => {
   });
   it("the control room can see whether it answers", async () => {
     answer(["free"]);
-    expect(await freeGoogleLine()).toBe("Free Google key: working");
+    expect(await freeGoogleLine()).toBe("Gemini fallback key is working");
     expect(sent.map((s) => s.who)).toEqual(["free"]);
     answer([]);
     expect(await freeGoogleLine()).toContain("not answering");
@@ -108,7 +108,7 @@ describe("the free Google key", () => {
       now += wait;
       throw new DOMException("slow", "TimeoutError");
     }) as unknown as typeof fetch;
-    expect(await freeGoogleLine()).toBe("Free Google key: working");
+    expect(await freeGoogleLine()).toBe("Gemini fallback key is working");
     expect(asked).toEqual(["gemini-flash-lite-latest", "gemini-3.5-flash-lite"]);
   });
   it("without the key, everything is as before", async () => {

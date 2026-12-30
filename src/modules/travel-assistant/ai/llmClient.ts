@@ -275,7 +275,7 @@ async function callGemini(
 
   const answered: { model: string; usage: GeminiUsage }[] = [];
   return tryModels(
-    free ? "Google free" : "Gemini",
+    free ? "Gemini fallback" : "Gemini",
     kind,
     free ? GEMINI_FREE_MODELS : geminiModels(kind),
     deadline,
@@ -360,7 +360,7 @@ export async function jsonCompletion(messages: ChatMessage[], free: ChatMessage[
       run: (deadline) => groqJsonCompletion(messages, () => deadline.remaining()),
     },
     {
-      name: "Google free",
+      name: "Gemini fallback",
       enabled: !!process.env.GEMINI_FREE_API_KEY && !!free,
       run: (deadline) => {
         const { system, contents } = toGeminiConversation(free!);
@@ -380,12 +380,12 @@ export async function jsonCompletion(messages: ChatMessage[], free: ChatMessage[
 
 /** One line for "ai usage" in the control room: does the free Google key answer? */
 export async function freeGoogleLine(): Promise<string> {
-  if (!process.env.GEMINI_FREE_API_KEY) return "Free Google key: not set in Vercel";
+  if (!process.env.GEMINI_FREE_API_KEY) return "Gemini fallback key is not set in Vercel";
   try {
     await callGemini("text", null, [{ role: "user", parts: [{ text: 'Answer with the JSON {"ok": true}' }] }], 0, new Deadline(17_000), true, "text", true);
-    return "Free Google key: working";
+    return "Gemini fallback key is working";
   } catch (err) {
-    return `Free Google key: not answering (${describe(err).slice(0, 250)})`;
+    return `Gemini fallback key is not answering (${describe(err).slice(0, 250)})`;
   }
 }
 
