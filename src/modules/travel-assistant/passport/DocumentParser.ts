@@ -1,7 +1,8 @@
-import { parseIdDocumentImage, type IdDocumentParseResult } from "./PassportParser";
-import { parseTicketImage, type TicketParseResult } from "./TicketParser";
-import { parseNoteImage, type NoteParseResult } from "./NoteParser";
-import { parsePaymentReceiptImage, type PaymentReceiptParseResult } from "../deposits/PaymentReceiptParser";
+import { parseIdDocumentImage, parseIdJson, type IdDocumentParseResult } from "./PassportParser";
+import { parseTicketImage, parseTicketJson, type TicketParseResult } from "./TicketParser";
+import { parseNoteImage, parseNoteJson, type NoteParseResult } from "./NoteParser";
+import { parsePaymentReceiptImage, parsePaymentReceiptJson, type PaymentReceiptParseResult } from "../deposits/PaymentReceiptParser";
+import { readPictureOnce } from "./pictureOnce";
 
 export type DocumentParseResult =
   | { kind: "ID"; id: IdDocumentParseResult }
@@ -32,6 +33,24 @@ export async function parseUnknownDocumentImage(
   mimeType: string,
   opts: { checkTicket: boolean; checkNote?: boolean; checkPayment?: boolean }
 ): Promise<DocumentParseResult> {
+  // An ordinary picture: one request answers every question, and both WhatsApp
+  // numbers share the answer (TDIS, 2026-12-30: up to five requests a picture
+  // used up the Gemini credit in nine days). "X" still gets the separate reads
+  // below, and so does a picture whose shared answer came back unusable.
+  if (!opts.checkTicket && (opts.checkNote || opts.checkPayment)) {
+    const once = await readPictureOnce(`data:${mimeType};base64,${buffer.toString("base64")}`);
+    if (once) {
+      const id = parseIdJson(once.id);
+      if (id.isIdDocument) return { kind: "ID", id };
+      const ticket = parseTicketJson(once.ticket);
+      if (ticket.isTicket) return ticket.onHold && ticket.pnr ? { kind: "TICKET", ticket } : { kind: "NONE" };
+      const payment = opts.checkPayment ? parsePaymentReceiptJson(once.payment) : null;
+      if (payment?.isPaymentReceipt) return { kind: "PAYMENT", payment };
+      const note = opts.checkNote ? parseNoteJson(once.note) : null;
+      return note?.isNote ? { kind: "NOTE", note } : { kind: "NONE" };
+    }
+  }
+
   const [idResult, ticketResult] = await Promise.allSettled([
     parseIdDocumentImage(buffer, mimeType),
     // With name lists on, a ticket is still recognised (so it's never read as a

@@ -31,7 +31,7 @@ export interface PaymentReceiptParseResult {
 // receiving airline has reconciled/credited the deposit internally. That
 // distinction is a human judgment call made via a chat reply (see
 // depositTracking.ts), never inferred from the image.
-const EXTRACTION_PROMPT = `You are looking at a photo. Determine whether it is a bank transfer receipt, payment confirmation, transaction receipt, or mobile-money/fintech receipt (e.g. Zenith Bank, First Bank, GTBank, Access Bank, Paystack, OPay, or any other bank/payment provider) — the kind of screenshot someone shares to prove a payment was made.
+export const PAYMENT_PROMPT = `You are looking at a photo. Determine whether it is a bank transfer receipt, payment confirmation, transaction receipt, or mobile-money/fintech receipt (e.g. Zenith Bank, First Bank, GTBank, Access Bank, Paystack, OPay, or any other bank/payment provider) — the kind of screenshot someone shares to prove a payment was made.
 
 It is NOT a payment receipt if it's an ID card, passport, ticket, boarding pass, or unrelated photo. If it is NOT a payment receipt, return exactly: {"isPaymentReceipt": false}
 
@@ -108,8 +108,12 @@ export async function parsePaymentReceiptImage(buffer: Buffer, mimeType: string)
   // vision-API failure must propagate (not fail closed into "not a
   // receipt"), so a real service outage is diagnosable rather than
   // indistinguishable from "this photo genuinely isn't a receipt".
-  const raw = await visionJsonCompletion(EXTRACTION_PROMPT, [dataUrl]);
+  const raw = await visionJsonCompletion(PAYMENT_PROMPT, [dataUrl]);
+  return parsePaymentReceiptJson(raw);
+}
 
+/** The model's answer to PAYMENT_PROMPT, checked. */
+export function parsePaymentReceiptJson(raw: string): PaymentReceiptParseResult {
   let parsed: VisionResult;
   try {
     parsed = JSON.parse(raw);

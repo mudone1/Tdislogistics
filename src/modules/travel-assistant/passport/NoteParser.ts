@@ -10,7 +10,7 @@ export interface NoteParseResult {
 // paper with names written on it, photographed and sent to the bot. Only
 // used when the ID and ticket checks found nothing (see DocumentParser.ts),
 // so a passport or ticket is never read as a "note".
-const EXTRACTION_PROMPT = `You are looking at a photo. Determine whether it is a HANDWRITTEN or typed NOTE that lists one or more people's names for travel/booking — e.g. names written on paper, a notebook page, a sticky note, a whiteboard, or a typed list of names in a chat or document screenshot.
+export const NOTE_PROMPT = `You are looking at a photo. Determine whether it is a HANDWRITTEN or typed NOTE that lists one or more people's names for travel/booking — e.g. names written on paper, a notebook page, a sticky note, a whiteboard, or a typed list of names in a chat or document screenshot.
 
 It is NOT a note for this purpose if:
 - It is a government photo ID (passport, National ID, driver's license, voter's card) — handled elsewhere.
@@ -40,7 +40,11 @@ const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
  * and the bot posted its names unasked (TDIS, 2026-12-24).
  */
 export async function parseNoteImage(buffer: Buffer, mimeType: string, opts: { bookingPages?: boolean } = {}): Promise<NoteParseResult> {
-  const raw = await visionJsonCompletion(EXTRACTION_PROMPT, [`data:${mimeType};base64,${buffer.toString("base64")}`]);
+  return parseNoteJson(await visionJsonCompletion(NOTE_PROMPT, [`data:${mimeType};base64,${buffer.toString("base64")}`]), opts);
+}
+
+/** The model's answer to NOTE_PROMPT, checked. */
+export function parseNoteJson(raw: string, opts: { bookingPages?: boolean } = {}): NoteParseResult {
   let parsed: { isNote?: unknown; bookingPage?: unknown; readable?: unknown; passengers?: unknown };
   try {
     parsed = JSON.parse(raw);

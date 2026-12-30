@@ -16,7 +16,7 @@ export interface TicketParseResult {
 // useful extraction (see the worked example this prompt is calibrated
 // against). Anything short of a name + an identifier falls through as
 // "not a ticket" rather than a half-filled result.
-const EXTRACTION_PROMPT = `You are looking at a photo, most likely a screenshot of an airline booking/ticket confirmation.
+export const TICKET_PROMPT = `You are looking at a photo, most likely a screenshot of an airline booking/ticket confirmation.
 
 Determine whether it is an ISSUED AIRLINE TICKET or BOOKING/RESERVATION CONFIRMATION belonging to a passenger — it must clearly show at least one full passenger name, AND at least one of: a PNR/booking reference, or a ticket number.
 
@@ -135,8 +135,12 @@ export async function parseTicketImage(buffer: Buffer, mimeType: string, opts: {
   // outage produced a WhatsApp ID/ticket upload with NO reply at all. A
   // genuine API/network failure now propagates instead, so the caller's own
   // catch block (imageHandler.ts) sends an honest error instead of silence.
-  const raw = await visionJsonCompletion(EXTRACTION_PROMPT, [dataUrl]);
+  const raw = await visionJsonCompletion(TICKET_PROMPT, [dataUrl]);
+  return parseTicketJson(raw, opts);
+}
 
+/** The model's answer to TICKET_PROMPT, checked. */
+export function parseTicketJson(raw: string, opts: { namesEnough?: boolean } = {}): TicketParseResult {
   let parsed: VisionResult;
   try {
     parsed = JSON.parse(raw);

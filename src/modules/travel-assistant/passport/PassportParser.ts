@@ -23,7 +23,7 @@ export interface IdDocumentParseResult {
 // MCO invoice screenshot also has a name printed on it (e.g.
 // "TDISLOGIST-FLORENCE AINA"), and must keep falling through to the
 // sales-report flow instead of being swallowed here.
-const EXTRACTION_PROMPT = `You are looking at a photo. Determine whether it is an official government-issued photo ID card belonging to a person — e.g. a passport bio page, National ID card (NIN slip), driver's license, or voter's card.
+export const ID_PROMPT = `You are looking at a photo. Determine whether it is an official government-issued photo ID card belonging to a person — e.g. a passport bio page, National ID card (NIN slip), driver's license, or voter's card.
 
 It is NOT an ID document if it's a screenshot, invoice, report, ticket, boarding pass, or random unrelated photo — even if it happens to have a person's name printed on it. This explicitly includes any bank transfer receipt, payment confirmation, transaction receipt, or mobile-money receipt (Zenith, OPay, First Bank, or any other bank/fintech) — these always show a sender/beneficiary name and can look superficially similar to an ID, but they are financial records, never an identity document. If it is NOT an ID document, return exactly: {"isIdDocument": false}
 
@@ -101,8 +101,12 @@ export async function parseIdDocumentImage(buffer: Buffer, mimeType: string): Pr
   // now" instead of silence. Only a response Groq actually returned but
   // couldn't be parsed as JSON (below) still fails closed silently — that
   // one genuinely says nothing about whether the photo was an ID.
-  const raw = await visionJsonCompletion(EXTRACTION_PROMPT, [dataUrl]);
+  const raw = await visionJsonCompletion(ID_PROMPT, [dataUrl]);
+  return parseIdJson(raw);
+}
 
+/** The model's answer to ID_PROMPT, checked. */
+export function parseIdJson(raw: string): IdDocumentParseResult {
   let parsed: VisionResult;
   try {
     parsed = JSON.parse(raw);

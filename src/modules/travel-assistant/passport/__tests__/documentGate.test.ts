@@ -6,6 +6,8 @@ jest.mock("../TicketParser", () => ({
 }));
 jest.mock("../NoteParser", () => ({ parseNoteImage: jest.fn(async () => ({ isNote: true, readable: true, passengers: [] })) }));
 
+jest.mock("../pictureOnce", () => ({ readPictureOnce: jest.fn(async () => null) }));
+
 import { parseUnknownDocumentImage } from "../DocumentParser";
 import { parseTicketImage } from "../TicketParser";
 
