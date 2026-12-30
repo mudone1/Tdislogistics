@@ -13,7 +13,11 @@ import { groqJsonCompletion } from "./groqClient";
 //      mistral-small is multimodal so it covers chat AND OCR.
 //   2. Groq     (GROQ_API_KEY)    — free, but only 8k tokens/minute, about
 //      one assistant message.
-//   3. Gemini   (GEMINI_API_KEY)  — Flash, PAID since 2026-12-20, so it runs
+//   3. Google's free plan (GEMINI_FREE_API_KEY, a project WITHOUT billing) —
+//      quotes and news only. Its terms let Google's staff read what is sent,
+//      so it gets only what a caller hands over as `free`, never customer
+//      details (see plainQuote.ts; TDIS, 2026-12-30). Never pictures.
+//   4. Gemini   (GEMINI_API_KEY)  — Flash, PAID since 2026-12-20, so it runs
 //      only when both free ones have failed (the user's choice, to save money).
 //
 // HISTORY: Muse (Meta) was the primary until 2026-12-03, when its API key
@@ -255,9 +259,10 @@ async function callGemini(
   temperature: number,
   deadline: Deadline,
   everyModelGetsATurn = false,
-  use: AiUse = kind
+  use: AiUse = kind,
+  free = false
 ): Promise<string> {
-  const apiKey = process.env.GEMINI_API_KEY!;
+  const apiKey = free ? process.env.GEMINI_FREE_API_KEY! : process.env.GEMINI_API_KEY!;
   const body = JSON.stringify({
     ...(system ? { systemInstruction: { parts: [{ text: system }] } } : {}),
     contents,
@@ -266,7 +271,7 @@ async function callGemini(
 
   const answered: { model: string; usage: GeminiUsage }[] = [];
   return tryModels(
-    "Gemini",
+    free ? "Google free" : "Gemini",
     kind,
     geminiModels(kind),
     deadline,
@@ -298,6 +303,7 @@ async function callGemini(
     },
     everyModelGetsATurn
   ).finally(async () => {
+    if (free) return; // costs nothing, so it isn't counted
     // Paid for even when the answer was no use. Counting never fails the read.
     for (const a of answered) await recordAiCall(use, a.model, a.usage);
   });
@@ -335,8 +341,9 @@ async function runChain(kind: Kind, steps: Step[]): Promise<string> {
   throw new Error(`Every AI provider failed (${kind}). ${errors.join(" || ")}`);
 }
 
-// JSON-mode text completion.
-export async function jsonCompletion(messages: ChatMessage[]): Promise<string> {
+// JSON-mode text completion. `free` is what may go to Google's free plan: only
+// for text without any customer details. Left out, that plan is never asked.
+export async function jsonCompletion(messages: ChatMessage[], free: ChatMessage[] | null = null): Promise<string> {
   return runChain("text", [
     {
       name: "Mistral",
@@ -347,6 +354,14 @@ export async function jsonCompletion(messages: ChatMessage[]): Promise<string> {
       name: "Groq",
       enabled: !!process.env.GROQ_API_KEY,
       run: (deadline) => groqJsonCompletion(messages, () => deadline.remaining()),
+    },
+    {
+      name: "Google free",
+      enabled: !!process.env.GEMINI_FREE_API_KEY && !!free,
+      run: (deadline) => {
+        const { system, contents } = toGeminiConversation(free!);
+        return callGemini("text", system, contents, 0.4, deadline, false, "text", true);
+      },
     },
     {
       name: "Gemini",

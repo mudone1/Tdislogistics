@@ -25,7 +25,8 @@ export async function POST(req: Request) {
   const body = (await req.json().catch(() => ({}))) as { seen?: unknown; urgent?: unknown; looked?: unknown };
   const urgent = body.urgent === true;
   const seen = strings(body.seen, 120);
-  const ask = (prompt: string) => jsonCompletion([{ role: "user", content: prompt }]);
+  // Public headlines only, so Google's free plan may read them too.
+  const ask = (prompt: string) => jsonCompletion([{ role: "user", content: prompt }], [{ role: "user", content: prompt }]);
   try {
     if (urgent) {
       const stories = crashStories(await fetchStories(crashFeedUrls()), seen, strings(body.looked, 400));

@@ -23,6 +23,7 @@ import {
   guessGenderFromFirstName,
 } from "../nameFormat";
 import { caseAsWritten } from "../../booking-desk/passengerName"; // the AI may lose the capitals that mark the surname
+import { plainQuoteMessages } from "./plainQuote";
 import { EMAIL_RE, EMAIL_SEARCH_RE, findPhoneInText, normalizePhone } from "../contactFields";
 import { parseFlightQuery } from "../parser/parseFlightQuery";
 import { correctAirportsFromText } from "../parser/airportCheck";
@@ -1109,7 +1110,7 @@ async function runIntentDetection(
     { role: "user", content: message },
   ];
 
-  const raw = await jsonCompletion(messages);
+  const raw = await jsonCompletion(messages, plainQuoteMessages(message, slots));
   const parsed = JSON.parse(raw) as Partial<AssistantTurn>;
 
   return {
