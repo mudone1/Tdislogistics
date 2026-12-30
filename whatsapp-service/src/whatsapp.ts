@@ -108,6 +108,7 @@ import { checkIssuedTicket } from "./issuedTickets";
 import { messageDeleted } from "./voidedTickets";
 import { decodePicture, decodeReply, fetchPictureLines, hasFlightLines, isDecodeCommand } from "./decodeItinerary";
 import { isVersionCommand, versionReply } from "./version";
+import { aiUsageReply, parseAiUsageCommand } from "./aiUsageCommand";
 import { PartnerNews, filePartnerNewsStore } from "./partnerNews";
 import { isOutOfCredit } from "./readFailure";
 import { AviationNews, fetchNews, fileNewsStore, isNewsCommand, newsNumber } from "./aviationNews";
@@ -592,6 +593,17 @@ export async function connectWhatsApp(): Promise<void> {
           markInbound(inboundId, "ANSWERED", "version");
           void gateway.send(chatId, { kind: "text", text: versionReply() }, { workflow: "GENERAL", inReplyToId: inboundId }).catch((err) => console.error("[version] reply failed:", err));
           continue;
+        }
+        // "ai usage" / "ai limit 400": the control room only, answered by the desk's number.
+        if (chatId === (controlRoom.get() ?? CONTROL_ROOM_GROUP) && deskOn()) {
+          const ask = parseAiUsageCommand(said?.conversation || said?.extendedTextMessage?.text || "");
+          if (ask) {
+            markInbound(inboundId, "ANSWERED", "ai_usage");
+            void aiUsageReply(ask.limit)
+              .then((text) => gateway.send(chatId, { kind: "text", text }, { workflow: "GENERAL", inReplyToId: inboundId }))
+              .catch((err) => console.error("[ai-usage] reply failed:", err));
+            continue;
+          }
         }
         // Y, N or E tagged to the bot's question about the partner groups.
         if (isGroup && m.key.id) {

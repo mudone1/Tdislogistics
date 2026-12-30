@@ -1,3 +1,4 @@
+import { recordAiCall, type AiUse, type GeminiUsage } from "./aiUsage";
 import { groqJsonCompletion } from "./groqClient";
 
 // The app's single entry point for every LLM call: the conversational
@@ -253,7 +254,8 @@ async function callGemini(
   contents: GeminiContent[],
   temperature: number,
   deadline: Deadline,
-  everyModelGetsATurn = false
+  everyModelGetsATurn = false,
+  use: AiUse = kind
 ): Promise<string> {
   const apiKey = process.env.GEMINI_API_KEY!;
   const body = JSON.stringify({
@@ -262,6 +264,7 @@ async function callGemini(
     generationConfig: { temperature, responseMimeType: "application/json" },
   });
 
+  const answered: { model: string; usage: GeminiUsage }[] = [];
   return tryModels(
     "Gemini",
     kind,
@@ -278,7 +281,10 @@ async function callGemini(
       const d = data as {
         candidates?: Array<{ content?: { parts?: Array<{ text?: string; thought?: boolean }> }; finishReason?: string }>;
         promptFeedback?: { blockReason?: string };
+        usageMetadata?: GeminiUsage;
+        modelVersion?: string;
       };
+      answered.push({ model: d?.modelVersion ?? model, usage: d?.usageMetadata ?? {} });
       const parts = d?.candidates?.[0]?.content?.parts ?? [];
       const text = parts
         .filter((p) => typeof p.text === "string" && !p.thought)
@@ -291,7 +297,10 @@ async function callGemini(
       return text;
     },
     everyModelGetsATurn
-  );
+  ).finally(async () => {
+    // Paid for even when the answer was no use. Counting never fails the read.
+    for (const a of answered) await recordAiCall(use, a.model, a.usage);
+  });
 }
 
 // ── Chain ─────────────────────────────────────────────────────────────────
@@ -354,7 +363,7 @@ export async function jsonCompletion(messages: ChatMessage[]): Promise<string> {
 // receipts, sales screenshots). Each image is a data URL.
 // Gemini reads them all, for accuracy (TDIS, 2026-12-20); Mistral only when
 // Gemini can't answer, so a picture still gets read.
-export async function visionJsonCompletion(prompt: string, imageDataUrls: string[]): Promise<string> {
+export async function visionJsonCompletion(prompt: string, imageDataUrls: string[], use: AiUse = "vision"): Promise<string> {
   return runChain("vision", [
     {
       name: "Gemini",
@@ -368,7 +377,7 @@ export async function visionJsonCompletion(prompt: string, imageDataUrls: string
           }),
         ];
         // Several pictures at once (a sales report) can need a model's full time.
-        return callGemini("vision", null, [{ role: "user", parts }], 0.1, deadline, imageDataUrls.length === 1);
+        return callGemini("vision", null, [{ role: "user", parts }], 0.1, deadline, imageDataUrls.length === 1, use);
       },
     },
     {

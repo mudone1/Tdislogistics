@@ -1,8 +1,10 @@
 import { describe, it, expect, jest, beforeAll, beforeEach } from "@jest/globals";
 
 jest.mock("@/lib/prisma", () => ({ prisma: {} }));
+jest.mock("../../../airline-connectors/storage/prismaClient", () => ({ prisma: {} }));
 jest.mock("../../ai/llmClient", () => ({ visionJsonCompletion: jest.fn() }));
 
+import { DailyLimitReached } from "../../ai/aiUsage";
 import { PICTURE_PROMPT, readPictureOnce, splitAnswers, type ReadStore } from "../pictureOnce";
 
 const NONE = { id: { isIdDocument: false }, ticket: { isTicket: false }, payment: { isPaymentReceipt: false }, note: { isNote: false }, issued: { issued: false } };
@@ -23,12 +25,14 @@ const sleep = async (ms: number) => {
   clock += ms;
   await new Promise((r) => setImmediate(r));
 };
-const deps = { store, read, sleep, now: () => clock };
+const allowed = jest.fn<() => Promise<boolean>>();
+const deps = { store, read, allowed, sleep, now: () => clock };
 
 beforeAll(() => void (process.env.CONNECTOR_ENCRYPTION_KEY = Buffer.alloc(32, 7).toString("base64")));
 beforeEach(() => {
   rows.clear();
   read.mockReset();
+  allowed.mockReset().mockResolvedValue(true);
   clock = 1_000_000_000_000;
   jest.spyOn(console, "log").mockImplementation(() => {});
   jest.spyOn(console, "error").mockImplementation(() => {});
@@ -103,6 +107,17 @@ describe("one AI request a picture (TDIS, 2026-12-30)", () => {
     read.mockResolvedValue(JSON.stringify(NONE));
     const broken = { ...store, claim: async () => Promise.reject(new Error("down")) };
     expect(await readPictureOnce(PIC, { ...deps, store: broken })).not.toBeNull();
+  });
+
+  it("past today's limit: kept answers are given, new pictures aren't read", async () => {
+    read.mockResolvedValue(JSON.stringify(NONE));
+    await readPictureOnce(PIC, deps);
+    allowed.mockResolvedValue(false);
+    expect(await readPictureOnce(PIC, deps)).not.toBeNull();
+    await expect(readPictureOnce("data:image/jpeg;base64,CCCC", deps)).rejects.toBeInstanceOf(DailyLimitReached);
+    expect(read).toHaveBeenCalledTimes(1);
+    allowed.mockResolvedValue(true);
+    expect(await readPictureOnce("data:image/jpeg;base64,CCCC", deps)).not.toBeNull();
   });
 
   it("text round the JSON is ignored", () => {

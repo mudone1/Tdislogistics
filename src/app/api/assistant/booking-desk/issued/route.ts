@@ -1,6 +1,7 @@
 import { bookingDeskAuthorized, unauthorized } from "@/modules/booking-desk/internalAuth";
 import { airlineOfPnr, deskHasOpenBookings, readIssuedTicket, recordIssuedTicket } from "@/modules/booking-desk/issuedTicket";
 import { prisma } from "@/lib/prisma";
+import { DailyLimitReached } from "@/modules/travel-assistant/ai/aiUsage";
 import { payNowOf } from "@/modules/travel-assistant/booking/vars-platform/payNow";
 import { keepTicketPicture, refreshAirlineBalance } from "@/modules/booking-desk/voidedTicket";
 
@@ -22,7 +23,7 @@ export async function GET(req: Request) {
 
 // POST { image: data URL, messageId, chatId } — reads the picture; when it is an issued ticket
 // whose PNR the desk booked, records it. Returns { status, pnr? }:
-// recorded | already | no_match | not_ticket. Silent on the WhatsApp side.
+// recorded | already | no_match | not_ticket | limit (today's AI limit). Silent on the WhatsApp side.
 export async function POST(req: Request) {
   if (!bookingDeskAuthorized(req)) return unauthorized();
   // readOnly: just the PNR on the ticket ("open tkt" replying to a ticket picture); nothing recorded.
@@ -70,6 +71,7 @@ export async function POST(req: Request) {
     }
     return Response.json({ ...recorded, restored });
   } catch (err) {
+    if (err instanceof DailyLimitReached) return Response.json({ status: "limit" });
     console.error("[booking-desk] issued-ticket read failed:", err);
     return Response.json({ status: "error", error: err instanceof Error ? err.message : String(err) }, { status: 502 });
   }

@@ -3,9 +3,11 @@ import { describe, it, expect, jest, beforeEach } from "@jest/globals";
 const once = jest.fn<(url: string) => Promise<Record<string, string> | null>>();
 const vision = jest.fn<(...a: unknown[]) => Promise<string>>();
 jest.mock("@/lib/prisma", () => ({ prisma: {} }));
+jest.mock("../../../airline-connectors/storage/prismaClient", () => ({ prisma: {} }));
 jest.mock("../../ai/llmClient", () => ({ visionJsonCompletion: (...a: unknown[]) => vision(...a) }));
 jest.mock("../pictureOnce", () => ({ readPictureOnce: (u: string) => once(u) }));
 
+import { DailyLimitReached } from "../../ai/aiUsage";
 import { readIssuedTicket } from "@/modules/booking-desk/issuedTicket";
 import { parseUnknownDocumentImage } from "../DocumentParser";
 
@@ -43,6 +45,12 @@ describe("a picture sent without X", () => {
     vision.mockResolvedValue('{"isNote":false}');
     expect((await look()).kind).toBe("NONE");
     expect(vision).toHaveBeenCalledTimes(4);
+  });
+
+  it("past today's limit: silent, and nothing else is asked", async () => {
+    once.mockRejectedValue(new DailyLimitReached());
+    expect((await look()).kind).toBe("NONE");
+    expect(vision).not.toHaveBeenCalled();
   });
 
   it("the AI out of credit is still an error", async () => {

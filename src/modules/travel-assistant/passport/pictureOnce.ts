@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { prisma } from "@/lib/prisma";
 import { decryptSecret, encryptSecret } from "@/modules/airline-connectors/services/CredentialService";
 import { ISSUED_PROMPT } from "@/modules/booking-desk/issuedTicketPrompt";
+import { DailyLimitReached, pictureAllowed } from "../ai/aiUsage";
 import { visionJsonCompletion } from "../ai/llmClient";
 import { PAYMENT_PROMPT } from "../deposits/PaymentReceiptParser";
 import { NOTE_PROMPT } from "./NoteParser";
@@ -77,11 +78,13 @@ export const dbReads: ReadStore = {
 interface Deps {
   store: ReadStore;
   read: (prompt: string, imageDataUrls: string[]) => Promise<string>;
+  /** False once today's limit is reached: kept answers are still given, new pictures aren't read. */
+  allowed: () => Promise<boolean>;
   sleep: (ms: number) => Promise<void>;
   now: () => number;
 }
 
-const live: Deps = { store: dbReads, read: visionJsonCompletion, sleep: (ms) => new Promise((r) => setTimeout(r, ms)), now: Date.now };
+const live: Deps = { store: dbReads, read: (prompt, urls) => visionJsonCompletion(prompt, urls, "picture"), allowed: () => pictureAllowed(), sleep: (ms) => new Promise((r) => setTimeout(r, ms)), now: Date.now };
 
 /** Same bytes, same questions: the same picture. */
 function fingerprint(imageDataUrl: string): string {
@@ -89,11 +92,14 @@ function fingerprint(imageDataUrl: string): string {
   return createHash("sha256").update(PICTURE_PROMPT).update("\n").update(bytes).digest("hex");
 }
 
-/** Reads the picture, or gives the answer another request already got. Throws when the AI can't be reached. */
+/** Reads the picture, or gives the answer another request already got. Throws when the AI can't be reached, and DailyLimitReached past today's limit. */
 export async function readPictureOnce(imageDataUrl: string, deps: Partial<Deps> = {}): Promise<PictureAnswers | null> {
-  const { store, read, sleep, now } = { ...live, ...deps };
+  const { store, read, allowed, sleep, now } = { ...live, ...deps };
   const key = fingerprint(imageDataUrl);
-  const readNow = async () => splitAnswers(await read(PICTURE_PROMPT, [imageDataUrl]));
+  const readNow = async () => {
+    if (!(await allowed())) throw new DailyLimitReached();
+    return splitAnswers(await read(PICTURE_PROMPT, [imageDataUrl]));
+  };
 
   const startedAt = now();
   let mine = false;

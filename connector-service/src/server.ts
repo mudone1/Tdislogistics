@@ -28,6 +28,7 @@ import { refusedLogin, storedSignIn, takeRefusedLogins } from "../../src/modules
 import { generateReport } from "../../src/modules/sales-reporting/reporting/ReportGenerator";
 import { staffSection } from "../../src/modules/sales-reporting/reporting/staffSection";
 import { checkExactFileDuplicate } from "../../src/modules/sales-reporting/services/DuplicateCheckService";
+import { postDailyUsage } from "../../src/modules/travel-assistant/ai/aiUsage";
 import { prisma as reportsDb } from "../../src/modules/airline-connectors/storage/prismaClient";
 import { bookEnuguAirOnHold } from "../../src/modules/travel-assistant/booking/enugu/EnuguBookOnHold";
 import { bookUnitedNigeriaOnHold, bookUnitedUsfOnHold } from "../../src/modules/travel-assistant/booking/united/UnitedBookOnHold";
@@ -1521,6 +1522,8 @@ app.listen(PORT, () => {
     cron.schedule("57 23 * * *", () => void postBalanceUpdate(), { timezone: "Africa/Lagos" });
     cron.schedule("10 0 * * *", () => void postSalesReports(), { timezone: "Africa/Lagos" });
     cron.schedule("16 0 * * *", () => void postDamilolaAeroSales(), { timezone: "Africa/Lagos" });
+    // The AI's use yesterday, to the control room (TDIS, 2026-12-30).
+    cron.schedule("5 8 * * *", () => void postDailyUsage().then((sent) => console.log(`[ai-usage] morning summary ${sent ? "queued" : "not needed"}`), (err) => console.error("[ai-usage] morning summary failed:", err)), { timezone: "Africa/Lagos" });
     console.log("[nightly-posts] on: balance update read 23:57, sent 00:00, sales reports 00:10, Damilola's Aero sales 00:16 (Lagos)");
   }
 });

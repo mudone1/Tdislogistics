@@ -2,6 +2,7 @@ import { parseIdDocumentImage, parseIdJson, type IdDocumentParseResult } from ".
 import { parseTicketImage, parseTicketJson, type TicketParseResult } from "./TicketParser";
 import { parseNoteImage, parseNoteJson, type NoteParseResult } from "./NoteParser";
 import { parsePaymentReceiptImage, parsePaymentReceiptJson, type PaymentReceiptParseResult } from "../deposits/PaymentReceiptParser";
+import { DailyLimitReached } from "../ai/aiUsage";
 import { readPictureOnce } from "./pictureOnce";
 
 export type DocumentParseResult =
@@ -38,7 +39,15 @@ export async function parseUnknownDocumentImage(
   // used up the Gemini credit in nine days). "X" still gets the separate reads
   // below, and so does a picture whose shared answer came back unusable.
   if (!opts.checkTicket && (opts.checkNote || opts.checkPayment)) {
-    const once = await readPictureOnce(`data:${mimeType};base64,${buffer.toString("base64")}`);
+    const once = await readPictureOnce(`data:${mimeType};base64,${buffer.toString("base64")}`).catch((err) => {
+      if (err instanceof DailyLimitReached) return "limit" as const;
+      throw err;
+    });
+    // Past today's limit: silent here, the control room was told once.
+    if (once === "limit") {
+      console.log("[document] not read: today's AI picture limit is reached");
+      return { kind: "NONE" };
+    }
     if (once) {
       const id = parseIdJson(once.id);
       if (id.isIdDocument) return { kind: "ID", id };

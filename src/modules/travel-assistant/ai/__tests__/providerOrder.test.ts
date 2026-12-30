@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, jest } from "@jest/globals";
+jest.mock("../aiUsage", () => ({ recordAiCall: (...a: unknown[]) => counted(...a) }));
+const counted = jest.fn(async (..._a: unknown[]) => {});
 import { jsonCompletion, visionJsonCompletion } from "../llmClient";
 
 // Text: free Mistral, free Groq, then paid Gemini Flash. Pictures: Gemini (TDIS, 2026-12-20).
@@ -79,5 +81,25 @@ describe("AI provider order", () => {
     answer(["Groq"]);
     await expect(call()).rejects.toThrow("Every AI provider failed");
     expect(asked).not.toContain("Groq");
+  });
+});
+
+describe("counting paid requests (TDIS, 2026-12-30)", () => {
+  afterEach(() => {
+    global.fetch = realFetch;
+    process.env = { ...env };
+  });
+  it("every answered Gemini request is counted once, with its tokens; free ones aren't", async () => {
+    Object.assign(process.env, { MISTRAL_API_KEY: "test", GEMINI_API_KEY: "test" });
+    const usageMetadata = { promptTokenCount: 10 };
+    global.fetch = jest.fn(async () => Response.json({ modelVersion: "gemini-3.8-flash", usageMetadata, candidates: [{ content: { parts: [{ text: "{}" }] } }] })) as unknown as typeof fetch;
+    counted.mockClear();
+    await visionJsonCompletion("x", ["data:image/png;base64,AA"], "picture");
+    expect(counted.mock.calls).toEqual([["picture", "gemini-3.8-flash", usageMetadata]]);
+
+    counted.mockClear();
+    global.fetch = jest.fn(async () => Response.json({ choices: [{ message: { content: "{}" } }] })) as unknown as typeof fetch;
+    await jsonCompletion([{ role: "user", content: "x" }]);
+    expect(counted).not.toHaveBeenCalled();
   });
 });
