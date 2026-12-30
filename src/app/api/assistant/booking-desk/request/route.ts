@@ -1,4 +1,4 @@
-import { callSearch, AIRLINE_TIMEOUT_MS } from "@/modules/travel-assistant/search/quoteSearch";
+import { callSearch, saysNoFlight, AIRLINE_TIMEOUT_MS } from "@/modules/travel-assistant/search/quoteSearch";
 import { fillContactDefaults, fillLoneBirthDate, futureFareClass, matchFlightTime, mergeBookingRequest, missingDetails, readBookingRequest, to12h, type BookingRequest } from "@/modules/booking-desk/bookingRequest";
 import { readCabinRequests } from "@/modules/booking-desk/cabinSplit";
 import { readLegRequests } from "@/modules/booking-desk/legSplit";
@@ -51,6 +51,10 @@ async function flightsOn(airline: string, from: string, to: string, date: string
   }
   // A failed search comes back with its reason and no options at all.
   const options = result.options ?? [];
+  // The airline's own site doesn't sell the route: no flight, not a failure
+  // ("none)" is its airport list not loading). Air Peace, Aero, Ibom and Arik
+  // answer with no options when their portal and FlyBro agree (TDIS, 2026-12-30).
+  if (!portal && !watch && from !== to && result.error && options.length === 0 && saysNoFlight(result.error) && !/: none\)/i.test(result.error)) return { flights: [] };
   if (result.error && options.length === 0) return { flights: [], error: result.error };
   const flights = options
     .filter((o) => o.departureTime)

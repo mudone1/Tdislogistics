@@ -810,7 +810,7 @@ export const TEMPLATES: TemplateDef[] = [
         "description": "the date"
       }
     ],
-    "defaultText": "No {airline} flights {route} on {date}."
+    "defaultText": "No {airline} flight scheduled for {route} on {date}."
   },
   {
     "key": "desk.time_sold_out",

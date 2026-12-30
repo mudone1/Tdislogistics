@@ -5,7 +5,7 @@ import * as reader from "@/modules/booking-desk/bookingRequest";
 import { FUTURE_FARE_BUDGET_MS, FUTURE_FARE_DAYS, firstFutureDay } from "@/modules/booking-desk/futureFareDays";
 import { POST } from "@/app/api/assistant/booking-desk/request/route";
 
-jest.mock("@/modules/travel-assistant/search/quoteSearch", () => ({ callSearch: jest.fn(), AIRLINE_TIMEOUT_MS: {} }));
+jest.mock("@/modules/travel-assistant/search/quoteSearch", () => ({ callSearch: jest.fn(), saysNoFlight: (e: string) => /doesn'?t fly|no flight scheduled/i.test(e), AIRLINE_TIMEOUT_MS: {} }));
 jest.mock("@/modules/booking-desk/internalAuth", () => ({ bookingDeskAuthorized: () => true, unauthorized: () => Response.json({}, { status: 401 }) }));
 
 const day10 = reader.addDays(new Date().toISOString().slice(0, 10), 10);

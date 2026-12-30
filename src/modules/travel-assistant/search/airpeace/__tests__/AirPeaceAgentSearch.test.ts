@@ -122,6 +122,30 @@ describe("Air Peace quotes from the agent portal", () => {
     await expect(airPeaceAgentFirst(wrong, (f) => f, elsewhere as never)(q())).rejects.toThrow(/^Air Peace says this login is already signed in somewhere else\. FlyBro, the backup, also failed: Air Peace doesn't fly/);
   });
 
+  it("the portal and FlyBro both say no flight: none, not a failure (TDIS, 2026-12-30)", async () => {
+    const notSold = jest.fn(async () => {
+      throw new Error("Ibom Air doesn't offer UYO to ABV in its search list.");
+    });
+    const empty = jest.fn(async (query: FlightSearchQuery) => ({ query, options: [], searchedAt: "portal" }));
+    const notFlown = jest.fn(async () => {
+      throw new Error("Ibom Air doesn't fly UYO to ABV on 2026-12-31 (no flight scheduled on FlyBro)");
+    });
+    const none = jest.fn(async (query: FlightSearchQuery) => fallbackResult(query));
+    for (const portal of [notSold, empty]) for (const backup of [notFlown, none]) {
+      expect((await airPeaceAgentFirst(backup, (f) => f, portal as never)(q())).options).toEqual([]);
+    }
+    // Only one of them answered: still a failure.
+    const down = jest.fn(async () => {
+      throw new Error("FlyBro didn't load");
+    });
+    await expect(airPeaceAgentFirst(down, (f) => f, notSold as never)(q())).rejects.toThrow(/also failed: FlyBro didn't load/);
+    await expect(airPeaceAgentFirst(down, (f) => f, empty as never)(q())).rejects.toThrow("FlyBro didn't load");
+    const noSession = jest.fn(async () => {
+      throw new StaffSignInNeeded("no-session");
+    });
+    await expect(airPeaceAgentFirst(notFlown, (f) => f, noSession as never)(q())).rejects.toThrow(/doesn't fly/);
+  });
+
   it("MB's seat check: the portal only, never FlyBro (TDIS, 2026-12-22)", async () => {
     const fallback = jest.fn(async (query: FlightSearchQuery) => ({ ...fallbackResult(query), options: [{ flightNumber: "P4 7120" }] as never }));
     const portal = jest.fn(async (query: FlightSearchQuery) => ({ query, options: [{ flightNumber: "P4-7120" }], searchedAt: "portal" }) as unknown as FlightSearchResult);

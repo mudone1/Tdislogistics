@@ -409,6 +409,9 @@ export function alertStillBlocks(alert: SignInAlert, now: number, lastTry?: numb
   return now - Math.max(since, lastTry ?? 0) < (/didn't answer the sign-in/i.test(alert.reason) ? UNANSWERED_RETRY_MS : ALERT_RETRY_MS);
 }
 
+// "none)": the airport list itself didn't load, so that's no answer.
+const noFlight = (why: string) => /doesn'?t (fly|offer)/i.test(why) && !/: none\)/i.test(why);
+
 /** The airline's agent portal first; FlyBro when the portal can't be used or finds nothing. */
 export function craneAgentFirst(
   airline: CraneAirline,
@@ -448,6 +451,7 @@ export function craneAgentFirst(
     }
     const started = Date.now();
     let portalProblem: string | null = null; // why the portal couldn't be searched
+    let portalEmpty = false; // read, and it has no flight
     try {
       const fare = (f: number) => finalFare(f, query);
       const inLine = () => portal(airline, query, cabins, fare, loginFor, freeLogins);
@@ -464,6 +468,7 @@ export function craneAgentFirst(
         return result;
       }
       if (watch) return result; // no flights listed: nothing open
+      portalEmpty = true;
       console.log(`[${tag}] ${query.origin}-${query.destination} ${query.date}: no flights on the portal, asking FlyBro`);
     } catch (err) {
       if (err instanceof StaffSignInNeeded && err.reason === "no-session") {
@@ -479,7 +484,15 @@ export function craneAgentFirst(
       }
     }
     if (watch) throw new Error(portalProblem ?? `${CRANE_PORTALS[airline].name}'s portal couldn't be searched`);
-    if (!portalProblem) return fallback(query);
+    // The portal and FlyBro both say there is no flight: that is the answer,
+    // not a failed search (TDIS, 2026-12-30: Ibom UYO-ABV).
+    const nothing: FlightSearchResult = { query, options: [], searchedAt: new Date().toISOString() };
+    if (!portalProblem) {
+      return fallback(query).catch((err) => {
+        if (portalEmpty && noFlight(err instanceof Error ? err.message : String(err))) return nothing;
+        throw err;
+      });
+    }
     // FlyBro is only the backup here, and has wrongly said "doesn't fly"
     // before: if it fails or finds nothing too, staff hear the portal's reason
     // first, not a "no flights" (TDIS, 2026-12-21).
@@ -487,8 +500,10 @@ export function craneAgentFirst(
     try {
       backup = await fallback(query);
     } catch (err) {
+      if (noFlight(portalProblem) && noFlight(err instanceof Error ? err.message : String(err))) return nothing;
       throw new Error(`${portalProblem} FlyBro, the backup, also failed: ${err instanceof Error ? err.message : String(err)}`);
     }
+    if (backup.options.length === 0 && noFlight(portalProblem)) return nothing;
     if (backup.options.length === 0) throw new Error(`${portalProblem} FlyBro, the backup, found no flights.`);
     return backup;
   };

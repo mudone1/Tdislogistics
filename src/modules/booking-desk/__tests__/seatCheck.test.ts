@@ -4,7 +4,7 @@ import { callSearch } from "@/modules/travel-assistant/search/quoteSearch";
 import * as reader from "@/modules/booking-desk/bookingRequest";
 import { POST } from "@/app/api/assistant/booking-desk/request/route";
 
-jest.mock("@/modules/travel-assistant/search/quoteSearch", () => ({ callSearch: jest.fn(), AIRLINE_TIMEOUT_MS: {} }));
+jest.mock("@/modules/travel-assistant/search/quoteSearch", () => ({ callSearch: jest.fn(), saysNoFlight: (e: string) => /doesn'?t fly|no flight scheduled/i.test(e), AIRLINE_TIMEOUT_MS: {} }));
 jest.mock("@/modules/booking-desk/internalAuth", () => ({ bookingDeskAuthorized: () => true, unauthorized: () => Response.json({}, { status: 401 }) }));
 
 const request = {
@@ -32,7 +32,19 @@ describe("seat check for MB", () => {
   });
   it("a failed search gives its reason, not a crash (Enugu Air ENU-ENU, 2026-12-19)", async () => {
     search.mockResolvedValueOnce({ error: "Enugu Air doesn't fly ENU to ENU", stage: "SEARCH" });
-    expect(await check({ request })).toMatchObject({ status: "error", message: expect.stringContaining("doesn't fly ENU to ENU") });
+    expect(await check({ request: { ...request, origin: "ENU", destination: "ENU" } })).toMatchObject({ status: "error", message: expect.stringContaining("doesn't fly ENU to ENU") });
+  });
+  it("the airline doesn't fly the route: no flight, not a failed search (TDIS, 2026-12-30)", async () => {
+    search.mockResolvedValueOnce({ error: "XeJet doesn't fly ABV to KAN (destinations offered from ABV: LOS)" });
+    expect(await check({ request })).toMatchObject({ status: "none" });
+    // Its airport list didn't load: that says nothing about the route.
+    search.mockResolvedValueOnce({ error: "XeJet doesn't fly from ABV (origins offered: none)" });
+    expect(await check({ request })).toMatchObject({ status: "error" });
+    // One of the agent portals: FlyBro's word alone isn't enough.
+    search.mockResolvedValueOnce({ error: "Ibom Air doesn't fly UYO to ABV (no flight scheduled on FlyBro)" });
+    expect(await check({ request: { ...request, airline: "IBOM", origin: "UYO", destination: "ABV" } })).toMatchObject({ status: "error" });
+    search.mockResolvedValueOnce({ options: [] });
+    expect(await check({ request: { ...request, airline: "IBOM", origin: "UYO", destination: "ABV" } })).toMatchObject({ status: "none" });
   });
   it("nothing sent: refused", async () => {
     expect(await check({})).toMatchObject({ error: "text is required" });
