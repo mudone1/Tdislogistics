@@ -1,5 +1,6 @@
 import { bookingDeskAuthorized, unauthorized } from "@/modules/booking-desk/internalAuth";
 import { usageCommand } from "@/modules/travel-assistant/ai/aiUsage";
+import { freeGoogleLine } from "@/modules/travel-assistant/ai/llmClient";
 
 export const dynamic = "force-dynamic";
 
@@ -9,7 +10,8 @@ export async function POST(req: Request) {
   if (!bookingDeskAuthorized(req)) return unauthorized();
   const body = (await req.json().catch(() => ({}))) as { limit?: unknown };
   try {
-    return Response.json({ text: await usageCommand(body.limit == null ? null : Number(body.limit)) });
+    const [text, freeKey] = await Promise.all([usageCommand(body.limit == null ? null : Number(body.limit)), body.limit == null ? freeGoogleLine() : null]);
+    return Response.json({ text: freeKey ? `${text}\n\n${freeKey}` : text });
   } catch (err) {
     console.error("[ai-usage] command failed:", err);
     return Response.json({ error: "failed" }, { status: 500 });

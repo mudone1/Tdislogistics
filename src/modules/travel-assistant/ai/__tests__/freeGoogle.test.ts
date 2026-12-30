@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, jest } from "@jest/globals
 const counted = jest.fn(async (..._a: unknown[]) => {});
 jest.mock("../aiUsage", () => ({ recordAiCall: (...a: unknown[]) => counted(...a) }));
 import type { ConversationSlots } from "../../core/types";
-import { jsonCompletion, visionJsonCompletion } from "../llmClient";
+import { freeGoogleLine, jsonCompletion, visionJsonCompletion } from "../llmClient";
 import { plainQuoteMessages } from "../plainQuote";
 
 const slots = (more: Partial<ConversationSlots> = {}) =>
@@ -85,6 +85,16 @@ describe("the free Google key", () => {
     await jsonCompletion(full);
     await visionJsonCompletion("x", ["data:image/png;base64,AAAA"]);
     expect(sent.map((s) => s.who)).not.toContain("free");
+  });
+  it("the control room can see whether it answers", async () => {
+    answer(["free"]);
+    expect(await freeGoogleLine()).toBe("Free Google key: working");
+    expect(sent.map((s) => s.who)).toEqual(["free"]);
+    answer([]);
+    expect(await freeGoogleLine()).toContain("not answering");
+    delete process.env.GEMINI_FREE_API_KEY;
+    expect(await freeGoogleLine()).toContain("not set");
+    expect(counted).not.toHaveBeenCalled();
   });
   it("without the key, everything is as before", async () => {
     delete process.env.GEMINI_FREE_API_KEY;

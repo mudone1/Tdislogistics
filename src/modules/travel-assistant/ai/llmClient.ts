@@ -374,6 +374,17 @@ export async function jsonCompletion(messages: ChatMessage[], free: ChatMessage[
   ]);
 }
 
+/** One line for "ai usage" in the control room: does the free Google key answer? */
+export async function freeGoogleLine(): Promise<string> {
+  if (!process.env.GEMINI_FREE_API_KEY) return "Free Google key: not set in Vercel";
+  try {
+    await callGemini("text", null, [{ role: "user", parts: [{ text: 'Answer with the JSON {"ok": true}' }] }], 0, new Deadline(12_000), false, "text", true);
+    return "Free Google key: working";
+  } catch (err) {
+    return `Free Google key: not answering (${describe(err).slice(0, 250)})`;
+  }
+}
+
 // JSON-mode extraction from one or more images (OCR of IDs, tickets,
 // receipts, sales screenshots). Each image is a data URL.
 // Gemini reads them all, for accuracy (TDIS, 2026-12-20); Mistral only when
