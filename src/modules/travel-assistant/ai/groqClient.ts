@@ -136,7 +136,27 @@ export async function groqVisionJsonCompletion(prompt: string, imageDataUrls: st
   throw lastError ?? new Error("Groq vision request failed: no models available");
 }
 
+// Its free limit is counted by the minute, so a booking read in parts can be
+// refused and fit a few seconds later (TDIS, 2026-12-30: Groq was the only
+// provider left). Groq says how long to wait; a short wait is worth it.
+const MAX_WAIT_MS = 20_000;
+const TIME_TO_ANSWER_MS = 6_000;
+
 export async function groqJsonCompletion(messages: GroqMessage[], timeLeft: () => number = () => ATTEMPT_TIMEOUT_MS): Promise<string> {
+  const waits: number[] = [];
+  try {
+    return await groqTryModels(messages, timeLeft, waits);
+  } catch (err) {
+    const wait = waits.length ? Math.min(...waits) : Infinity;
+    if (wait > MAX_WAIT_MS || timeLeft() < wait + TIME_TO_ANSWER_MS) throw err;
+    console.warn(`[groq] trying again in ${Math.round(wait / 1000)}s`);
+    await new Promise((resolve) => setTimeout(resolve, wait));
+    return groqTryModels(messages, timeLeft, []);
+  }
+}
+
+/** waits: how long until each refused model may answer (0 for a spoiled answer). */
+async function groqTryModels(messages: GroqMessage[], timeLeft: () => number, waits: number[]): Promise<string> {
   const apiKey = process.env.GROQ_API_KEY;
   if (!apiKey) throw new GroqNotConfiguredError();
 
@@ -174,8 +194,13 @@ export async function groqJsonCompletion(messages: GroqMessage[], timeLeft: () =
     // real failure class hit live on the vision models, see
     // VISION_MODELS' comment above). Any other error (bad request, auth,
     // server error) fails identically on every model, so retrying would
-    // just waste time.
-    if (res.status !== 429 && res.status !== 404) throw lastError;
+    // just waste time. Except a 400 "json_validate_failed": the model's own
+    // answer wasn't JSON, and another try usually is.
+    const spoiled = res.status === 400 && body.includes("json_validate_failed");
+    if (res.status !== 429 && res.status !== 404 && !spoiled) throw lastError;
+    const seconds = Number(res.headers?.get("retry-after") ?? NaN);
+    if (spoiled) waits.push(0);
+    else if (res.status === 429 && seconds >= 0) waits.push(seconds * 1000 + 500);
     console.warn(`[groq] ${model} unavailable (HTTP ${res.status}), trying next model`, lastError.message);
   }
 

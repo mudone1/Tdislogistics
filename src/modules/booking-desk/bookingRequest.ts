@@ -205,12 +205,14 @@ export async function readBookingRequest(written: string): Promise<BookingReques
   const text = splitStuckTitles(written);
   const today = lagosToday();
   let ai: Record<string, unknown> = {};
+  let aiAnswered = false;
   try {
     const raw = await jsonCompletion([
       { role: "system", content: EXTRACT_PROMPT },
       { role: "user", content: `Today is ${today}.\n\nMessage:\n${text}` },
     ]);
     ai = JSON.parse(raw) as Record<string, unknown>;
+    aiAnswered = true;
   } catch (err) {
     console.warn("[booking-desk] AI read failed, using the plain parser only:", err);
   }
@@ -219,7 +221,7 @@ export async function readBookingRequest(written: string): Promise<BookingReques
   const plain = parseFlightQuery(undated);
   const airlineText = typeof ai.airline === "string" && ai.airline.trim() ? ai.airline.trim() : null;
   const airline = toDeskAirline(airlineText) ?? airlineFromText(airlineText ?? "") ?? airlineFromText(text);
-  const aiPassengers = withoutAirlineNames(Array.isArray(ai.passengers) && ai.passengers.length > 0 ? ai.passengers : titledLines(text), text);
+  const aiPassengers = withMissedFromList(withoutAirlineNames(Array.isArray(ai.passengers) && ai.passengers.length > 0 ? ai.passengers : titledLines(text), text), text);
   if (!(Array.isArray(ai.passengers) && ai.passengers.length > 0) && aiPassengers.length > 0) console.warn(`[booking-desk] AI gave no passengers; read ${aiPassengers.length} from titled lines`);
   const passengers = aiPassengers
     .map((p) => (typeof p.fullName === "string" ? { ...p, fullName: nameWithoutKind(cleanName(p.fullName)) } : p) as Record<string, unknown>)
@@ -232,7 +234,7 @@ export async function readBookingRequest(written: string): Promise<BookingReques
     .filter((p) => p.firstName || p.lastName);
   const code = (v: unknown) => (typeof v === "string" && /^[A-Za-z]{3}$/.test(v.trim()) ? v.trim().toUpperCase() : null);
   const date = travelDate(typeof ai.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(ai.date) ? ai.date : plain.date, undated, today);
-  const timeParsed = parseClockTime(typeof ai.time === "string" ? ai.time : null);
+  const timeParsed = parseClockTime(typeof ai.time === "string" ? ai.time : aiAnswered ? null : onlyTime(text));
   const returnDate = travelDate(
     typeof ai.returnDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(ai.returnDate) ? ai.returnDate : plain.isRoundTrip ? plain.returnDate : null,
     undated,
@@ -312,6 +314,35 @@ export function withoutAirlineNames(passengers: unknown[], text: string): Record
   return [...kept, ...missed];
 }
 
+const LIST_MARK = /^\s*(?:\d{1,2}\s*[.):-]*|[•*-]+)\s*(?=\p{L})/u;
+
+/**
+ * The AI once read three of four numbered passengers (TDIS, 2026-12-30). A
+ * numbered line with a title is a passenger, so one left out is put back, but
+ * only when everyone the AI did read is, word for word, on a line of their own.
+ */
+export function withMissedFromList(passengers: Record<string, unknown>[], text: string): Record<string, unknown>[] {
+  const wordsIn = (p: Record<string, unknown>) =>
+    nameWithoutKind(cleanName(p.fullName) || [cleanName(p.firstName), cleanName(p.lastName)].filter(Boolean).join(" ")).toLowerCase().split(/[^\p{L}'-]+/u).filter(Boolean).sort().join(" ");
+  const listed = titledLines(text.split(/\r?\n/).filter((l) => /^\s*\d{1,2}\s*[.):-]/.test(l)).join("\n"));
+  const left = listed.filter((p, i) => listed.findIndex((q) => wordsIn(q) === wordsIn(p)) === i);
+  if (left.length <= passengers.length) return passengers;
+  for (const p of passengers) {
+    const at = left.findIndex((l) => wordsIn(l) === wordsIn(p));
+    if (at < 0) return passengers;
+    left.splice(at, 1);
+  }
+  console.warn(`[booking-desk] AI left out ${left.length} of the numbered passengers; put back`);
+  return [...passengers, ...left];
+}
+
+const CLOCK_WRITTEN = /(?<![\d:.,/])(?:\d{1,2}[:.]\d{2}\s*[ap]\.?m\b|\d{1,2}:\d{2}(?![\d:])|\d{1,2}\s*[ap]\.?m\b)/gi;
+/** The one clock time in the text, for when the AI didn't answer; null when there are none or several. */
+export function onlyTime(text: string): string | null {
+  const times = [...new Set([...text.matchAll(CLOCK_WRITTEN)].map((m) => parseClockTime(m[0])).filter((t) => t !== null).map(toHHMM))];
+  return times.length === 1 ? times[0]! : null;
+}
+
 /**
  * Backup when the AI gives no passengers: each line that starts with a title
  * ("Mr. Nicholas Achikasim", "Miss Amina BELLO 12/03/2025") is a passenger.
@@ -320,7 +351,10 @@ export function withoutAirlineNames(passengers: unknown[], text: string): Record
  */
 export function titledLines(text: string): Record<string, unknown>[] {
   const out: Record<string, unknown>[] = [];
-  for (const line of text.split(/\r?\n/)) {
+  for (const raw of text.split(/\r?\n/)) {
+    // "1. Mr John Okafor", "2) Mrs ...", "• Miss ...": the list's number isn't part of
+    // the name (TDIS, 2026-12-30: six numbered passengers were asked for again).
+    const line = raw.replace(LIST_MARK, "");
     // "Child: Miss Amina Bello", "Miss Amina Bello (10 years)": the name alone.
     const m = /^\s*(mr|mrs|ms|miss|master|mstr|dr|doctor)\.?\s+(.+?)\s*$/i.exec(withoutAges(line).replace(/^\s*(?:child|infant|baby)\b[\s:.-]*(?=(?:mr|mrs|ms|miss|master|mstr|dr)\b)/i, ""));
     if (!m) continue;
