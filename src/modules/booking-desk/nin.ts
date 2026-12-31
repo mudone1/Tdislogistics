@@ -54,7 +54,7 @@ export function withoutNins(text: string, overland = namesOverland(text), dates:
   return out;
 }
 
-const wordsOf = (s: string) => s.toLowerCase().split(/[^\p{L}'-]+/u).filter((w) => w.length > 1);
+const wordsOf = (s: string) => s.toLowerCase().split(/[^\p{L}']+/u).filter((w) => w.length > 1); // a hyphen parts two words: names are kept without them
 
 /**
  * Each NIN given to its passenger: the one named on its line, else the only one

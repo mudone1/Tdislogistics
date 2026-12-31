@@ -42,7 +42,7 @@ for (const name of Object.keys(AIRPORT_ALIASES)) for (const w of name.toLowerCas
 const DATE_ONLY =
   /^(?:[\s\d.,/()*_-]|(?:st|nd|rd|th|of|jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?|mon(?:day)?|tue(?:s|sday)?|wed(?:nesday)?|thur?s?(?:day)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?)(?![\p{L}]))+$/iu;
 
-const wordsOf = (s: string) => s.toLowerCase().split(/[^\p{L}'-]+/u).filter((w) => w.length > 1);
+const wordsOf = (s: string) => s.toLowerCase().split(/[^\p{L}']+/u).filter((w) => w.length > 1); // a hyphen parts two words: names are kept without them
 
 /** The same word, one slip of the pen allowed in a longer one. */
 function sameWord(a: string, b: string): boolean {

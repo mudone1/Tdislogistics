@@ -6,6 +6,7 @@ jest.mock("@/lib/prisma", () => ({ prisma: {} }));
 import { jsonCompletion } from "@/modules/travel-assistant/ai/llmClient";
 import { ageOn, readBookingRequest } from "../bookingRequest";
 import { ageGap, ageMarks, birthDateFor, nameWithoutKind, withoutAges } from "../childAge";
+import { fillNins } from "../nin";
 import { passengerGap } from "../passengerCheck";
 
 const ai = jsonCompletion as unknown as jest.Mock<(...args: unknown[]) => Promise<string>>;
@@ -158,12 +159,27 @@ describe("a hyphen or an apostrophe in a name (TDIS, 2026-12-31: the reader cras
     expect(marks("Miss OBI Ada Joy-blessing 8 yrs", [names[0]!])).toEqual([96]); // words in another order
   });
 
-  it("the whole request is read and the hyphen stays", async () => {
+  it("the whole request is read, and a space takes the hyphen's place", async () => {
     ai.mockResolvedValueOnce(JSON.stringify({ airline: "United", origin: "ABV", destination: "LOS", date: new Date(Date.now() + 9 * 864e5).toISOString().slice(0, 10), passengers: [{ title: "Miss", gender: "female", fullName: "Joy-blessing Ada OBI", dateOfBirth: null }], phone: "08031234567", email: "a@b.com" }));
     const text = "United ABV-LOS\nMiss Joy-blessing Ada OBI\n08031234567 a@b.com";
     const r = await readBookingRequest(text);
-    expect(r.passengers.map((p) => [p.firstName, p.lastName, p.type])).toEqual([["Joy-blessing Ada", "OBI", undefined]]);
+    expect(r.passengers.map((p) => [p.firstName, p.lastName, p.type])).toEqual([["Joy blessing Ada", "OBI", undefined]]);
     expect(passengerGap(text, r.passengers)).toBeNull();
     expect(ageGap(text, r.passengers)).toBeNull();
+  });
+
+  it("a surname with a hyphen stays the surname, and its age and NIN are found", async () => {
+    ai.mockResolvedValueOnce(JSON.stringify({ airline: "Overland", origin: "LOS", destination: "ILR", date: new Date(Date.now() + 9 * 864e5).toISOString().slice(0, 10), passengers: [
+      { title: "Mrs", gender: "female", fullName: "Aisha Bello-Musa", dateOfBirth: null },
+      { title: "Master", gender: "male", fullName: "Sani Bello-Musa", dateOfBirth: null },
+    ], phone: "08031234567", email: "a@b.com" }));
+    const text = "Overland LOS-ILR\nMrs Aisha Bello-Musa NIN 345678\nMaster Sani Bello-Musa 6years NIN 456789\n08031234567 a@b.com";
+    const r = fillNins(await readBookingRequest(text), text);
+    expect(r.passengers.map((p) => [p.firstName, p.lastName, p.type, p.nin])).toEqual([["Aisha", "Bello Musa", undefined, "345678"], ["Sani", "Bello Musa", "CHILD", "456789"]]);
+    expect(passengerGap(text, r.passengers)).toBeNull();
+  });
+
+  it("somebody left out is still asked about", () => {
+    expect(passengerGap("Mr Chidi Okeke\nMiss Joy-blessing Obi", [{ firstName: "Chidi", lastName: "Okeke" }])).toContain("Joy-blessing Obi");
   });
 });

@@ -7,7 +7,7 @@ import { tooFarAhead, travelDate } from "../travel-assistant/parser/travelDate";
 import { EMAIL_SEARCH_RE, findPhoneInText, normalizePhone } from "@/modules/travel-assistant/contactFields";
 import { ageMarks, birthDateFor, nameWithoutKind, withoutAges } from "./childAge";
 import { splitStuckTitles } from "./passengerCheck";
-import { caseAsWritten, isCaps, splitPassengerName, surnameInCapitals } from "./passengerName";
+import { caseAsWritten, isCaps, splitPassengerName, surnameInCapitals, withoutHyphens } from "./passengerName";
 import { DESK_AIRLINES, STAFF_LOGIN_AIRLINE_NAMES, toDeskAirline, type DeskAirline } from "@/modules/staff/airlineLogins";
 
 // Reads a WhatsApp booking request ("B United Abuja to Lagos tomorrow 7am,
@@ -275,7 +275,7 @@ export async function readBookingRequest(written: string): Promise<BookingReques
     returnDate,
     returnTime: returnTimeParsed ? toHHMM(returnTimeParsed) : null,
     ...legCabins(cabinFrom(ai.cabin, text), text, returnDate),
-    passengers: adultsFirst(sharedSurname(passengers.map((p) => fixRepeatedSurname(p))).map(({ gender, dob, written: _written, ...p }) => withAge(p, gender, dob, date ?? today))),
+    passengers: adultsFirst(sharedSurname(passengers.map((p) => fixRepeatedSurname(p))).map(({ gender, dob, written: _written, ...p }) => withAge({ ...p, firstName: withoutHyphens(p.firstName), lastName: withoutHyphens(p.lastName) }, gender, dob, date ?? today))),
     phone: phoneRaw ? (normalizePhone(phoneRaw) ?? phoneRaw.trim()) : null,
     email: emailRaw ? cleanEmail(emailRaw) : null,
   }, text, today);

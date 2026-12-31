@@ -40,6 +40,13 @@ export interface NameSplitInput {
   femaleNames?: readonly string[];
 }
 
+/**
+ * A name without its hyphens, a space in their place: "Divine-gift" is booked
+ * as "Divine gift" (TDIS, 2026-12-31). Done after the surname is chosen, so
+ * "Bello-Musa" stays one surname, "Bello Musa".
+ */
+export const withoutHyphens = (name: string): string => name.replace(/[-\u2010-\u2015\u2212]+/g, " ").replace(/\s+/g, " ").trim();
+
 export const isCaps = (w: string): boolean => w.length > 1 && w === w.toUpperCase() && w !== w.toLowerCase();
 
 /** The surname was chosen by its capitals: every word of it has them, and no given name does. */
