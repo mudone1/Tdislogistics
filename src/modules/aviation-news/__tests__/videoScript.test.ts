@@ -62,10 +62,19 @@ describe("the live AI's first mistakes", () => {
   ])("refuses them", (s, headline, detail, why) => {
     expect(checkStory({ headline, detail }, s)).toMatch(why);
   });
+  it("adds nothing about a crash", () => {
+    const headline = "XEJet suspends flights after fatal crash";
+    expect(checkStory({ headline, detail: "After the Embraer ERJ\u2011145 crashed on approach" }, crash)).toMatch(/approach/);
+    expect(checkStory({ headline, detail: "Its Embraer ERJ\u2011145 crashed; scheduled flights are suspended" }, crash)).toMatchObject({ written: true, visual: { type: "plain_navy" } });
+  });
+  it("does not take \"How to Plan\" for a plan", () => {
+    const guide = src("Manchester to Lagos Nonstop From March 30, 2027: How to Plan");
+    expect(checkStory({ headline: "Nonstop Manchester to Lagos starts March 2027", detail: "Flights run nonstop from March 30, 2027" }, guide)).toMatchObject({ written: true });
+  });
   it("takes the corrected words", () => {
     for (const [s, headline, detail] of [
       [airline, "New airline set to begin operations", "It has been inaugurated ahead of operations"],
-      [crash, "XEJet suspends its scheduled flights", "The airline stopped after a fatal crash of an Embraer ERJ-145"],
+      [crash, "XEJet suspends its scheduled flights", "It follows the fatal crash of an Embraer ERJ-145"],
       [bird, "United Nigeria grounds plane after bird strike", "Parts of its flight schedule have been adjusted"],
       [src("Vice-President opens Sample Air base"), "Sample Air base is opened", "The vice president opened the airline's base"],
     ] as [VideoSource, string, string][]) expect(checkStory({ headline, detail }, s)).toMatchObject({ written: true });

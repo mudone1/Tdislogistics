@@ -78,6 +78,16 @@ describe("news video", () => {
   });
 });
 
+describe("the check after a start", () => {
+  const up = (async () => Response.json({ ok: true })) as unknown as typeof fetch;
+  const down = (async () => { throw new Error("refused"); }) as unknown as typeof fetch;
+  it("says what would stop the video", async () => {
+    expect(await setup().video.check(up)).toBe("video service reached, private chat saved");
+    expect(await setup({ chat: "1@g.us" }).video.check(down)).toBe("video service NOT reached, private chat NOT saved");
+    expect(await setup({ url: null }).video.check(up)).toBe("off");
+  });
+});
+
 describe("makeVideo", () => {
   const service = (states: object[], file: Buffer = MP4) => {
     const asked: string[] = [];

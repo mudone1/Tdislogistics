@@ -45,7 +45,7 @@ const GRAVE = /\bcrash(?:ed|es|ing)?\b|\bkill(?:s|ed|ing)?\b|\bdead\b|\bdeaths?\
 export const isGrave = (s: VideoSource): boolean => GRAVE.test(`${s.title} ${s.summary}`);
 
 const tidy = (s: unknown): string =>
-  typeof s === "string" ? s.replace(/\p{Extended_Pictographic}|\uFE0F|\u200D|[*_`]/gu, "").replace(/[\u2018\u2019]/g, "'").replace(/[\u201c\u201d]/g, '"').replace(/\s*[\u2013\u2014]\s*/g, ", ").replace(/\s+/g, " ").trim() : "";
+  typeof s === "string" ? s.replace(/\p{Extended_Pictographic}|\uFE0F|\u200D|\u00ad|[*_`]/gu, "").replace(/[\u2010\u2011]/g, "-").replace(/[\u2018\u2019]/g, "'").replace(/[\u201c\u201d]/g, '"').replace(/\s*[\u2013\u2014]\s*/g, ", ").replace(/\s+/g, " ").trim() : "";
 
 /** Whole words on at most `lines` lines; null when they don't fit. */
 export function wrap(text: string, { lines, chars }: { lines: number; chars: number }): string[] | null {
@@ -103,8 +103,18 @@ const HEDGED = /\balleg|\baccus|\bclaim|\bden(?:y|ies|ied)\b|\bsuspected\b|\bsay
 
 // The live AI's own mistakes in its first test (2026-12-31), each now refused.
 const ROLES = /\b(?:vice[- ]president|president|minister|governor|senator|chairman|chairperson|director[- ]general|managing director|director|chief executive|ceo|spokes(?:man|woman|person)|pilot|captain|commissioner|judge)\b/gi;
-const PLANNED = /\bset to\b|\bplan(?:s|ned|ning)?\b|\bwill\b|\bto (?:begin|start|launch|commence|resume|fly)\b|\bready to\b|\bexpected\b|\bproposed?\b|\bsoon\b/i;
+const PLANNED = /\bset to\b|(?<!\bhow to )\bplan(?:s|ned|ning)?\b|\bwill\b|\bto (?:begin|start|launch|commence|resume|fly)\b|\bready to\b|\bexpected\b|\bproposed?\b|\bsoon\b/i;
 const ALREADY = /\b(?:begins|began|has begun|starts|started|commences|commenced|launched|resumes|resumed|now fl(?:ies|ying))\b(?! (?:from|on|in|next|by)\b)/i;
+
+// About a crash or deaths every word must come from the paper: the live AI added
+// "on approach" to one (2026-12-31). These few say nothing by themselves.
+const PLAIN_WORDS = new Set("about after also been before being following follows from have into near over said says some than that their there these they this were when where which while with airline airlines aircraft plane planes flight flights people reported report happened news scheduled nigeria nigerian".split(" "));
+const stem = (w: string) => w.replace(/(?:ing|ed|es|s)$/, "").slice(0, 6);
+function addedWord(text: string, facts: string): string | null {
+  const words = (t: string) => t.toLowerCase().match(/\p{L}{4,}/gu) ?? [];
+  const known = new Set(words(facts).map(stem));
+  return words(text).find((w) => !PLAIN_WORDS.has(w) && !known.has(stem(w))) ?? null;
+}
 
 /** What is wrong with a line of text, or null. */
 function wrongWith(text: string, s: VideoSource): string | null {
@@ -122,6 +132,8 @@ function wrongWith(text: string, s: VideoSource): string | null {
   for (const role of text.match(ROLES) ?? []) if (!has(facts.replace(/-/g, " "), role.replace(/-/g, " "))) return `"${role}" is not in the story; do not guess anybody's job`;
   if (/\balleg/i.test(text) && !ACCUSATION.test(facts)) return '"alleged" is only for an accusation; tell a reported event as a fact';
   if (PLANNED.test(facts) && ALREADY.test(text) && !ALREADY.test(facts)) return "the story says it is planned, not that it has happened";
+  const added = isGrave(s) ? addedWord(text, facts) : null;
+  if (added) return `"${added}" is not in the story; about a crash or deaths use only the story's own words`;
   if (/\b(?:Mr|Mrs|Ms|Miss|Dr|Capt|Captain|Chief|Engr|Alhaji|Alhaja|Barr)\b\.? \p{Lu}/u.test(text)) return "names a person";
   return null;
 }
@@ -262,6 +274,7 @@ ${only.length ? `Write ONLY these stories again; your last answer was not usable
 - Write "alleged" only for something a person or company is accused of. A crash, a delay or a decision that is reported is a fact, never "alleged".
 - Never name a person. Write "a passenger" or "an official". Give a job title only if the story itself has that title; never guess it.
 - Two stories about the same event: keep both, but the second tells other facts than the first.
+- About a crash or deaths use only words that are in the story. Never add how or where it happened, or in which part of the flight.
 - No emoji, no hashtags, no advice to customers.
 
 "visual" and its "data", chosen only when the story itself has the data:

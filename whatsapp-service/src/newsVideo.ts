@@ -96,6 +96,15 @@ export class NewsVideo {
     console.log(`[news-video] ${this.io.url() ? "on" : "off (NEWS_VIDEO_URL not set)"}`);
     this.timer = setInterval(() => void this.tick(), CHECK_EVERY_MS);
     this.timer.unref?.();
+    if (this.io.url()) setTimeout(() => void this.check().then((said) => console.log(`[news-video] check: ${said}`)), 20_000).unref?.();
+  }
+
+  /** For the log after a start: would tomorrow's video get through? */
+  async check(get: typeof fetch = fetch): Promise<string> {
+    const service = this.io.url();
+    if (!service) return "off";
+    const answers = await get(`${service}/internal/health`, { signal: AbortSignal.timeout(15_000) }).then((res) => res.ok, () => false);
+    return `video service ${answers ? "reached" : "NOT reached"}, private chat ${isPrivateChat(this.io.chat()) ? "saved" : "NOT saved"}`;
   }
 
   /** The stories of the text just sent. Kept in a file, so a restart does not lose the day's video. */
