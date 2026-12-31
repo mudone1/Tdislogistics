@@ -75,7 +75,8 @@ export async function POST(req: Request) {
     if (why) return Response.json({ jobId: "", status: "FAILED", error: why }, { status: 409 });
   }
   if (overland && r.passengers.some((p) => !p.dateOfBirth)) return Response.json({ error: "Overland needs every passenger's date of birth" }, { status: 400 });
-  const plainLegs = rebook ? withRebook(multiCity, r, rebook) : multiCity ?? (overland ? [{ origin: r.origin, destination: r.destination, date: r.date, time: null, leadDateOfBirth: lead.dateOfBirth }] : futureFareClass(r) ? [{ origin: r.origin, destination: r.destination, date: r.date, time: null, fareClass: futureFareClass(r)! }] : null);
+  if (overland && r.passengers.some((p) => p.type !== "INFANT" && !/^\d{6}$/.test(p.nin ?? ""))) return Response.json({ jobId: "", status: "FAILED", error: "Overland needs the last 6 digits of every passenger's NIN. Please send the request again with them." }, { status: 409 });
+  const plainLegs = rebook ? withRebook(multiCity, r, rebook) : multiCity ?? (overland ? [{ origin: r.origin, destination: r.destination, date: r.date, time: null, leadDateOfBirth: lead.dateOfBirth, leadNin: lead.nin }] : futureFareClass(r) ? [{ origin: r.origin, destination: r.destination, date: r.date, time: null, fareClass: futureFareClass(r)! }] : null);
   const jobLegs = lead.type ? withLeadChild(plainLegs ?? [{ origin: r.origin, destination: r.destination, date: r.date, time: null }], lead.dateOfBirth!) : plainLegs;
   const result = await startBookOnHold({
     airline,
@@ -102,6 +103,7 @@ export async function POST(req: Request) {
       firstName: p.firstName,
       lastName: p.lastName,
       ...((p.type || overland) && p.dateOfBirth ? { dateOfBirth: p.dateOfBirth } : {}),
+      ...(overland && p.nin ? { nin: p.nin } : {}),
     })),
     preferredDepartureTime: body.departureTime ?? null,
     createdBy: body.createdBy ?? `booking-desk:${login.name}`,

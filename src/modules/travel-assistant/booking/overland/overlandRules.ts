@@ -8,6 +8,7 @@ export interface OverlandPassenger {
   firstName: string;
   lastName: string;
   dateOfBirth: string; // YYYY-MM-DD, asked of every passenger
+  nin: string | null; // the last 6 digits (TDIS, 2026-12-31)
 }
 
 export interface OverlandBooking {

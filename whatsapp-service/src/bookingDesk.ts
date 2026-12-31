@@ -53,7 +53,7 @@ export interface DeskRequestDetails {
   returnTime?: string | null;
   cabin?: "ECONOMY" | "PREMIUM" | "BUSINESS" | "FIRST";
   returnCabin?: "ECONOMY" | "PREMIUM" | "BUSINESS" | "FIRST" | null; // the return's own cabin, when it differs
-  passengers: { title: string | null; firstName: string; lastName: string; type?: "CHILD" | "INFANT"; dateOfBirth?: string }[];
+  passengers: { title: string | null; firstName: string; lastName: string; type?: "CHILD" | "INFANT"; dateOfBirth?: string; nin?: string }[];
   phone: string | null;
   email: string | null;
   // Multi-city on one PNR: every journey and the flight picked (origin/destination/date are the first one's).
@@ -123,6 +123,10 @@ export function looksLikeDetails(text: string): boolean {
     /\b[A-Z][a-z]+\s+[A-Z][a-z]+/.test(t) // a full name
   );
 }
+
+/** Overland's NIN is waited for, and this message has 6 digits together (11 count as a detail already). */
+const asksNin = (missing?: string[]) => !!missing?.some((m) => /\bNIN\b/.test(m));
+const hasNin = (text: string) => /(?<!\d)(?:\d{6}|\d{3}[ -]\d{3})(?!\d)/.test(text);
 
 // The line under a hold picture with its ticket time limit (TDIS, 2026-12-25).
 /** TDIS TICKETERS, the staff group where tickets are worked on. */
@@ -1316,7 +1320,7 @@ export class BookingDesk {
     // Another command ("Q ...", "B ...", "R ..."), or a flight for a private reschedule.
     if (/^\s*(?:q|quote|b|r|x|d|mb|draft|open|bot)\b/i.test(msg.text)) return false;
     if (!head && this.timeChoices.has(msg.chatId)) return false;
-    const answers = isCancelCommand(msg.text) || isOnlyTime(msg.text) || /^\s*\d{1,2}\s*[.)]?\s*$/.test(msg.text) || looksLikeDetails(msg.text);
+    const answers = open.some((r) => asksNin(r.missing) && hasNin(msg.text)) || isCancelCommand(msg.text) || isOnlyTime(msg.text) || /^\s*\d{1,2}\s*[.)]?\s*$/.test(msg.text) || looksLikeDetails(msg.text);
     const req = head ? open.find((r) => this.copyHead(r) === head) : open.length === 1 ? open[0] : undefined;
     if (!req) {
       if (!answers) return false;
@@ -1498,7 +1502,7 @@ export class BookingDesk {
       (!!open.by || msg.senderId === open.senderId || (!!open.customerId && msg.senderId === open.customerId)) &&
       msg.text.trim() &&
       !isChatter(msg.text) &&
-      (replied || looksLikeDetails(msg.text) || (asksCount && isPaxCount(said)) || (asksAges && isAllAdults(said)))
+      (replied || looksLikeDetails(msg.text) || (asksNin(open.missing) && hasNin(said)) || (asksCount && isPaxCount(said)) || (asksAges && isAllAdults(said)))
     ) {
       // Only a message that fills in something counts: the rest of the chat
       // (staff asking the customer, "copy", times) is left alone, with no

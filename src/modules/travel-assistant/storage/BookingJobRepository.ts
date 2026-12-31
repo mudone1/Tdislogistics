@@ -37,6 +37,7 @@ export interface CreateBookingJobInput {
     firstName: string;
     lastName: string;
     dateOfBirth?: string;
+    nin?: string; // Overland: last 6 digits
   }[];
   preferredDepartureTime?: string | null;
   preferredReturnTime?: string | null;

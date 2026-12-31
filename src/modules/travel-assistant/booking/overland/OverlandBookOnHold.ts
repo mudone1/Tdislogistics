@@ -231,6 +231,18 @@ async function pickDate(row: Locator, iso: string): Promise<void> {
   await row.locator("select[class*=datepicker_year]").selectOption(String(y));
 }
 
+/** Nationality Nigeria and the NIN's last 6 digits, asked of every passenger since December 2026. */
+async function fillIdentity(page: Page, n: number, p: OverlandBooking["passengers"][number]): Promise<void> {
+  const country = page.locator(`#country_${n} select`);
+  if (await country.isVisible()) await country.selectOption({ label: "Nigeria" });
+  const kind = page.locator(`#documenttype_${n} select`);
+  if (await kind.isVisible()) await kind.selectOption({ label: "NIN" });
+  const number = page.locator(`#documentnumber_${n} input[type=text]`);
+  if (!(await number.isVisible())) return;
+  if (!p.nin) throw new Error(`Overland asks for the last 6 digits of ${p.firstName} ${p.lastName}'s NIN. Please send the request again with it`);
+  await number.fill(p.nin);
+}
+
 export async function fillPassengers(page: Page, b: OverlandBooking): Promise<void> {
   const phone = localPhone(b.phone);
   if (!phone) throw new Error(`Overland needs a Nigerian phone number; "${b.phone}" isn't one`);
@@ -249,6 +261,7 @@ export async function fillPassengers(page: Page, b: OverlandBooking): Promise<vo
       await form.locator(`#phone_${n} input[type=tel]`).fill(phone);
       await form.locator(`#email_${n} input[type=email]`).fill(b.email);
     }
+    await fillIdentity(page, n, p);
   }
   // Each infant on an adult's lap: the first on the first adult, and so on.
   const adults = b.passengers.filter((p) => p.type === "ADULT").length;
@@ -268,6 +281,8 @@ export async function fillPassengers(page: Page, b: OverlandBooking): Promise<vo
     const p = b.passengers[i]!;
     const held = [await page.locator(`#firstname_${i + 1} input[type=text]`).inputValue(), await page.locator(`#lastname_${i + 1} input[type=text]`).inputValue()];
     if (held[0] !== p.firstName || held[1] !== p.lastName) throw new Error(`The passenger form changed ${p.firstName} ${p.lastName} to ${held.join(" ")}`);
+    const number = page.locator(`#documentnumber_${i + 1} input[type=text]`);
+    if (p.nin && (await number.isVisible()) && (await number.inputValue()) !== p.nin) throw new Error(`Overland's form didn't keep ${p.firstName} ${p.lastName}'s NIN`);
   }
 }
 

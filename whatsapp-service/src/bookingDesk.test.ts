@@ -108,6 +108,17 @@ describe("booking desk", () => {
     expect(sent.some((s) => s.chatId === ROOM)).toBe(true);
   });
 
+  it("Overland's NIN: 6 digits alone answer it (TDIS, 2026-12-31)", async () => {
+    const { say, api } = setup([
+      { status: "missing", missing: ["last 6 digits of NIN for John Okafor"], request: details },
+      { status: "ready", request: details, flight: { departureTime: "07:00", label: "07:00 AM" } },
+    ]);
+    await say("B Overland LOS ILR 2 Jan 7am Mr John Okafor 08031234567 john@example.com");
+    expect(await say("ok 12345")).toBe(false);
+    expect(await say("345678")).toBe(true);
+    expect((api.read as ReturnType<typeof vi.fn>).mock.calls[1][0]).toContain("345678");
+  });
+
   it("lists times when the asked one isn't there; a number picks", async () => {
     const { sent, say } = setup([
       {

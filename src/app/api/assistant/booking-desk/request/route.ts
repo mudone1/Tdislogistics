@@ -2,6 +2,7 @@ import { callSearch, saysNoFlight, AIRLINE_TIMEOUT_MS } from "@/modules/travel-a
 import { fillContactDefaults, fillLoneBirthDate, futureFareClass, matchFlightTime, mergeBookingRequest, missingDetails, readBookingRequest, to12h, type BookingRequest } from "@/modules/booking-desk/bookingRequest";
 import { readCabinRequests } from "@/modules/booking-desk/cabinSplit";
 import { readLegRequests } from "@/modules/booking-desk/legSplit";
+import { fillNins, namesOverland, withoutNins } from "@/modules/booking-desk/nin";
 import { ageGap } from "@/modules/booking-desk/childAge";
 import { passengerGap } from "@/modules/booking-desk/passengerCheck";
 import { bookingDeskAuthorized, unauthorized } from "@/modules/booking-desk/internalAuth";
@@ -104,7 +105,15 @@ async function readRequest(req: Request): Promise<Response> {
     // group answered since, apart (TDIS, 2026-12-20).
     split?: { text: string; changes?: string; answers?: string };
   };
-  const { text, departureTime, contactDefaults, changes, soldOutTimes, request: given, split } = body;
+  const { departureTime, contactDefaults, soldOutTimes, request: given } = body;
+  // NINs are taken out before anything reads the message, and given to their passengers after.
+  const written = [body.text, body.changes].filter((t): t is string => typeof t === "string").join("\n");
+  const writtenApart = [body.split?.text, body.split?.changes, body.split?.answers].filter((t): t is string => typeof t === "string").join("\n");
+  const overland = namesOverland(written);
+  const clean = <T,>(t: T) => (typeof t === "string" ? withoutNins(t, overland) : t);
+  const text = clean(body.text);
+  const changes = clean(body.changes);
+  const split = body.split && typeof body.split === "object" ? { text: clean(body.split.text), changes: clean(body.split.changes), answers: clean(body.split.answers) } : undefined;
   const gone = new Set(Array.isArray(soldOutTimes) ? soldOutTimes : []);
   const watch = body.watch === true;
   const again = given && typeof given === "object" && Array.isArray(given.passengers) ? given : null;
@@ -115,7 +124,7 @@ async function readRequest(req: Request): Promise<Response> {
     const asked = { text: split.text, answers: split.answers, changes: changeList(split.changes ?? "") };
     const parts = (await readLegRequests(asked)) ?? (await readCabinRequests(asked));
     if (parts) {
-      const requests = parts.map((p) => fillContactDefaults(p, typeof contactDefaults === "string" ? contactDefaults : null));
+      const requests = parts.map((p) => fillNins(fillContactDefaults(p, typeof contactDefaults === "string" ? contactDefaults : null), writtenApart));
       const missing = [...new Set(requests.flatMap((r) => missingDetails(r)))];
       // Each person once: a journey's passengers are on every journey.
       const everyone = [...new Map(requests.flatMap((r) => r.passengers).map((p) => [`${p.firstName} ${p.lastName}`.toLowerCase(), p])).values()];
@@ -140,7 +149,7 @@ async function readRequest(req: Request): Promise<Response> {
           return chs.reduce((acc, ch, i) => mergeBookingRequest(acc, ch, said[i]), base);
         })
       : await readBookingRequest(text!);
-  const request = fillLoneBirthDate(fillContactDefaults(read, typeof contactDefaults === "string" ? contactDefaults : null), `${text ?? ""}\n${changes ?? ""}`);
+  const request = fillNins(fillLoneBirthDate(fillContactDefaults(read, typeof contactDefaults === "string" ? contactDefaults : null), `${text ?? ""}\n${changes ?? ""}`), written);
   const missing = missingDetails(request);
   // Someone in the message who wasn't read: asked about, never booked without them (TDIS, 2026-12-25).
   const gap = namesFrom === null ? null : (passengerGap(namesFrom, request.passengers) ?? ageGap(namesFrom, request.passengers));

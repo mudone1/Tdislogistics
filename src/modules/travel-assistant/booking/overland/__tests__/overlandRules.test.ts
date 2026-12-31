@@ -41,6 +41,8 @@ describe("Overland booking rules", () => {
     expect(b.time).toBeNull();
     expect(b.passengers.map((p) => p.dateOfBirth)).toEqual(["1985-05-04", "1990-02-03", "2026-01-01"]);
     expect(resultsUrl(b)).toBe("https://www.overlandairways.com/flight-results/ABV-DNJA0/2027-01-05/2027-01-09/2/0/1");
+    expect(b.passengers.map((p) => p.nin)).toEqual([null, null, null]);
+    expect(bookingFromJob({ ...job, legs: [{ leadDateOfBirth: "1985-05-04", leadNin: "345678" }] }).passengers[0]!.nin).toBe("345678");
     expect(() => bookingFromJob({ ...job, legs: null })).toThrow(/date of birth of John OKAFOR/);
   });
 });

@@ -26,6 +26,7 @@ export interface BookingPassenger {
   type?: "CHILD" | "INFANT";
   dateOfBirth?: string; // YYYY-MM-DD
   dateOfBirthIssue?: string; // a date of birth that can't be right (in the future)
+  nin?: string; // Overland: the last 6 digits only (nin.ts)
 }
 
 export interface BookingRequest {
@@ -592,6 +593,8 @@ export function missingDetails(req: BookingRequest, today = lagosToday()): strin
     if (req.airline === "OVERLAND") {
       // An adult's date of birth is not asked for: one is filled in when booking (TDIS, 2026-12-24).
       if (p.type && !p.dateOfBirth && !p.dateOfBirthIssue) missing.push(`date of birth for ${name || "the passenger"}`);
+      // Its site won't go on without one (TDIS, 2026-12-31). Not seen yet whether an infant needs it.
+      if (p.type !== "INFANT" && !/^\d{6}$/.test(p.nin ?? "")) missing.push(`last 6 digits of NIN for ${name || "the passenger"}`);
       if (p.title === "Dr") missing.push(`Mr, Mrs, Ms or Miss for ${name} (Overland has no plain Dr)`);
     }
     if (p.dateOfBirthIssue) missing.push(`date of birth for ${name} (${p.dateOfBirthIssue})`);

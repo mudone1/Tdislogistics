@@ -40,6 +40,7 @@ export interface StartBookOnHoldInput {
     firstName: string;
     lastName: string;
     dateOfBirth?: string;
+    nin?: string; // Overland: last 6 digits
   }[];
   // Which specific flight to book on each leg, when the route/date has more
   // than one — resolved upstream (search count -> ask the user if needed)
