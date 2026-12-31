@@ -50,7 +50,7 @@ export function filePartnerNewsStore(file = join(process.env.AUTH_DIR || "auth_i
 }
 
 // TDIS's own groups, never sent partner news whatever their name.
-const OWN_GROUPS = new Set([
+export const OWN_GROUPS = new Set([
   "120363199297503558@g.us", // deposit group
   "120363411036125264@g.us", // TDIS TICKETERS
   "120363397133559141@g.us", // Innovations: it sees the write-up first

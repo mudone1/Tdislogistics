@@ -41,6 +41,11 @@ export class PayApprovals<T> {
     return out;
   }
 
+  /** How many wait for a Y, N or number now. */
+  waiting(): number {
+    return this.asks.filter((a) => Date.now() - a.at < (a.code ? CODE_MS : ASK_MS)).length;
+  }
+
   /** A control room message; null when it isn't about a payment. others: other questions a bare Y or N could answer. */
   answer(text: string, quoted: string, others: number): PayAnswer<T> | null {
     const yesNo = /^\s*(y|yes|n|no)\s*[.!]?\s*$/i.exec(text);

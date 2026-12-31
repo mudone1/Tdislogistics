@@ -3,6 +3,7 @@ import { groupPacerFromEnv, quickPacer } from "./groupPacer";
 import { bufferHash, conversationKindOf, normalisedTextHash } from "./identity";
 import type { Workflow } from "./types";
 import type { SlipRef } from "../slipRef";
+import { NoLongerWanted } from "../auctionCountdown";
 
 // The ONE place automated WhatsApp messages leave TDIS. Every reply, poll
 // follow-up and scheduled report goes through here (see whatsapp.ts).
@@ -14,7 +15,7 @@ import type { SlipRef } from "../slipRef";
 // in the backend send path, not in the dashboard: hiding a button would
 // not stop a queued poll or a cron job from sending.
 
-export type OutboundPayload = { kind: "text"; text: string } | { kind: "image"; buffer: Buffer; caption?: string } | { kind: "album"; images: Buffer[]; caption?: string } | { kind: "sticker"; buffer: Buffer; replyTo?: SlipRef } | { kind: "pdf"; buffer: Buffer; fileName: string; caption?: string } | { kind: "video"; buffer: Buffer; caption?: string };
+export type OutboundPayload = { kind: "text"; text: string } | { kind: "image"; buffer: Buffer; caption?: string } | { kind: "album"; images: Buffer[]; caption?: string } | { kind: "sticker"; buffer: Buffer; replyTo?: SlipRef; /** An animated one, asked once more after the upload, just before it goes out. */ wanted?: () => boolean } | { kind: "pdf"; buffer: Buffer; fileName: string; caption?: string } | { kind: "video"; buffer: Buffer; caption?: string };
 
 // Provider adapter: send and return the provider's message ID (if any).
 export type RawSend = (chatJid: string, payload: OutboundPayload) => Promise<string | null>;
@@ -44,6 +45,7 @@ export interface SendContext {
   workflow: Workflow;
   inReplyToId?: string | null; // the inbound waMessageId this answers
   quick?: boolean; // staff groups only: about a second between messages (mail drafts)
+  onTime?: boolean; // the auction countdown: no waiting behind other groups' messages, or it would be late
 }
 
 export class WaGateway {
@@ -68,7 +70,7 @@ export class WaGateway {
       await this.withhold(chatJid, payload, ctx, pausedBy);
       return null;
     }
-    await this.humanPause(chatJid, ctx.quick);
+    if (!ctx.onTime) await this.humanPause(chatJid, ctx.quick);
     return this.deliver(chatJid, payload, ctx);
   }
 
@@ -122,6 +124,7 @@ export class WaGateway {
     try {
       messageId = await this.rawSend(chatJid, payload);
     } catch (err) {
+      if (err instanceof NoLongerWanted) throw err; // left out on purpose, not a failure
       const detail = err instanceof Error ? err.message : String(err);
       this.recorder.recordMessage({
         ...base,

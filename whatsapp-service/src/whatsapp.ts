@@ -41,6 +41,7 @@ import { getLastImage, setLastImage } from "./lastImageCache";
 const controlRoom = fileControlRoomStore(alertNumber);
 // "BOT_TDIS CONTROL ROOM", for a number whose own control room was never set.
 const CONTROL_ROOM_GROUP = "120363429076598802@g.us";
+const loginPool = new LoginPool(filePoolStore(), alertNumber);
 const bookingDesk = new BookingDesk(
   bookingDeskApi,
   {
@@ -59,7 +60,7 @@ const bookingDesk = new BookingDesk(
     record: (e) => opsEvent("DESK_RESULT", e.result === "failed" ? "WARN" : "INFO", { workflow: "BOOKING", detail: e }),
   },
   controlRoom,
-  new LoginPool(filePoolStore(), alertNumber),
+  loginPool,
   fileWatchStore(),
   filePickStore()
 );
@@ -110,7 +111,9 @@ import { messageDeleted } from "./voidedTickets";
 import { decodePicture, decodeReply, fetchPictureLines, hasFlightLines, isDecodeCommand } from "./decodeItinerary";
 import { isVersionCommand, versionReply } from "./version";
 import { aiUsageReply, parseAiUsageCommand } from "./aiUsageCommand";
-import { PartnerNews, filePartnerNewsStore } from "./partnerNews";
+import { OWN_GROUPS, PartnerNews, filePartnerNewsStore } from "./partnerNews";
+import { AUCTION_FILE, AuctionCountdown, fileAuctionStore, parseAuctionCommand } from "./auctionCountdown";
+import { sendTimedSticker } from "./timedSticker";
 import { isOutOfCredit } from "./readFailure";
 import { AviationNews, fetchNews, fileNewsStore, isNewsCommand, newsNumber } from "./aviationNews";
 import { NewsVideo, fileVideoStore, makeVideo, newsVideoUrl } from "./newsVideo";
@@ -171,6 +174,23 @@ outboxReleaser.onPartnerNews = (chatId, text) => partnerNews.propose(chatId, tex
 // Where "draft ..." writes airline mails, besides the control room: the mail
 // group, and TDIS TICKETERS, where staff first asked for one (2026-12-23).
 const mailGroup = fileMailGroupStore(alertNumber);
+
+// The auction countdown: stickers to a customer group, set and confirmed in
+// the control room (TDIS, 2026-12-31).
+const auctionRoom = () => controlRoom.get() ?? CONTROL_ROOM_GROUP;
+const auction = new AuctionCountdown(
+  {
+    room: auctionRoom,
+    tell: async (text) => gateway.send(auctionRoom(), { kind: "text", text }, { workflow: "GENERAL" }),
+    sticker: async (chatId, buffer, wanted) => gateway.send(chatId ?? auctionRoom(), { kind: "sticker", buffer, wanted }, { workflow: "GENERAL", onTime: true }),
+    groups: () => (liveGroups ? liveGroups() : Promise.reject(new Error("WhatsApp is not connected"))),
+    isStaffGroup: (id) => OWN_GROUPS.has(id) || [auctionRoom(), mailGroup.get(), loginPool.group()].includes(id),
+    ready: () => deskOn() && connectionStatus === "open" && !isPaused() && !isPaused("GENERAL"),
+    othersWaiting: () => bookingDesk.questionsWaiting(),
+  },
+  fileAuctionStore()
+);
+auction.start();
 
 // "2348012345678:12@s.whatsapp.net" / "123456789@lid" -> "2348012345678" / "123456789"
 function jidUser(jid: string): string {
@@ -261,7 +281,7 @@ function scheduleReconnect(): void {
 
 // WhatsApp's own login files in AUTH_DIR. The bot's settings kept in the
 // same folder (control room, alert chat, switches) stay.
-const KEEP_IN_AUTH_DIR = new Set(["booking-control-room.txt", "ops-alert-chat.txt", "tdis-control-state.json"]);
+const KEEP_IN_AUTH_DIR = new Set(["booking-control-room.txt", "ops-alert-chat.txt", "tdis-control-state.json", AUCTION_FILE]);
 function clearLoginFiles(): void {
   try {
     for (const name of readdirSync(AUTH_DIR)) {
@@ -296,6 +316,8 @@ export async function connectWhatsApp(): Promise<void> {
     const sent =
       payload.kind === "text"
         ? await sock.sendMessage(jid, { text: payload.text })
+        : payload.kind === "sticker" && payload.wanted
+          ? { key: { id: await sendTimedSticker(sock, jid, payload.buffer, payload.wanted) } }
         : payload.kind === "sticker"
           ? await sock.sendMessage(jid, { sticker: payload.buffer }, payload.replyTo ? { quoted: quotedSlip(jid, payload.replyTo) } : undefined)
           : payload.kind === "pdf"
@@ -591,6 +613,22 @@ export async function connectWhatsApp(): Promise<void> {
             else markInbound(inboundId, result === "corrected" ? "ANSWERED" : "IGNORED", `correct_${result}`);
             continue;
           }
+        }
+      }
+
+      // "auction ..." and the yes or no to its question: the control room only,
+      // on the desk's number. While paused only a cancel is taken.
+      if (chatId === auctionRoom() && deskOn()) {
+        const said = normalizeMessageContent(m.message);
+        const text = said?.conversation || said?.extendedTextMessage?.text || "";
+        const took =
+          (!isPaused() && !isPaused("GENERAL")) || parseAuctionCommand(text)?.kind === "cancel"
+            ? auction.take({ chatId, text, senderId: m.key.participant ?? chatId, senderName: m.pushName ?? "", quotedId: said?.extendedTextMessage?.contextInfo?.stanzaId ?? null })
+            : null;
+        if (took) {
+          markInbound(inboundId, "ANSWERED", "auction");
+          void took.catch((err) => console.error("[auction] command failed:", err));
+          continue;
         }
       }
 

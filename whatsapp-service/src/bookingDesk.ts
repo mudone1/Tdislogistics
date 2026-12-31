@@ -1358,6 +1358,11 @@ export class BookingDesk {
     return this.pool!.free(req.logins).find((l) => !(this.busyLogins.get(`${l.userId}:${airline}`) ?? 0)) ?? null;
   }
 
+  /** Questions in the control room that a bare "yes" would answer. */
+  questionsWaiting(): number {
+    return this.payments.waiting() + this.freeChanges.filter((f) => Date.now() - f.at < FREE_CHANGE_TTL_MS).length;
+  }
+
   /** Handles a message if it belongs to the booking desk. Returns true when it did. */
   async handle(msg: DeskMessage): Promise<boolean> {
     if (msg.quoted) msg = { ...msg, quoted: { ...msg.quoted, text: withoutTimeLimit(msg.quoted.text) } };
