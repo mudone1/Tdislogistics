@@ -75,7 +75,7 @@ describe("aviation news", () => {
   });
   it("remembers a crash after many other headlines", async () => {
     let n = 0;
-    const s = setup({ fetch: async () => ({ message: "NEWS", titles: Array.from({ length: 40 }, () => `T${n++}`) }) });
+    const s = setup({ fetch: async () => ({ message: "NEWS", titles: Array.from({ length: 200 }, () => `T${n++}`) }) });
     s.breaking("CRASH | 2026-12-27 | A | B | C");
     await s.news.tick();
     s.breaking(null);
@@ -83,8 +83,22 @@ describe("aviation news", () => {
       s.at(`2026-12-${d}T07:05:00Z`);
       await s.news.tick();
     }
-    expect(s.state().seen).toHaveLength(61);
+    expect(s.state().seen).toHaveLength(401);
     expect(s.state().seen[0]).toBe("CRASH | 2026-12-27 | A | B | C");
+  });
+  it("remembers a headline for 14 days, also one kept before the days were noted", async () => {
+    let n = 0;
+    const s = setup({ fetch: async () => ({ message: "NEWS", titles: [`T${n++}`] }) });
+    s.state().seen.push("OLD");
+    await s.news.tick();
+    expect(s.state()).toMatchObject({ seen: ["OLD", "T0"], sentOn: { OLD: "2026-12-27", T0: "2026-12-27" } });
+    s.at("2027-01-10T07:05:00Z");
+    await s.news.tick();
+    expect(s.state().seen).toEqual(["OLD", "T0", "T1"]);
+    s.at("2027-01-11T07:05:00Z");
+    await s.news.tick();
+    expect(s.state().seen).toEqual(["T1", "T2"]);
+    expect(s.state().sentOn).toEqual({ T1: "2027-01-10", T2: "2027-01-11" });
   });
   it("tries three times when it fails, and doesn't count an unsent story as seen", async () => {
     const s = setup({ sends: false });

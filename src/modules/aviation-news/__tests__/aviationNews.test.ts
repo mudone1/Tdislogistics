@@ -15,7 +15,8 @@ describe("aviation news", () => {
     const [g] = parseFeed(google) as [NewsStory];
     expect(freshStories([g, b], [], NOW)).toEqual([b]);
     expect(freshStories([b], ["AIRLINE A PLANS KANO  JEDDAH"], NOW)).toEqual([]);
-    expect(freshStories([{ ...b, publishedAt: "2026-12-24T00:00:00.000Z" }], [], NOW)).toEqual([]);
+    expect(freshStories([{ ...b, publishedAt: "2026-12-24T11:59:00.000Z" }], [], NOW)).toEqual([]); // 48 hours
+    expect(freshStories([{ ...b, publishedAt: "2026-12-24T12:01:00.000Z" }], [], NOW)).toHaveLength(1);
   });
   it("takes only stories on the list, and headline and link from the paper", () => {
     const stories = parseFeed(bing);

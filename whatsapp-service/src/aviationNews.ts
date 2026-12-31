@@ -13,6 +13,7 @@ export interface NewsState {
   chatId: string | null;
   lastDay: string | null; // Lagos day already handled
   seen: string[]; // headlines already sent to the group, and a "CRASH | ..." record for each crash
+  sentOn?: Record<string, string>; // the Lagos day each headline was sent
   asked?: string[]; // headlines the boss got privately: the group still gets them
 }
 export interface NewsStore {
@@ -25,17 +26,20 @@ const FROM_HOUR = 8; // 8 AM Lagos; after a restart it still goes out until the 
 const TO_HOUR = 20;
 const CHECK_EVERY_MS = 10 * 60_000;
 const TRIES_A_DAY = 3;
-const KEEP_SEEN = 60;
+const KEEP_DAYS = 14; // a story is not sent again for 14 days (the boss, 2026-12-31)
+const KEEP_HEADLINES = 400; // only a limit on the file; 14 days are far fewer
+const KEEP_CRASHES = 60;
 const KEEP_LOOKED = 400;
 // Only a plane crash doesn't wait for 8 AM (the boss, 2026-12-30), and each
 // crash is sent once: looked for day and night, on every second check.
 const ALERT_EVERY_MS = 19 * 60_000;
 const ALERTS_A_DAY = 8;
 
-/** The last headlines, and the last crash records however many headlines came after them. */
-const kept = (list: string[]): string[] => {
-  const crash = (t: string) => t.startsWith("CRASH |");
-  return [...list.filter(crash).slice(-KEEP_SEEN), ...list.filter((t) => !crash(t)).slice(-KEEP_SEEN)];
+const isCrashRecord = (t: string) => t.startsWith("CRASH |");
+/** The headlines of the last 14 days, and the last crash records however many headlines came after them. */
+const kept = (list: string[], sentOn: Record<string, string>, today: string): string[] => {
+  const from = new Date(Date.parse(today) - KEEP_DAYS * 86_400_000).toISOString().slice(0, 10);
+  return [...list.filter(isCrashRecord).slice(-KEEP_CRASHES), ...list.filter((t) => !isCrashRecord(t) && (sentOn[t] ?? today) >= from).slice(-KEEP_HEADLINES)];
 };
 
 export const isNewsCommand = (text: string) => /^\s*(?:aviation\s+)?news\s*(?:please|pls|now)?\s*[.!?]*\s*$/i.test(text);
@@ -50,7 +54,7 @@ export function fileNewsStore(file = join(process.env.AUTH_DIR || "auth_info", "
     load() {
       try {
         const s = JSON.parse(readFileSync(file, "utf8")) as Partial<NewsState>;
-        return { chatId: s.chatId ?? null, lastDay: s.lastDay ?? null, seen: Array.isArray(s.seen) ? s.seen : [], asked: Array.isArray(s.asked) ? s.asked : [] };
+        return { chatId: s.chatId ?? null, lastDay: s.lastDay ?? null, seen: Array.isArray(s.seen) ? s.seen : [], asked: Array.isArray(s.asked) ? s.asked : [], sentOn: s.sentOn && typeof s.sentOn === "object" ? s.sentOn : {} };
       } catch {
         return { chatId: null, lastDay: null, seen: [] };
       }
@@ -68,7 +72,7 @@ export function fetchNews(baseUrl: string): FetchNews {
       method: "POST",
       headers: { "content-type": "application/json", ...internalKey() },
       body: JSON.stringify({ seen, urgent, looked }),
-      signal: AbortSignal.timeout(65_000),
+      signal: AbortSignal.timeout(125_000),
     });
     const body = (await res.json().catch(() => null)) as { message?: string | null; titles?: string[]; looked?: string[]; urgent?: boolean; error?: string } | null;
     if (!res.ok || !body) throw new Error(body?.error || `HTTP ${res.status}`);
@@ -186,8 +190,9 @@ export class AviationNews {
   }
 
   private async deliver(chatId: string, privately = false, urgent = false): Promise<boolean> {
+    const today = new Date((this.io.now?.() ?? new Date()).getTime() + 60 * 60_000).toISOString().slice(0, 10); // Lagos
     const before = this.store.load();
-    const { message, titles, looked = [] } = await this.io.fetch(kept(privately ? [...before.seen, ...(before.asked ?? [])] : before.seen), urgent, urgent ? this.looked : []);
+    const { message, titles, looked = [] } = await this.io.fetch(kept(privately ? [...before.seen, ...(before.asked ?? [])] : before.seen, before.sentOn ?? {}, today), urgent, urgent ? this.looked : []);
     const judged = () => void (this.looked = [...this.looked, ...looked].slice(-KEEP_LOOKED));
     if (!message) {
       judged();
@@ -197,7 +202,12 @@ export class AviationNews {
     judged();
     const s = this.store.load();
     const list = privately ? "asked" : "seen";
-    this.store.save({ ...s, [list]: kept([...(s[list] ?? []), ...titles]) });
+    // Headlines kept before the days were noted count from today.
+    const sentOn: Record<string, string> = Object.fromEntries([...s.seen, ...(s.asked ?? [])].map((t) => [t, s.sentOn?.[t] ?? today]));
+    for (const t of titles) sentOn[t] = today;
+    const next = { ...s, [list]: kept([...(s[list] ?? []), ...titles], sentOn, today) };
+    const still = new Set([...next.seen, ...(next.asked ?? [])].filter((t) => !isCrashRecord(t)));
+    this.store.save({ ...next, sentOn: Object.fromEntries(Object.entries(sentOn).filter(([t]) => still.has(t))) });
     return true;
   }
 }

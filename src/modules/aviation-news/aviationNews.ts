@@ -1,5 +1,5 @@
 // The daily Nigerian aviation news (TDIS, 2026-12-26): newspapers' stories of
-// the last day and a half, the AI picks the ones that matter to a travel
+// the last 48 hours by their real publication date (see storyDate.ts), the AI picks the ones that matter to a travel
 // agency, and the bot sends them privately to the boss, who checks them before
 // anything goes to the groups. Headline, paper, date and link are always the
 // paper's own: the AI only picks a story by number and says why it matters.
@@ -35,7 +35,7 @@ export const crashFeedUrls = (): string[] => [
   ...["hl=en-US&gl=US&ceid=US:en", "hl=en-GB&gl=GB&ceid=GB:en", "hl=en-NG&gl=NG&ceid=NG:en"].map((l) => `https://news.google.com/rss/search?q=${encodeURIComponent('"plane crash" OR "aircraft crash" when:1d')}&${l}`),
 ];
 
-const MAX_AGE_MS = 36 * 60 * 60_000;
+const MAX_AGE_MS = 48 * 60 * 60_000;
 const MAX_STORIES = 60;
 export const MAX_PICKED = 8;
 
@@ -82,7 +82,7 @@ export function parseFeed(xml: string): NewsStory[] {
 
 const isGoogle = (s: NewsStory) => s.url.startsWith("https://news.google.com/");
 
-/** Last day and a half only, no headline twice (the paper's own link wins), none already sent; newest first. */
+/** Last 48 hours only, no headline twice (the paper's own link wins), none already sent; newest first. */
 function unsent(stories: NewsStory[], seen: string[], now: number): NewsStory[] {
   const done = new Set(seen.map(headlineKey));
   return [...stories]
@@ -99,7 +99,7 @@ function unsent(stories: NewsStory[], seen: string[], now: number): NewsStory[] 
 
 // The 8 AM news is about Nigerian aviation only (the boss, 2026-12-30, after an
 // Indian airport's snow closure was sent). The headline or summary must say so.
-const NIGERIAN =
+export const NIGERIAN =
   /\b(?:nigerian?s?|naija|naira|ncaa|faan|nama|nimet|nsib|keyamo|tinubu|fg|federal government|bilateral air|xe ?jet|air peace|ibom air|arik|aero contractors|united nigeria|valuejet|enugu air|rano air|overland|max air|umza|ng eagle|green africa|lagos|abuja|kano|port harcourt|enugu|owerri|imo|asaba|benin city|akure|ibadan|ilorin|kaduna|katsina|sokoto|maiduguri|yola|jos|bauchi|gombe|jalingo|uyo|calabar|warri|anambra|bayelsa|yenagoa|kebbi|dutse|gusau|minna|makurdi|abeokuta|osubi|iperu)\b/i;
 export const isNigerian = (s: NewsStory): boolean => NIGERIAN.test(s.title) || NIGERIAN.test(s.summary);
 
