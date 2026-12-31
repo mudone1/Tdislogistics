@@ -5,7 +5,7 @@ const W = 1080, H = 1920;
 const NAVY = "#001072", ROYAL = "#0033A2", HEAD = "#001485", SKY = "#4FBBFC", GOLD = "#F2B632", WHITE = "#FFFFFF", PALE = "#F1F8FE";
 const INTRO = 3, STORY = 4, END = 4, FADE = 0.4;
 const P = { x: 60, y: 330, w: 960, h: 850, r: 44 }; // the picture
-const g = document.getElementById("c").getContext("2d");
+const g = document.getElementById("c").getContext("2d", { willReadFrequently: true }); // drawn by the processor: the servers have no graphics card
 const logo = new Image();
 let S = null;
 

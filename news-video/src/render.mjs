@@ -8,6 +8,7 @@ import { chromium } from "playwright";
 import { sound } from "./sound.mjs";
 import { FPS, length } from "./timing.mjs";
 
+const DRAWERS = Number(process.env.NEWS_VIDEO_DRAWERS) || 4;
 const MAX_BYTES = 15 * 1024 * 1024;
 
 export async function render(script, file, log = console.log) {
@@ -27,18 +28,29 @@ export async function render(script, file, log = console.log) {
   ended.catch(() => {}); // seen below, or by the write that fails first
   ffmpeg.stdin.on("error", () => {});
 
-  const browser = await chromium.launch({ args: ["--allow-file-access-from-files", "--force-color-profile=srgb"] });
+  // Several browsers draw side by side and the pictures are joined in order:
+  // one alone took over 4 minutes on Railway.
+  const browsers = [];
   try {
-    const page = await browser.newPage({ viewport: { width: 1080, height: 1920 } });
-    page.on("pageerror", (e) => (trouble += ` page: ${e.message}`));
-    await page.goto(pathToFileURL(join(dirname(fileURLToPath(import.meta.url)), "../page/reel.html")).href);
-    await page.evaluate((s) => window.setup(s), script);
+    const url = pathToFileURL(join(dirname(fileURLToPath(import.meta.url)), "../page/reel.html")).href;
+    const pages = await Promise.all(Array.from({ length: DRAWERS }, async () => {
+      const browser = await chromium.launch({ args: ["--allow-file-access-from-files", "--force-color-profile=srgb"] });
+      browsers.push(browser);
+      const page = await browser.newPage({ viewport: { width: 1080, height: 1920 } });
+      page.on("pageerror", (e) => (trouble += ` page: ${e.message}`));
+      await page.goto(url);
+      await page.evaluate((s) => window.setup(s), script);
+      return page;
+    }));
     const started = Date.now();
-    for (let i = 0; i < frames; i++) {
+    const shoot = async (page, i) => {
       await page.evaluate((t) => window.draw(t), i / FPS);
-      const shot = await page.screenshot({ type: "jpeg", quality: 93 });
-      if (ffmpeg.exitCode !== null) break;
-      if (!ffmpeg.stdin.write(shot)) await Promise.race([new Promise((ok) => ffmpeg.stdin.once("drain", ok)), ended]);
+      return page.screenshot({ type: "jpeg", quality: 93 });
+    };
+    for (let i = 0; i < frames && ffmpeg.exitCode === null; i += pages.length) {
+      const shots = await Promise.all(pages.flatMap((page, n) => (i + n < frames ? [shoot(page, i + n)] : [])));
+      if (i && Math.floor(i / 300) !== Math.floor((i - pages.length) / 300)) log(`[news-video] ${i} of ${frames} frames, ${Math.round((Date.now() - started) / 1000)} s`);
+      for (const shot of shots) if (!ffmpeg.stdin.write(shot)) await Promise.race([new Promise((ok) => ffmpeg.stdin.once("drain", ok)), ended]);
     }
     ffmpeg.stdin.end();
     await ended;
@@ -46,7 +58,7 @@ export async function render(script, file, log = console.log) {
     if (bytes > MAX_BYTES) throw new Error(`the video is ${(bytes / 1048576).toFixed(1)} MB, over 15 MB`);
     log(`[news-video] ${frames} frames, ${length(script)} s, ${(bytes / 1048576).toFixed(1)} MB in ${Math.round((Date.now() - started) / 1000)} s`);
   } finally {
-    await browser.close().catch(() => {});
+    await Promise.all(browsers.map((b) => b.close().catch(() => {})));
     if (ffmpeg.exitCode === null) ffmpeg.kill();
     rmSync(wav, { force: true });
   }

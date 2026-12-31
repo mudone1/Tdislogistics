@@ -9,6 +9,7 @@ import type { NewsStory } from "./aviationNews";
 
 export const HEADLINE = { lines: 2, chars: 23 };
 export const DETAIL = { lines: 2, chars: 46 };
+const MIN_HEADLINE = 18;
 const MAX_STORIES = 8;
 
 type Point = Pick<City, "name" | "lat" | "lon">;
@@ -85,6 +86,7 @@ function numbersIn(text: string): Set<string> {
 }
 
 const NAMES = /\b(?:air peace|ibom air|arik|aero contractors|united nigeria|value ?jet|enugu air|rano air|overland|max air|umza|ng eagle|green africa|xe ?jet|british airways|virgin atlantic|emirates|qatar airways|lufthansa|klm|air france|turkish airlines|ethiopian|delta|united airlines|egyptair|saudia|kenya airways|rwandair|ncaa|faan|nama|nimet|nsib|nahco|sahco|iata|icao|efcc|keyamo|tinubu|boeing|airbus|embraer|january|february|march|april|june|july|august|september|october|november|december|monday|tuesday|wednesday|thursday|friday|saturday|sunday|christmas|easter|eid|hajj|tomorrow|yesterday|today|tonight)\b/gi;
+const TIMES = /^(?:january|february|march|april|june|july|august|september|october|november|december|\w+day|christmas|easter|eid|hajj|tomorrow|yesterday|tonight)$/i;
 const ALWAYS_FINE = new Set(["nigeria", "nigerian", "nigerians", "nigeria's", "i"]);
 const has = (facts: string, word: string): boolean => new RegExp(`(?<![\\p{L}\\d])${word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/ /g, "\\s*")}(?![\\p{L}\\d])`, "iu").test(facts);
 
@@ -99,6 +101,11 @@ const CLAIMS: [RegExp, RegExp, string][] = [
 const ACCUSATION = /\balleg|\baccus|\bsuspected\b|\bfraud|\bbrib|\bscam|\bextort|\bmisconduct|\bnegligen|\bsabotage/i;
 const HEDGED = /\balleg|\baccus|\bclaim|\bden(?:y|ies|ied)\b|\bsuspected\b|\bsays?\b|\bsaid\b|\bprobe|\binvestigat|\bpetition|\bsue[sd]?\b/i;
 
+// The live AI's own mistakes in its first test (2026-12-31), each now refused.
+const ROLES = /\b(?:vice[- ]president|president|minister|governor|senator|chairman|chairperson|director[- ]general|managing director|director|chief executive|ceo|spokes(?:man|woman|person)|pilot|captain|commissioner|judge)\b/gi;
+const PLANNED = /\bset to\b|\bplan(?:s|ned|ning)?\b|\bwill\b|\bto (?:begin|start|launch|commence|resume|fly)\b|\bready to\b|\bexpected\b|\bproposed?\b|\bsoon\b/i;
+const ALREADY = /\b(?:begins|began|has begun|starts|started|commences|commenced|launched|resumes|resumed|now fl(?:ies|ying))\b(?! (?:from|on|in|next|by)\b)/i;
+
 /** What is wrong with a line of text, or null. */
 function wrongWith(text: string, s: VideoSource): string | null {
   const facts = tidy(`${s.title}. ${s.summary}`);
@@ -112,6 +119,9 @@ function wrongWith(text: string, s: VideoSource): string | null {
     if (!ALWAYS_FINE.has(word.toLowerCase()) && !has(facts, word)) return `"${word}" is not in the story`;
   }
   for (const [said, source, why] of CLAIMS) if (said.test(text) && !source.test(facts)) return why;
+  for (const role of text.match(ROLES) ?? []) if (!has(facts.replace(/-/g, " "), role.replace(/-/g, " "))) return `"${role}" is not in the story; do not guess anybody's job`;
+  if (/\balleg/i.test(text) && !ACCUSATION.test(facts)) return '"alleged" is only for an accusation; tell a reported event as a fact';
+  if (PLANNED.test(facts) && ALREADY.test(text) && !ALREADY.test(facts)) return "the story says it is planned, not that it has happened";
   if (/\b(?:Mr|Mrs|Ms|Miss|Dr|Capt|Captain|Chief|Engr|Alhaji|Alhaja|Barr)\b\.? \p{Lu}/u.test(text)) return "names a person";
   return null;
 }
@@ -219,6 +229,10 @@ export function checkStory(raw: Raw | null | undefined, s: VideoSource): VideoSt
   const [head, small] = [wrap(headline, HEADLINE), wrap(detail, DETAIL)];
   if (!head) return `the headline is too long for ${HEADLINE.lines} lines of ${HEADLINE.chars} characters`;
   if (!small) return `the detail is too long for ${DETAIL.lines} lines of ${DETAIL.chars} characters`;
+  if (headline.length < MIN_HEADLINE) return "the headline says too little: say who and what";
+  // A headline must say who: an airline or agency named in the paper's headline.
+  const who = [...new Set((tidy(s.title).match(NAMES) ?? []).filter((n) => !TIMES.test(n)))];
+  if (who.length && !who.some((n) => has(headline, n))) return `the headline must name ${who.slice(0, 3).join(" or ")}`;
   if (headline.toLowerCase() === detail.toLowerCase()) return "the detail only repeats the headline";
   const wrong = wrongWith(headline, s) ?? wrongWith(detail, s);
   if (wrong) return wrong;
@@ -241,11 +255,12 @@ export function videoPrompt(stories: VideoSource[], only: { n: number; problem: 
 
 Reply with JSON only: {"stories": [{"story": number, "headline": "", "detail": "", "visual": "", "data": {}}]}
 ${only.length ? `Write ONLY these stories again; your last answer was not usable:\n${only.map((o) => `- story ${o.n}: ${o.problem}`).join("\n")}\n` : `Answer for all ${stories.length} stories, in the same order.\n`}
-- "headline": at most ${HEADLINE.lines} lines of ${HEADLINE.chars} characters, so about 40 characters in all. Sentence case, no full stop.
-- "detail": at most ${DETAIL.lines} lines of ${DETAIL.chars} characters, so about 80 characters in all. One more fact; do not repeat the headline.
+- "headline": at most ${HEADLINE.lines} lines of ${HEADLINE.chars} characters, so about 40 characters in all. It must make sense alone: say WHO (the airline, airport or agency) and WHAT happened, with a verb. "Aircraft grounded" is too little; "Sample Air grounds plane after bird strike" is right. Sentence case, no full stop.
+- "detail": at most ${DETAIL.lines} lines of ${DETAIL.chars} characters, so about 80 characters in all. A full, clear sentence with one more fact from the story: where, when, how many or why. Do not repeat the headline.
 - Use only facts in that story's own words below. Never add a price, number, date, route, flight time, place, airline or cause. Never say a route or airline is new, or that tickets can be booked, unless the story says it.
-- Something somebody is accused of is "alleged".
-- Never name a person. Write "the minister", "a passenger", "the airline's chairman".
+- What is planned stays planned: "set to begin" is not "begins".
+- Write "alleged" only for something a person or company is accused of. A crash, a delay or a decision that is reported is a fact, never "alleged".
+- Never name a person. Write "a passenger" or "an official". Give a job title only if the story itself has that title; never guess it.
 - Two stories about the same event: keep both, but the second tells other facts than the first.
 - No emoji, no hashtags, no advice to customers.
 

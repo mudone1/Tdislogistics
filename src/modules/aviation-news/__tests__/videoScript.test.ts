@@ -49,6 +49,29 @@ describe("checkStory", () => {
   });
 });
 
+describe("the live AI's first mistakes", () => {
+  const airline = src("Politician inaugurates as new airline set to begin operations in Nigeria");
+  const crash = src("Nigeria\u2019s XEJet suspends scheduled flights after fatal Embraer ERJ-145 crash");
+  const bird = src("United Nigeria Airlines grounds aircraft after bird strike", "The airline has adjusted parts of its flight schedule.");
+  it.each([
+    [airline, "New airline to begin operations", "The minister inaugurated the launch", /minister/],
+    [airline, "New airline begins operations", "It was inaugurated in Nigeria", /planned/],
+    [crash, "XEJet suspends scheduled flights", "Following an alleged fatal crash", /alleged/],
+    [crash, "Scheduled flights are suspended", "It follows a fatal crash", /XEJet/],
+    [bird, "Aircraft grounded", "Flight schedule adjusted after bird strike", /too little/],
+  ])("refuses them", (s, headline, detail, why) => {
+    expect(checkStory({ headline, detail }, s)).toMatch(why);
+  });
+  it("takes the corrected words", () => {
+    for (const [s, headline, detail] of [
+      [airline, "New airline set to begin operations", "It has been inaugurated ahead of operations"],
+      [crash, "XEJet suspends its scheduled flights", "The airline stopped after a fatal crash of an Embraer ERJ-145"],
+      [bird, "United Nigeria grounds plane after bird strike", "Parts of its flight schedule have been adjusted"],
+      [src("Vice-President opens Sample Air base"), "Sample Air base is opened", "The vice president opened the airline's base"],
+    ] as [VideoSource, string, string][]) expect(checkStory({ headline, detail }, s)).toMatchObject({ written: true });
+  });
+});
+
 describe("visualFrom", () => {
   it("shows amounts only as the paper has them", () => {
     const pic = (value: string, s = ROUTE) => visualFrom("big_number", { value, label: "fare" }, s);
