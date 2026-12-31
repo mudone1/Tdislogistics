@@ -181,8 +181,9 @@ const auctionRoom = () => controlRoom.get() ?? CONTROL_ROOM_GROUP;
 const auction = new AuctionCountdown(
   {
     room: auctionRoom,
+    testChat: () => newsStore.load().chatId, // the owner's, as for the news video
     tell: async (text) => gateway.send(auctionRoom(), { kind: "text", text }, { workflow: "GENERAL" }),
-    sticker: async (chatId, buffer, wanted) => gateway.send(chatId ?? auctionRoom(), { kind: "sticker", buffer, wanted }, { workflow: "GENERAL", onTime: true }),
+    sticker: async (chatId, buffer, wanted) => gateway.send(chatId, { kind: "sticker", buffer, wanted }, { workflow: "GENERAL", onTime: true }),
     groups: () => (liveGroups ? liveGroups() : Promise.reject(new Error("WhatsApp is not connected"))),
     isStaffGroup: (id) => OWN_GROUPS.has(id) || [auctionRoom(), mailGroup.get(), loginPool.group()].includes(id),
     ready: () => deskOn() && connectionStatus === "open" && !isPaused() && !isPaused("GENERAL"),

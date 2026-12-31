@@ -13,7 +13,7 @@ Animated stickers go to one customer group 5, 4, 3, 2 and 1 minutes before an au
 - `auction 6:30pm <group name>`: asks for a yes, then schedules a countdown
 - `auction status`: lists the countdowns
 - `auction cancel <group name>`: stops one (works while the bot is paused too)
-- `auction test`: all six stickers to the control room only, 4 seconds apart
+- `auction test`: sent in the control room; all six stickers go to the owner's private chat only (the one kept from their "news" message), 4 seconds apart
 
 ### Rules
 
@@ -28,6 +28,7 @@ Animated stickers go to one customer group 5, 4, 3, 2 and 1 minutes before an au
 - One countdown per group. While the bot is paused nothing is sent.
 - These stickers skip the group message queue (`onTime`), whose 5 to 10 second gaps would make them late.
 - Send the .webp files unchanged: re-encoding can lose the animation. All six must be there and animated, or nothing can be scheduled.
+- The countdown must never stop the bot: its errors are caught, and nothing else waits for it.
 - The countdown only sends stickers. It must never accept, reject or judge bids.
 - The schedule is in `auction-countdown.json` in `AUTH_DIR` (the Railway volume), and is kept when WhatsApp's login files are cleared.
 

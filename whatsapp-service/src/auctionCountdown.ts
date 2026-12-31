@@ -158,7 +158,7 @@ const HELP = [
   "*auction 6:30pm group name*\nstart a countdown",
   "*auction status*\nsee the countdowns",
   "*auction cancel group name*\nstop one",
-  "*auction test*\nsee all six stickers here",
+  "*auction test*\nsend all six stickers to the owner's private chat",
 ].join("\n\n");
 
 export interface AuctionMessage {
@@ -183,7 +183,9 @@ export class AuctionCountdown {
       /** To the control room: the message's id, null when it didn't go out. */
       tell: (text: string) => Promise<string | null>;
       /** A sticker: null when it was held back and certainly not sent. wanted is asked again at the last moment. */
-      sticker: (chatId: string | null, file: Buffer, wanted: () => boolean) => Promise<string | null>;
+      sticker: (chatId: string, file: Buffer, wanted: () => boolean) => Promise<string | null>;
+      /** The owner's private chat, where "auction test" shows the stickers; null when it isn't known yet. */
+      testChat: () => string | null;
       /** Every group the number is in. */
       groups: () => Promise<Group[]>;
       isStaffGroup: (id: string) => boolean;
@@ -199,7 +201,12 @@ export class AuctionCountdown {
     private readonly store: AuctionStore
   ) {
     this.state = store.load();
-    this.afterRestart();
+    // The auction must never stop the bot: a full disk here would have kept it from starting.
+    try {
+      this.afterRestart();
+    } catch (err) {
+      console.error("[auction] saved countdowns couldn't be checked after the restart:", err);
+    }
   }
 
   start(): void {
@@ -262,6 +269,16 @@ export class AuctionCountdown {
   /** null when the message isn't about an auction, or isn't in the control room. */
   take(msg: AuctionMessage): Promise<void> | null {
     if (msg.chatId !== this.io.room()) return null;
+    try {
+      return this.handle(msg);
+    } catch (err) {
+      // The other messages behind this one must still be answered.
+      console.error("[auction] message not handled:", err);
+      return this.reply("Something went wrong with the auction countdown, so nothing was changed. Please try again.").catch(() => {});
+    }
+  }
+
+  private handle(msg: AuctionMessage): Promise<void> | null {
     const command = parseAuctionCommand(msg.text);
     if (!command) return this.answer(msg);
     if (command.kind === "schedule") return this.ask(msg, command);
@@ -385,16 +402,18 @@ export class AuctionCountdown {
     ].join("\n\n");
   }
 
-  /** All six to the control room only, in order. */
+  /** All six to the owner's private chat only, in order (TDIS, 2026-12-31). */
   private async test(): Promise<void> {
     if (this.testing) return this.reply("The sticker test is already running.");
+    const chat = this.io.testChat();
+    if (!chat || chat.endsWith("@g.us")) return this.reply("I don't have the owner's private chat yet. Please let the owner send *news* to me in a private chat once, then try *auction test* again.");
     this.testing = true;
     const failed: string[] = [];
     try {
       for (const [i, step] of STEPS.entries()) {
         if (i) await this.sleep(TEST_GAP_MS);
         try {
-          if (!(await this.io.sticker(null, this.read(step), () => true))) failed.push(stickerName(step));
+          if (!(await this.io.sticker(chat, this.read(step), () => true))) failed.push(stickerName(step));
         } catch (err) {
           console.error(`[auction] test: ${stickerFile(step)}:`, err);
           failed.push(stickerName(step));
@@ -403,7 +422,7 @@ export class AuctionCountdown {
     } finally {
       this.testing = false;
     }
-    await this.say(failed.length ? `Sticker test finished. These didn't go out: ${failed.join(", ")}.` : "Sticker test finished: all six were sent. Nothing went to any customer group.");
+    await this.say(failed.length ? `Sticker test finished. These didn't go out: ${failed.join(", ")}.` : "Sticker test finished: all six were sent to the owner's private chat. Nothing went to any group.");
   }
 
   // ─── the sending ───────────────────────────────────────────────────────

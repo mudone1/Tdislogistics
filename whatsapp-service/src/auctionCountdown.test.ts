@@ -21,11 +21,12 @@ function setup(start = "18:00:00", over: { saved?: AuctionState; others?: number
   let disk = JSON.stringify(over.saved ?? { countdowns: [], questions: [], notes: [] });
   const sent: Sent[] = [];
   const told: string[] = [];
-  const ctl = { ready: true, others: over.others ?? 0, fail: 0, hang: false, held: false, groups: GROUPS, missing: false };
+  const ctl = { ready: true, others: over.others ?? 0, fail: 0, hang: false, held: false, groups: GROUPS, missing: false, owner: "owner@lid" as string | null, diskFull: false };
   const make = () =>
     new AuctionCountdown(
       {
         room: () => "room@g.us",
+        testChat: () => ctl.owner,
         tell: async (t) => (ctl.ready ? (told.push(t), `q${told.length}`) : null),
         sticker: async (to, file, wanted) => {
           if (ctl.held) return null;
@@ -34,7 +35,7 @@ function setup(start = "18:00:00", over: { saved?: AuctionState; others?: number
             throw new Error("upload failed");
           }
           if (!wanted()) throw new Error("not wanted");
-          sent.push({ to: to ?? "ROOM", what: file.toString(), at: clock(now) + new Date(now).toISOString().slice(16, 19) });
+          sent.push({ to, what: file.toString(), at: clock(now) + new Date(now).toISOString().slice(16, 19) });
           if (ctl.hang) return new Promise<string>(() => {});
           return "id";
         },
@@ -50,7 +51,10 @@ function setup(start = "18:00:00", over: { saved?: AuctionState; others?: number
         sleep: async (ms) => void (now += ms),
         limitMs: 20,
       },
-      { load: () => JSON.parse(disk) as AuctionState, save: (s) => void (disk = JSON.stringify(s)) }
+      { load: () => JSON.parse(disk) as AuctionState, save: (s) => {
+        if (ctl.diskFull) throw new Error("disk full");
+        disk = JSON.stringify(s);
+      } }
     );
   const h = {
     auction: make(),
@@ -294,12 +298,38 @@ describe("auction countdown: commands", () => {
     expect(h.last()).toContain("Nothing was stopped");
     expect(h.state().countdowns).toHaveLength(1);
   });
-  it("shows all six in the control room only", async () => {
+  it("shows all six in the owner's private chat only", async () => {
     const h = setup();
     await h.say("auction test");
     expect(h.steps()).toBe("543210");
-    expect(new Set(h.sent.map((s) => s.to))).toEqual(new Set(["ROOM"]));
-    expect(h.last()).toContain("all six were sent");
+    expect(new Set(h.sent.map((s) => s.to))).toEqual(new Set(["owner@lid"]));
+    expect(h.last()).toContain("all six were sent to the owner");
+    for (const chat of [null, "c@g.us"]) {
+      const none = setup();
+      none.ctl.owner = chat;
+      await none.say("auction test");
+      expect(none.sent).toEqual([]);
+      expect(none.last()).toContain("send *news*");
+    }
+  });
+  it("never stops the bot: a full disk breaks neither the start nor a message, and sends nothing unsaved", async () => {
+    const h = await scheduled();
+    const saved = h.state();
+    saved.countdowns[0]!.steps[5] = "sending";
+    const again = setup("18:25:03", { saved });
+    again.ctl.diskFull = true;
+    expect(() => again.restart()).not.toThrow();
+    again.jump("18:26:00");
+    await again.auction.tick().catch(() => {});
+    expect(again.sent).toEqual([]);
+    h.ctl.diskFull = true;
+    await h.say("auction 7pm sample & tdis").catch(() => {});
+    expect(await h.say("hello")).toBe(false);
+    h.ctl.diskFull = false;
+    await h.say("auction 7pm sample & tdis");
+    h.ctl.diskFull = true;
+    expect(await h.say("yes")).toBe(true);
+    expect(h.last()).toContain("nothing was changed");
   });
   it("refuses to start with a sticker missing", async () => {
     const h = setup();
