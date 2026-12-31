@@ -1,0 +1,14 @@
+{
+  "name": "tdis-news-video",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Turns the day's aviation news into a short vertical video (one at a time).",
+  "scripts": {
+    "start": "node src/server.mjs",
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "playwright": "1.61.1"
+  }
+}

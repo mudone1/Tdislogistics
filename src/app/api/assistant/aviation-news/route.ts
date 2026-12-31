@@ -20,7 +20,7 @@ async function message(picks: PickedStory[], urgent: boolean): Promise<string | 
 
 // POST { seen: string[] } from the WhatsApp bot (internal key only): the day's
 // Nigerian aviation news, without what was already sent. message is null when
-// there is nothing new. { urgent: true } asks only for a plane crash not yet
+// there is nothing new; "stories" is the full data, kept for the video. { urgent: true } asks only for a plane crash not yet
 // sent, anywhere in the world; "looked" goes back and forth so that the AI
 // judges each headline once. The answer repeats urgent, so the bot knows it was understood.
 export async function POST(req: Request) {
@@ -42,7 +42,7 @@ export async function POST(req: Request) {
     const stories = freshStories(dated, seen);
     console.log(`[aviation-news] ${found.length} stories, ${dated.length} with a confirmed date, ${stories.length} from the last 48 hours`);
     const picks = stories.length ? readPicks(await ask(newsPrompt(stories, seen)), stories) : [];
-    return Response.json({ message: await message(picks, false), urgent, titles: picks.map((p) => p.title) });
+    return Response.json({ message: await message(picks, false), urgent, titles: picks.map((p) => p.title), stories: picks });
   } catch (err) {
     console.error("[aviation-news] failed:", err);
     return Response.json({ error: err instanceof Error ? err.message : String(err) }, { status: 502 });

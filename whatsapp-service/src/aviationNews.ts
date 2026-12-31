@@ -20,7 +20,16 @@ export interface NewsStore {
   load(): NewsState;
   save(s: NewsState): void;
 }
-export type FetchNews = (seen: string[], urgent?: boolean, looked?: string[]) => Promise<{ message: string | null; titles: string[]; looked?: string[] }>;
+/** A story as the website found it: what the news video is made from. */
+export interface NewsStoryData {
+  title: string;
+  source: string;
+  url: string;
+  publishedAt: string;
+  summary: string;
+  meaning: string;
+}
+export type FetchNews = (seen: string[], urgent?: boolean, looked?: string[]) => Promise<{ message: string | null; titles: string[]; looked?: string[]; stories?: NewsStoryData[] }>;
 
 const FROM_HOUR = 8; // 8 AM Lagos; after a restart it still goes out until the evening
 const TO_HOUR = 20;
@@ -74,11 +83,11 @@ export function fetchNews(baseUrl: string): FetchNews {
       body: JSON.stringify({ seen, urgent, looked }),
       signal: AbortSignal.timeout(125_000),
     });
-    const body = (await res.json().catch(() => null)) as { message?: string | null; titles?: string[]; looked?: string[]; urgent?: boolean; error?: string } | null;
+    const body = (await res.json().catch(() => null)) as { message?: string | null; titles?: string[]; looked?: string[]; urgent?: boolean; stories?: NewsStoryData[]; error?: string } | null;
     if (!res.ok || !body) throw new Error(body?.error || `HTTP ${res.status}`);
     // A website older than the alerts answers with the whole daily news.
     if (urgent && body.urgent !== true) return { message: null, titles: [] };
-    return { message: body.message ?? null, titles: body.titles ?? [], looked: body.looked ?? [] };
+    return { message: body.message ?? null, titles: body.titles ?? [], looked: body.looked ?? [], stories: Array.isArray(body.stories) ? body.stories : [] };
   };
 }
 
@@ -98,6 +107,8 @@ export class AviationNews {
       /** false when the message didn't go out. */
       send: (chatId: string, text: string) => Promise<boolean>;
       fetch: FetchNews;
+      /** After the daily news reached the group: its stories, for the video. */
+      sentDaily?: (day: string, stories: NewsStoryData[]) => void;
       now?: () => Date;
     },
     private readonly store: NewsStore
@@ -179,9 +190,15 @@ export class AviationNews {
     this.tries.n++;
     this.busy = true;
     try {
-      const sent = await this.deliver(this.io.group);
+      let stories: NewsStoryData[] = [];
+      const sent = await this.deliver(this.io.group, false, false, (s) => void (stories = s));
       this.store.save({ ...this.store.load(), lastDay: day });
       console.log(`[aviation-news] ${day}: ${sent ? "sent" : "nothing new"}`);
+      try {
+        if (sent && stories.length) this.io.sentDaily?.(day, stories);
+      } catch (err) {
+        console.error("[aviation-news] the video could not be asked for:", err); // the text has gone out
+      }
     } catch (err) {
       console.error(`[aviation-news] ${day}: try ${this.tries.n} failed:`, err);
     } finally {
@@ -189,16 +206,17 @@ export class AviationNews {
     }
   }
 
-  private async deliver(chatId: string, privately = false, urgent = false): Promise<boolean> {
+  private async deliver(chatId: string, privately = false, urgent = false, sent: (stories: NewsStoryData[]) => void = () => {}): Promise<boolean> {
     const today = new Date((this.io.now?.() ?? new Date()).getTime() + 60 * 60_000).toISOString().slice(0, 10); // Lagos
     const before = this.store.load();
-    const { message, titles, looked = [] } = await this.io.fetch(kept(privately ? [...before.seen, ...(before.asked ?? [])] : before.seen, before.sentOn ?? {}, today), urgent, urgent ? this.looked : []);
+    const { message, titles, looked = [], stories = [] } = await this.io.fetch(kept(privately ? [...before.seen, ...(before.asked ?? [])] : before.seen, before.sentOn ?? {}, today), urgent, urgent ? this.looked : []);
     const judged = () => void (this.looked = [...this.looked, ...looked].slice(-KEEP_LOOKED));
     if (!message) {
       judged();
       return false;
     }
     if (!(await this.io.send(chatId, message))) throw new Error("the message was not sent");
+    sent(stories);
     judged();
     const s = this.store.load();
     const list = privately ? "asked" : "seen";

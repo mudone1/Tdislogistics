@@ -113,6 +113,7 @@ import { aiUsageReply, parseAiUsageCommand } from "./aiUsageCommand";
 import { PartnerNews, filePartnerNewsStore } from "./partnerNews";
 import { isOutOfCredit } from "./readFailure";
 import { AviationNews, fetchNews, fileNewsStore, isNewsCommand, newsNumber } from "./aviationNews";
+import { NewsVideo, fileVideoStore, makeVideo, newsVideoUrl } from "./newsVideo";
 const INNOVATIONS_GROUP = "120363397133559141@g.us";
 import { correctBotMessage, correctedAmount, editSentMessage, isMember } from "./correctCommand";
 import { deleteBotMessage, isDeleteCommand } from "./deleteCommand";
@@ -126,6 +127,20 @@ const deskOn = () => featureOn("BOOKING_DESK", bookingDeskEnabled());
 setDeskWording(replyText);
 bookingDesk.startWatching();
 
+// The same stories as a short video, to the boss's private chat only (TDIS, 2026-12-31).
+const newsStore = fileNewsStore();
+const newsVideo = new NewsVideo(
+  {
+    url: newsVideoUrl,
+    chat: () => newsStore.load().chatId,
+    ready: () => connectionStatus === "open" && !isPaused(),
+    send: async (chatId, payload) => (await gateway.send(chatId, payload, { workflow: "GENERAL" })) !== null,
+    make: makeVideo(MAIN_APP_URL),
+  },
+  fileVideoStore()
+);
+newsVideo.start();
+
 // The day's Nigerian aviation news, to Innovations; "news" in private still
 // answers the boss (TDIS, 2026-12-28).
 const aviationNews = new AviationNews(
@@ -135,8 +150,9 @@ const aviationNews = new AviationNews(
     ready: () => connectionStatus === "open" && !isPaused(),
     send: async (chatId, text) => (await gateway.send(chatId, { kind: "text", text }, { workflow: "GENERAL" })) !== null,
     fetch: fetchNews(MAIN_APP_URL),
+    sentDaily: (day, stories) => newsVideo.add(day, stories),
   },
-  fileNewsStore()
+  newsStore
 );
 aviationNews.start();
 
@@ -284,7 +300,9 @@ export async function connectWhatsApp(): Promise<void> {
           ? await sock.sendMessage(jid, { sticker: payload.buffer }, payload.replyTo ? { quoted: quotedSlip(jid, payload.replyTo) } : undefined)
           : payload.kind === "pdf"
             ? await sock.sendMessage(jid, { document: payload.buffer, mimetype: "application/pdf", fileName: payload.fileName, caption: payload.caption })
-            : await sock.sendMessage(jid, { image: payload.buffer, caption: payload.caption });
+            : payload.kind === "video"
+              ? await sock.sendMessage(jid, { video: payload.buffer, mimetype: "video/mp4", caption: payload.caption })
+              : await sock.sendMessage(jid, { image: payload.buffer, caption: payload.caption });
     return sent?.key?.id ?? null;
   });
 

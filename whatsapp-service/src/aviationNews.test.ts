@@ -54,6 +54,24 @@ describe("aviation news", () => {
       expect(s.calls()).toBe(0);
     }
   });
+  it("hands the daily stories on for the video, but never a crash alert or a private answer", async () => {
+    const story = { title: "A", source: "P", url: "u", publishedAt: "", summary: "", meaning: "" };
+    const got: string[] = [];
+    let state: NewsState = { chatId: "boss@lid", lastDay: null, seen: [] };
+    const news = new AviationNews(
+      {
+        number: () => BOSS, group: "staff@g.us", ready: () => true, send: async () => true, now: () => new Date("2026-12-27T07:05:00Z"),
+        fetch: async (_s, urgent) => ({ message: urgent ? "CRASH" : "NEWS", titles: [], stories: [story] }),
+        sentDaily: (day, stories) => { got.push(`${day} ${stories.length}`); throw new Error("video trouble"); },
+      },
+      { load: () => state, save: (s) => void (state = s) }
+    );
+    await news.asked("boss@lid");
+    expect(got).toEqual([]);
+    await news.tick(); // daily, then the crash alert
+    expect(got).toEqual(["2026-12-27 1"]);
+    expect(state.lastDay).toBe("2026-12-27"); // the video's trouble does not send the text twice
+  });
   it("sends important news at any hour, once, and still sends the daily news", async () => {
     const s = setup();
     s.at("2026-12-26T23:00:00Z"); // midnight Lagos
