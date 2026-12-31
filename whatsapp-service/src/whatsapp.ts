@@ -652,6 +652,15 @@ export async function connectWhatsApp(): Promise<void> {
           void gateway.send(chatId, { kind: "text", text: versionReply() }, { workflow: "GENERAL", inReplyToId: inboundId }).catch((err) => console.error("[version] reply failed:", err));
           continue;
         }
+        // "auction test" from the owner in private: the stickers come here (TDIS, 2026-12-31).
+        if (!isGroup && deskOn() && !isPaused("GENERAL") && parseAuctionCommand(said?.conversation || said?.extendedTextMessage?.text || "")?.kind === "test") {
+          const key = m.key as typeof m.key & { senderPn?: string; remoteJidAlt?: string };
+          if (aviationNews.isBoss(chatId, [m.key.remoteJid, key.senderPn, key.remoteJidAlt])) {
+            markInbound(inboundId, "ANSWERED", "auction");
+            void auction.testInPrivate(chatId, (text) => gateway.send(chatId, { kind: "text", text }, { workflow: "GENERAL" })).catch((err) => console.error("[auction] test failed:", err));
+            continue;
+          }
+        }
         // "ai usage" / "ai limit 400": the control room only, answered by the desk's number.
         if (chatId === (controlRoom.get() ?? CONTROL_ROOM_GROUP) && deskOn()) {
           const ask = parseAiUsageCommand(said?.conversation || said?.extendedTextMessage?.text || "");

@@ -13,7 +13,7 @@ Animated stickers go to one customer group 5, 4, 3, 2 and 1 minutes before an au
 - `auction 6:30pm <group name>`: asks for a yes, then schedules a countdown
 - `auction status`: lists the countdowns
 - `auction cancel <group name>`: stops one (works while the bot is paused too)
-- `auction test`: sent in the control room; all six stickers go to the owner's private chat only (the one kept from their "news" message), 4 seconds apart
+- `auction test`: sent in the control room; all six stickers go to the owner's private chat only (the one kept from their "news" message), 4 seconds apart. The owner can also send it in that private chat
 
 ### Rules
 

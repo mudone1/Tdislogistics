@@ -312,6 +312,15 @@ describe("auction countdown: commands", () => {
       expect(none.last()).toContain("send *news*");
     }
   });
+  it("answers the owner's own test in private, telling the control room nothing", async () => {
+    const h = setup();
+    const answers: string[] = [];
+    await h.auction.testInPrivate("owner@lid", async (t) => answers.push(t));
+    expect(h.steps()).toBe("543210");
+    expect(new Set(h.sent.map((s) => s.to))).toEqual(new Set(["owner@lid"]));
+    expect(answers).toHaveLength(1);
+    expect(h.told).toEqual([]);
+  });
   it("never stops the bot: a full disk breaks neither the start nor a message, and sends nothing unsaved", async () => {
     const h = await scheduled();
     const saved = h.state();

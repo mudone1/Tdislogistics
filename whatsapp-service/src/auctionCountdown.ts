@@ -403,10 +403,18 @@ export class AuctionCountdown {
   }
 
   /** All six to the owner's private chat only, in order (TDIS, 2026-12-31). */
-  private async test(): Promise<void> {
-    if (this.testing) return this.reply("The sticker test is already running.");
-    const chat = this.io.testChat();
-    if (!chat || chat.endsWith("@g.us")) return this.reply("I don't have the owner's private chat yet. Please let the owner send *news* to me in a private chat once, then try *auction test* again.");
+  private test(): Promise<void> {
+    return this.showAll(this.io.testChat(), (text) => this.say(text));
+  }
+
+  /** "auction test" from the owner in private: answered there. The caller has checked who it is. */
+  testInPrivate(chatId: string, answer: (text: string) => Promise<unknown>): Promise<void> {
+    return this.showAll(chatId, answer);
+  }
+
+  private async showAll(chat: string | null, answer: (text: string) => Promise<unknown>): Promise<void> {
+    if (this.testing) return void (await answer("The sticker test is already running."));
+    if (!chat || chat.endsWith("@g.us")) return void (await answer("I don't have the owner's private chat yet. Please let the owner send *news* to me in a private chat once, then try *auction test* again."));
     this.testing = true;
     const failed: string[] = [];
     try {
@@ -422,7 +430,7 @@ export class AuctionCountdown {
     } finally {
       this.testing = false;
     }
-    await this.say(failed.length ? `Sticker test finished. These didn't go out: ${failed.join(", ")}.` : "Sticker test finished: all six were sent to the owner's private chat. Nothing went to any group.");
+    await answer(failed.length ? `Sticker test finished. These didn't go out: ${failed.join(", ")}.` : "Sticker test finished: all six were sent to the owner's private chat. Nothing went to any group.");
   }
 
   // ─── the sending ───────────────────────────────────────────────────────
