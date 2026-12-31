@@ -150,3 +150,20 @@ describe("ages missed on a family of four (TDIS, 2026-12-29)", () => {
     expect(ageGap("Ada Obi 35 years, ABV-LOS 2 Jan 7:30am, 08031234567", [p("Ada")])).toBeNull();
   });
 });
+
+describe("a hyphen or an apostrophe in a name (TDIS, 2026-12-31: the reader crashed)", () => {
+  it("reads the age beside it", () => {
+    const names = ["Miss Joy-blessing Ada Obi", "Mr Chidi O'Neil", "Master Sani Bello-Musa"];
+    expect(marks("Miss Joy-blessing Ada OBI\nMr Chidi O'Neil\nMaster Sani Bello-Musa 6years", names)).toEqual(["-", "-", 72]);
+    expect(marks("Miss OBI Ada Joy-blessing 8 yrs", [names[0]!])).toEqual([96]); // words in another order
+  });
+
+  it("the whole request is read and the hyphen stays", async () => {
+    ai.mockResolvedValueOnce(JSON.stringify({ airline: "United", origin: "ABV", destination: "LOS", date: new Date(Date.now() + 9 * 864e5).toISOString().slice(0, 10), passengers: [{ title: "Miss", gender: "female", fullName: "Joy-blessing Ada OBI", dateOfBirth: null }], phone: "08031234567", email: "a@b.com" }));
+    const text = "United ABV-LOS\nMiss Joy-blessing Ada OBI\n08031234567 a@b.com";
+    const r = await readBookingRequest(text);
+    expect(r.passengers.map((p) => [p.firstName, p.lastName, p.type])).toEqual([["Joy-blessing Ada", "OBI", undefined]]);
+    expect(passengerGap(text, r.passengers)).toBeNull();
+    expect(ageGap(text, r.passengers)).toBeNull();
+  });
+});

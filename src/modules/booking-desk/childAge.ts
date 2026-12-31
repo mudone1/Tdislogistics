@@ -43,7 +43,7 @@ export function nameWithoutKind(name: string): string {
 
 /** Where a name stands in the message: as written, else a line with all its words. */
 function findName(text: string, name: string, used: [number, number][]): [number, number] | null {
-  const words = name.split(/[^\p{L}'-]+/u).filter(Boolean).map((w) => w.replace(/[-]/g, "\\-"));
+  const words = name.split(/[^\p{L}'-]+/u).filter(Boolean); // letters, ' and - only: nothing to escape ("\\-" crashes a "u" pattern)
   if (!words.length) return null;
   const free = (a: number, b: number) => used.every(([x, y]) => b <= x || a >= y);
   for (const m of text.matchAll(new RegExp(`(^|[^\\p{L}])(${words.join("[^\\p{L}\\d\\n]+")})(?![\\p{L}])`, "giu"))) {
