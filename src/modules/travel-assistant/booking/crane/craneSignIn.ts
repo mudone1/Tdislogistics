@@ -61,9 +61,21 @@ export class PasswordExpired extends StaffSignInNeeded {
 
 export const asksNewPassword = (text: string): boolean => /you\s+need\s+to\s+change\s+your\s+password/i.test(text);
 
-async function wantsNewPassword(page: Page): Promise<boolean> {
-  for (const frame of page.frames()) if (asksNewPassword(await frame.locator("body").innerText({ timeout: 2000 }).catch(() => ""))) return true;
-  return false;
+/**
+ * A wrong password said on a page of its own, not in a pop-up (Error.jsp, Aero,
+ * TDIS, 2027-01-01): "Your username or password missing. Please try again.8
+ * attempst left!". It was taken for no answer, so the login would have been
+ * tried until the airline locked it. Its other errors ("Error Code:NOK") aren't one.
+ */
+export function refusalPage(text: string): string | null {
+  if (!/user\s?name or password (?:is |are )?(?:missing|wrong|invalid|incorrect)/i.test(text)) return null;
+  const words = /your user\s?name or password[^\n]*?(?=\s*(?:please contact|go back|\n|$))/i.exec(text)?.[0].trim();
+  return words || "Your username or password is wrong";
+}
+
+async function windowText(page: Page): Promise<string> {
+  const texts = await Promise.all(page.frames().map((f) => f.locator("body").innerText({ timeout: 2000 }).catch(() => "")));
+  return texts.join("\n");
 }
 
 const UNANSWERED_MS = 30 * 60_000;
@@ -184,7 +196,13 @@ async function submitSignIn(context: BrowserContext, airline: CraneAirline, page
         return p;
       }
       if (kind === "security-check") throw new StaffSignInNeeded("security-check", `${name} showed a security check after the sign-in, so I stopped.`);
-      if (await wantsNewPassword(p)) {
+      const shown = await windowText(p);
+      const refusal = refusalPage(shown);
+      if (refusal) {
+        said.push(refusal); // ends the wait, and the login isn't tried again
+        break;
+      }
+      if (asksNewPassword(shown)) {
         unanswered.set(loginKey(airline, login.username), Date.now()); // other logins are tried before it
         throw new PasswordExpired(name);
       }
