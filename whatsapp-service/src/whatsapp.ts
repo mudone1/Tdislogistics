@@ -30,7 +30,7 @@ let liveSendText: ((chatId: string, text: string) => Promise<void>) | null = nul
 let liveGroupName: ((chatId: string) => Promise<string>) | null = null;
 // Group description lookup (partner groups' default phone/email for B requests).
 let liveGroupDescription: ((chatId: string) => Promise<string>) | null = null;
-import { BookingDesk, TICKETERS_GROUP, bookingDeskEnabled, setDeskWording, fileControlRoomStore, filePickStore, isBareTrigger, isBookingTrigger, isCancelCommand, isOpenTicketTrigger, isRebookTrigger, isRescheduleTrigger, withoutTimeLimit } from "./bookingDesk";
+import { BookingDesk, TICKETERS_GROUP, bookingDeskEnabled, setDeskWording, fileControlRoomStore, filePayStore, filePickStore, isBareTrigger, isBookingTrigger, isCancelCommand, isOpenTicketTrigger, isRebookTrigger, isRescheduleTrigger, withoutTimeLimit } from "./bookingDesk";
 import { bookingDeskApi } from "./bookingDeskApi";
 import { DEPOSIT_GROUP, isBalanceUpdateRequest } from "./dailyReport";
 import { alertNumber } from "./opsAlerts";
@@ -62,7 +62,8 @@ const bookingDesk = new BookingDesk(
   controlRoom,
   loginPool,
   fileWatchStore(),
-  filePickStore()
+  filePickStore(),
+  filePayStore()
 );
 import { PaymentSlips, SLIP_WAIT_MS, fileSlipStore } from "./paymentSlips";
 import { PaymentConfirmations, fileConfirmationStore } from "./paymentConfirmations";

@@ -1,6 +1,6 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { isSignIn, isSignOut, parseStaffList, senderNumbers, type LoginPool } from "./loginPool";
-import { PAY_HEAD, PayApprovals } from "./payApprovals";
+import { PAY_HEAD, PayApprovals, type PayAsk } from "./payApprovals";
 import { findAirlineNames } from "../../src/flights/lib/airlines";
 import { shiftEnd, lagosTime } from "./shifts";
 import { isOnlyTime, pickListed } from "./timePick";
@@ -836,7 +836,7 @@ export class BookingDesk {
   private airlinePicks = new Map<string, { picks: ShiftPick[]; until: number }>();
   // Free reschedules waiting for the control room's Y (go ahead) or N (cancel), newest last.
   // Instant payments waiting for the control room's Y and 4-digit number.
-  private payments = new PayApprovals<PayWhat>();
+  private payments: PayApprovals<PayWhat>;
   private freeChanges: { req: DeskRequest; login: DeskLogin; at: number }[] = [];
   // Reschedules waiting for the group to pick a flight time, by chat.
   private timeChoices = new Map<string, { req: DeskRequest; login: DeskLogin; times: string[]; at: number }>();
@@ -847,8 +847,16 @@ export class BookingDesk {
     private readonly controlRoom: ControlRoomStore,
     private readonly pool: LoginPool | null = null,
     watches: WatchStore | null = null,
-    private readonly pickStore: PickStore | null = null
+    private readonly pickStore: PickStore | null = null,
+    payStore: PayStore | null = null
   ) {
+    this.payments = new PayApprovals<PayWhat>(payStore && { load: () => unpackPays(payStore.load()), save: (asks) => payStore.save(packPays(asks)) });
+    for (const { ref, what } of this.payments.list()) {
+      console.log(`[booking-desk] kept from before the restart: payment request ${ref}`);
+      // "C" on the group's own message still cancels it.
+      const order = what.req.order;
+      for (const id of order?.ids ?? []) if (!this.orders.get(id)?.includes(order!)) this.orders.set(id, [...(this.orders.get(id) ?? []), order!]);
+    }
     // The logins picked before a restart, those whose shift hasn't ended.
     const saved = this.pickStore?.load();
     if (saved) {
@@ -2823,6 +2831,7 @@ export class BookingDesk {
     const got = this.payments.answer(msg.text, msg.quoted?.text ?? "", this.freeChanges.filter((f) => Date.now() - f.at < FREE_CHANGE_TTL_MS).length);
     if (!got) return false;
     if (got.kind === "gone") await this.toControlRoom("That payment request is no longer waiting. Nothing was bought. Please send the booking request again.");
+    else if (got.kind === "not_saved") await this.toControlRoom(`${PAY_HEAD} ${got.ask.ref}: I couldn't record this approval, so nothing was bought. Please send the booking request again.`);
     else if (got.kind === "wrong_code") await this.toControlRoom("That number doesn't match. Nothing was bought.");
     else if (got.kind === "which") await this.toControlRoom(`Which one? Please reply (swipe) on the message you are answering:\n${got.asks.map((a) => `• ${PAY_HEAD} ${a.ref}, ${naira(a.total)}`).join("\n")}`);
     else {
@@ -3366,6 +3375,32 @@ interface PayWhat {
   left: DeskRequestDetails["passengers"]; // not in this booking
   split: boolean;
 }
+
+/** A payment request as it is saved: its order's sets as lists, and no timer. */
+type SavedPay = Omit<PayAsk<unknown>, "what"> & { what: Omit<PayWhat, "req"> & { req: Omit<DeskRequest, "order" | "timer" | "joined" | "watch"> & { order?: { ids: string[]; by?: CopyBy; booked?: boolean } } } };
+export interface PayStore {
+  load(): SavedPay[];
+  save(asks: SavedPay[]): void;
+}
+
+function packPays(asks: PayAsk<PayWhat>[]): SavedPay[] {
+  return asks.map((a) => {
+    const { order, timer: _timer, joined: _joined, watch: _watch, ...req } = a.what.req;
+    return { ...a, what: { ...a.what, req: { ...req, ...(order ? { order: { ids: [...order.ids], by: order.by, booked: order.booked } } : {}) } } };
+  });
+}
+
+function unpackPays(saved: SavedPay[]): PayAsk<PayWhat>[] {
+  const orders = new Map<string, DeskOrder>(); // two payments of one request share its order
+  return saved.map((a) => {
+    const { order: kept, ...req } = a.what.req;
+    const key = kept ? [...kept.ids].sort().join("|") : "";
+    const order = kept && (orders.get(key) ?? { cancelled: false, by: kept.by, booked: kept.booked, ids: new Set(kept.ids), jobs: new Set<string>(), stopped: new Set<string>() });
+    if (order && key) orders.set(key, order);
+    return { ...a, what: { ...a.what, req: { ...req, timer: null, ...(order ? { order } : {}) } } };
+  });
+}
+
 type BookOutcome = "done" | "failed" | "gone" | "cancelled" | SeatsShort | { kind: "pay"; total: number };
 
 /** The airlines whose instant payment the bot makes (payNow.ts in the site). */
@@ -3455,6 +3490,18 @@ export function filePickStore(): PickStore {
     save(picks) {
       mkdirSync(dirname(file), { recursive: true });
       writeFileSync(file, JSON.stringify(picks));
+    },
+  };
+}
+
+/** The payments waiting for the control room, saved next to the WhatsApp login. */
+export function filePayStore(file = join(process.env.AUTH_DIR || "auth_info", "booking-payments.json")): PayStore {
+  return {
+    load: () => (existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as SavedPay[]) : []),
+    save(asks) {
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(`${file}.tmp`, JSON.stringify(asks));
+      renameSync(`${file}.tmp`, file); // never half written
     },
   };
 }

@@ -1,5 +1,8 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { BookingDesk, TICKETERS_GROUP, takeSeats, mostPerBooking, airlineInText, isOpenTicketTrigger, isUsfQuote, isResetCommand, isChatter, pnrIn, isBareTrigger, isBookingTrigger, stripTrigger, REMINDER_MS, type DeskApi, type DeskMessage, type ReadResult } from "./bookingDesk";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { BookingDesk, TICKETERS_GROUP, filePayStore, takeSeats, mostPerBooking, airlineInText, isOpenTicketTrigger, isUsfQuote, isResetCommand, isChatter, pnrIn, isBareTrigger, isBookingTrigger, stripTrigger, REMINDER_MS, type DeskApi, type DeskMessage, type PayStore, type ReadResult } from "./bookingDesk";
 
 const GROUP = "dons@g.us";
 const ROOM = "room@g.us";
@@ -16,7 +19,7 @@ const details = {
   email: "john@example.com",
 };
 
-function setup(readResults: ReadResult[]) {
+function setup(readResults: ReadResult[], payStore: PayStore | null = null) {
   const sent: { chatId: string; text: string; image?: boolean }[] = [];
   let room: string | null = ROOM;
   const api: DeskApi = {
@@ -55,7 +58,11 @@ function setup(readResults: ReadResult[]) {
         room = chatId;
         return true;
       },
-    }
+    },
+    null,
+    null,
+    null,
+    payStore
   );
   const say = (text: string, over: Partial<DeskMessage> = {}) =>
     desk.handle({ chatId: GROUP, isGroup: true, senderId: "don@lid", senderIds: ["don@lid"], messageId: `m${Math.random()}`, text, quoted: null, ...over });
@@ -690,8 +697,8 @@ describe("booking desk: prices, sold-out class, instant payment, short hold (TDI
   describe("instant payment with the amount (TDIS, 2026-12-28)", () => {
     const instant = { status: "FAILED", error: { message: "Booking failed", detail: "INSTANT_PAYMENT_ONLY: only immediate payment (NoPaymentRequered, Invoice). [total=160000]" } };
     const bought = { status: "SUCCESS", result: { pnr: "PAID12", totalPayable: 160000, currency: "NGN", hasScreenshot: true, screenshotUrl: "/s" } };
-    async function asked() {
-      const s = setup([{ status: "ready", request: details, flight: { departureTime: "07:10", label: "07:10 AM", price: "₦160,000" } }]);
+    async function asked(store: PayStore | null = null) {
+      const s = setup([{ status: "ready", request: details, flight: { departureTime: "07:10", label: "07:10 AM", price: "₦160,000" } }], store);
       const job = s.api.job as ReturnType<typeof vi.fn>;
       const book = s.api.book as ReturnType<typeof vi.fn>;
       s.api.paid = vi.fn(async () => {});
@@ -781,6 +788,79 @@ describe("booking desk: prices, sold-out class, instant payment, short hold (TDI
         await vi.advanceTimersByTimeAsync(6000);
         expect(s.book).toHaveBeenCalledTimes(2);
       }
+    });
+
+    describe("a restart while a payment waits (TDIS, 2027-01-01)", () => {
+      const AUTH = mkdtempSync(join(tmpdir(), "pay-"));
+      const files = (n: number) => filePayStore(join(AUTH, `${n}.json`));
+      /** The bot after a restart: a new desk on the same saved file. */
+      const restarted = (store: PayStore) => {
+        const s = setup([], store);
+        s.api.paid = vi.fn(async () => {});
+        (s.api.job as ReturnType<typeof vi.fn>).mockResolvedValue(bought);
+        return { ...s, book: s.api.book as ReturnType<typeof vi.fn>, room: () => s.sent.filter((m) => m.chatId === ROOM).at(-1)?.text ?? "" };
+      };
+
+      it("before the Y: Y and the number still buy it, once, the same booking", async () => {
+        const before = await asked(files(1));
+        const s = restarted(files(1));
+        expect(s.desk.questionsWaiting()).toBe(1);
+        await s.roomSay("Y");
+        expect(s.book).not.toHaveBeenCalled();
+        await s.roomSay(/replying \*(\d{4})\*/.exec(s.room())![1]!);
+        await vi.advanceTimersByTimeAsync(6000);
+        expect(s.book).toHaveBeenCalledTimes(1);
+        expect(s.book.mock.calls[0]![0]).toEqual({ ...before.book.mock.calls[0]![0], payNow: { total: 160000 } });
+        expect(s.sent.filter((m) => m.chatId === GROUP).at(-1)).toMatchObject({ image: true, text: "" });
+      });
+
+      it("after the Y: the number already given works; once used, a restart never buys again", async () => {
+        const before = await asked(files(2));
+        await before.roomSay("Y");
+        const code = before.code();
+        const s = restarted(files(2));
+        await s.roomSay(code);
+        const again = restarted(files(2)); // while it is being bought
+        await again.roomSay(code);
+        await again.roomSay("Y");
+        await vi.advanceTimersByTimeAsync(6000);
+        expect(s.book).toHaveBeenCalledTimes(1);
+        expect(again.book).not.toHaveBeenCalled();
+      });
+
+      it("the time it had isn't started again, and N or the group's C is kept", async () => {
+        const a = await asked(files(3));
+        await a.roomSay("Y");
+        await vi.advanceTimersByTimeAsync(5 * 60_000 + 1000);
+        const late = restarted(files(3));
+        await late.roomSay(a.code());
+        expect(late.book).not.toHaveBeenCalled();
+
+        const b = await asked(files(4));
+        await b.roomSay("N");
+        expect(restarted(files(4)).desk.questionsWaiting()).toBe(0);
+
+        await asked(files(5));
+        const c = restarted(files(5));
+        await c.say("C", { quoted: { messageId: "b-pay", text: "B United ABV LOS" } });
+        expect(c.room()).toContain("was cancelled by the group. Nothing was bought.");
+        expect(restarted(files(5)).desk.questionsWaiting()).toBe(0);
+      });
+
+      it("an approval that can't be recorded buys nothing; a damaged file stops nothing", async () => {
+        let full = false;
+        const inner = files(6);
+        const s = await asked({ load: () => inner.load(), save: (a) => { if (full) throw new Error("disk full"); inner.save(a); } });
+        await s.roomSay("Y");
+        const code = s.code();
+        full = true;
+        await s.roomSay(code);
+        expect(s.room()).toContain("so nothing was bought");
+        expect(s.book).toHaveBeenCalledTimes(1);
+
+        writeFileSync(join(AUTH, "7.json"), "{half");
+        expect(restarted(files(7)).desk.questionsWaiting()).toBe(0);
+      });
     });
 
     it("a low balance stops it", async () => {
