@@ -1,7 +1,7 @@
 // What a check of a newly saved login came to, and what the Airline Connector
 // page says about it (TDIS, 2026-12-28).
 
-export type LoginCheck = { outcome: "accepted" } | { outcome: "refused" | "unclear"; words: string | null };
+export type LoginCheck = { outcome: "accepted" } | { outcome: "refused" | "expired" | "unclear"; words: string | null };
 
 /** connectionStatus on a saved login. ERROR: the airline refused it. */
 export type LoginStatus = "CONFIGURED" | "CHECKING" | "ACCEPTED" | "ERROR";
@@ -10,6 +10,7 @@ const REFUSAL = /invalid|incorrect|wrong|locked|blocked|disabled|expired|not (?:
 
 /** From a failed sign-in's error. Only the airline's own words count: ours mention passwords too. */
 export function readSignInFailure(err: unknown): LoginCheck {
+  if (err instanceof Error && err.name === "PasswordExpired") return { outcome: "expired", words: null };
   const message = err instanceof Error ? err.message : String(err);
   const words = (/The page says: "([\s\S]*?)"(?:\.|\s|$)/.exec(message)?.[1] ?? /^ValueJet login didn't go through: ([\s\S]+)$/.exec(message)?.[1] ?? "").trim() || null;
   const refused = (err instanceof Error && err.name === "PasswordRefused") || (!!words && REFUSAL.test(words));
@@ -21,6 +22,7 @@ export function checkMessage(airlineName: string, check: LoginCheck): string | n
   if (check.outcome === "refused") {
     return `${airlineName} refused this username or password${check.words ? `. It said: "${check.words.slice(0, 160)}"` : ""}. Sign in on ${airlineName}'s own site to be sure of it, then save it here again.`;
   }
+  if (check.outcome === "expired") return `${airlineName} wants a new password for this login. Sign in on ${airlineName}'s own site, change the password there, then save the new one here.`;
   return `Saved, but I couldn't check it with ${airlineName}. Save it again later to check it.`;
 }
 

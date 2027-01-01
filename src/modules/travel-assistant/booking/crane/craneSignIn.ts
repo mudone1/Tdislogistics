@@ -47,10 +47,29 @@ export class SignInUnanswered extends StaffSignInNeeded {
   }
 }
 
+/**
+ * The password ran out: the portal signs in, but opens only "You Need To Change
+ * Your Password" (Aero, TDIS, 2027-01-01; it was reported as no answer). Only
+ * its owner changes it, so the bot says so and stops.
+ */
+export class PasswordExpired extends StaffSignInNeeded {
+  constructor(name: string) {
+    super("sign-in", `${name} wants a new password for this login, so nothing can be done with it yet. Its owner needs to sign in on ${name}'s own site, change the password there, then save the new one on the Airline Connector page.`);
+    this.name = "PasswordExpired";
+  }
+}
+
+export const asksNewPassword = (text: string): boolean => /you\s+need\s+to\s+change\s+your\s+password/i.test(text);
+
+async function wantsNewPassword(page: Page): Promise<boolean> {
+  for (const frame of page.frames()) if (asksNewPassword(await frame.locator("body").innerText({ timeout: 2000 }).catch(() => ""))) return true;
+  return false;
+}
+
 const UNANSWERED_MS = 30 * 60_000;
 const unanswered = new Map<string, number>();
 
-/** This login's sign-in got no answer in the last half hour: another is tried before it. */
+/** This login's sign-in got no answer, or its password had run out, in the last half hour: another is tried before it. */
 export function recentlyUnanswered(airline: CraneAirline, username: string, now = Date.now()): boolean {
   return now - (unanswered.get(loginKey(airline, username)) ?? -Infinity) < UNANSWERED_MS;
 }
@@ -165,6 +184,10 @@ async function submitSignIn(context: BrowserContext, airline: CraneAirline, page
         return p;
       }
       if (kind === "security-check") throw new StaffSignInNeeded("security-check", `${name} showed a security check after the sign-in, so I stopped.`);
+      if (await wantsNewPassword(p)) {
+        unanswered.set(loginKey(airline, login.username), Date.now()); // other logins are tried before it
+        throw new PasswordExpired(name);
+      }
     }
     await new Promise((r) => setTimeout(r, 1_000)); // the sign-in page may have closed
   }
