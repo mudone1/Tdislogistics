@@ -1477,3 +1477,149 @@ model DeskTicketPicture {
   @@index([voidedAt])
   @@map("desk_ticket_pictures")
 }
+
+// ─── Auction (TDIS, 2027-01-02) ───
+// Customers bid only after staff have added them; there is no sign-up. They
+// join with a one-time code, then a cookie keeps them signed in. Codes and
+// cookies are stored as SHA-256 hashes, never as they are.
+
+model AuctionBidder {
+  id             String    @id @default(cuid())
+  firstName      String
+  lastName       String
+  phone          String    @unique // +2348012345678
+  status         String    @default("APPROVED") // APPROVED | BLOCKED
+  approvedBy     String // staff_accounts id
+  approvedByName String
+  createdAt      DateTime  @default(now())
+
+  codes    AuctionJoinCode[]
+  sessions AuctionSession[]
+  bids     AuctionBid[]
+  leading  AuctionLot[]
+  watches  AuctionWatch[]
+  devices  AuctionDevice[]
+
+  @@map("auction_bidders")
+}
+
+model AuctionJoinCode {
+  codeHash  String    @id
+  bidderId  String
+  createdBy String // staff_accounts id, or "self" for a bidder's own second device
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  bidder AuctionBidder @relation(fields: [bidderId], references: [id], onDelete: Cascade)
+
+  @@index([bidderId])
+  @@map("auction_join_codes")
+}
+
+model AuctionSession {
+  tokenHash String   @id
+  bidderId  String
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  bidder AuctionBidder @relation(fields: [bidderId], references: [id], onDelete: Cascade)
+
+  @@index([bidderId])
+  @@map("auction_sessions")
+}
+
+model AuctionPhoto {
+  id        String   @id @default(cuid())
+  mime      String
+  data      Bytes
+  createdAt DateTime @default(now())
+
+  lots AuctionLot[]
+
+  @@map("auction_photos")
+}
+
+// Prices are whole naira. topAmount, topBidderId and bidCount change only in
+// the single statement that accepts a bid (src/modules/auction/bids.ts).
+model AuctionLot {
+  id          String   @id @default(cuid())
+  number      Int      @default(autoincrement())
+  title       String
+  summary     String
+  facts       Json // [["Condition", "New"], …]
+  category    String // Travel | Vehicles | Gadgets | Other
+  start       Int
+  step        Int
+  opensAt     DateTime
+  endsAt      DateTime // fixed: late bids add no time (the WhatsApp stickers count down to it)
+  status      String   @default("DRAFT") // DRAFT | PUBLISHED | CANCELLED
+  photoId     String?
+  topAmount   Int?
+  topBidderId String?
+  bidCount    Int      @default(0)
+  createdBy   String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  photo     AuctionPhoto?  @relation(fields: [photoId], references: [id])
+  topBidder AuctionBidder? @relation(fields: [topBidderId], references: [id])
+  bids      AuctionBid[]
+  watches   AuctionWatch[]
+
+  @@index([status, endsAt])
+  @@map("auction_lots")
+}
+
+model AuctionBid {
+  id       String   @id @default(cuid())
+  lotId    String
+  bidderId String
+  amount   Int
+  at       DateTime @default(now())
+
+  lot    AuctionLot    @relation(fields: [lotId], references: [id])
+  bidder AuctionBidder @relation(fields: [bidderId], references: [id])
+
+  @@unique([lotId, amount]) // one person per price, whatever else goes wrong
+  @@index([bidderId])
+  @@map("auction_bids")
+}
+
+model AuctionWatch {
+  lotId    String
+  bidderId String
+
+  lot    AuctionLot    @relation(fields: [lotId], references: [id], onDelete: Cascade)
+  bidder AuctionBidder @relation(fields: [bidderId], references: [id], onDelete: Cascade)
+
+  @@id([lotId, bidderId])
+  @@map("auction_watches")
+}
+
+// Bidders' phones. Kept apart from push_subscriptions on purpose: balance
+// alerts go to every row there.
+model AuctionDevice {
+  endpoint  String   @id
+  p256dh    String
+  auth      String
+  bidderId  String
+  early     Boolean  @default(true)
+  minute    Boolean  @default(true)
+  outbid    Boolean  @default(true)
+  createdAt DateTime @default(now())
+
+  bidder AuctionBidder @relation(fields: [bidderId], references: [id], onDelete: Cascade)
+
+  @@index([bidderId])
+  @@map("auction_devices")
+}
+
+// An alert is claimed here before it is sent, so the website and the
+// connector can both look for due alerts and each goes out once.
+model AuctionAlert {
+  key String   @id // "<lotId>:early" | ":minute" | ":result"
+  at  DateTime @default(now())
+
+  @@map("auction_alerts")
+}

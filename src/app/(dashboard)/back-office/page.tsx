@@ -27,6 +27,7 @@ import SalesAnalyticsSection from "@/components/sections/SalesAnalyticsSection";
 import AirlineConnectorSection from "@/components/sections/AirlineConnectorSection";
 import StaffAccountsSection from "@/components/sections/StaffAccountsSection";
 import BotBookingsSection from "@/components/sections/BotBookingsSection";
+import AuctionSection from "@/components/sections/AuctionSection";
 import BotPerformanceSection from "@/components/sections/BotPerformanceSection";
 import BalanceSyncNotifier from "@/components/layout/BalanceSyncNotifier";
 
@@ -77,6 +78,8 @@ export default function Home() {
         return <AirlineConnectorSection />;
       case "botBookings":
         return <BotBookingsSection />;
+      case "auction":
+        return <AuctionSection />;
       case "botPerformance":
         return <BotPerformanceSection />;
       case "staffApprovals":

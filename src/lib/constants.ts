@@ -176,6 +176,7 @@ export const SIDEBAR_SECTIONS: {
       { id: "clients", icon: "users", label: "Clients", permission: "view_clients", hidden: true },
       { id: "airlineConnector", icon: "key-round", label: "Airline Connector" },
       { id: "botBookings", icon: "ticket", label: "Bot Bookings" },
+      { id: "auction", icon: "gavel", label: "Auction" },
       { id: "botPerformance", icon: "line-chart", label: "Bot Performance" },
     ],
   },

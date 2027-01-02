@@ -79,6 +79,8 @@ describe("ticket picture links", () => {
 const PUBLIC = new Set([
   "admin/domestic-routes", // GET: which airline flies where; PUT asks for its own key
   "assistant/book-hold/[id]/screenshot", // signed links, above
+  "auction/join", // the one-time code is the check; tries are limited
+  "auction/photo/[id]", // product pictures, for <img> tags
   "flights/search", // the public flight search, rate limited
   "staff/signup-status",
   "voice-takes", // the explainer pages' own recordings
@@ -90,7 +92,7 @@ describe("every API address checks who is calling", () => {
 
   it.each(routes.map((f) => [relative(root, f).replace(/\\/g, "/").replace(/\/route\.tsx?$/, ""), f]))("%s", (name, file) => {
     const text = readFileSync(file, "utf8");
-    const checks = /\bguarded\("|\brequireStaff\(|\brequireSignedIn\(|\bbookingDeskAuthorized\(|\brequireOps\w*\(|\bopsRoute\(|\bwithOps\w*\(/.test(text);
+    const checks = /\bguarded\("|\brequireStaff\(|\brequireSignedIn\(|\brequireBidder\(|\bbookingDeskAuthorized\(|\brequireOps\w*\(|\bopsRoute\(|\bwithOps\w*\(/.test(text);
     expect(checks || PUBLIC.has(name as string)).toBe(true);
     // guarded() needs Node: in an edge route it breaks the whole website build (2026-12-24).
     if (/\bguarded\("/.test(text)) expect(text).not.toMatch(/runtime = "edge"/);

@@ -141,4 +141,5 @@ export type SectionId =
   | "airlineConnector"
   | "staffApprovals"
   | "botBookings"
+  | "auction"
   | "botPerformance";

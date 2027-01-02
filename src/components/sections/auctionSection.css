@@ -1,0 +1,31 @@
+.au-tabs{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:4px 0 18px}
+.au-tabs button,.au-tabs a{min-height:40px;padding:0 16px;border-radius:12px;font-weight:600;font-size:14px;color:#123b58;display:inline-flex;align-items:center}
+.au-tabs button[aria-pressed=true]{background:#123b58;color:#fff}
+.au-tabs a{margin-left:auto;text-decoration:underline;text-underline-offset:3px}
+.au-panel{background:#fff;border:1px solid #dce4ea;border-radius:16px;padding:18px;margin-bottom:16px}
+.au-panel h3{font-size:17px;font-weight:700;margin:0 0 10px}
+.au-form{display:flex;flex-direction:column;gap:14px}
+.au-form .ac-btn{align-self:flex-start}
+.au-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.au-fields.three{grid-template-columns:repeat(3,minmax(0,1fr))}
+.au-form label{display:flex;flex-direction:column;gap:6px;font-size:13px;font-weight:600;color:#3f4c58;min-width:0}
+.au-form input:not([type=file]),.au-form select,.au-form textarea{font-size:16px;font-weight:400;color:#13222e;background:#fff;border:1px solid #c6d2db;border-radius:10px;padding:10px 12px;width:100%;min-height:44px}
+.au-form :focus-visible{outline:2px solid #123b58;outline-offset:1px}
+.au-preview{width:240px;max-width:100%;aspect-ratio:8/5;object-fit:cover;border-radius:12px}
+.au-invite{background:#f4e6d8;border-color:#e3c8ad}
+.au-invite pre{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;font-size:14px;background:#fff;border-radius:10px;padding:12px;margin:10px 0}
+.au-none{font-size:14px;color:#5d6b78}
+.au-lots{margin-top:16px}
+.au-lot{display:flex;gap:18px}
+.au-lot>img,.au-nophoto{width:150px;aspect-ratio:8/5;object-fit:cover;border-radius:12px;flex:none;align-self:flex-start}
+.au-nophoto{background:#eef2f5;color:#5d6b78;display:grid;place-items:center;font-size:13px}
+.au-lot-main{flex:1;min-width:0;font-size:14px;color:#3f4c58;display:flex;flex-direction:column;gap:8px}
+.au-lot-main h3{margin:0;color:#13222e}
+.au-stage{font-size:12px;font-weight:600;border-radius:99px;padding:3px 10px;background:#eef2f5;color:#3f4c58;margin-left:6px;white-space:nowrap}
+.au-stage.live{background:#e6f5ed;color:#1c7049}.au-stage.sold{background:#123b58;color:#fff}
+.au-top{font-size:15px;color:#13222e}
+.au-lot summary{cursor:pointer;font-weight:600}
+.au-lot ol{margin:8px 0 0;max-height:220px;overflow:auto;list-style:none;padding:0}
+.au-lot li{padding:3px 0;font-variant-numeric:tabular-nums}
+@media(max-width:700px){.au-fields,.au-fields.three{grid-template-columns:minmax(0,1fr)}.au-lot{flex-direction:column}.au-lot>img,.au-nophoto{width:100%}}
+.au-invite a.ac-btn{display:inline-flex;align-items:center}

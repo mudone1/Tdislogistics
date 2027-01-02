@@ -3,6 +3,7 @@ import "dotenv/config";
 import express from "express";
 import { requireInternalApiKey } from "./auth";
 import { startScheduler } from "./scheduler";
+import { startAuctionAlerts } from "./auctionAlerts";
 import cron from "node-cron";
 import { runSync, testConnection } from "../../src/modules/airline-connectors/services/SyncService";
 import { AirlineWalletRepository } from "../../src/modules/airline-connectors/storage/AirlineWalletRepository";
@@ -1519,6 +1520,7 @@ app.listen(PORT, () => {
   }
   if (!SEARCH_ONLY) startScheduler();
   if (NIGHTLY_POSTS) {
+    startAuctionAlerts();
     cron.schedule("57 23 * * *", () => void postBalanceUpdate(), { timezone: "Africa/Lagos" });
     cron.schedule("10 0 * * *", () => void postSalesReports(), { timezone: "Africa/Lagos" });
     cron.schedule("16 0 * * *", () => void postDamilolaAeroSales(), { timezone: "Africa/Lagos" });
