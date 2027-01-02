@@ -11,12 +11,12 @@ const SEEDS: Seed[] = [
   {
     id: "abuja-return", number: 1, title: "Lagos to Abuja return for two", summary: "Two economy seats, out Friday and back Sunday.",
     facts: [["Route", "LOS – ABV – LOS"], ["Cabin", "Economy"], ["Baggage", "20 kg each"], ["Passengers", "2 adults"]],
-    category: "Travel", art: "ticket", tint: "#CFE6FA", start: 90_000, step: 5_000, closesIn: 3.4 * MIN, opening: 4, rivalCap: 165_000,
+    category: "Travel", art: "ticket", tint: "#CFE6FA", start: 90_000, step: 5_000, closesIn: 12 * MIN, opening: 4, rivalCap: 165_000,
   },
   {
     id: "headphones", number: 2, title: "Noise-cancelling headphones", summary: "Over-ear, boxed and unopened.",
     facts: [["Condition", "New"], ["Battery", "30 hours"], ["Colour", "Midnight blue"], ["Pickup", "Lagos office"]],
-    category: "Gadgets", art: "headphones", tint: "#F6DFC6", start: 60_000, step: 5_000, closesIn: 7.2 * MIN, opening: 3, rivalCap: 110_000,
+    category: "Gadgets", art: "headphones", tint: "#F6DFC6", start: 60_000, step: 5_000, closesIn: 3.4 * MIN, opening: 3, rivalCap: 110_000,
   },
   {
     id: "suitcases", number: 3, title: "Two-piece suitcase set", summary: "Cabin and hold sizes, hard shell, four wheels.",
@@ -36,7 +36,17 @@ const SEEDS: Seed[] = [
   {
     id: "watch", number: 6, title: "Steel chronograph watch", summary: "Sapphire glass, 42 mm case, boxed.",
     facts: [["Condition", "New"], ["Case", "42 mm steel"], ["Water", "100 m"], ["Pickup", "Lagos office"]],
-    category: "Gadgets", art: "watch", tint: "#CDEBE3", start: 120_000, step: 5_000, opensIn: 15 * MIN, closesIn: 75 * MIN, opening: 0, rivalCap: 210_000,
+    category: "Fashion", art: "watch", tint: "#CDEBE3", start: 120_000, step: 5_000, opensIn: 15 * MIN, closesIn: 75 * MIN, opening: 0, rivalCap: 210_000,
+  },
+  {
+    id: "smart-tv", number: 7, title: "Smart TV, 55 inch", summary: "4K screen with wall bracket, sealed in its box.",
+    facts: [["Condition", "New"], ["Screen", "55 inch 4K"], ["Warranty", "1 year"], ["Pickup", "Lagos office"]],
+    category: "Home", art: "tv", tint: "#D5E8F7", start: 300_000, step: 10_000, closesIn: 7.2 * MIN, opening: 5, rivalCap: 480_000,
+  },
+  {
+    id: "handbag", number: 8, title: "Leather handbag", summary: "Structured bag with gold fittings and a dust cover.",
+    facts: [["Condition", "New"], ["Material", "Leather"], ["Colour", "Berry"], ["Pickup", "Lagos office"]],
+    category: "Fashion", art: "handbag", tint: "#F7D3DF", start: 45_000, step: 2_500, closesIn: 36 * MIN, opening: 4, rivalCap: 90_000,
   },
 ];
 

@@ -79,7 +79,7 @@ async function loadRoom() {
   return { loadedAt, lots, joined: new Set(joined.map((j) => `${j.lotId}:${j.bidderId}`)) };
 }
 
-export const TINTS: Record<string, string> = { Travel: "#CFE6FA", Vehicles: "#F9CFC8", Gadgets: "#D8D5F7", Other: "#FFE3A6" };
+export const TINTS: Record<string, string> = { Home: "#CDEBE3", Fashion: "#F7D3DF", Travel: "#CFE6FA", Vehicles: "#F9CFC8", Gadgets: "#D8D5F7", Other: "#FFE3A6" };
 
 export async function roomFor(bidderId: string): Promise<{ now: number; lots: Lot[] }> {
   const { loadedAt, lots, joined } = await room();

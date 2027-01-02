@@ -3,7 +3,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { staffFetch } from "@/modules/staff/ui/staffClient";
 import { useApp } from "@/lib/store";
-import { naira } from "@/modules/auction/engine";
+import { CATEGORIES, naira } from "@/modules/auction/engine";
+import { TEST_CODE } from "@/auction/testCode";
 import "./airlineConnector.css";
 import "./auctionSection.css";
 
@@ -36,12 +37,12 @@ export default function AuctionSection() {
     <div className="ac-page">
       <div className="ac-intro">
         <h2>Auction</h2>
-        <p>Only the bidders you add here can enter the auction. Times are Lagos time.</p>
+        <p>For TDIS staff only for now. Only the people you add here can enter. Times are Lagos time.</p>
       </div>
       <div className="au-tabs" role="group" aria-label="Show">
         <button aria-pressed={tab === "lots"} onClick={() => setTab("lots")}>Lots</button>
         <button aria-pressed={tab === "bidders"} onClick={() => setTab("bidders")}>Approved bidders</button>
-        <a href="/auction/demo" target="_blank" rel="noreferrer">Open the demo</a>
+        <a href="/auction/demo" target="_blank" rel="noreferrer">Practice room (code {TEST_CODE})</a>
       </div>
       {tab === "lots" ? <Lots /> : <Bidders />}
     </div>
@@ -84,7 +85,7 @@ function Bidders() {
   return (
     <>
       <form className="au-panel au-form" onSubmit={add}>
-        <h3>Approve a bidder</h3>
+        <h3>Approve a staff member to bid</h3>
         <div className="au-fields three">
           <label>First name<input value={form.firstName} onChange={(e) => setForm({ ...form, firstName: e.target.value })} required maxLength={60} /></label>
           <label>Last name<input value={form.lastName} onChange={(e) => setForm({ ...form, lastName: e.target.value })} required maxLength={60} /></label>
@@ -120,7 +121,7 @@ function Bidders() {
 
 function InviteCard({ invite, close }: { invite: Invite; close: () => void }) {
   const { showToast } = useApp();
-  const text = `Hello ${invite.name}, you are approved to bid in the TDIS Auction.\n\nOpen: ${window.location.origin}/auction#join=${invite.code}\n\nYour code: ${invite.code}\n\nIt works once, within 3 days. Please don't share it.`;
+  const text = `Hello ${invite.name}, you are approved to bid in the TDIS staff auction.\n\nOpen: ${window.location.origin}/auction#join=${invite.code}\n\nYour code: ${invite.code}\n\nIt works once, within 3 days. Please don't share it.`;
   const digits = invite.phone.replace(/\D/g, "").replace(/^0/, "234");
   return (
     <div className="au-panel au-invite" role="status">
@@ -251,8 +252,8 @@ function LotForm({ lot, done }: { lot: Lot | null; done: () => void }) {
     <form ref={form} className="au-panel au-form" onSubmit={save}>
       <h3>{lot ? `Edit lot ${lot.number}` : "Add a lot"}</h3>
       <div className="au-fields">
-        <label>Title<input name="title" defaultValue={lot?.title} required minLength={3} maxLength={90} placeholder="Lagos to Abuja return for two" /></label>
-        <label>Type<select name="category" defaultValue={lot?.category ?? "Travel"}>{["Travel", "Vehicles", "Gadgets", "Other"].map((c) => <option key={c}>{c}</option>)}</select></label>
+        <label>Title<input name="title" defaultValue={lot?.title} required minLength={3} maxLength={90} placeholder="Smart TV, 55 inch" /></label>
+        <label>Type<select name="category" required defaultValue={lot?.category ?? ""}><option value="" disabled>Choose a type</option>{CATEGORIES.map((c) => <option key={c}>{c}</option>)}</select></label>
         <label>Starting price (₦)<input name="start" type="number" min={1} step={1} defaultValue={lot?.start} required /></label>
         <label>Each bid goes up by (₦)<input name="step" type="number" min={1} step={1} defaultValue={lot?.step} required /></label>
         <label>Bidding opens<input name="opensAt" type="datetime-local" defaultValue={toInput(lot ? +new Date(lot.opensAt) : Date.now())} required /></label>

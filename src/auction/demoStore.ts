@@ -4,7 +4,7 @@ import { YOU, clockEvents, placeBid, youLead, type AuctionEvent, type Lot } from
 import { rivalBid, seedLots } from "./demo";
 import { DEFAULT_SETTINGS, EMPTY, type AuctionStore, type Snapshot } from "./store";
 
-const KEY = "tdis-auction-demo-1";
+const KEY = "tdis-auction-demo-2";
 
 let snap: Snapshot = EMPTY;
 let timer: ReturnType<typeof setInterval> | undefined;

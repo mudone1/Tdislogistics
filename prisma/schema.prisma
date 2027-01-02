@@ -1548,7 +1548,7 @@ model AuctionLot {
   title       String
   summary     String
   facts       Json // [["Condition", "New"], …]
-  category    String // Travel | Vehicles | Gadgets | Other
+  category    String // one of CATEGORIES in src/modules/auction/engine.ts
   start       Int
   step        Int
   opensAt     DateTime

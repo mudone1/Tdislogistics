@@ -251,3 +251,4 @@ dt{font-size:14px;opacity:.78}dd{font-weight:600}
   .join-art{padding:8px}.join-art .lock{height:min(36vh,300px)}
   .join form{padding:22px 20px 32px;align-self:start}
 }
+.demo a{text-decoration:underline;text-underline-offset:3px;color:inherit;white-space:nowrap}

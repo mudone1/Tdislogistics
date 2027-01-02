@@ -1,11 +1,11 @@
 import type { Prisma } from "@prisma/client";
+import { CATEGORIES } from "./engine";
 import { prisma } from "../airline-connectors/storage/prismaClient";
 import { AuctionError } from "./access";
 import { clearRoom } from "./bids";
 
 // What staff do in the back office: lots, photos and the record of who did it.
 
-export const CATEGORIES = ["Travel", "Vehicles", "Gadgets", "Other"];
 
 export async function record(staff: { id: string; email: string }, action: string, target: string, detail?: Prisma.InputJsonValue) {
   await prisma.opsAuditLog.create({ data: { actor: staff.id, email: staff.email, action, target, detail } });
@@ -23,7 +23,7 @@ export type LotInput = { title?: unknown; summary?: unknown; facts?: unknown; ca
 export function readLot(b: LotInput) {
   const title = words(b.title, 90);
   if (title.length < 3) throw new AuctionError(400, "Give the lot a title");
-  if (!CATEGORIES.includes(b.category as string)) throw new AuctionError(400, "Choose a type");
+  if (!(CATEGORIES as readonly unknown[]).includes(b.category)) throw new AuctionError(400, "Choose a type");
   const opensAt = new Date(String(b.opensAt));
   const endsAt = new Date(String(b.endsAt));
   if (isNaN(+opensAt) || isNaN(+endsAt)) throw new AuctionError(400, "Set when bidding opens and closes");

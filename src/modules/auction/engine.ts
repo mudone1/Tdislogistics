@@ -4,8 +4,9 @@
 
 export const YOU = "You";
 
-export type ArtName = "car" | "ticket" | "suitcase" | "phone" | "headphones" | "watch";
-export type Category = "Travel" | "Vehicles" | "Gadgets" | "Other";
+export type ArtName = "car" | "ticket" | "suitcase" | "phone" | "headphones" | "watch" | "tv" | "handbag";
+export const CATEGORIES = ["Gadgets", "Home", "Fashion", "Vehicles", "Travel", "Other"] as const;
+export type Category = (typeof CATEGORIES)[number];
 
 /** The most steps one bid may jump, so a slip can't add a zero. */
 export const MAX_RAISES = 20;

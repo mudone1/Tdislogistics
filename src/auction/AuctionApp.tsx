@@ -11,7 +11,7 @@ import AlertsSheet from "./AlertsSheet";
 import { useSnapshot, useStore } from "./store";
 import { buzz, notify, registerWorker, sounds, syncDevice, wakeSound } from "./alerts";
 import {
-  MAX_RAISES, YOU, bidsOn, clockText, following, leftWords, minBid, naira, phaseOf, priceOf, topBid, youBid, youLead,
+  CATEGORIES, MAX_RAISES, YOU, bidsOn, clockText, following, leftWords, minBid, naira, phaseOf, priceOf, topBid, youBid, youLead,
   type AuctionEvent, type Category, type Lot,
 } from "@/modules/auction/engine";
 
@@ -150,7 +150,7 @@ export default function AuctionApp() {
       {ready && (
         <footer className="demo">
           {store.restart ? <>
-            <p>Sample lots and sample bidders. Nothing here is for sale.</p>
+            <p>Practice room: sample lots and sample bidders. Nothing here is for sale. <a href="/auction">Enter with a real code</a></p>
             <button onClick={() => { store.restart?.(); open(null); setTab("live"); }}>Restart the demo</button>
           </> : <p>Signed in as {me}. All times are Lagos time.</p>}
         </footer>
@@ -198,7 +198,7 @@ function Room({ tab, lots, now, open, toLive }: { tab: Tab; lots: Lot[]; now: nu
 
   const live = lots.filter((l) => phaseOf(l, now) === "live").sort((a, b) => a.endsAt - b.endsAt);
   const next = live[0];
-  const kinds = (["Travel", "Gadgets", "Vehicles", "Other"] as const).filter((c) => lots.some((l) => l.category === c));
+  const kinds = CATEGORIES.filter((c) => lots.some((l) => l.category === c));
   const shown = [...live, ...lots.filter((l) => phaseOf(l, now) === "upcoming").sort((a, b) => a.opensAt - b.opensAt), ...lots.filter((l) => phaseOf(l, now) === "ended" && now - l.endsAt < 86_400_000)]
     .filter((l) => l !== next && (category === "All" || l.category === category));
 

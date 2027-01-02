@@ -129,6 +129,34 @@ const ART: Record<ArtName, React.ReactNode> = {
       <path d="M160 94a51 51 0 0 1 34-20l-44 66a51 51 0 0 1 10-46Z" fill="#fff" opacity=".1" />
     </>
   ),
+  tv: (
+    <>
+      <ellipse cx="200" cy="232" rx="130" ry="9" fill="#0D143C" opacity=".16" />
+      <path d="M118 204h20l-12 26h-20ZM262 204h20l12 26h-20Z" fill="#3A4356" />
+      <rect x="42" y="36" width="316" height="174" rx="11" fill="#10152B" />
+      <path d="M50 44h300v152H50Z" fill="#1D49BE" />
+      <path d="M50 44h300v60c-70 26-120-22-190 2-40 14-76 14-110 0Z" fill="#4C86EA" />
+      <circle cx="276" cy="92" r="24" fill="#F2B53A" />
+      <path d="M50 152l62-46 46 36 42-28 58 48 42-30 50 34v30H50Z" fill="#0E2C86" />
+      <path d="M50 178c60-22 120 8 180-4 46-10 84-8 120 4v18H50Z" fill="#E4573F" />
+      <path d="M50 44h104L74 196H50Z" fill="#fff" opacity=".12" />
+      <rect x="186" y="200" width="28" height="4" rx="2" fill="#8D99A8" />
+    </>
+  ),
+  handbag: (
+    <>
+      <ellipse cx="200" cy="230" rx="112" ry="9" fill="#0D143C" opacity=".16" />
+      <path d="M148 110V82a52 52 0 0 1 104 0v28" fill="none" stroke="#6E1737" strokeWidth="12" strokeLinecap="round" />
+      <path d="M152 76a49 49 0 0 1 58-40" fill="none" stroke="#C4537C" strokeWidth="4" strokeLinecap="round" />
+      <path d="M112 100h176a12 12 0 0 1 12 10l14 104a14 14 0 0 1-14 16H100a14 14 0 0 1-14-16l14-104a12 12 0 0 1 12-10Z" fill="#A12652" />
+      <path d="M272 100h16a12 12 0 0 1 12 10l14 104a14 14 0 0 1-14 16h-24Z" fill="#7F1B40" />
+      <path d="M104 100h192l-6 46a22 22 0 0 1-22 19H132a22 22 0 0 1-22-19Z" fill="#B93865" />
+      <path d="M116 142a16 16 0 0 0 16 15h136a16 16 0 0 0 16-15" fill="none" stroke="#E08BA9" strokeWidth="2.5" strokeDasharray="6 5" />
+      <rect x="184" y="150" width="32" height="28" rx="6" fill="#F2B53A" />
+      <rect x="193" y="159" width="14" height="10" rx="3" fill="#9C6A12" />
+      <circle cx="148" cy="112" r="7" fill="#F2B53A" /><circle cx="252" cy="112" r="7" fill="#F2B53A" />
+    </>
+  ),
 };
 
 export default memo(function LotArt({ name, title }: { name: ArtName; title: string }) {

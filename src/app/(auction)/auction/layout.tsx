@@ -7,11 +7,11 @@ const montserrat = Montserrat({ subsets: ["latin"], weight: ["600", "700", "800"
 
 export const metadata: Metadata = {
   title: "TDIS Auction",
-  description: "Bid live with TDIS Logistics. The highest bid when the clock stops gets the key.",
+  description: "Bid live on gadgets, home items, fashion, vehicles and trips with TDIS Logistics. The highest bid when the clock stops gets the key.",
   manifest: "/auction.webmanifest",
   appleWebApp: { capable: true, title: "TDIS Auction", statusBarStyle: "default" },
   icons: { icon: "/auction/icon-192.png", apple: "/auction/apple-180.png" },
-  robots: { index: false, follow: false }, // approved customers only
+  robots: { index: false, follow: false }, // approved staff only
 };
 
 export const viewport: Viewport = { themeColor: "#001C8A", width: "device-width", initialScale: 1, viewportFit: "cover" };
