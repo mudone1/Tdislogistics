@@ -7,7 +7,7 @@ import { tooFarAhead, travelDate } from "../travel-assistant/parser/travelDate";
 import { EMAIL_SEARCH_RE, findPhoneInText, normalizePhone } from "@/modules/travel-assistant/contactFields";
 import { ageMarks, birthDateFor, nameWithoutKind, withoutAges } from "./childAge";
 import { splitStuckTitles } from "./passengerCheck";
-import { caseAsWritten, isCaps, splitPassengerName, surnameInCapitals, withoutHyphens } from "./passengerName";
+import { caseAsWritten, isCaps, mayBeName, splitPassengerName, surnameInCapitals, withoutHyphens } from "./passengerName";
 import { DESK_AIRLINES, STAFF_LOGIN_AIRLINE_NAMES, toDeskAirline, type DeskAirline } from "@/modules/staff/airlineLogins";
 
 // Reads a WhatsApp booking request ("B United Abuja to Lagos tomorrow 7am,
@@ -287,7 +287,10 @@ export async function readBookingRequest(written: string): Promise<BookingReques
  * own firstName/lastName when it gave no fullName.
  */
 function nameBoxes(p: Record<string, unknown>, airline: DeskAirline | null, text: string): { firstName: string; lastName: string } {
-  const full = cleanName(p.fullName) || [cleanName(p.firstName), cleanName(p.lastName)].filter(Boolean).join(" ");
+  let full = cleanName(p.fullName) || [cleanName(p.firstName), cleanName(p.lastName)].filter(Boolean).join(" ");
+  // "IGWE Peter Musa" read as title "IGWE", name "Peter Musa": it is part of the name.
+  const title = cleanName(p.title);
+  if (mayBeName(title) && !full.toLowerCase().split(/[^a-z]+/).includes(title.toLowerCase())) full = `${title} ${full}`;
   const femaleNames = Array.isArray(p.femaleNames) ? p.femaleNames.filter((w): w is string => typeof w === "string") : [];
   return splitPassengerName({ fullName: caseAsWritten(full, text), airline, title: typeof p.title === "string" ? p.title : null, gender: p.gender, femaleNames });
 }
@@ -443,7 +446,8 @@ export function honorificIntoName(p: { title: string | null; rawTitle: unknown; 
   const raw = typeof p.rawTitle === "string" ? p.rawTitle.trim() : "";
   const known = normalizeTitle(raw);
   const out = { title: p.title, firstName: p.firstName, lastName: p.lastName };
-  if (raw && !known && !p.firstName.toLowerCase().startsWith(raw.toLowerCase())) out.firstName = `${raw} ${p.firstName}`.trim();
+  const inSurname = p.lastName.toLowerCase().split(" ").includes(raw.toLowerCase());
+  if (raw && !known && !inSurname && !p.firstName.toLowerCase().startsWith(raw.toLowerCase())) out.firstName = `${raw} ${p.firstName}`.trim();
   return out;
 }
 

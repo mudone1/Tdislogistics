@@ -23,10 +23,19 @@ const HONORIFICS = new Set(
   [
     "honourable", "honorable", "hon", "professor", "prof", "chief", "alhaji", "alhaja", "alh", "hajiya", "hajia", "engr",
     "engineer", "barr", "barrister", "pastor", "rev", "reverend", "evangelist", "bishop", "apostle", "prophet", "senator",
-    "sen", "mallam", "malam", "sir", "lady", "dame", "otunba", "oba", "igwe", "arc", "architect", "pharm", "capt",
+    "sen", "mallam", "malam", "sir", "lady", "dame", "otunba", "oba", "arc", "architect", "pharm", "capt",
     "captain", "col", "gen", "major", "lt", "justice", "imam", "sheikh", "deacon", "deaconess", "elder", "comrade", "comr",
   ].map((w) => w.toLowerCase())
 );
+
+// Titles that are also people's names. In capitals, with no other name in
+// capitals, one of these is the surname: "JUSTICE Peter Musa". Igwe is not in
+// the list above at all: it is nearly always a surname, and "IGWE Peter Musa"
+// was ticketed with the surname Musa (TDIS, 2027-01-02).
+const TITLE_OR_NAME = new Set(["oba", "justice", "major"]);
+
+/** A word the AI may take for a title although it can be the passenger's own name. */
+export const mayBeName = (w: string): boolean => w.toLowerCase() === "igwe" || TITLE_OR_NAME.has(w.toLowerCase());
 
 const FEMALE_TITLES = /^(mrs|miss|ms)\.?$/i;
 
@@ -66,6 +75,10 @@ export function splitPassengerName(input: NameSplitInput): { firstName: string; 
   // 1. Capitals mark the surname (only when not every name is in capitals).
   const caps = names.filter(isCaps);
   if (caps.length > 0 && caps.length < names.length) return join(names.filter((w) => !isCaps(w)), caps);
+
+  const capsTitle = honorifics.filter((w) => isCaps(w) && TITLE_OR_NAME.has(w.toLowerCase()));
+  if (capsTitle.length > 0 && caps.length === 0 && names.length > 0)
+    return { firstName: [...honorifics.filter((w) => !capsTitle.includes(w)), ...names].join(" "), lastName: capsTitle.join(" ") };
 
   // "Surname, First Middle": the part before the comma is the surname.
   const comma = raw.indexOf(",");

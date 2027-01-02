@@ -42,6 +42,35 @@ describe("surname in capitals", () => {
       }
     }
   });
+  // "Igwe" was on the list of titles, so it was never taken for the surname (TDIS, 2027-01-02).
+  it("a surname that is also a title", async () => {
+    for (const airline of AIRLINES) {
+      const split = (fullName: string) => splitPassengerName({ fullName, airline, title: "Mr", gender: "male", femaleNames: [] });
+      expect(split("IGWE Peter Musa")).toEqual({ firstName: "Peter Musa", lastName: "IGWE" });
+      expect(split("Chief IGWE Peter")).toEqual({ firstName: "Chief Peter", lastName: "IGWE" });
+      expect(split("JUSTICE Peter Musa")).toEqual({ firstName: "Peter Musa", lastName: "JUSTICE" });
+      expect(split("Justice Peter BELLO")).toEqual({ firstName: "Justice Peter", lastName: "BELLO" });
+      expect(split("JUSTICE Peter BELLO")).toEqual({ firstName: "JUSTICE Peter", lastName: "BELLO" });
+      expect(split("CHIEF Peter BELLO")).toEqual({ firstName: "CHIEF Peter", lastName: "BELLO" });
+    }
+    expect(splitPassengerName({ fullName: "Peter Igwe", airline: "UNITED", title: null, gender: null })).toEqual({ firstName: "Peter", lastName: "Igwe" });
+    expect(splitPassengerName({ fullName: "Igwe Peter", airline: "VALUEJET", title: null, gender: null })).toEqual({ firstName: "Peter", lastName: "Igwe" });
+  });
+  it("however the AI reads it", async () => {
+    const answers = [
+      { title: null, fullName: "IGWE Peter Musa" },
+      { title: "Mr", fullName: "Igwe Peter Musa" },
+      { title: "IGWE", fullName: "Peter Musa" },
+      { title: "Igwe", fullName: "IGWE Peter Musa" },
+    ];
+    for (const airline of ["Enugu Air", "United", "Arik", "ValueJet"])
+      for (const a of answers) {
+        mockAi.mockReset();
+        mockAi.mockResolvedValue(JSON.stringify({ airline, passengers: [{ gender: "male", femaleNames: [], dateOfBirth: null, ...a }] }));
+        const r = await readBookingRequest(`${airline}\nLOS ABV 2 Jan 1pm\nIGWE Peter Musa`);
+        expect(r.passengers.map((p) => [p.title, p.firstName, p.lastName])).toEqual([["Mr", "Peter Musa", "IGWE"]]);
+      }
+  });
   it("the capitals come from the passenger's own line, whatever order the AI gives", () => {
     expect(caseAsWritten("Zainab Bola Bakare", "Mrs Aisha Bola\nMiss BAKARE Zainab Bola\nMr BOLA Musa")).toBe("Zainab Bola BAKARE");
   });
