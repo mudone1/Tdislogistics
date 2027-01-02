@@ -819,7 +819,9 @@ export class BookingDesk {
   private bySource = new Map<string, string>(); // source message id -> its text, for "reply B"
   // A "B <changes>" reply's own message id -> the request it made (the
   // earlier details and every change since), so a reply to it builds on all.
-  private replyChain = new Map<string, { base: string; changes: string[] }>();
+  private replyChain = new Map<string, { base: string; changes: string[]; source?: string | null }>();
+  // Messages edited in WhatsApp: id -> what it says now, and who edited it.
+  private edits = new Map<string, { text: string; by: string | null }>();
   // An "R ..." message id -> the ticket it changed and what it asked, for a correction replying to it.
   private rescheduleBySource = new Map<string, EarlierReschedule>();
   // login is missing for a request that failed while being read.
@@ -1656,23 +1658,43 @@ export class BookingDesk {
     return !!original && isBookingTrigger(original) && hasBookingDetails(msg.text);
   }
 
+  /** A message was edited in WhatsApp: a later "B" on it books what it says now (TDIS, 2027-01-02). */
+  edited(messageId: string, text: string, by: string | null): void {
+    if (!text.trim()) return;
+    this.edits.delete(messageId);
+    this.edits.set(messageId, { text: withoutTimeLimit(text), by });
+    if (this.edits.size > 500) this.edits.delete(this.edits.keys().next().value!);
+  }
+
+  /** The edited text of a message, only when its own sender edited it (when both are known the same way). */
+  private editOf(messageId: string | null | undefined, sender?: string | null): string | null {
+    const e = messageId ? this.edits.get(messageId) : undefined;
+    if (!e) return null;
+    const kind = (id: string) => id.split("@")[1];
+    if (e.by && sender && kind(e.by) === kind(sender) && plainId(e.by) !== plainId(sender)) return null;
+    return e.text;
+  }
+
   /** A B built from the message replied to (text, or a ticket/ID picture's names) plus the reply's changes. */
   private async startFromReply(msg: DeskMessage, monitor = false, by?: CopyBy, gate = false): Promise<boolean> {
     // Only a correction, to a request started with "copy": it stays as quiet.
     if (!by && !monitor && msg.quoted?.messageId && !isBareTrigger(msg.text) && !isBookingTrigger(msg.text)) by = this.orders.get(msg.quoted.messageId)?.at(-1)?.by;
     // An earlier "MB ..." is read like the same "B ...".
-    const quoted = { ...msg.quoted!, text: monitorToBooking(msg.quoted!.text) };
-    const chain = quoted.messageId ? this.replyChain.get(quoted.messageId) : undefined;
+    // What the tagged message says now: its edit, else the text that came with the tag.
+    const quoted = { ...msg.quoted!, text: monitorToBooking(this.editOf(msg.quoted!.messageId, msg.quoted!.senderId) ?? msg.quoted!.text) };
+    const earlier = quoted.messageId ? this.replyChain.get(quoted.messageId) : undefined;
+    const chain = earlier && this.chainNow(earlier, quoted.text);
     const newChanges = isBareTrigger(msg.text) ? "" : isBookingTrigger(msg.text) ? stripTrigger(msg.text).trim() : msg.text.trim();
     if (chain) {
       // Replying to an earlier reply: its request, with this reply's changes last.
       const changes = newChanges ? [...chain.changes, newChanges] : chain.changes;
       await this.start({ ...msg, text: `B ${chain.base}`, messageId: quoted.messageId, ownId: msg.messageId }, changes.join(CHANGE_SEPARATOR) || undefined, monitor, by);
-      this.remember(msg.messageId, { base: chain.base, changes });
+      this.remember(msg.messageId, { base: chain.base, changes, source: chain.source });
       return true;
     }
     const stored = quoted.messageId ? this.bySource.get(quoted.messageId) : undefined;
-    const original = (stored ?? quoted.text ?? "").trim();
+    // The text kept from the first B is only for a tag that came without any: it may have been edited since.
+    const original = (quoted.text?.trim() || stored || "").trim();
     const changes = newChanges;
     const parts = original && !isBareTrigger(original) ? [isBookingTrigger(original) ? stripTrigger(original).trim() : original] : [];
     // A ticket, itinerary or ID card picture: its passengers, exactly as written.
@@ -1684,11 +1706,20 @@ export class BookingDesk {
     const base = parts.filter(Boolean).join("\n");
     if (!base) return false;
     await this.start({ ...msg, text: `B ${base}`, messageId: quoted.messageId ?? msg.messageId, ownId: msg.messageId }, changes || undefined, monitor, by, gate);
-    if (changes) this.remember(msg.messageId, { base, changes: [changes] });
+    if (changes) this.remember(msg.messageId, { base, changes: [changes], source: quoted.messageId });
     return true;
   }
 
-  private remember(messageId: string | null, entry: { base: string; changes: string[] }): void {
+  /** An earlier "B <changes>" reply as it stands now: that reply, or the request under it, may have been edited since. */
+  private chainNow(chain: { base: string; changes: string[]; source?: string | null }, text: string) {
+    const own = (isBookingTrigger(text) ? stripTrigger(text) : isBareTrigger(text) ? "" : text).trim();
+    const changes = own && own !== chain.changes.at(-1) ? [...chain.changes.slice(0, -1), own] : chain.changes;
+    const source = this.editOf(chain.source);
+    const base = source ? monitorToBooking(source) : null;
+    return { ...chain, changes, base: base && !isBareTrigger(base) ? (isBookingTrigger(base) ? stripTrigger(base).trim() : base.trim()) : chain.base };
+  }
+
+  private remember(messageId: string | null, entry: { base: string; changes: string[]; source?: string | null }): void {
     if (!messageId) return;
     this.replyChain.set(messageId, entry);
     if (this.replyChain.size > 500) this.replyChain.delete(this.replyChain.keys().next().value!);

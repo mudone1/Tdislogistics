@@ -321,6 +321,58 @@ describe("booking desk: where requests come from", () => {
     expect(sent.some((s) => s.chatId === ROOM && s.text.includes("Which login"))).toBe(true);
   });
 
+  describe("a message edited after it was first booked (TDIS, 2027-01-02)", () => {
+    const old = "United Abuja to Lagos 2 Jan 7am, Mr Amina Bello, 08031234567, amina@example.com";
+    const now = old.replace("Mr Amina", "Mrs Amina");
+    const res = () => ({ status: "ready" as const, request: details, flight: { departureTime: "07:10", label: "07:10 AM" } });
+    const last = (api: { read: { mock: { calls: unknown[][] } } }) => api.read.mock.calls.at(-1)!;
+    const q = (text: string, messageId = "orig", senderId = "them@lid") => ({ quoted: { messageId, text, senderId } });
+
+    it("B again books what it says now", async () => {
+      const { say, api } = setup([res(), res()]);
+      await say("B", q(old));
+      await say("B", q(now));
+      expect(last(api)).toEqual([now, undefined, undefined]);
+    });
+    it("also when the tag still carries the old text, and when it was never booked before", async () => {
+      const { say, api, desk } = setup([res(), res()]);
+      desk.edited("orig", now, "them@lid");
+      await say("B", q(old));
+      expect(last(api)[0]).toBe(now);
+      await say("B", q(old));
+      expect(last(api)[0]).toBe(now);
+    });
+    it("a request written with B", async () => {
+      const { say, api, desk } = setup([res(), res()]);
+      await say(`B ${old}`, { messageId: "orig" });
+      desk.edited("orig", `B ${now}`, "them@lid");
+      await say("B", q(`B ${old}`));
+      expect(last(api)[0]).toBe(now);
+    });
+    it("only its own sender's edit counts", async () => {
+      const { say, api, desk } = setup([res()]);
+      desk.edited("orig", now, "other@lid");
+      await say("B", q(old));
+      expect(last(api)[0]).toBe(old);
+    });
+    it("a correction that was edited, and the request under it", async () => {
+      const { say, api, desk } = setup([res(), res(), res()]);
+      await say("B 3 Jan", { ...q(old), messageId: "fix" });
+      await say("B", q("B 4 Jan", "fix"));
+      expect(JSON.stringify(last(api))).toContain("4 Jan");
+      expect(JSON.stringify(last(api))).not.toContain("3 Jan");
+      desk.edited("orig", now, "them@lid");
+      await say("B", q("B 4 Jan", "fix"));
+      expect(last(api)[0]).toBe(now);
+    });
+    it("a tag that comes without its text: the text kept from the first B", async () => {
+      const { say, api } = setup([res(), res()]);
+      await say("B", q(old));
+      await say("B", q(""));
+      expect(last(api)[0]).toBe(old);
+    });
+  });
+
   it("a request sent in the control room itself works there", async () => {
     const { sent, roomSay, api } = setup([{ status: "ready", request: details, flight: { departureTime: "07:10", label: "07:10 AM" } }]);
     expect(await roomSay("B United ABV to LOS 2 Jan 7am, Mr John Okafor, 08031234567, john@example.com")).toBe(true);

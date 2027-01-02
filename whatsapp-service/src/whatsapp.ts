@@ -354,6 +354,14 @@ export async function connectWhatsApp(): Promise<void> {
         void messageDeleted(u.key.id, by, ticketNews).catch((err) => console.error(`[voided-ticket] ${u.key.id} failed:`, err));
         continue;
       }
+      // Edited: a "B" on it books the new text. The old one may still come with the tag.
+      const edit = deskOn() && u.key?.id ? normalizeMessageContent(u.update?.message?.editedMessage?.message ?? undefined) : undefined;
+      if (edit) {
+        const text = edit.conversation || edit.extendedTextMessage?.text || edit.imageMessage?.caption || edit.documentMessage?.caption || "";
+        console.log(`[edit] ${u.key.remoteJid} ${u.key.id}: edited, ${text.length} characters`);
+        bookingDesk.edited(u.key.id!, plainLetters(text), u.key.participant ?? (u.key.fromMe ? null : u.key.remoteJid ?? null));
+        continue;
+      }
       const status = u.update?.status;
       if (!u.key?.fromMe || !u.key.id || status == null) continue;
       if (status === 0) editRefused.get(u.key.id)?.();
@@ -455,6 +463,7 @@ export async function connectWhatsApp(): Promise<void> {
         }
         continue;
       }
+      if (m.message.secretEncryptedMessage) console.log(`[edit] ${chatId} ${m.key.id}: came locked (type ${m.message.secretEncryptedMessage.secretEncType}), not read`);
       const again = m.key.id ? unopened.opened(m.key.id) : null;
       if (again !== null) {
         console.log(`[missed] ${chatId} ${m.key.id}: arrived again after ${again.seconds}s${again.tooLate ? ", first sent too long ago to answer" : ""}`);
