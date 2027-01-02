@@ -4,6 +4,7 @@ import { findAirlineNames } from "@/flights/lib/airlines";
 import { withoutQuotedEconomy } from "./cabinSections";
 import { parseFlightQuery } from "@/modules/travel-assistant/parser/parseFlightQuery";
 import { tooFarAhead, travelDate } from "../travel-assistant/parser/travelDate";
+import { todayForAi, weekdayDates, withoutPeople } from "../travel-assistant/parser/weekdayDate";
 import { EMAIL_SEARCH_RE, findPhoneInText, normalizePhone } from "@/modules/travel-assistant/contactFields";
 import { ageMarks, birthDateFor, nameWithoutKind, withoutAges } from "./childAge";
 import { splitStuckTitles } from "./passengerCheck";
@@ -174,7 +175,7 @@ Rules:
   ("valujet", "vaue jet" -> "ValueJet"; "unitd" -> "United"; "xjet" -> "XeJet"; "ranno" -> "Rano").
 - origin/destination: 3-letter IATA codes (Abuja=ABV, Lagos=LOS, Port Harcourt=PHC, Kano=KAN, Enugu=ENU, Owerri=QOW, Asaba=ABB, Benin=BNI, Calabar=CBQ, Uyo=QUO, Kaduna=KAD, Sokoto=SKO, Maiduguri=MIU, Yola=YOL, Jos=JOS, Ilorin=ILR, Akure=AKR, Gombe=GMO, Bauchi=BCU, Katsina=DKA, Gusau=QUS, Jalingo=JAL, Ogun/Gateway/Iperu=GWI, Minna=MXJ, Makurdi=MDI, Warri=QRW, Ibadan=IBA,
   Anambra=ANA, Ekiti=EKK, Yenagoa=BIA). CHE and ANA both mean Anambra: always answer ANA. Codes may be written on their own, origin first: "ANA ABV 03 JAN" is Anambra to Abuja.
-- date: resolve words like "tomorrow" or "Friday" against today's date, given below. "Next tomorrow" is the day after tomorrow.
+- date: resolve words like "tomorrow" or "Friday" against today's date and the coming days, given below. "Friday" is the coming Friday. "Next tomorrow" is the day after tomorrow.
   A travel date is always ahead of today, and at most 12 months ahead. Written as staff do: "26DEC", "26/12", "26.12", "Dec 26", "26th of December", "Feb 3".
   A day without a month ("26th", "on the 3rd") is the coming one: this month, or next month when it has passed this month.
   A day and month without a year is the coming one: "3 Jan" sent in December is next January.
@@ -210,7 +211,7 @@ export async function readBookingRequest(written: string): Promise<BookingReques
   try {
     const raw = await jsonCompletion([
       { role: "system", content: EXTRACT_PROMPT },
-      { role: "user", content: `Today is ${today}.\n\nMessage:\n${text}` },
+      { role: "user", content: `Today is ${todayForAi(today)}.\n\nMessage:\n${text}` },
     ]);
     ai = JSON.parse(raw) as Record<string, unknown>;
     aiAnswered = true;
@@ -234,14 +235,18 @@ export async function readBookingRequest(written: string): Promise<BookingReques
     }))
     .filter((p) => p.firstName || p.lastName);
   const code = (v: unknown) => (typeof v === "string" && /^[A-Za-z]{3}$/.test(v.trim()) ? v.trim().toUpperCase() : null);
-  const date = travelDate(typeof ai.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(ai.date) ? ai.date : plain.date, undated, today);
+  const names = passengers.map((p) => p.written);
+  // "Mr Elijah Friday" with no date written: the date is asked for.
+  const plainDates = parseFlightQuery(withoutPeople(undated, names));
+  const readDate = travelDate(typeof ai.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(ai.date) ? ai.date : plainDates.date, undated, today);
   const timeParsed = parseClockTime(typeof ai.time === "string" ? ai.time : aiAnswered ? null : onlyTime(text));
-  const returnDate = travelDate(
-    typeof ai.returnDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(ai.returnDate) ? ai.returnDate : plain.isRoundTrip ? plain.returnDate : null,
+  const readReturn = travelDate(
+    typeof ai.returnDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(ai.returnDate) ? ai.returnDate : plainDates.isRoundTrip ? plainDates.returnDate : null,
     undated,
     today,
-    date ?? today
+    readDate ?? today
   );
+  const { date, returnDate } = weekdayDates({ date: readDate, returnDate: readReturn }, undated, names, today);
   const returnTimeParsed = returnDate ? parseClockTime(typeof ai.returnTime === "string" ? ai.returnTime : null) : null;
   const phoneRaw = typeof ai.phone === "string" && ai.phone.trim() ? ai.phone : findPhoneInText(text);
   const emailRaw = typeof ai.email === "string" && EMAIL_SEARCH_RE.test(ai.email) ? ai.email : (EMAIL_SEARCH_RE.exec(text)?.[0] ?? null);

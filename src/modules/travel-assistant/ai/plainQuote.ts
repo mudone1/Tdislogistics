@@ -1,6 +1,8 @@
 import { AIRLINE_NAMES, findAirlineNames } from "@/flights/lib/airlines";
 import type { ConversationSlots } from "../core/types";
 import { AIRPORT_ALIASES } from "../parser/aliases";
+import { lagosDateString } from "../deposits/lagosDate";
+import { todayForAi } from "../parser/weekdayDate";
 import type { ChatMessage } from "./llmClient";
 
 // What may go to Google's FREE plan (TDIS, 2026-12-30: quotes and news only,
@@ -54,7 +56,7 @@ export function plainQuoteMessages(message: string, slots: ConversationSlots, to
   return [
     {
       role: "system",
-      content: `You read flight price questions for a Nigerian travel agency. Today is ${today.toISOString().slice(0, 10)}.
+      content: `You read flight price questions for a Nigerian travel agency. Today is ${todayForAi(lagosDateString(today))}.
 Already known from earlier in the chat: ${JSON.stringify(known)}. Keep what the new message doesn't change.
 Answer with JSON only:
 {"intent": "FLIGHT_SEARCH_ONE_WAY" | "FLIGHT_SEARCH_ROUND_TRIP" | "UNKNOWN",

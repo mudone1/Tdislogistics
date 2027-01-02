@@ -27,6 +27,8 @@ import { plainQuoteMessages } from "./plainQuote";
 import { EMAIL_RE, EMAIL_SEARCH_RE, findPhoneInText, normalizePhone } from "../contactFields";
 import { parseFlightQuery } from "../parser/parseFlightQuery";
 import { correctAirportsFromText } from "../parser/airportCheck";
+import { todayForAi, weekdayDates } from "../parser/weekdayDate";
+import { lagosToday } from "../deposits/lagosDate";
 import { cityOf } from "@/flights/lib/airports";
 import { directBookingLinksBlock, airlinesServingRoute, DIRECT_LINK_AIRLINES, FLYBRO_AIRLINES, LINK_CHECK_AIRLINES } from "../search/directBookingLinks";
 import { saysNoFlight, airlinesForChosen, airlinesToQuery, chosenWithoutFares, looksInternational, keepChosenAirlines, searchAllAirlines, callSearchWithRetry, signInAirlinesFor, type FailedAirline } from "../search/quoteSearch";
@@ -1102,7 +1104,7 @@ async function runIntentDetection(
     { role: "system", content: STAFF_KNOWLEDGE },
     {
       role: "system",
-      content: `Today's date: ${new Date().toISOString().slice(0, 10)}. Remembered slots so far: ${JSON.stringify(
+      content: `Today's date: ${todayForAi(lagosToday())}. Remembered slots so far: ${JSON.stringify(
         slots
       )}.`,
     },
@@ -1155,6 +1157,7 @@ export function mergeEntitiesIntoSlots(slots: ConversationSlots, turn: Assistant
   const priorDestination = slots.destination;
   const priorDate = slots.date;
   correctAirportsFromText(e, rawMessage);
+  if (e.date) Object.assign(e, weekdayDates({ date: e.date, returnDate: e.returnDate }, rawMessage, [e.passengerFullName, ...(e.additionalPassengers ?? []).map((p) => p.fullName)].filter((n): n is string => !!n), lagosToday()));
   if (e.origin) slots.origin = e.origin.toUpperCase();
   if (e.destination) slots.destination = e.destination.toUpperCase();
   if (e.date) slots.date = e.date;
