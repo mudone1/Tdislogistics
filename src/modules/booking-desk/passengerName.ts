@@ -37,6 +37,23 @@ const TITLE_OR_NAME = new Set(["oba", "justice", "major"]);
 /** A word the AI may take for a title although it can be the passenger's own name. */
 export const mayBeName = (w: string): boolean => w.toLowerCase() === "igwe" || TITLE_OR_NAME.has(w.toLowerCase());
 
+/**
+ * Private chat: the AI gives the title apart from the name, so "IGWE Peter
+ * Musa" comes as title "IGWE", name "Peter Musa". The whole name when that
+ * title is really part of it, null when it is a title. Igwe is always a name;
+ * the others only in capitals with no other name in capitals.
+ */
+export function nameWithItsTitle(title: string | null | undefined, fullName: string | null | undefined, message: string): string | null {
+  const t = (title ?? "").trim();
+  const name = (fullName ?? "").trim();
+  if (!name || !mayBeName(t)) return null;
+  const has = name.toLowerCase().split(/[^a-z]+/).includes(t.toLowerCase());
+  const whole = caseAsWritten(has ? name : `${t} ${name}`, message);
+  if (t.toLowerCase() === "igwe") return whole;
+  const caps = words(whole).filter(isCaps);
+  return caps.length === 1 && caps[0]!.toLowerCase() === t.toLowerCase() ? whole : null;
+}
+
 const FEMALE_TITLES = /^(mrs|miss|ms)\.?$/i;
 
 export interface NameSplitInput {

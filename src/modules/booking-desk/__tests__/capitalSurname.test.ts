@@ -63,7 +63,7 @@ describe("surname in capitals", () => {
       { title: "IGWE", fullName: "Peter Musa" },
       { title: "Igwe", fullName: "IGWE Peter Musa" },
     ];
-    for (const airline of ["Enugu Air", "United", "Arik", "ValueJet"])
+    for (const airline of ["Enugu Air", "United", "XeJet", "Rano Air", "ValueJet", "Overland", "Air Peace", "Aero", "Ibom Air", "Arik"])
       for (const a of answers) {
         mockAi.mockReset();
         mockAi.mockResolvedValue(JSON.stringify({ airline, passengers: [{ gender: "male", femaleNames: [], dateOfBirth: null, ...a }] }));

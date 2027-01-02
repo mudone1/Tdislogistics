@@ -22,7 +22,7 @@ import {
   extractLeadingTitle,
   guessGenderFromFirstName,
 } from "../nameFormat";
-import { caseAsWritten } from "../../booking-desk/passengerName"; // the AI may lose the capitals that mark the surname
+import { caseAsWritten, nameWithItsTitle } from "../../booking-desk/passengerName"; // the AI may lose the capitals that mark the surname
 import { plainQuoteMessages } from "./plainQuote";
 import { EMAIL_RE, EMAIL_SEARCH_RE, findPhoneInText, normalizePhone } from "../contactFields";
 import { parseFlightQuery } from "../parser/parseFlightQuery";
@@ -1137,8 +1137,17 @@ async function runIntentDetection(
   };
 }
 
-function mergeEntitiesIntoSlots(slots: ConversationSlots, turn: AssistantTurn, rawMessage: string): void {
-  const e = turn.entities;
+export function mergeEntitiesIntoSlots(slots: ConversationSlots, turn: AssistantTurn, rawMessage: string): void {
+  // "IGWE Peter Musa" read as title "IGWE": it is the surname (TDIS, 2027-01-02).
+  const leadName = nameWithItsTitle(turn.entities.passengerTitle, turn.entities.passengerFullName, rawMessage);
+  const e = {
+    ...turn.entities,
+    ...(leadName ? { passengerTitle: null, passengerFullName: leadName } : {}),
+    additionalPassengers: turn.entities.additionalPassengers?.map((p) => {
+      const name = nameWithItsTitle(p.title, p.fullName, rawMessage);
+      return name ? { ...p, title: null, fullName: name } : p;
+    }) ?? null,
+  };
   // Captured BEFORE the overwrites below, purely to detect "this message
   // describes a different flight than whatever was already in slots" —
   // see the cabinClass reset this drives further down.

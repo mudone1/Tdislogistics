@@ -1,3 +1,4 @@
+import { withoutHyphens } from "../booking-desk/passengerName";
 import { ENUGU_SUPPORTED_TITLES } from "./booking/vars-platform/VarsBookOnHold";
 
 // Shared passenger-name casing rules, used both when a name comes off an
@@ -49,8 +50,8 @@ export function splitPassengerName(fullName: string): { firstName: string; lastN
   const lastWords = marked ? caps : words.slice(-1);
   const firstWords = marked ? words.filter((w) => !inCapitals(w)) : words.slice(0, -1);
   return {
-    firstName: toTitleCase(firstWords.join(" ")),
-    lastName: toSurnameCase(lastWords.join(" ")),
+    firstName: toTitleCase(withoutHyphens(firstWords.join(" "))),
+    lastName: toSurnameCase(withoutHyphens(lastWords.join(" "))),
   };
 }
 
